@@ -1,0 +1,40 @@
+name: Windows desktop
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and exercise WPF and the isolated installer
+        run: .\build.ps1 -Test -Setup
+      - name: Test per-user setup on a clean runner without oneAPI
+        run: .\tests\clean-windows.ps1
+      - name: Record checksums
+        run: |
+          Get-ChildItem build\ArcaneDesktop*.exe | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant(), $_.Name
+          } | Set-Content -LiteralPath build\SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ArcaneDesktop-windows-x64
+          path: |
+            build/ArcaneDesktop.exe
+            build/ArcaneDesktop-Setup-x64-*.exe
+            build/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
