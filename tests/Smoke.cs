@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -46,16 +48,88 @@ internal static class Smoke
         return result;
     }
 
+    static void CheckHeader(string file)
+    {
+        using (var writer = new BinaryWriter(File.Create(file))) {
+            void Text(string s) { writer.Write((ulong)s.Length); writer.Write(System.Text.Encoding.ASCII.GetBytes(s)); }
+            writer.Write(0x46554747);
+            writer.Write(3);
+            writer.Write(1UL);
+            writer.Write(2UL);
+            Text("tokenizer.ggml.tokens");
+            writer.Write(9);
+            writer.Write(8);
+            writer.Write(1UL);
+            Text("test");
+            Text("general.architecture");
+            writer.Write(8);
+            Text("qwen2");
+            Text("token_embd.weight");
+            writer.Write(1);
+            writer.Write(32UL);
+            writer.Write(6);
+            writer.Write(0UL);
+        }
+        string problem = Gguf.Inspect(file, "xe-lpg", out bool warn);
+        Check(warn && problem.Contains("Q5_0"), "identify mixed Q5_0 embeddings before launching a worker");
+    }
+
+    static async Task CheckDownloads()
+    {
+        string dir = Directory.CreateDirectory(Path.GetFullPath("build/download-" + Guid.NewGuid())).FullName;
+        string path = Path.Combine(dir, "test.gguf");
+        var item = new Catalog("test", "test.gguf", "", 3,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        try {
+            foreach (string bad in new[] { "ab", "abcde", "abd" }) {
+                try {
+                    await item.Store(new MemoryStream(System.Text.Encoding.ASCII.GetBytes(bad)), dir, null, CancellationToken.None);
+                    throw new Exception("Invalid file accepted");
+                } catch (InvalidDataException) { }
+            }
+            var bytes = System.Text.Encoding.ASCII.GetBytes("abc");
+            try {
+                await item.Store(new MemoryStream(bytes), dir, null, new CancellationToken(true));
+                throw new Exception("Cancellation ignored");
+            } catch (OperationCanceledException) { }
+            Check(!Directory.EnumerateFiles(dir).Any(), "reject wrong size, checksum and cancellation without partial files");
+            await item.Store(new MemoryStream(bytes), dir, null, CancellationToken.None);
+            Check(File.ReadAllText(path) == "abc", "verified download");
+            File.WriteAllText(path, "existing");
+            try {
+                await item.Store(new MemoryStream(bytes), dir, null, CancellationToken.None);
+                throw new Exception("Replaced existing model");
+            } catch (IOException) { }
+            Check(File.ReadAllText(path) == "existing", "preserve existing files");
+            Gguf.Inspect(path, "xe-lpg", out bool warn);
+            Check(warn && Gguf.Find(new[] {dir, dir}).Single() == path, "bounded scan, deduplication and incomplete GGUF warning");
+            CheckHeader(path);
+        } finally {
+            File.Delete(path);
+            Directory.Delete(dir);
+        }
+    }
+
     static async Task Run(string[] args)
     {
         string file = Path.GetFullPath("build/test-" + Guid.NewGuid() + ".txt");
-        var settings = new Preferences(file) { Engine = "" };
+        await CheckDownloads();
+        Check(new Hardware("Intel(R) Arc(TM) Pro B70 Graphics","test","0000").B70 &&
+            !new Hardware("Intel(R) Arc(TM) B580 Graphics","test","0000").B70 &&
+            !new Hardware("Intel Arc 140V","test","0000").B70, "B70 advice stays specific to B70");
+        var settings = new Preferences(file, @"Software\ArcaneDesktopTest-" + Guid.NewGuid());
         var chat = new ChatWindow(settings);
         var win = chat.Window;
         TextBlock Label(string name) => (TextBlock)win.FindName(name);
         try {
             Snapshot(win, "welcome");
             Snapshot(win, "compact", 844, 580);
+            chat.ShowLibrary(true);
+            await chat.Scan();
+            Snapshot(win, "library", 1120, 724);
+            Snapshot(win, "library-small", 844, 580);
+            Check(((StackPanel)win.FindName("CatalogRows")).Children.Count == Catalog.Choices.Length, "library with offline catalog");
+            chat.ShowLibrary(false);
             chat.Settings(true);
             await chat.SaveSettings();
             Check(Label("SettingsError").Text.Length > 0, "empty engine rejected");
@@ -71,6 +145,10 @@ internal static class Smoke
             chat.SelectChat(new System.Collections.Generic.List<Turn>());
             Check(!((Button)win.FindName("Send")).IsEnabled, "new chat clears draft");
             if (args.Length == 0) return;
+            foreach (var path in args.Skip(1)) {
+                var family = Gguf.Inspect(path, "xe-lpg", out bool warning);
+                Check(!warning, "GGUF preflight " + family);
+            }
             string testKey = @"Software\ArcaneDesktopTest-" + Guid.NewGuid();
             try {
                 using (var key = Registry.CurrentUser.CreateSubKey(testKey)) {

@@ -6,7 +6,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Arcane Desktop")]
 [assembly: AssemblyProduct("Arcane Desktop")]
-[assembly: AssemblyVersion("0.1.1.0")]
+[assembly: AssemblyVersion("0.2.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace ArcaneDesktop
@@ -31,8 +31,8 @@ namespace ArcaneDesktop
                 }
                 var chat = new ChatWindow(settings);
                 chat.Window.Loaded += async (_, e) => {
-                    chat.Prompt.Focus();
                     if (model != null) await chat.OpenModel(model);
+                    else chat.ShowLibrary(true);
                 };
                 return app.Run(chat.Window);
             } catch (Exception ex) {
@@ -50,22 +50,33 @@ namespace ArcaneDesktop
         internal static readonly int[] Limits = { 128, 256, 512, 1024 };
         internal int Card, Context = 4096, Limit = 512;
         internal string Engine = "";
-        internal readonly string Installed, Description;
-        readonly string file;
+        internal string Installed, Description, Target;
+        internal string Edition => string.Equals(Engine, Installed, StringComparison.OrdinalIgnoreCase) ? Target : null;
+        readonly string file, uninstallKey;
 
-        internal Preferences(string path, string uninstallKey = UninstallKey)
+        internal void RefreshInstallation()
         {
-            file = path;
+            bool useInstalled = !IsEngine(Engine) || Engine == Installed;
+            Installed = Description = Target = null;
             using (var key = Registry.CurrentUser.OpenSubKey(uninstallKey)) {
                 var dir = key?.GetValue("InstallLocation") as string;
                 if (!string.IsNullOrEmpty(dir)) {
                     var exe = Path.Combine(dir, "arcane.exe");
                     if (File.Exists(exe)) {
-                        Installed = Engine = exe;
+                        Installed = exe;
+                        Target = key.GetValue("Target") as string;
                         Description = "Arcane " + key.GetValue("DisplayVersion") + " · " + key.GetValue("Target");
                     }
                 }
             }
+            if (useInstalled) Engine = Installed ?? "";
+        }
+
+        internal Preferences(string path, string uninstallKey = UninstallKey)
+        {
+            this.uninstallKey = uninstallKey;
+            file = path;
+            RefreshInstallation();
             try {
                 if (!File.Exists(file)) return;
                 var lines = File.ReadAllLines(file);

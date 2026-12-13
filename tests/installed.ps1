@@ -1,7 +1,10 @@
 # Run in a signed-in, unlocked Windows session with the desktop and engine installed.
 using namespace System.Windows.Automation
 [CmdletBinding()]
-param([Parameter(Mandatory)][string[]]$Models)
+param(
+    [Parameter(Mandatory)][string[]]$Models,
+    [switch]$RequireB70
+)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Arcane Desktop.lnk'
@@ -10,6 +13,13 @@ if ($app -ne "$env:LOCALAPPDATA\Programs\Arcane Desktop\ArcaneDesktop.exe") {
     throw 'Check the installed Start menu shortcut.'
 }
 $paths = foreach ($model in $Models) { (Resolve-Path -LiteralPath $model).Path }
+if ($RequireB70) {
+    $intel = Get-CimInstance Win32_VideoController | Where-Object {
+        $_.PNPDeviceID -like 'PCI\VEN_8086*' -and $_.Name -match '\bB70\b'
+    }
+    if (!$intel) { throw 'No physical Intel Arc Pro B70 reported by Windows.' }
+    $intel | Select-Object Name,DriverVersion | Format-Table
+}
 
 function Find-ArcaneElement($id, $root = $window, $type = $null) {
     $filter = [PropertyCondition]::new([AutomationElement]::AutomationIdProperty, $id)
@@ -28,7 +38,7 @@ function Wait-ArcaneControl([scriptblock]$Condition, [string]$Description, [int]
         if ($client.HasExited) { throw "Desktop exited during $Description" }
         if ($window) {
             $errorText = (Find-ArcaneElement 'Notice').Current.Name
-            if ($errorText) { throw $errorText }
+            if ($errorText -and $errorText -notlike 'GPU test passed on *') { throw $errorText }
         }
         $result = & $Condition
         if ($result) { return $result }
@@ -82,7 +92,14 @@ try {
             (Find-ArcaneElement 'Status').Current.Name -eq 'Ready' -and
                 (Find-ArcaneElement 'ModelName').Current.Name -eq [IO.Path]::GetFileNameWithoutExtension($path)
         } 'model load'
-        Write-Host (Find-ArcaneElement 'Runtime').Current.Name
+        $device = (Find-ArcaneElement 'Runtime').Current.Name
+        Write-Host $device
+        if ($RequireB70 -and $device -notmatch '\bB70\b') {
+            throw 'The actual engine device was not a B70. Check the Level Zero index.'
+        }
+        Invoke-ArcaneButton 'TestGpu'
+        $null = Wait-ArcaneControl { (Find-ArcaneElement 'Notice').Current.Name -like 'GPU test passed on *' } 'one-token GPU test'
+        Invoke-ArcaneButton 'Dismiss'
         Send-ArcaneMessage 'What is 2 + 2? Answer with just the number.' 1
         Send-ArcaneMessage 'Add one to that answer. Reply with just the new number.' 2
         Invoke-ArcaneButton 'Unload'

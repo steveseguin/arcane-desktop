@@ -13,7 +13,7 @@ using Microsoft.Win32;
 
 namespace ArcaneDesktop
 {
-    internal sealed class ChatWindow
+    internal sealed partial class ChatWindow
     {
         internal readonly Window Window;
         internal readonly TextBox Prompt;
@@ -49,7 +49,8 @@ namespace ArcaneDesktop
             Button("Cancel").Click += (_, e) => Settings(false);
             Button("Apply").Click += async (_, e) => await SaveSettings();
             Button("Model").Click += async (_, e) => await PickModel();
-            Button("Unload").Click += (_, e) => { Unload(); model = null; Refresh(); };
+            Button("Unload").Click += (_, e) => { Unload(); model = null; Refresh(); ShowLibrary(true); };
+            InitializeLibrary();
             Button("NewChat").Click += (_, e) => SelectChat(new List<Turn>());
             Button("ClearChats").Click += (_, e) => {
                 if (MessageBox.Show(Window, "Remove all chats from this session?", "Clear chats",
@@ -67,6 +68,7 @@ namespace ArcaneDesktop
             Window.PreviewKeyDown += async (_, e) => {
                 if (e.Key == Key.Escape) {
                     if (Editing) Settings(false);
+                    else if (InLibrary && !Busy) ShowLibrary(false);
                     else Stop();
                     e.Handled = true;
                 } else if (!Busy && !Editing && !e.IsRepeat) {
@@ -101,7 +103,7 @@ namespace ArcaneDesktop
         {
             Get<Grid>("Overlay").Visibility = open ? Visibility.Visible : Visibility.Collapsed;
             Get<Grid>("Workspace").IsEnabled = !open;
-            if (!open) { pendingModel = null; Prompt.Focus(); return; }
+            if (!open) { pendingModel = null; if (!InLibrary) Prompt.Focus(); return; }
             Get<TextBox>("EnginePath").Text = settings.Engine;
             Get<TextBox>("Card").Text = settings.Card.ToString();
             Get<ComboBox>("Context").SelectedItem = settings.Context;
@@ -132,11 +134,14 @@ namespace ArcaneDesktop
             if (changed) Unload();
             Notice("");
             Refresh();
+            if (InLibrary) await Scan();
             if (resume != null) await OpenModel(resume);
         }
 
-        void Notice(string message)
+        void Notice(string message, bool success = false)
         {
+            Get<Border>("Banner").Background = new SolidColorBrush(success ? Color.FromRgb(223,247,237) : Color.FromRgb(255,241,229));
+            Label("Notice").Foreground = success ? Brushes.DarkGreen : Brushes.SaddleBrown;
             Label("Notice").Text = message;
             Get<Border>("Banner").Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
         }
@@ -153,13 +158,15 @@ namespace ArcaneDesktop
         void Refresh(string status = null)
         {
             bool ready = Engine != null && Engine.Alive;
-            foreach (string name in new[] {"NewChat", "Model", "Unload", "Settings"})
+            foreach (string name in new[] {"NewChat", "Model", "Unload", "Settings", "TestGpu", "LibraryButton",
+                "Configure", "Rescan", "Back", "UsePortable", "Releases"})
                 Button(name).IsEnabled = !Busy;
+            Button("TestGpu").Visibility = ready && !Busy ? Visibility.Visible : Visibility.Collapsed;
             Button("ClearChats").IsEnabled = !Busy && chats.Count > 0;
             Button("Unload").Visibility = ready && !Busy ? Visibility.Visible : Visibility.Collapsed;
             Get<StackPanel>("Recent").IsEnabled = !Busy;
             Get<StackPanel>("Loading").Visibility = History.Count == 0 && Busy ? Visibility.Visible : Visibility.Collapsed;
-            Get<StackPanel>("Welcome").Visibility = History.Count == 0 && !Busy ? Visibility.Visible : Visibility.Collapsed;
+            Get<StackPanel>("Welcome").Visibility = !InLibrary && History.Count == 0 && !Busy ? Visibility.Visible : Visibility.Collapsed;
             Label("Intro").Text = ready ? "Your model is ready. Ask a question or try a prompt."
                 : !Preferences.IsEngine(settings.Engine) ? "Select arcane.exe in Engine settings to get started."
                 : "Choose a GGUF model to start chatting on this PC.";
@@ -196,6 +203,7 @@ namespace ArcaneDesktop
 
         internal void SelectChat(List<Turn> chat)
         {
+            ShowLibrary(false);
             History = chat;
             Get<StackPanel>("Messages").Children.Clear();
             foreach (var turn in chat) AddMessage(turn);
@@ -247,21 +255,26 @@ namespace ArcaneDesktop
             if (dialog.ShowDialog(Window) == true) await OpenModel(dialog.FileName);
         }
 
-        internal Task OpenModel(string path)
+        internal async Task OpenModel(string path)
         {
-            if (Busy) return Task.CompletedTask;
+            if (Busy || closing) return;
             if (!Preferences.IsEngine(settings.Engine)) {
                 pendingModel = path;
                 Settings(true);
-                return Task.CompletedTask;
+                return;
             }
             if (!File.Exists(path) || !path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)) {
                 Notice("Choose an existing .gguf file.");
-                return Task.CompletedTask;
+                return;
             }
+            var summary = Gguf.Inspect(path, settings.Edition, out var warning);
+            if (warning && MessageBox.Show(Window, summary + "\n\nTry loading this model anyway?",
+                "Check model compatibility", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+                MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            ShowLibrary(false);
             Unload();
             model = path;
-            return Run(null);
+            await Run(null);
         }
 
         internal async Task Send()
@@ -286,7 +299,7 @@ namespace ArcaneDesktop
             Engine = null;
         }
 
-        async Task Run(string prompt)
+        async Task Run(string prompt, bool test = false)
         {
             cancel = new CancellationTokenSource();
             var token = cancel.Token;
@@ -300,6 +313,17 @@ namespace ArcaneDesktop
                     Engine = new Worker(settings.Engine, model, settings.Card, settings.Context);
                     using (token.Register(Engine.Abort)) await Task.Run(Engine.Load, token);
                     token.ThrowIfCancellationRequested();
+                }
+                if (test) {
+                    Refresh("Testing…");
+                    var turnsForTest = new[] { new Turn("user", "Reply with the digit 4.") };
+                    int generated;
+                    using (token.Register(Engine.Abort))
+                        generated = await Task.Run(() => Engine.Generate(turnsForTest, 1, _ => { }), token);
+                    token.ThrowIfCancellationRequested();
+                    if (generated != 1) throw new InvalidDataException("The engine returned no test token. Try a different model.");
+                    Notice("GPU test passed on " + Engine.Device + ". The engine generated one token with this model.", true);
+                    return;
                 }
                 if (prompt == null) return;
                 Prompt.Clear();

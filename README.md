@@ -1,15 +1,34 @@
 # Arcane Desktop
 
-A native Windows chat app for the [Arcane inference engine](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane). Pick a local GGUF, stream replies and switch conversations. The app talks to one Arcane child process over standard input and output. It opens no listening port and needs no network connection.
+A native Windows chat app for the [Arcane inference engine](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane). Find local GGUF models, check your Intel GPU and stream replies. Inference runs offline through a child process with no listening port.
 
-![Arcane Desktop with a Qwen2.5 model ready on Xe-LPG](docs/desktop.png)
+![Arcane Desktop model library on an Intel iGPU](docs/library.png)
 
 ## Get started
 
-1. Use x64 Windows with .NET Framework 4.8 and a compatible Intel GPU and driver. Follow the [engine build and validation guide](https://github.com/steveseguin/b70-optimization-lab/blob/main/docs/windows-port-and-validation-plan.md) for your GPU. Install the matching [Windows engine package](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows) or keep a portable build with its staged runtime DLLs.
-2. Build the desktop app below. Run `build\ArcaneDesktop.exe` directly or run the optional desktop installer. The app and engine have separate installers and versions. The desktop installer adds a Start menu shortcut for your account. The engine installer owns PATH and update preferences.
-3. The app finds `arcane.exe` through the current user's `ArcaneEngine` uninstall entry, even with PATH disabled. For a portable build, open **Engine settings**, browse to a trusted `arcane.exe` and save. The legacy `b70_engine.exe` name also works. GPU index is the Intel Level Zero device number, starting at zero.
-4. Click **Choose model** or press **Ctrl+O**. For the experimental Xe-LPG build, start with [Qwen2.5-0.5B-Instruct Q8_0](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q8_0.gguf). Keep model files outside either installation folder. The first reply can take longer while the driver compiles kernels.
+1. Use x64 Windows with .NET Framework 4.8, the x64 Visual C++ runtime and an Intel graphics driver with Level Zero. See [Windows releases](https://github.com/steveseguin/arcane-desktop/releases) for available preview packages, or build from source below. The installers are unsigned.
+2. Install Desktop for your account and open **Arcane Desktop** from Start. **Model library** shows the Intel display adapters reported by Windows, their PCI device IDs and driver versions. Use the engine guidance below. The companion engine has its own installer and version. It offers optional user PATH and sign-in update checks, both enabled by default. Desktop needs neither option.
+3. After installing the engine, click **Refresh**. Desktop reads the current user's `ArcaneEngine` registration. For a portable build, choose a trusted `arcane.exe` in **Engine settings**. Keep its staged DLLs next to it. The legacy `b70_engine.exe` name also works.
+4. Click **Load** beside a local model or **Choose model** to browse. For a small first download, use SmolLM2 135M Instruct. Qwen2.5 0.5B Instruct was more reliable on follow-up questions here. Click **Test GPU** when ready. It sends one short request outside the chat and checks for one generated token. The driver may take a while to compile kernels for the first prompt.
+5. Type a message. Use **Model library** to switch models. The runtime label shows the device reported by the active worker.
+
+## Which engine should I use?
+
+| Intel hardware | Windows engine guidance |
+| --- | --- |
+| Core Ultra 7 265K iGPU (8086:7D67) | Tested with the experimental Xe-LPG SIMD engine and driver 32.0.101.9261. |
+| Arc Pro B70 | Use the B70 G31 build for the optimized path. Physical B70 Windows validation is pending. |
+| Other Arc GPUs and iGPUs, including Xe, Xe2 and Xe3 | The experimental Xe-LPG package uses portable SPIR-V and is a candidate for testing. A successful launch depends on the driver, supported GPU operations, model and memory. These cards remain unverified. |
+
+The B70 package targets G31 specifically. For multiple Intel GPUs use the zero-based Level Zero index in **Engine settings**. Windows adapter order can differ from the engine's order. Check the active worker name and use **Test GPU** with each model. [Build guidance and supported targets](https://github.com/steveseguin/b70-optimization-lab/blob/main/docs/windows-port-and-validation-plan.md) live with the engine.
+
+### Model files and privacy
+
+The library looks under the app's model folder, `\models` on your profile drive, `%USERPROFILE%\models`, Downloads (top level), LM Studio's default folder and the Hugging Face hub cache. Discovery skips offline files and reparse points, stops after four levels, 400 directories or 100 models, and never downloads on startup. Use **Choose model** for any other location. **Review** flags known incompatibilities or uncertain metadata before replacing a loaded model. Header checks cannot predict fit or verify model accuracy.
+
+Catalog downloads contact Hugging Face only after a click. Each uses a fixed revision, size and SHA-256 and saves to `%LOCALAPPDATA%\Arcane Desktop\Models`. Cancelling removes the partial file. Existing files stay untouched. **Found locally** matches filename and size, without hashing arbitrary local files. External links open in your browser. The engine's optional sign-in check reads stable releases from the [engine repository](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows) and asks before opening the download page. It does not update Desktop.
+
+![A loaded Qwen model on Xe-LPG](docs/desktop.png)
 
 Press **Enter** to send, **Shift+Enter** for a new line and **Ctrl+N** for a new chat. **Esc** stops loading or generation. A stopped reply stays visible and the app reloads the model on your next message. **Unload** frees the worker and lets you choose another model. Switching models keeps the current conversation, so start a new chat for a fresh context.
 
@@ -30,7 +49,7 @@ Optionally pass an engine, a model, or both for this launch.
 .\build\ArcaneDesktop.exe --engine 'C:\Arcane\arcane.exe' --model 'C:\Models\chat.gguf'
 ```
 
-For a per-user installer, install NSIS 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.1.1.exe`. It contains the app and uninstaller. Close the app before upgrading. Building a package leaves installation and publication to the operator.
+For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.2.0.exe`. It contains the app and uninstaller. Close the app before upgrading. Building a package leaves installation and publication to the operator.
 
 ## Compatibility
 
@@ -40,7 +59,7 @@ This version uses one GPU, FP16 KV and greedy text generation. The app sends the
 
 ### Windows 11 results
 
-Desktop 0.1.1 with [Arcane 13ba0eb5ee](https://github.com/steveseguin/b70-optimization-lab/commit/13ba0eb5ee34aee0d5f9c61b221b726f69d997e8) ran on a Core Ultra 7 265K iGPU (Xe-LPG), driver `32.0.101.9261`. Each passing GGUF loaded in the installed app, produced two replies and unloaded. The two smallest models answered 2 + 2 correctly but missed the follow-up asking them to add one.
+Desktop 0.2.0 with [Arcane 13ba0eb5ee](https://github.com/steveseguin/b70-optimization-lab/commit/13ba0eb5ee34aee0d5f9c61b221b726f69d997e8) ran on a Core Ultra 7 265K iGPU (Xe-LPG), driver `32.0.101.9261`. Each passing GGUF loaded in the installed app, produced two replies and unloaded. The two smallest models answered 2 + 2 correctly but missed the follow-up asking them to add one.
 
 | Model | Tested GGUF | Result |
 | --- | --- | --- |
@@ -53,7 +72,7 @@ Desktop 0.1.1 with [Arcane 13ba0eb5ee](https://github.com/steveseguin/b70-optimi
 | Qwen2.5 Coder 0.5B Instruct | Q4_K_M | [Q5_0 embeddings fail at the first prompt](https://github.com/steveseguin/b70-optimization-lab/issues/383). Use Q8_0. |
 | Gemma 4 E4B and 12B Instruct | Q8_0 | [Excluded by the Xe-LPG engine](https://github.com/steveseguin/b70-optimization-lab/issues/385) |
 
-The installed engine also matched the [Xe-LPG reference test](https://github.com/steveseguin/b70-optimization-lab/blob/main/arcane/tests/check_xe_lpg.py) for all 153 Qwen2.5 and Qwen3 token IDs. Portable engine and model paths with spaces and Unicode worked with oneAPI and Arcane off PATH. Physical B70 inference and a clean Windows account without oneAPI remain unverified.
+The installed engine also matched the [Xe-LPG reference test](https://github.com/steveseguin/b70-optimization-lab/blob/main/arcane/tests/check_xe_lpg.py) for all 153 Qwen2.5 and Qwen3 token IDs. Portable engine and model paths with spaces and Unicode worked with oneAPI and Arcane off PATH. Separate clean Windows CI runs verified both installers without oneAPI. Inference on physical B70 hardware and on a clean PC without the SDK remains unverified.
 
 ## Test
 
@@ -73,6 +92,21 @@ $test = @{
 .\tests\installed.ps1 -Models @($test.Model, $test.SecondModel)
 ```
 
-The [installed test](tests/installed.ps1) uses Windows UI Automation to drive the app targeted by the Start menu shortcut. It opens the file picker, sends two messages per GGUF, checks for nonempty answers, unloads each model and checks shutdown. It uses your current engine selection. Windows may remember the most recent model folder.
+The [installed test](tests/installed.ps1) uses Windows UI Automation to drive the app targeted by the Start menu shortcut. It opens the file picker, invokes **Test GPU**, sends two messages per GGUF, checks for nonempty answers, unloads each model and checks shutdown. It uses your current engine selection. Windows may remember the most recent model folder.
 
 The [app test](tests/Smoke.cs) checks engine discovery through a temporary registry key, streaming, follow-up messages, cancellation, recovery, context overflow, model replacement and shutdown. It writes previews under `build`. The [installer test](tests/setup.ps1) redirects setup to `build\test install` and `HKCU\Software\ArcaneDesktopSetupSmoke`, verifies a reinstall and shortcut, then checks that uninstall preserves unrelated files. Neither test changes your installed engine or desktop preferences.
+
+### Hardware validation
+
+For a physical Arc Pro B70, install the G31 engine, confirm its selection and set the Level Zero index for the B70. Repeat the test using the six passing GGUFs above. Expand the list with any additional dense chat models you want to check. The following command expects a directory containing only the GGUFs under test.
+
+```powershell
+$files = (Get-ChildItem 'C:\Models\B70-validation' -File -Filter *.gguf).FullName
+.\tests\installed.ps1 -RequireB70 -Models $files
+```
+
+`-RequireB70` checks both the Windows adapter list and the worker's active device. For other Arc hardware, omit the flag. Record the GPU, driver, engine edition and revision, GGUF filename and hash, and whether loading, generation and shutdown succeeded. Only describe the specific tested combination as working.
+
+### Continuous integration
+
+[Windows desktop](.github/workflows/windows.yml) builds on pushes to main and pull requests. A fresh Windows runner exercises the per-user setup, app launch and removal without oneAPI and uploads the unsigned desktop files and SHA-256 list. [Companion engine installer](.github/workflows/engine-check.yml) is a separate maintainer-triggered check for a release asset on main. Supply the numeric asset ID and the SHA-256 from the local build. It checks the installed SIMD engine, user PATH, sign-in registration, offline update selection, opt-out and uninstall. Neither workflow publishes a release or performs GPU inference.
