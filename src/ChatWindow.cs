@@ -18,10 +18,10 @@ namespace ArcaneDesktop
         internal readonly Window Window;
         internal readonly TextBox Prompt;
         readonly Preferences settings;
-        readonly List<List<Turn>> chats = new List<List<Turn>>();
+        List<List<Turn>> chats;
         internal List<Turn> History { get; private set; } = new List<Turn>();
         internal Worker Engine { get; private set; }
-        string model, pendingModel;
+        string model, pendingModel, projector = "";
         CancellationTokenSource cancel;
         bool closing;
         bool Busy => cancel != null;
@@ -29,11 +29,12 @@ namespace ArcaneDesktop
         TextBlock Label(string name) => Get<TextBlock>(name);
         Button Button(string name) => Get<Button>(name);
         Brush Brush(string key) => (Brush)Window.Resources[key];
-        bool Editing => Get<Grid>("Overlay").Visibility == Visibility.Visible;
+        bool Editing => PanelOpen("Overlay") || PanelOpen("OptionsOverlay") || PanelOpen("ServerOverlay");
 
         internal ChatWindow(Preferences preferences)
         {
             settings = preferences;
+            chats = localChats;
             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml"))
                 Window = (Window)XamlReader.Load(stream);
             Window.Icon = (ImageSource)Window.Resources["Mark"];
@@ -46,11 +47,25 @@ namespace ArcaneDesktop
                 if (dialog.ShowDialog(Window) == true) Get<TextBox>("EnginePath").Text = dialog.FileName;
             };
             Button("Settings").Click += (_, e) => Settings(true);
+            Button("PickProjector").Click += (_, e) => {
+                var picker = new OpenFileDialog { Title = "Select the matching vision projector", Filter = "GGUF projector|*.gguf" };
+                if (picker.ShowDialog(Window) == true) Get<TextBox>("Projector").Text = picker.FileName;
+            };
+            Button("ClearProjector").Click += (_,e) => Get<TextBox>("Projector").Clear();
+            Get<TextBox>("EnginePath").TextChanged += (_,e) => {
+                bool textOnly = settings.Target == "xe-lpg" && string.Equals(Get<TextBox>("EnginePath").Text,
+                    settings.Installed,StringComparison.OrdinalIgnoreCase);
+                Button("PickProjector").IsEnabled = !textOnly;
+                if (textOnly) Get<TextBox>("Projector").Clear();
+                Get<TextBox>("Projector").ToolTip = textOnly ? "The Xe-LPG worker is text only." : "Choose the matching mmproj GGUF before loading your model.";
+            };
             Button("Cancel").Click += (_, e) => Settings(false);
             Button("Apply").Click += async (_, e) => await SaveSettings();
             Button("Model").Click += async (_, e) => await PickModel();
             Button("Unload").Click += (_, e) => { Unload(); model = null; Refresh(); ShowLibrary(true); };
             InitializeLibrary();
+            InitializeOptions();
+            InitializeAttachments();
             Button("NewChat").Click += (_, e) => SelectChat(new List<Turn>());
             Button("ClearChats").Click += (_, e) => {
                 if (MessageBox.Show(Window, "Remove all chats from this session?", "Clear chats",
@@ -67,12 +82,13 @@ namespace ArcaneDesktop
             Prompt.TextChanged += (_, e) => UpdateSend();
             Window.PreviewKeyDown += async (_, e) => {
                 if (e.Key == Key.Escape) {
-                    if (Editing) Settings(false);
+                    if (PanelOpen("Overlay")) Settings(false);
+                    else if (Editing) CloseOptions();
                     else if (InLibrary && !Busy) ShowLibrary(false);
                     else Stop();
                     e.Handled = true;
                 } else if (!Busy && !Editing && !e.IsRepeat) {
-                    if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.O) {
+                    if (server == null && Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.O) {
                         e.Handled = true;
                         await PickModel();
                     } else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.N) {
@@ -87,7 +103,7 @@ namespace ArcaneDesktop
             Window.Closing += (_, e) => {
                 closing = true;
                 if (Busy) { e.Cancel = true; Stop(); }
-                else Unload();
+                else { Unload(); server?.Dispose(); }
             };
             Refresh();
         }
@@ -105,9 +121,10 @@ namespace ArcaneDesktop
             Get<Grid>("Workspace").IsEnabled = !open;
             if (!open) { pendingModel = null; if (!InLibrary) Prompt.Focus(); return; }
             Get<TextBox>("EnginePath").Text = settings.Engine;
+            Get<TextBox>("Projector").Text = projector;
             Get<TextBox>("Card").Text = settings.Card.ToString();
             Get<ComboBox>("Context").SelectedItem = settings.Context;
-            Get<ComboBox>("Limit").SelectedItem = settings.Limit;
+            Get<ComboBox>("Limit").SelectedItem = sessionLimit;
             Label("EngineDetails").Text = settings.Installed == null
                 ? "Select arcane.exe from a trusted Windows build of Arcane."
                 : settings.Description + " installed at " + settings.Installed;
@@ -125,10 +142,13 @@ namespace ArcaneDesktop
                 return;
             }
             int context = (int)Get<ComboBox>("Context").SelectedItem;
-            bool changed = selected != settings.Engine || card != settings.Card || context != settings.Context;
+            string vision = Get<TextBox>("Projector").Text;
+            bool changed = selected != settings.Engine || card != settings.Card || context != settings.Context || projector != vision;
             try {
                 settings.Save(Path.GetFullPath(selected), card, context, (int)Get<ComboBox>("Limit").SelectedItem);
             } catch (Exception ex) { error.Text = ex.Message; return; }
+            projector = vision;
+            sessionLimit = settings.Limit;
             string resume = pendingModel;
             Settings(false);
             if (changed) Unload();
@@ -149,7 +169,7 @@ namespace ArcaneDesktop
         void UpdateSend()
         {
             Label("Hint").Visibility = Prompt.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-            Button("Send").IsEnabled = Busy || !string.IsNullOrWhiteSpace(Prompt.Text);
+            Button("Send").IsEnabled = Busy || pending.Count > 0 || !string.IsNullOrWhiteSpace(Prompt.Text);
             Button("Send").ToolTip = Busy ? "Stop (Esc)" : "Send (Enter)";
             System.Windows.Automation.AutomationProperties.SetName(Button("Send"), Busy ? "Stop" : "Send");
             Label("SendGlyph").Text = Busy ? "\uE71A" : "\uE74A";
@@ -157,28 +177,43 @@ namespace ArcaneDesktop
 
         void Refresh(string status = null)
         {
-            bool ready = Engine != null && Engine.Alive;
+            bool connected = server != null;
+            bool ready = connected || (Engine != null && Engine.Alive);
             foreach (string name in new[] {"NewChat", "Model", "Unload", "Settings", "TestGpu", "LibraryButton",
-                "Configure", "Rescan", "Back", "UsePortable", "Releases"})
+                "Configure", "Rescan", "Back", "UsePortable", "Releases", "Options", "Server"})
                 Button(name).IsEnabled = !Busy;
-            Button("TestGpu").Visibility = ready && !Busy ? Visibility.Visible : Visibility.Collapsed;
+            Button("Attach").Visibility = CanAttach ? Visibility.Visible : Visibility.Collapsed;
+            Button("Attach").IsEnabled = Get<WrapPanel>("Attachments").IsEnabled = !Busy;
+            Label("Inputs").Text = Options.Raw ? Options.Input + " · Single turn" : CanAttach ? Caps.Inputs : "Text only";
+            Label("Hint").Text = !Options.Raw ? "Message Arcane…" : Options.Input == "Token IDs" ?
+                "Enter token IDs separated by commas or spaces…" : "Complete a single prompt without chat history…";
+            Label("Inputs").ToolTip = CanAttach ? Caps.Inputs : "Choose a compatible model and projector or connect to an Arcane server with media support.";
+            Prompt.ToolTip = "Shift+Enter for a new line";
+            Button("Model").IsEnabled = !connected && !Busy;
+            Button("Settings").Visibility = Button("LibraryButton").Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
+            Label("ServerLabel").Text = connected ? "Disconnect" : "Connect to server";
+            Label("Privacy").Text = connected ? "Sending to " + server.Address : "Local inference   ·   Chats disappear when you close Arcane";
+            Label("Privacy").MaxWidth = 412;
+            Label("Privacy").TextTrimming = TextTrimming.CharacterEllipsis;
+            Label("Privacy").ToolTip = Label("Privacy").Text;
+            Button("TestGpu").Visibility = !connected && ready && !Busy ? Visibility.Visible : Visibility.Collapsed;
             Button("ClearChats").IsEnabled = !Busy && chats.Count > 0;
-            Button("Unload").Visibility = ready && !Busy ? Visibility.Visible : Visibility.Collapsed;
+            Button("Unload").Visibility = !connected && ready && !Busy ? Visibility.Visible : Visibility.Collapsed;
             Get<StackPanel>("Recent").IsEnabled = !Busy;
             Get<StackPanel>("Loading").Visibility = History.Count == 0 && Busy ? Visibility.Visible : Visibility.Collapsed;
             Get<StackPanel>("Welcome").Visibility = !InLibrary && History.Count == 0 && !Busy ? Visibility.Visible : Visibility.Collapsed;
             Label("Intro").Text = ready ? "Your model is ready. Ask a question or try a prompt."
                 : !Preferences.IsEngine(settings.Engine) ? "Select arcane.exe in Engine settings to get started."
                 : "Choose a GGUF model to start chatting on this PC.";
-            Label("ModelName").Text = model == null ? "Choose model" : Path.GetFileNameWithoutExtension(model);
-            Button("Model").ToolTip = model ?? "Open a GGUF model (Ctrl+O)";
+            Label("ModelName").Text = connected ? server.Model : model == null ? "Choose model" : Path.GetFileNameWithoutExtension(model);
+            Button("Model").ToolTip = connected ? server.Model : model ?? "Open a GGUF model (Ctrl+O)";
             Label("Status").Text = status ?? (ready ? "Ready" : "Idle");
             Get<System.Windows.Shapes.Ellipse>("Dot").Fill = Busy ? Brush("Violet")
                 : ready ? Brushes.SeaGreen : Brushes.SlateGray;
-            Label("Runtime").Text = ready ? Engine.Device
+            Label("Runtime").Text = connected ? server.Address : ready ? Engine.Device
                 : !Preferences.IsEngine(settings.Engine) ? "No engine selected"
                 : settings.Engine == settings.Installed ? settings.Description : "Portable · GPU " + settings.Card;
-            Label("Runtime").ToolTip = (ready ? Engine.Device + "\n" : "") + settings.Engine;
+            Label("Runtime").ToolTip = connected ? server.Address : (ready ? Engine.Device + "\n" : "") + settings.Engine;
             Prompt.IsReadOnly = Busy;
             UpdateSend();
         }
@@ -205,6 +240,8 @@ namespace ArcaneDesktop
         {
             ShowLibrary(false);
             History = chat;
+            pending.Clear();
+            ShowFiles();
             Get<StackPanel>("Messages").Children.Clear();
             foreach (var turn in chat) AddMessage(turn);
             Prompt.Clear();
@@ -214,39 +251,6 @@ namespace ArcaneDesktop
             Refresh();
             Get<ScrollViewer>("Scroll").ScrollToEnd();
             Prompt.Focus();
-        }
-
-        TextBox AddMessage(Turn turn)
-        {
-            bool user = turn.Role == "user";
-            var body = new TextBox {
-                Text = turn.Text, IsReadOnly = true, IsUndoEnabled = false, BorderThickness = new Thickness(0),
-                Background = Brushes.Transparent, Foreground = Brush("Ink"), FontSize = 16,
-                TextWrapping = TextWrapping.Wrap, Padding = new Thickness(0)
-            };
-            var panel = new StackPanel();
-            var header = new DockPanel { Margin = new Thickness(2,0,0,6) };
-            if (!user) {
-                var copy = new Button { Content = "Copy", Padding = new Thickness(7,2,7,2),
-                    FontSize = 12, Foreground = Brush("Muted") };
-                copy.Click += (_, e) => {
-                    try { if (body.Text.Length > 0) Clipboard.SetText(body.Text); }
-                    catch (System.Runtime.InteropServices.ExternalException) { Notice("Clipboard unavailable. Try again."); }
-                };
-                DockPanel.SetDock(copy, Dock.Right);
-                header.Children.Add(copy);
-                header.Children.Add(new Image { Source = Window.Icon, Width = 18, Height = 18, Margin = new Thickness(0,0,8,0) });
-            }
-            header.Children.Add(new TextBlock { Text = user ? "You" : "Arcane", FontWeight = FontWeights.SemiBold,
-                Foreground = user ? Brush("Muted") : Brush("Violet"), VerticalAlignment = VerticalAlignment.Center });
-            panel.Children.Add(header);
-            panel.Children.Add(body);
-            Get<StackPanel>("Messages").Children.Add(new Border {
-                Background = user ? new SolidColorBrush(Color.FromRgb(241,240,251)) : Brushes.Transparent,
-                CornerRadius = new CornerRadius(15), Padding = new Thickness(15,13,15,15),
-                Margin = new Thickness(0,0,0,12), Child = panel
-            });
-            return body;
         }
 
         async Task PickModel()
@@ -279,19 +283,23 @@ namespace ArcaneDesktop
 
         internal async Task Send()
         {
-            if (Busy || string.IsNullOrWhiteSpace(Prompt.Text)) return;
-            if (model == null) {
-                await PickModel();
-                if (Engine == null) return;
+            if (Busy || (string.IsNullOrWhiteSpace(Prompt.Text) && pending.Count == 0)) return;
+            if (History.Count > 0 && History[History.Count-1].Calls.Count > 0) {
+                Notice("Submit the requested tool results first or start a new chat.");
+                return;
             }
-            if (!Preferences.IsEngine(settings.Engine)) { Settings(true); return; }
-            await Run(Prompt.Text.Trim());
+            if (server == null) {
+                if (model == null) {
+                    await PickModel();
+                    if (Engine == null) return;
+                }
+                if (!Preferences.IsEngine(settings.Engine)) { Settings(true); return; }
+            }
+            if (Options.Raw && pending.Count != 0) { Notice("Remove attachments or choose Chat mode."); return; }
+            await Run(Options.Raw ? Prompt.Text : string.IsNullOrWhiteSpace(Prompt.Text) ? "Describe the attached media." : Prompt.Text.Trim());
         }
 
-        internal void Stop()
-        {
-            cancel?.Cancel();
-        }
+        internal void Stop() { cancel?.Cancel(); }
 
         internal void Unload()
         {
@@ -299,18 +307,27 @@ namespace ArcaneDesktop
             Engine = null;
         }
 
-        async Task Run(string prompt, bool test = false)
+        void Redraw()
+        {
+            Get<StackPanel>("Messages").Children.Clear();
+            foreach (var turn in History) AddMessage(turn);
+        }
+
+        async Task Run(string prompt, bool test = false, bool continuation = false)
         {
             cancel = new CancellationTokenSource();
             var token = cancel.Token;
             Notice("");
             Label("Usage").Text = "";
-            Turn reply = null;
+            Turn reply = null, question = null;
+            ReplyStream stream = null;
+            Action<bool> update = null;
+            var scroll = Get<ScrollViewer>("Scroll");
             try {
-                if (Engine == null || !Engine.Alive) {
+                if (server == null && (Engine == null || !Engine.Alive)) {
                     Unload();
                     Refresh("Loading…");
-                    Engine = new Worker(settings.Engine, model, settings.Card, settings.Context);
+                    Engine = new Worker(settings.Engine, model, settings.Card, settings.Context, projector, Options.Raw);
                     using (token.Register(Engine.Abort)) await Task.Run(Engine.Load, token);
                     token.ThrowIfCancellationRequested();
                 }
@@ -319,57 +336,84 @@ namespace ArcaneDesktop
                     var turnsForTest = new[] { new Turn("user", "Reply with the digit 4.") };
                     int generated;
                     using (token.Register(Engine.Abort))
-                        generated = await Task.Run(() => Engine.Generate(turnsForTest, 1, _ => { }), token);
+                        generated = await Task.Run(() => Engine.Generate(turnsForTest, 1, _ => { },
+                            Options.Raw ? new Generation { Input = "Raw prompt" } : null), token);
                     token.ThrowIfCancellationRequested();
                     if (generated != 1) throw new InvalidDataException("The engine returned no test token. Try a different model.");
                     Notice("GPU test passed on " + Engine.Device + ". The engine generated one token with this model.", true);
                     return;
                 }
-                if (prompt == null) return;
-                Prompt.Clear();
-                var question = new Turn("user", prompt);
-                History.Add(question);
-                AddMessage(question);
-                chats.Remove(History);
-                chats.Insert(0, History);
-                Recents();
-                var turns = History.ToArray();
-                reply = new Turn("assistant", "");
+                if (prompt == null && !continuation) return;
+                Options.Validate(Caps);
+                if (!continuation) {
+                    Prompt.Clear();
+                    question = new Turn("user", prompt) { Raw = Options.Raw };
+                    question.Files.AddRange(pending);
+                    pending.Clear();
+                    ShowFiles();
+                    History.Add(question);
+                    chats.Remove(History);
+                    chats.Insert(0, History);
+                    Recents();
+                }
+                var turns = Options.Raw ? new[] {question} : History.FindAll(t => !t.Raw).ToArray();
+                Redraw();
+                reply = new Turn("assistant", "") { Raw = Options.Raw };
                 History.Add(reply);
-                var body = AddMessage(reply);
+                update = AddMessage(reply, true);
                 Refresh("Generating…");
-                var scroll = Get<ScrollViewer>("Scroll");
                 scroll.ScrollToEnd();
-                Action<string> append = text => Window.Dispatcher.Invoke(() => {
-                    if (token.IsCancellationRequested) return;
+                stream = new ReplyStream(reply, () => {
                     bool follow = scroll.ScrollableHeight - scroll.VerticalOffset < 30;
-                    reply.Text += text;
-                    body.AppendText(text);
+                    update(false);
                     if (follow) scroll.ScrollToEnd();
                 });
                 int count;
-                using (token.Register(Engine.Abort))
-                    count = await Task.Run(() => Engine.Generate(turns, settings.Limit, append), token);
+                if (server != null) {
+                    count = await server.Generate(turns,sessionLimit,Options,reply,stream.Push,token);
+                } else {
+                    void Push(string text) => Window.Dispatcher.Invoke(() => {
+                        if (!token.IsCancellationRequested) stream.Push(text);
+                    });
+                    using (token.Register(Engine.Abort))
+                        count = await Task.Run(() => Engine.Generate(turns, sessionLimit, Push, Options, () => Push("<think>")), token);
+                }
                 token.ThrowIfCancellationRequested();
-                if (reply.Text.Length == 0) throw new InvalidDataException("The model returned no text. Try another prompt.");
-                Label("Usage").Text = Engine.LimitReason ?? (count + (count == 1 ? " token" : " tokens"));
+                stream.Finish();
+                if (reply.Text.Length == 0 && reply.Reasoning.Length == 0 && reply.Calls.Count == 0)
+                    throw new InvalidDataException("The model returned no text. Try another prompt.");
+                var reason = server == null ? Engine.LimitReason : server.Status;
+                if (reason != null && reply.Notice == null) reply.Notice = reason + ". The answer may be incomplete.";
+                Label("Usage").Text = reason ?? (count > 0 ? count + (count == 1 ? " token" : " tokens") : "Done");
             } catch (Exception ex) {
                 if (token.IsCancellationRequested || !(ex is ArgumentException)) Unload();
-                if (reply != null && reply.Text.Length == 0) {
-                    History.RemoveRange(History.Count - 2, 2);
-                    if (History.Count == 0) chats.Remove(History);
-                    SelectChat(History);
-                    Draft(prompt);
+                if (reply != null) {
+                    reply.Calls.Clear();
+                    if (reply.Text.Length == 0 && reply.Reasoning.Length == 0) {
+                        History.Remove(reply);
+                        reply = null;
+                        if (question != null) {
+                            History.Remove(question);
+                            if (History.Count == 0) chats.Remove(History);
+                            Recents();
+                            Draft(prompt);
+                            AddFiles(question.Files);
+                        }
+                    } else reply.Notice = token.IsCancellationRequested ? "Stopped before completion." : "Response interrupted.";
                 }
-                if (token.IsCancellationRequested)
-                    Label("Usage").Text = "Stopped";
+                if (continuation && reply == null) {
+                    while (History.Count > 0 && History[History.Count-1].Role == "tool") History.RemoveAt(History.Count-1);
+                }
+                if (reply == null) Redraw();
+                if (token.IsCancellationRequested) Label("Usage").Text = "Stopped";
                 else Notice(ex.Message);
             } finally {
-                cancel.Dispose();
-                cancel = null;
-                Refresh();
-                if (closing) Window.Close();
-                else Prompt.Focus();
+                if (reply != null) {
+                    bool follow = scroll.ScrollableHeight - scroll.VerticalOffset < 30;
+                    update(true);
+                    if (follow) scroll.ScrollToEnd();
+                }
+                EndOperation();
             }
         }
     }

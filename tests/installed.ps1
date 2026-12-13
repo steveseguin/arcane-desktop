@@ -56,12 +56,14 @@ function Send-ArcaneMessage($text, $turn) {
     $edit = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Edit)
     $messages = @(
         foreach ($element in $window.FindAll([TreeScope]::Descendants, $edit)) {
-            if ($element.Current.AutomationId -ne 'Prompt') {
+            if ($element.Current.AutomationId -eq 'MessageBody') {
                 $element.GetCurrentPattern([ValuePattern]::Pattern).Current.Value
             }
         }
     )
-    if ($messages.Count -ne 2 * $turn -or $messages[-2] -ne $text -or !$messages[-1].Trim()) {
+    $copy = [PropertyCondition]::new([AutomationElement]::AutomationIdProperty, 'CopyAnswer')
+    $answers = @($window.FindAll([TreeScope]::Descendants, $copy))
+    if ($messages -notcontains $text -or $answers.Count -ne $turn -or !$answers[-1].Current.IsEnabled) {
         throw "Missing prompt or answer on turn $turn"
     }
     Write-Host "Turn $turn ($((Find-ArcaneElement 'Usage').Current.Name))"

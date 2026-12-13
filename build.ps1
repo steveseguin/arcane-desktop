@@ -24,7 +24,7 @@ $wpf = "$fw\WPF"
 $flags = @('/nologo','/langversion:7.3','/platform:x64','/optimize+','/utf8output','/codepage:65001',
     "/r:$wpf\WindowsBase.dll", "/r:$wpf\PresentationCore.dll", "/r:$wpf\PresentationFramework.dll",
     "/r:$fw\System.Xaml.dll", '/r:System.Core.dll', '/r:System.Xml.dll', '/r:System.Management.dll',
-    '/r:System.Net.Http.dll', '/resource:src\Main.xaml,Main.xaml')
+    '/r:System.Net.Http.dll', '/r:System.Web.Extensions.dll', '/resource:src\Main.xaml,Main.xaml')
 
 Push-Location -LiteralPath $PSScriptRoot
 try {
@@ -36,7 +36,7 @@ try {
     $version = ([version]$exe.VersionInfo.FileVersion).ToString(3)
     Write-Host "Built $exe"
     if ($Test) {
-        & $csc @flags /target:exe /out:build\Smoke.exe /main:Smoke src\*.cs tests\Smoke.cs
+        & $csc @flags /target:exe /out:build\Smoke.exe /main:Smoke src\*.cs tests\Smoke.cs tests\Parity.cs
         if ($LASTEXITCODE) { throw 'Test build failed.' }
         & .\build\Smoke.exe @inputs
         if ($LASTEXITCODE) { throw 'Desktop tests failed.' }

@@ -1,0 +1,205 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace ArcaneDesktop
+{
+    internal sealed partial class ChatWindow
+    {
+        internal Generation Options = new Generation();
+        internal ArcaneServer server;
+        readonly List<List<Turn>> localChats = new List<List<Turn>>();
+        List<Turn> localHistory;
+        Attachment[] localFiles;
+        string localDraft;
+        Generation localOptions;
+        int sessionLimit, localLimit;
+        Features Caps => server?.Caps ?? Engine?.Caps ?? new Features();
+        bool PanelOpen(string id) => Get<Grid>(id).Visibility == Visibility.Visible;
+
+        void InitializeOptions()
+        {
+            sessionLimit = settings.Limit;
+            Get<ComboBox>("Thinking").ItemsSource = new[] {"Auto","Off","On"};
+            Get<ComboBox>("InputMode").SelectionChanged += (_,e) => UpdateOptionInputs();
+            Get<ComboBox>("Budget").ItemsSource = Preferences.Limits;
+            Get<ComboBox>("Format").ItemsSource = new[] {"Text","JSON object","JSON schema"};
+            Get<ComboBox>("Format").SelectionChanged += (_,e) => {
+                string format = Get<ComboBox>("Format").SelectedItem as string;
+                Get<StackPanel>("SchemaArea").Visibility = format == "JSON schema" ? Visibility.Visible : Visibility.Collapsed;
+                UpdateOptionInputs();
+            };
+            Button("Options").Click += (_,e) => EditOptions(Options,sessionLimit);
+            Button("ResetOptions").Click += (_,e) => EditOptions(new Generation(),settings.Limit);
+            Button("CloseOptions").Click += (_,e) => CloseOptions();
+            Button("ApplyOptions").Click += (_,e) => ApplyOptions();
+            Button("Server").Click += (_,e) => {
+                if (server != null) {
+                    if ((chats.Count == 0 && pending.Count == 0 && Prompt.Text.Length == 0) ||
+                        MessageBox.Show(Window,"Disconnect and clear these server chats from Desktop?", "Arcane",
+                            MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No) == MessageBoxResult.Yes)
+                        SwitchServer(null);
+                    return;
+                }
+                Get<Grid>("Workspace").IsEnabled = false;
+                Get<Grid>("ServerOverlay").Visibility = Visibility.Visible;
+                Label("ConnectError").Text = "";
+                Get<TextBox>("Address").Focus();
+            };
+            Button("CancelServer").Click += (_,e) => CloseOptions();
+            Button("Connect").Click += async (_,e) => await Connect();
+        }
+
+        void UpdateOptionInputs()
+        {
+            bool chat = Get<ComboBox>("InputMode").SelectedIndex == 0;
+            var thinking = Get<ComboBox>("Thinking");
+            thinking.IsEnabled = chat && Caps.Thinking && Get<ComboBox>("Format").SelectedIndex == 0;
+            if (!thinking.IsEnabled) thinking.SelectedItem = "Auto";
+            Get<TextBox>("SystemPrompt").IsEnabled = chat;
+            Get<Expander>("ToolArea").IsEnabled = chat;
+        }
+
+        void CloseOptions()
+        {
+            if (Busy) { Stop(); return; }
+            Get<Grid>("Workspace").IsEnabled = true;
+            Get<Grid>("OptionsOverlay").Visibility = Get<Grid>("ServerOverlay").Visibility = Visibility.Collapsed;
+            if (!InLibrary) Prompt.Focus();
+        }
+
+        async Task Connect()
+        {
+            if (Busy) return;
+            var address = Get<TextBox>("Address");
+            address.IsEnabled = Button("Connect").IsEnabled = false;
+            Label("ConnectError").Text = "Checking server capabilities…";
+            cancel = new CancellationTokenSource();
+            ArcaneServer next = null;
+            try {
+                next = new ArcaneServer(address.Text);
+                await next.Connect(cancel.Token);
+                cancel.Token.ThrowIfCancellationRequested();
+                SwitchServer(next);
+                next = null;
+            } catch (Exception ex) {
+                Label("ConnectError").Text = ex is OperationCanceledException ? "Connection cancelled or timed out." : ex.Message;
+            } finally {
+                next?.Dispose();
+                address.IsEnabled = Button("Connect").IsEnabled = true;
+                bool close = cancel.IsCancellationRequested || server != null;
+                EndOperation();
+                if (close && !closing) CloseOptions();
+            }
+        }
+
+        internal void SwitchServer(ArcaneServer next)
+        {
+            if (next != null) {
+                localHistory = History;
+                localDraft = Prompt.Text;
+                localFiles = pending.ToArray();
+                localOptions = Options;
+                localLimit = sessionLimit;
+                Options = new Generation();
+                sessionLimit = settings.Limit;
+                chats = new List<List<Turn>>();
+                Unload();
+            } else {
+                Options = localOptions;
+                sessionLimit = localLimit;
+                chats = localChats;
+                server.Dispose();
+            }
+            server = next;
+            // A route change never reuses the old request, draft, attachments or system prompt.
+            if (server != null) SelectChat(new List<Turn>());
+            else {
+                SelectChat(localHistory);
+                Draft(localDraft);
+                AddFiles(localFiles);
+                localHistory = null;
+                localDraft = null;
+                localFiles = null;
+                if (model == null && History.Count == 0 && Prompt.Text.Length == 0) ShowLibrary(true);
+            }
+        }
+
+        internal void EditOptions(Generation opt,int budget)
+        {
+            var caps = Caps;
+            Get<Grid>("Workspace").IsEnabled = false;
+            Get<Grid>("OptionsOverlay").Visibility = Visibility.Visible;
+            Label("OptionError").Text = "";
+            Label("Capabilities").Text = (server?.Model ?? Engine?.Architecture ?? "Load a model to see its controls")
+                + "  ·  " + caps.Inputs + (caps.Tools ? " · Tools" : "");
+            Get<TextBox>("SystemPrompt").Text = opt.SystemPrompt;
+            var input = Get<ComboBox>("InputMode");
+            input.ItemsSource = server == null ? new[] {"Chat","Raw prompt","Token IDs"} : new[] {"Chat","Raw prompt"};
+            input.SelectedItem = opt.Input;
+            Get<ComboBox>("Budget").SelectedItem = budget;
+            var format = Get<ComboBox>("Format");
+            format.IsEnabled = caps.Json;
+            format.SelectedItem = caps.Json ? opt.Format : "Text";
+            var think = Get<ComboBox>("Thinking");
+            think.IsEnabled = caps.Thinking && !opt.Structured;
+            think.SelectedItem = caps.Thinking ? opt.Thinking : "Auto";
+            Get<TextBox>("Schema").Text = opt.SchemaText.Length > 0 ? opt.SchemaText :
+                "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}},\"required\":[\"answer\"],\"additionalProperties\":false}";
+            Get<StackPanel>("Sampling").IsEnabled = caps.Sampling;
+            var sample = caps.Sampling ? opt : new Generation();
+            void Number(string id, object n) => Get<TextBox>(id).Text = Convert.ToString(n, CultureInfo.InvariantCulture);
+            Number("Temperature", sample.Temperature);
+            Number("TopP", sample.TopP);
+            Number("TopK", sample.TopK);
+            Number("MinP", sample.MinP);
+            Number("Penalty", sample.Penalty);
+            Number("Seed", sample.Seed);
+            Get<Expander>("ToolArea").Visibility = caps.Tools ? Visibility.Visible : Visibility.Collapsed;
+            Get<TextBox>("Tools").Text = caps.Tools ? opt.ToolText : "";
+            UpdateOptionInputs();
+        }
+
+        internal void ApplyOptions()
+        {
+            string Value(string id) => Get<TextBox>(id).Text.Trim();
+            double Number(string id) {
+                if (!double.TryParse(Value(id), NumberStyles.Float, CultureInfo.InvariantCulture, out double n) ||
+                    double.IsNaN(n) || double.IsInfinity(n)) throw new ArgumentException("Enter a number for " + id + ".");
+                return n;
+            }
+            try {
+                string input = (string)Get<ComboBox>("InputMode").SelectedItem;
+                if (History.Count > 0 && History[History.Count-1].Calls.Count > 0 && input != "Chat")
+                    throw new ArgumentException("Finish the pending tool requests or start a new chat first.");
+                var opt = new Generation {
+                    Input = input, SystemPrompt = input == "Chat" ? Value("SystemPrompt") : "",
+                    Thinking = (string)Get<ComboBox>("Thinking").SelectedItem,
+                    Format = (string)Get<ComboBox>("Format").SelectedItem, SchemaText = Value("Schema"),
+                    Temperature = Number("Temperature"), TopP = Number("TopP"), MinP = Number("MinP"),
+                    Penalty = Number("Penalty"), TopK = int.Parse(Value("TopK"),CultureInfo.InvariantCulture),
+                    Seed = Value("Seed") == "" ? (long?)null : long.Parse(Value("Seed"),CultureInfo.InvariantCulture),
+                    ToolText = input == "Chat" ? Value("Tools") : ""
+                };
+                opt.Validate(Caps);
+                Options = opt;
+                sessionLimit = (int)Get<ComboBox>("Budget").SelectedItem;
+                CloseOptions();
+                Refresh();
+            } catch (Exception ex) { Label("OptionError").Text = ex.Message; }
+        }
+
+        void EndOperation()
+        {
+            cancel.Dispose();
+            cancel = null;
+            Refresh();
+            if (closing) Window.Close();
+            else if (!InLibrary && !Editing) Prompt.Focus();
+        }
+    }
+}

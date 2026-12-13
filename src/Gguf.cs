@@ -98,7 +98,7 @@ namespace ArcaneDesktop
                         if (model.q5Embedding)
                             return "Q5_0 token embeddings can fail on Arcane 0.1.0. Try Q8_0.";
                         if (family == "llama" && model.tokenizer == "smollm") family = "SmolLM";
-                        else if (family != "qwen2" && family != "qwen3" && family != "minicpm5" &&
+                        else if (!Worker.ChatML(family) && family != "gemma4" && family != "phi3" && family != "minicpm5" &&
                             family != "lfm2" && family != "lfm2moe" && family != "lfm3")
                             return family + " needs native chat support from the engine";
                         warning = false;

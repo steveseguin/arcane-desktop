@@ -1,6 +1,6 @@
 # Arcane Desktop
 
-A native Windows chat app for the [Arcane inference engine](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane). Find local GGUF models, check your Intel GPU and stream replies. Inference runs offline through a child process with no listening port.
+A native Windows chat app for the [Arcane inference engine](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane). Find local GGUF models, check your Intel GPU and stream replies. Local chat runs offline through a child process with no listening port. You can also connect to a running Arcane server.
 
 ![Arcane Desktop model library on an Intel iGPU](docs/library.png)
 
@@ -28,11 +28,35 @@ The library looks under the app's model folder, `\models` on your profile drive,
 
 Catalog downloads contact Hugging Face only after a click. Each uses a fixed revision, size and SHA-256 and saves to `%LOCALAPPDATA%\Arcane Desktop\Models`. Cancelling removes the partial file. Existing files stay untouched. **Found locally** matches filename and size, without hashing arbitrary local files. External links open in your browser. The engine's optional sign-in check reads stable releases from the [engine repository](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows) and asks before opening the download page. It does not update Desktop.
 
-![A loaded Qwen model on Xe-LPG](docs/desktop.png)
-
 Press **Enter** to send, **Shift+Enter** for a new line and **Ctrl+N** for a new chat. **Esc** stops loading or generation. A stopped reply stays visible and the app reloads the model on your next message. **Unload** frees the worker and lets you choose another model. Switching models keeps the current conversation, so start a new chat for a fresh context.
 
 Chats stay in memory until you clear them or exit. Saving settings writes only the engine path, GPU index, context size and reply limit to `%LOCALAPPDATA%\Arcane Desktop\settings.txt`. Uninstalling Desktop leaves those preferences, the engine and your models in place.
+
+## Chat options
+
+Load a model, then open **Chat options** below the message box. These settings apply to the current session. The model and the active engine determine which controls are available.
+
+- **Chat** includes previous turns and an optional system prompt. **Raw prompt** completes one message without chat formatting. **Token IDs** accepts a comma-separated or space-separated list of vocabulary IDs on the local worker. Raw turns stay out of subsequent chat prompts. You can select raw mode before loading a model by choosing **Back to chat**.
+- **Thinking** offers Auto, Off and On for supported templates. Auto keeps the default prompt. Expand **Reasoning** to inspect a model's separate reasoning output. Desktop recognizes leading `<think>` and `<thinking>` blocks, hides empty blocks and uses just the answer for **Copy** and follow-up context. If generation ends during reasoning, increase the reply limit or select Off and click **Retry**. A retry replaces the last exchange.
+- **Response format** accepts text, a JSON object or an object schema. Ask for JSON in the prompt and supply a [supported schema](https://github.com/steveseguin/b70-optimization-lab/blob/main/docs/faq.md#constrained-json). Structured output disables explicit thinking and requires a worker with JSON support. A length limit can still interrupt generation.
+- **Sampling** includes temperature, top P, top K, min P, repetition penalty and optional seed. Use decimal points. Zero temperature keeps greedy generation. **Reset defaults** restores the preset values when you apply the form.
+- Completed replies support headings, emphasis, bullets, inline code and fenced code. **Copy code** copies one block. Desktop displays model output as text and never executes it.
+
+![Qwen3 final answer with reasoning folded](docs/desktop.png)
+
+## Images, audio, video and tools
+
+**Local vision is experimental.** In **Engine settings**, choose the matching vision projector GGUF before loading a supported vision model. The paperclip appears only when the worker advertises vision on a supported chat path. Drop files on the composer, use the paperclip or paste a screenshot with Ctrl+V. PNG and JPEG work through Windows imaging. WebP needs a compatible Windows codec. Desktop stages packed RGB temporarily for the engine and removes the file after registration. The current pipe requires a temp path without spaces. The Xe-LPG engine is text only.
+
+**Connect to server** uses an already running [Arcane server](https://github.com/steveseguin/b70-optimization-lab/blob/main/arcane/README.md#http-and-multimodal-inputs) on this PC or a trusted host. Enter its root URL, for example `http://127.0.0.1:8001`. Desktop checks `/health` and shows the destination under the composer. Use HTTPS on shared networks. Server sessions have separate chat lists and settings. Sending transmits that conversation, including previous attachments, to the selected server. A server can use other helpers and retain data. Disconnecting clears the server chat list in Desktop, restores your local draft and leaves the server running.
+
+| Server feature | How to use it |
+| --- | --- |
+| Images and video | A vision model with projector or vision helper accepts image files, SVG and MP4/WebM clips. The server handles sampling frames, optional soundtrack transcription and media dependencies such as FFmpeg. |
+| Speech | A configured audio helper accepts WAV, MP3, OGG, FLAC, M4A, AAC and audio WebM. Send audio with a question or click **Transcribe** to put the transcript in your draft. Transcribe sends that recording immediately. |
+| Function tools | If the server advertises a tool dialect, paste an OpenAI function tools array under **Chat options → Function tools**. Use Text output. Inspect the requested names and arguments, enter results manually and click **Send results**. Desktop never invokes tools automatically. |
+
+Desktop accepts up to 16 files per message and 32 MiB of media per conversation. Choose a new chat for a fresh media budget. Server and model limits may be lower.
 
 ## Build
 
@@ -49,13 +73,13 @@ Optionally pass an engine, a model, or both for this launch.
 .\build\ArcaneDesktop.exe --engine 'C:\Arcane\arcane.exe' --model 'C:\Models\chat.gguf'
 ```
 
-For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.2.0.exe`. It contains the app and uninstaller. Close the app before upgrading. Building a package leaves installation and publication to the operator.
+For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.3.0.exe`. It contains the app and uninstaller. Close the app before upgrading. Building a package leaves installation and publication to the operator.
 
 ## Compatibility
 
 Desktop uses the engine's [worker protocol](https://github.com/steveseguin/b70-optimization-lab/blob/main/arcane/ARCHITECTURE.md#worker-pipe-protocol). It reads capabilities and the vocabulary at model load, then streams UTF-8 text. It requests native chat formatting with `TC` when advertised. For dense Qwen2, Qwen3 and SmolLM2 Instruct it uses the engine's tokenizer with ChatML controls, keeping user text separate from control tokens. SmolLM2 reports `arch=llama`, so Desktop checks its vocabulary size, EOS and control IDs before applying its default system message. This fallback cannot distinguish every fine-tune that shares the same vocabulary. [Engine template support is tracked upstream](https://github.com/steveseguin/b70-optimization-lab/issues/384).
 
-This version uses one GPU, FP16 KV and greedy text generation. The app sends the current conversation on each turn. If the prompt fills the context, start a new chat or increase the context in **Engine settings**. The reply limit includes any thinking text returned by the model.
+Direct mode uses one GPU, FP16 KV and greedy generation by default. Desktop 0.3.0 adds experimental formatting for Phi-3, Gemma 4, Qwen3 MoE, Qwen3.5 and Qwen4 where supported by the worker. A compatible server provides additional model templates. The app sends the current conversation on each turn. If the prompt fills the context, start a new chat or increase the context in **Engine settings**. The reply limit includes any thinking text returned by the model.
 
 ### Windows 11 results
 
@@ -71,6 +95,8 @@ Desktop 0.2.0 with [Arcane 13ba0eb5ee](https://github.com/steveseguin/b70-optimi
 | Qwen3 0.6B | [Q4_K_M](https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/blob/50968a4468ef4233ed78cd7c3de230dd1d61a56b/Qwen3-0.6B-Q4_K_M.gguf) | Pass |
 | Qwen2.5 Coder 0.5B Instruct | Q4_K_M | [Q5_0 embeddings fail at the first prompt](https://github.com/steveseguin/b70-optimization-lab/issues/383). Use Q8_0. |
 | Gemma 4 E4B and 12B Instruct | Q8_0 | [Excluded by the Xe-LPG engine](https://github.com/steveseguin/b70-optimization-lab/issues/385) |
+
+Desktop 0.3.0 repeated all six passing tests on the same iGPU and driver. Each turn produced a nonempty final answer. Qwen3 also passed thinking on/off, schema-constrained sampling and reset back to plain text. A local Arcane server with Qwen2.5 exercised streaming chat, raw completion and JSON Schema. Media tests used real PNG, MP4 and WAV input with simulated caption and speech helpers. A simulated vision worker checked RGB bytes, image token ranges and file cleanup. These checks leave physical B70 inference, real vision and speech models, and other GPU families pending.
 
 The installed engine also matched the [Xe-LPG reference test](https://github.com/steveseguin/b70-optimization-lab/blob/main/arcane/tests/check_xe_lpg.py) for all 153 Qwen2.5 and Qwen3 token IDs. Portable engine and model paths with spaces and Unicode worked with oneAPI and Arcane off PATH. Separate clean Windows CI runs verified both installers without oneAPI. Inference on physical B70 hardware and on a clean PC without the SDK remains unverified.
 
@@ -95,6 +121,8 @@ $test = @{
 The [installed test](tests/installed.ps1) uses Windows UI Automation to drive the app targeted by the Start menu shortcut. It opens the file picker, invokes **Test GPU**, sends two messages per GGUF, checks for nonempty answers, unloads each model and checks shutdown. It uses your current engine selection. Windows may remember the most recent model folder.
 
 The [app test](tests/Smoke.cs) checks engine discovery through a temporary registry key, streaming, follow-up messages, cancellation, recovery, context overflow, model replacement and shutdown. It writes previews under `build`. The [installer test](tests/setup.ps1) redirects setup to `build\test install` and `HKCU\Software\ArcaneDesktopSetupSmoke`, verifies a reinstall and shortcut, then checks that uninstall preserves unrelated files. Neither test changes your installed engine or desktop preferences.
+
+[Feature tests](tests/Parity.cs) cover reasoning boundaries, native image registration, isolated server sessions, media and tool requests, interrupted streams and generation controls. The default suite uses local fixtures. After building with `-Test`, optionally run `.\build\Smoke.exe --server http://127.0.0.1:8001` against a running Arcane server. It sends test prompts to that endpoint.
 
 ### Hardware validation
 

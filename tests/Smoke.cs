@@ -11,7 +11,7 @@ using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using ArcaneDesktop;
 
-internal static class Smoke
+internal static partial class Smoke
 {
     static void Check(bool condition, string description)
     {
@@ -35,6 +35,7 @@ internal static class Smoke
     [STAThread]
     static int Main(string[] args)
     {
+        if (args.Length > 1 && args[0] == "--model") return VisionFixture(args);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         int result = 1;
         app.Dispatcher.InvokeAsync(async () => {
@@ -112,6 +113,8 @@ internal static class Smoke
 
     static async Task Run(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--server") { await ServerCheck(args[1]); return; }
+        await CheckFeatures();
         string file = Path.GetFullPath("build/test-" + Guid.NewGuid() + ".txt");
         await CheckDownloads();
         Check(new Hardware("Intel(R) Arc(TM) Pro B70 Graphics","test","0000").B70 &&
@@ -221,6 +224,7 @@ internal static class Smoke
             chat.Prompt.Text = "Hello!";
             await chat.Send();
             Check(chat.History.Count == 10, "replacement answers");
+            await LocalOptions(chat);
             Check(File.ReadAllLines(file).Length == 4 && !File.ReadAllText(file).Contains("Hello!"), "no chat data in settings");
             var final = Process.GetProcessById(chat.Engine.ProcessId);
             win.Close();

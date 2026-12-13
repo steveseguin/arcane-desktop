@@ -28,7 +28,7 @@ AllowSkipFiles off
 !define MUI_UNICON "build\Arcane.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Install Arcane Desktop"
-!define MUI_WELCOMEPAGE_TEXT "Install the chat app for your Windows account in $INSTDIR.$\r$\n$\r$\nYou also need a compatible Arcane engine and a GGUF model. The app can use the installed engine or a portable copy.$\r$\n$\r$\nClose Arcane Desktop before upgrading."
+!define MUI_WELCOMEPAGE_TEXT "Install the chat app for your Windows account in $INSTDIR.$\r$\n$\r$\nUse a local Arcane engine and GGUF model or connect to an existing Arcane server. This installer includes the desktop app only.$\r$\n$\r$\nClose Arcane Desktop before upgrading."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\ArcaneDesktop.exe"

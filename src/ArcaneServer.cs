@@ -1,0 +1,194 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ArcaneDesktop
+{
+    // Optional client for an existing Arcane server. No listener, discovery, redirects or background traffic.
+    internal sealed class ArcaneServer : IDisposable
+    {
+        readonly HttpClient client;
+        internal string Address => client.BaseAddress.GetLeftPart(UriPartial.Authority);
+        internal string Model, Arch;
+        internal readonly Features Caps = new Features();
+        internal string Status;
+
+        internal ArcaneServer(string address, HttpMessageHandler handler = null)
+        {
+            var url = new Uri(address.Trim(), UriKind.Absolute);
+            if ((url.Scheme != "http" && url.Scheme != "https") || url.UserInfo.Length > 0 ||
+                url.AbsolutePath != "/" || url.Query.Length > 0 || url.Fragment.Length > 0)
+                throw new ArgumentException("Enter an Arcane server root such as http://127.0.0.1:8001");
+            client = new HttpClient(handler ?? new HttpClientHandler {
+                AllowAutoRedirect = false, UseCookies = false, UseProxy = false
+            }) { BaseAddress = url, Timeout = TimeSpan.FromMinutes(10), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
+        }
+
+        internal async Task Connect(CancellationToken token)
+        {
+            using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token)) {
+                deadline.CancelAfter(12000);
+                using (var response = await client.GetAsync("health", deadline.Token)) {
+                    await Check(response);
+                    var health = Json.Read(await response.Content.ReadAsStringAsync());
+                    var caps = Json.Get(health,"capabilities");
+                    Model = Json.Str(health,"model");
+                    Arch = Json.Str(health,"arch");
+                    if (caps == null || string.IsNullOrWhiteSpace(Model) || string.IsNullOrWhiteSpace(Arch))
+                        throw new InvalidDataException("Expected an Arcane /health response with a model, architecture and capabilities.");
+                    Caps.Sampling = Json.Flag(caps,"sampling");
+                    Caps.Json = Json.Flag(caps,"json_schema");
+                    Caps.Images = Json.Flag(caps,"vision") || Json.Flag(health,"vision_helper");
+                    Caps.Video = Caps.Images || Json.Flag(health,"native_video");
+                    Caps.Audio = Json.Flag(health,"audio_helper");
+                    var dialect = Json.Str(health,"tool_dialect");
+                    Caps.Tools = !string.IsNullOrEmpty(dialect) && dialect != "none";
+                    Caps.Thinking = new[] {"qwen4exp","qwen35","qwen35moe","lfm2","lfm3","minicpm5","inkling2","inkling2_loop"}
+                        .Contains(Arch) || Json.Flag(caps,"thinking");
+                }
+            }
+        }
+
+        static async Task Check(HttpResponseMessage response)
+        {
+            if (response.IsSuccessStatusCode) return;
+            string message = response.ReasonPhrase;
+            try {
+                await response.Content.LoadIntoBufferAsync(65536);
+                var obj = Json.Read(await response.Content.ReadAsStringAsync());
+                message = Json.Str(Json.Get(obj,"error"),"message") ?? Json.Str(obj,"error") ?? message;
+            } catch (Exception) { }
+            throw new IOException("Arcane server " + (int)response.StatusCode + " · " + message);
+        }
+
+        static object Message(Turn turn)
+        {
+            var data = new Dictionary<string,object> { ["role"] = turn.Role, ["content"] = turn.Text };
+            if (turn.Files.Count > 0) {
+                var parts = turn.Files.Select(f => f.Part()).ToList();
+                parts.Add(new {type="text", text=turn.Text});
+                data["content"] = parts;
+            }
+            if (turn.Calls.Count != 0) data["tool_calls"] = turn.Calls.Select(t => t.Message()).ToArray();
+            if (turn.ToolId != null) data["tool_call_id"] = turn.ToolId;
+            return data;
+        }
+
+        internal string Request(IList<Turn> history, int limit, Generation opt)
+        {
+            opt.Validate(Caps);
+            if (history.SelectMany(t => t.Files).Sum(f => (long)f.Data.Length) > Attachment.MaxBytes)
+                throw new ArgumentException("Attachments in this conversation exceed 32 MiB. Start a new chat.");
+            var messages = new List<object>();
+            if (opt.SystemPrompt.Length > 0) messages.Add(new { role="system", content=opt.SystemPrompt });
+            for (int i = 0; i < history.Count; i++) {
+                if (history[i].Role == "user" && i + 1 < history.Count && history[i+1].Role == "assistant" &&
+                    history[i+1].Calls.Count == 0 && string.IsNullOrWhiteSpace(history[i+1].Text)) { i++; continue; }
+                messages.Add(Message(history[i]));
+            }
+            var request = new Dictionary<string,object> {
+                ["model"] = Model, ["messages"] = messages, ["stream"] = true,
+                ["stream_options"] = new { include_usage = true }, ["max_tokens"] = limit
+            };
+            if (opt.Raw) {
+                if (opt.Input != "Raw prompt") throw new ArgumentException("Token IDs require a local worker.");
+                request.Remove("messages");
+                request["prompt"] = history.Last().Text;
+            }
+            if (opt.Thinking != "Auto" || opt.Structured) request["enable_thinking"] = opt.Thinking == "On";
+            if (opt.Sampling) {
+                request["temperature"] = opt.Temperature;
+                request["top_p"] = opt.TopP;
+                request["top_k"] = opt.TopK;
+                request["min_p"] = opt.MinP;
+                request["repetition_penalty"] = opt.Penalty;
+                if (opt.Seed.HasValue) request["seed"] = opt.Seed.Value;
+            }
+            if (opt.Tools != null) request["tools"] = opt.Tools;
+            if (opt.Format == "JSON object") request["response_format"] = new { type = "json_object" };
+            if (opt.Format == "JSON schema") request["response_format"] = new {
+                type = "json_schema", json_schema = new { name = "reply", strict = true, schema = opt.Schema }
+            };
+            return Json.Write(request);
+        }
+
+        internal async Task<string> Transcribe(Attachment audio, CancellationToken token)
+        {
+            if (!Caps.Audio || audio.Kind != "audio") throw new ArgumentException("Choose an audio file with a speech helper active.");
+            using (var form = new MultipartFormDataContent()) {
+                form.Add(new ByteArrayContent(audio.Data), "file", "recording." + audio.Format);
+                using (var response = await client.PostAsync("v1/audio/transcriptions", form, token)) {
+                    await Check(response);
+                    return Json.Str(Json.Read(await response.Content.ReadAsStringAsync()),"text") ??
+                        throw new IOException("No transcript received.");
+                }
+            }
+        }
+
+        internal async Task<int> Generate(IList<Turn> history, int limit, Generation opt, Turn reply,
+            Action<string,bool> append, CancellationToken token)
+        {
+            Status = null;
+            var payload = await Task.Run(() => Request(history, limit, opt), token);
+            using (var request = new HttpRequestMessage(HttpMethod.Post, opt.Raw ? "v1/completions" : "v1/chat/completions"))
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token)) {
+                timeout.CancelAfter(TimeSpan.FromMinutes(10));
+                request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+                using (var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)) {
+                    await Check(response);
+                    using (var body = await response.Content.ReadAsStreamAsync())
+                    using (timeout.Token.Register(body.Dispose))
+                    using (var reader = new StreamReader(body, Encoding.UTF8)) {
+                        int tokens = 0, size = 0;
+                        while (true) {
+                            var line = await reader.ReadLineAsync();
+                            timeout.Token.ThrowIfCancellationRequested();
+                            if (line == null) throw new IOException("The server closed the stream before completion.");
+                            if ((size += line.Length) > 32 * 1024 * 1024) throw new IOException("Response too large.");
+                            if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+                            string json = line.Substring(5).Trim();
+                            if (json == "[DONE]") break;
+                            object item = Json.Read(json);
+                            var error = Json.Get(item,"error");
+                            if (error != null) throw new IOException(Json.Str(error,"message") ?? error.ToString());
+                            if (Json.Get(Json.Get(item,"usage"),"completion_tokens") is int n) tokens = n;
+                            var choices = Json.Get(item,"choices") as object[];
+                            if (choices == null || choices.Length == 0) continue;
+                            if (Json.Str(choices[0],"finish_reason") == "length") Status = "Reply limit reached";
+                            var delta = Json.Get(choices[0],"delta");
+                            if (opt.Raw && Json.Str(choices[0],"text") is string completion) append(completion,false);
+                            if (Json.Str(delta,"reasoning_content") is string thought) append(thought,true);
+                            if (Json.Str(delta,"content") is string text) append(text,false);
+                            if (Json.Get(delta,"tool_calls") is object[] chunks) {
+                                if (opt.Tools == null) throw new IOException("Unexpected tool request.");
+                                foreach (var chunk in chunks) {
+                                    int index = Convert.ToInt32(Json.Get(chunk,"index"));
+                                    if (index < 0 || index > reply.Calls.Count || index >= 64) throw new IOException("Invalid tool index.");
+                                    if (index == reply.Calls.Count) reply.Calls.Add(new ToolCall());
+                                    var call = reply.Calls[index];
+                                    call.Id += Json.Str(chunk,"id");
+                                    call.Name += Json.Str(Json.Get(chunk,"function"),"name");
+                                    call.Arguments += Json.Str(Json.Get(chunk,"function"),"arguments");
+                                }
+                            }
+                        }
+                        foreach (var call in reply.Calls) {
+                            if (Status != null || string.IsNullOrWhiteSpace(call.Id) ||
+                                !opt.Tools.Any(t => Json.Str(Json.Get(t,"function"),"name") == call.Name))
+                                throw new IOException("Incomplete or unknown tool request.");
+                            Json.Map(Json.Read(call.Arguments));
+                        }
+                        return tokens;
+                    }
+                }
+            }
+        }
+
+        public void Dispose() { client.Dispose(); }
+    }
+}

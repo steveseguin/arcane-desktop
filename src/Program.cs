@@ -6,7 +6,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Arcane Desktop")]
 [assembly: AssemblyProduct("Arcane Desktop")]
-[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyVersion("0.3.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace ArcaneDesktop
@@ -47,7 +47,7 @@ namespace ArcaneDesktop
     {
         const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ArcaneEngine";
         internal static readonly int[] Contexts = { 1024, 2048, 4096, 8192 };
-        internal static readonly int[] Limits = { 128, 256, 512, 1024 };
+        internal static readonly int[] Limits = { 128, 256, 512, 1024, 2048, 4096, 8192 };
         internal int Card, Context = 4096, Limit = 512;
         internal string Engine = "";
         internal string Installed, Description, Target;

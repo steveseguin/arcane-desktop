@@ -1,0 +1,279 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using ArcaneDesktop;
+
+internal static partial class Smoke
+{
+    static void Throws(Action test) {
+        try { test(); } catch (ArgumentException) { return; }
+        throw new Exception("Expected invalid input to fail");
+    }
+
+    static readonly string schema = "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"integer\"}},\"required\":[\"answer\"],\"additionalProperties\":false}";
+    static ChatWindow FreshWindow() => new ChatWindow(new Preferences(Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString()), @"Software\ArcaneNoInstallTest"));
+    static async Task ServerCheck(string host)
+    {
+        var chat = FreshWindow();
+        using (var server = new ArcaneServer(host)) {
+            try {
+                await server.Connect(CancellationToken.None);
+                chat.SwitchServer(server);
+                Check(server.Model.Length > 0, "server " + server.Model + " on " + server.Arch);
+                chat.Prompt.Text = "What is 2 + 2? Reply with the number only.";
+                await chat.Send();
+                var notice = (TextBlock)chat.Window.FindName("Notice");
+                Check(chat.History.Count == 2 && chat.History[1].Text.Length > 0, "live response " + notice.Text);
+                Console.WriteLine(chat.History[1].Text.Substring(0,Math.Min(100,chat.History[1].Text.Length)));
+                chat.EditOptions(new Generation { Input = "Raw prompt" },128);
+                chat.ApplyOptions();
+                chat.Prompt.Text = "The capital of France is";
+                await chat.Send();
+                Check(chat.History.Count == 4 && chat.History[3].Text.Length > 0,"raw completion " + notice.Text);
+                if (server.Caps.Json) {
+                    chat.SelectChat(new List<Turn>());
+                    chat.Options = new Generation { Format = "JSON schema", SchemaText = schema };
+                    chat.Prompt.Text = "What is 2 + 2? Return a JSON object with an integer answer.";
+                    await chat.Send();
+                    Check(chat.History.Count == 2 && Json.Get(Json.Read(chat.History[1].Text),"answer") is int,
+                        "live server schema " + notice.Text);
+                }
+                Snapshot(chat.Window,"live");
+                chat.SwitchServer(null);
+            } finally { chat.Window.Close(); }
+        }
+    }
+
+    static async Task LocalOptions(ChatWindow chat)
+    {
+        if (chat.Engine.Architecture != "qwen2" && chat.Engine.Architecture != "qwen3") return;
+        var caps = chat.Engine.Caps;
+        if (!caps.Json || !caps.Sampling) return;
+        var ids = chat.Engine.Format(new[] {new Turn("user","10, 11 12")},out _,new Generation { Input="Token IDs" });
+        Check(ids == "10 11 12","explicit raw token IDs");
+        Throws(() => chat.Engine.Format(new[] {new Turn("user","10,-1")},out _,new Generation { Input="Token IDs" }));
+        chat.SelectChat(new List<Turn>());
+        var gen = new Generation { SystemPrompt = "Return a JSON object with an integer answer.", Temperature = .25,
+            Seed = 42, TopP = .9, TopK = 40, MinP = .05, Penalty = 1.05, Format = "JSON schema", SchemaText = schema };
+        chat.EditOptions(gen,256);
+        chat.ApplyOptions();
+        Check(chat.Options.Seed == 42 && chat.Options.Structured, "sampling and schema form");
+        chat.Prompt.Text = "What is 2 + 2? Return JSON.";
+        await chat.Send();
+        var notice = (TextBlock)chat.Window.FindName("Notice");
+        Check(chat.History.Count == 2 && Json.Get(Json.Read(chat.History[1].Text),"answer") is int,
+            "real worker structured sampling " + notice.Text);
+        chat.SelectChat(new List<Turn>());
+        chat.EditOptions(new Generation { Thinking = caps.Thinking ? "Off" : "Auto" },256);
+        chat.ApplyOptions();
+        chat.Prompt.Text = "What is 2 + 2? Reply with just the number.";
+        await chat.Send();
+        Check(chat.History.Count == 2 && chat.History[1].Text.Length > 0 && !chat.History[1].Text.StartsWith("{")
+            && chat.History[1].Reasoning.Length == 0, "real worker resets sampling and JSON, thinking off " + notice.Text);
+        if (!caps.Thinking) return;
+        chat.SelectChat(new List<Turn>());
+        chat.EditOptions(new Generation { Thinking = "On" },512);
+        Snapshot(chat.Window,"options",844,580);
+        chat.ApplyOptions();
+        chat.Prompt.Text = "What is 2 + 2? Answer with just the number.";
+        await chat.Send();
+        Check(chat.History.Count == 2 && chat.History[1].Reasoning.Length > 0 && chat.History[1].Text.Length > 0 &&
+            !chat.History[1].Text.Contains("</think>"), "real worker thinking on, separate final answer " + notice.Text);
+        Snapshot(chat.Window,"reasoning");
+    }
+
+    sealed class Fixture : HttpMessageHandler
+    {
+        internal string Request;
+        internal bool Incomplete;
+        static string Event(object delta) => "data: " + Json.Write(new {choices=new[] {new {delta}}}) + "\n\n";
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+        {
+            string body;
+            if (req.RequestUri.AbsolutePath == "/health") {
+                body = Json.Write(new { model="Test model", arch="qwen35", vision_helper=true, audio_helper=true,
+                    tool_dialect="qwen", capabilities=new {vision=false,sampling=true,json_schema=true} });
+            } else if (req.RequestUri.AbsolutePath == "/v1/audio/transcriptions") {
+                Check(req.Content is MultipartFormDataContent, "multipart transcript request");
+                body = "{\"text\":\"Spoken text\"}";
+            } else {
+                Check(req.RequestUri.AbsolutePath == "/v1/chat/completions","server chat endpoint");
+                Request = await req.Content.ReadAsStringAsync();
+                body = Event(new {reasoning_content="test"}) + Event(new {content="Ready"});
+                if (Request.Contains("\"tools\":") && !Request.Contains("\"role\":\"tool\"")) {
+                    body = Event(new { tool_calls = new[] {new {index=0,id="c1",function=new {name="time", arguments="{"}}} }) +
+                        Event(new { tool_calls = new[] {new { index=0,function=new {arguments="}"}}} });
+                }
+                if (!Incomplete) body += "data: {\"choices\":[],\"usage\":{\"completion_tokens\":7}}\n\ndata: [DONE]\n\n";
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) {Content=new StringContent(body)};
+        }
+    }
+
+    // Run the test executable as a pipe peer. A real WPF decoder and the production
+    // Worker must agree on RGB layout, transfer lifetime and the full picture ID range.
+    static int VisionFixture(string[] args)
+    {
+        if (!args.Contains("--vision")) return 2;
+        Console.WriteLine("@@CAP g2=1 vision=1");
+        Console.WriteLine("@@READY arch=qwen35 tok=1 ctx=512 vocab=12 eos=11");
+        string file = null;
+        while (true) {
+            string command = Console.ReadLine();
+            if (command == null) return 3;
+            var f = command.Split(' ');
+            switch (f[0]) {
+                case "Q": return 0;
+                case "E":
+                    var controls = new[] {"<|im_start|>","<|im_end|>","<|vision_start|>","<|vision_end|>","<|endoftext|>"};
+                    int id = Array.FindIndex(controls,x=>BitConverter.ToString(Encoding.UTF8.GetBytes(x)).Replace("-","")==f[1]);
+                    Console.WriteLine("@@IDS " + (id < 0 ? 6 : id));
+                    break;
+                case "E0": Console.WriteLine("@@IDS 7"); break;
+                case "V":
+                    Console.WriteLine("@@VOCAB 12");
+                    for (int i=0; i<12; i++) Console.WriteLine("41");
+                    break;
+                case "R": Console.WriteLine("@@OK"); break;
+                case "I":
+                    file = f[4];
+                    if (f[2] != "1" || f[3] != "1" || !File.ReadAllBytes(file).SequenceEqual(new byte[] {255,0,0}))
+                        return 4;
+                    Console.WriteLine("@@IMG " + f[1] + " 3 100 0.1");
+                    break;
+                case "F":
+                    if (file == null || File.Exists(file) || !command.Contains(" 2 100 101 102 3 ")) return 5;
+                    Console.WriteLine("@@FED " + (f.Length-1));
+                    break;
+                case "G2":
+                    Console.WriteLine("@@TOK 8");
+                    Console.WriteLine("@@DONE reason=stop");
+                    break;
+                default: return 6;
+            }
+        }
+    }
+
+    static Attachment TestImage(Features caps)
+    {
+        var image = System.Windows.Media.Imaging.BitmapSource.Create(1,1,96,96,
+            System.Windows.Media.PixelFormats.Rgb24,null,new byte[]{255,0,0},3);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
+        using (var buf = new MemoryStream()) {
+            encoder.Save(buf);
+            return new Attachment("pixel.png",buf.ToArray(),caps);
+        }
+    }
+
+    static async Task CheckVision()
+    {
+        string exe = typeof(Smoke).Assembly.Location;
+        using (var worker = new Worker(exe,exe,0,512,exe)) {
+            await Task.Run(worker.Load);
+            var turn = new Turn("user","Describe this.");
+            turn.Files.Add(TestImage(worker.Caps));
+            string output = "";
+            await Task.Run(() => worker.Generate(new[] {turn},8,t => output += t));
+            Check(output == "A","native image fixture verifies RGB, projector, delimiters, picture IDs and cleanup");
+        }
+    }
+
+    static async Task CheckFeatures()
+    {
+        await CheckVision();
+        foreach (var tag in new[] {"think","thinking"}) {
+            var turn = new Turn("assistant","");
+            var stream = new ReplyStream(turn,() => {});
+            foreach (char c in "<"+tag+">internal</"+tag+">\n\n") {
+                stream.Push(c.ToString());
+                if (turn.Text.Length > 0) throw new Exception("Partial thinking tag or thought leaked");
+            }
+            stream.Push("Use `<think>` here.");
+            stream.Finish();
+            Check(turn.Reasoning == "internal" && turn.Text == "Use `<think>` here.","chunked " + tag + " and literal inline tag");
+        }
+        var empty = new Turn("assistant","");
+        var run = new ReplyStream(empty,() => {});
+        run.Push("<think>\n</think>42");
+        run.Finish();
+        Check(empty.Text == "42" && empty.Reasoning == "", "hide empty blocks");
+        var shortTurn = new Turn("assistant","");
+        run = new ReplyStream(shortTurn,() => {});
+        run.Push("<think>incomplete");
+        run.Finish();
+        Check(shortTurn.Notice != null && shortTurn.Text == "", "no answer when limit cuts off thinking");
+        var caps = new Features();
+        Throws(() => new Generation { Temperature = .5 }.Validate(caps));
+        Throws(() => new Generation { Format = "JSON object" }.Validate(caps));
+        Throws(() => new Generation { Thinking = "On" }.Validate(caps));
+        Throws(() => new Attachment("a.png",new byte[]{1},caps));
+        Throws(() => new ArcaneServer("file:///C:/"));
+        var chat = FreshWindow();
+        StackPanel LastMessage() {
+            var messages = ((StackPanel)chat.Window.FindName("Messages")).Children;
+            return (StackPanel)((Border)messages[messages.Count-1]).Child;
+        }
+        async Task Activate(string label) {
+            var button = LastMessage().Children.OfType<Button>().Single(b => Equals(b.Content,label));
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var status = (TextBlock)chat.Window.FindName("Status");
+            for (int i=0; i<300 && status.Text != "Ready"; ++i) await Task.Delay(10);
+            Check(status.Text == "Ready","finish " + label);
+        }
+        chat.SelectChat(new List<Turn> { new Turn("user","Example"), new Turn("assistant","**Bold**\n```python\nprint(1)\n```") });
+        var block = LastMessage().Children.OfType<Border>().Single();
+        var code = ((DockPanel)block.Child).Children.OfType<TextBox>().Single();
+        Check(code.Text == "print(1)" && code.IsReadOnly, "fenced code renders without delimiters");
+        var fixture = new Fixture();
+        var server = new ArcaneServer("http://127.0.0.1:8001",fixture);
+        await server.Connect(CancellationToken.None);
+        chat.SelectChat(new List<Turn> {new Turn("user","private"), new Turn("assistant","private")});
+        chat.Options.SystemPrompt = "private";
+        chat.Prompt.Text = "private";
+        chat.SwitchServer(server);
+        Check(chat.History.Count == 0 && chat.Prompt.Text == "" && chat.Options.SystemPrompt.Length == 0, "isolate server session");
+        var bytes = new byte[]{1,2,3};
+        var audio = new Attachment("clip.ogg",bytes,server.Caps);
+        chat.AddFiles(new[] {TestImage(server.Caps),new Attachment("clip.mp4",bytes,server.Caps),audio});
+        chat.Prompt.Text = "Describe the media.";
+        Snapshot(chat.Window,"media",844,580);
+        await chat.Send();
+        Check(chat.History.Count == 2 && chat.History[1].Text == "Ready" && chat.History[1].Reasoning == "test"
+            && fixture.Request.Contains("image_url") && fixture.Request.Contains("video_url") && fixture.Request.Contains("input_audio")
+            && !fixture.Request.Contains("private"), "media content parts and separate streamed reasoning");
+        var original = chat.History[1];
+        await Activate("Retry");
+        Check(chat.History.Count == 2 && original != chat.History[1] && chat.History[0].Files.Count == 3,
+            "retry replaces one exchange and preserves attachments");
+        Check(await server.Transcribe(audio, CancellationToken.None) == "Spoken text", "transcript");
+        chat.Options = new Generation { ToolText = "[{\"type\":\"function\",\"function\":{\"name\":\"time\",\"parameters\":{\"type\":\"object\"}}}]" };
+        chat.Prompt.Text = "What time is it?";
+        await chat.Send();
+        var call = chat.History.Last().Calls.Single();
+        Check(call.Id == "c1" && call.Name == "time" && call.Arguments == "{}", "assemble tool request without executing it");
+        LastMessage().Children.OfType<TextBox>().Single(b=>!b.IsReadOnly).Text = "noon";
+        await Activate("Send results");
+        Check(fixture.Request.Contains("\"tool_call_id\":\"c1\"") && fixture.Request.Contains("noon")
+            && chat.History.Count == 6 && chat.History.Last().Text == "Ready","tool result association and follow-up");
+        fixture.Incomplete = true;
+        chat.Options = new Generation();
+        chat.SelectChat(new List<Turn>());
+        chat.Prompt.Text = "Test";
+        await chat.Send();
+        Check(chat.History.Last().Notice != null && ((TextBlock)chat.Window.FindName("Notice")).Text.Contains("closed"),
+            "detect incomplete server stream");
+        chat.SwitchServer(null);
+        Check(chat.History.Count == 2 && chat.Prompt.Text == "private" && chat.Options.SystemPrompt == "private",
+            "restore local chat and unsent draft");
+        chat.Window.Close();
+    }
+}

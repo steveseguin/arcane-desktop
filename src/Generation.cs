@@ -1,0 +1,152 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Web.Script.Serialization;
+
+namespace ArcaneDesktop
+{
+    internal sealed class Turn
+    {
+        internal readonly string Role;
+        internal string Text, Reasoning = "", Notice, ToolId;
+        internal bool Raw;
+        internal readonly List<Attachment> Files = new List<Attachment>();
+        internal readonly List<ToolCall> Calls = new List<ToolCall>();
+        internal Turn(string role, string text) { Role = role; Text = text; }
+    }
+
+    internal sealed class ToolCall
+    {
+        internal string Id = "", Name = "", Arguments = "";
+        internal object Message() => new { id = Id, type = "function", function = new { name = Name, arguments = Arguments } };
+    }
+
+    internal sealed class Features
+    {
+        internal bool Sampling, Json, Thinking, Images, Video, Audio, Tools;
+        internal string Inputs => "Text" + (Images ? " · Images" : "") + (Video ? " · Video" : "") + (Audio ? " · Audio" : "");
+    }
+
+    internal static class Json
+    {
+        static JavaScriptSerializer Codec() => new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024, RecursionLimit = 48 };
+        internal static string Write(object data) => Codec().Serialize(data);
+        internal static object Read(string data) => Codec().DeserializeObject(data);
+        internal static IDictionary<string, object> Map(object value) =>
+            value as IDictionary<string, object> ?? throw new InvalidDataException("Expected a JSON object.");
+        internal static object Get(object obj, string key) =>
+            obj is IDictionary<string, object> map && map.TryGetValue(key, out object v) ? v : null;
+        internal static string Str(object obj, string key) => Get(obj, key) as string;
+        internal static bool Flag(object obj, string key) => Equals(Get(obj, key), true) || Str(obj, key) == "1";
+    }
+
+    // Per-session controls. Prompts, schemas, server addresses and tool definitions stay out of preferences.
+    internal sealed class Generation
+    {
+        internal string SystemPrompt = "", SchemaText = "", ToolText = "";
+        internal string Thinking = "Auto", Format = "Text";
+        internal string Input = "Chat";
+        internal bool Raw => Input != "Chat";
+        internal double Temperature, TopP = 1, MinP, Penalty = 1;
+        internal int TopK;
+        internal long? Seed;
+        internal bool Structured => Format != "Text";
+        internal bool Sampling => Temperature != 0 || TopP != 1 || MinP != 0 || TopK != 0 || Penalty != 1 || Seed.HasValue;
+        internal object Schema;
+        internal object[] Tools;
+        internal void Validate(Features caps)
+        {
+            if (Raw && (SystemPrompt.Length > 0 || Thinking != "Auto" || ToolText.Length > 0))
+                throw new ArgumentException("Raw input uses one prompt. Clear the system prompt and tools, and choose Auto thinking.");
+            if (Sampling && !caps.Sampling) throw new ArgumentException("This worker does not support sampling. Reset Chat options.");
+            if (Structured && !caps.Json) throw new ArgumentException("This worker does not support JSON mode.");
+            if (Thinking != "Auto" && !caps.Thinking) throw new ArgumentException("Use Auto thinking with this model.");
+            if (Structured && Thinking == "On") throw new ArgumentException("Choose Auto or Off for JSON output.");
+            if (Temperature < 0 || Temperature > 100 || TopP <= 0 || TopP > 1 || TopK < 0 || MinP < 0 ||
+                MinP >= 1 || Penalty <= 0 || Seed < 0 || Seed > 9007199254740991)
+                throw new ArgumentException("Use temperature 0–100, top P above 0 through 1, min P below 1, nonnegative top K and seed, and a positive repeat penalty.");
+            if (Format == "JSON schema") {
+                Schema = Json.Map(Json.Read(SchemaText));
+                if (Json.Str(Schema, "type") != "object") throw new ArgumentException("The schema must describe an object.");
+            }
+            if (ToolText.Length > 0) {
+                if (!caps.Tools || Structured) throw new ArgumentException("Tools require a compatible Arcane server and Text output.");
+                Tools = Json.Read(ToolText) as object[];
+                if (Tools == null || Tools.Length == 0 || Tools.Any(t => Json.Str(t,"type") != "function" ||
+                    string.IsNullOrWhiteSpace(Json.Str(Json.Get(t,"function"),"name"))))
+                    throw new ArgumentException("Provide a JSON array of function tool definitions.");
+            }
+        }
+        internal string SamplingCommand => string.Format(CultureInfo.InvariantCulture,
+            "S temp={0:R} top_p={1:R} top_k={2} min_p={3:R} rep={4:R}{5}", Temperature, TopP, TopK,
+            MinP, Penalty, Seed.HasValue ? " seed=" + Seed.Value.ToString(CultureInfo.InvariantCulture) : "");
+    }
+
+    // Only leading reasoning blocks are special. Literal tags in an answer or code sample survive.
+    // Buffer incomplete delimiters across token boundaries instead of briefly showing them as an answer.
+    internal sealed class ReplyStream
+    {
+        readonly Turn turn;
+        readonly Action updated;
+        string pending = "", closing;
+        bool answer;
+        internal ReplyStream(Turn turn, Action updated)
+        {
+            this.turn = turn;
+            this.updated = updated;
+        }
+
+        internal void Push(string part, bool reasoning = false)
+        {
+            if (reasoning) turn.Reasoning += part;
+            else if (answer) turn.Text += part;
+            else {
+                pending += part;
+                while (pending.Length > 0) {
+                    if (closing != null) {
+                        int pos = pending.IndexOf(closing, StringComparison.OrdinalIgnoreCase);
+                        if (pos < 0) {
+                            int keep = pending.LastIndexOf('<');
+                            if (keep < 0 || !closing.StartsWith(pending.Substring(keep), StringComparison.OrdinalIgnoreCase))
+                                keep = pending.Length;
+                            turn.Reasoning += pending.Substring(0, keep);
+                            pending = pending.Substring(keep);
+                            break;
+                        }
+                        turn.Reasoning += pending.Substring(0, pos);
+                        pending = pending.Substring(pos + closing.Length);
+                        closing = null;
+                    } else {
+                        string text = pending.TrimStart();
+                        if (text.Length == 0) break;
+                        string opener = text.StartsWith("<thinking>", StringComparison.OrdinalIgnoreCase) ? "<thinking>" : "<think>";
+                        if (text.StartsWith(opener, StringComparison.OrdinalIgnoreCase)) {
+                            closing = "</" + opener.Substring(1);
+                            pending = text.Substring(opener.Length);
+                        } else if ("<think>".StartsWith(text, StringComparison.OrdinalIgnoreCase) ||
+                                   "<thinking>".StartsWith(text, StringComparison.OrdinalIgnoreCase)) break;
+                        else {
+                            answer = true;
+                            turn.Text = turn.Raw && turn.Reasoning.Length == 0 ? pending : text;
+                            pending = "";
+                        }
+                    }
+                }
+            }
+            updated();
+        }
+
+        internal void Finish()
+        {
+            if (closing != null) turn.Reasoning += pending;
+            else if (pending.Length > 0 && !string.IsNullOrWhiteSpace(pending)) turn.Text += pending;
+            pending = "";
+            turn.Reasoning = turn.Reasoning.Trim();
+            if (string.IsNullOrWhiteSpace(turn.Text) && turn.Calls.Count == 0 && turn.Reasoning.Length > 0)
+                turn.Notice = "No final answer. Increase the reply limit or turn thinking off, then retry.";
+            updated();
+        }
+    }
+}

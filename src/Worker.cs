@@ -9,22 +9,17 @@ using System.Text.RegularExpressions;
 
 namespace ArcaneDesktop
 {
-    internal sealed class Turn
-    {
-        internal readonly string Role;
-        internal string Text;
-        internal Turn(string role, string text) { Role = role; Text = text; }
-    }
-
     // One caller owns the pipe for the entire load or reply. Only Abort can interrupt a read.
-    internal sealed class Worker : IDisposable
+    internal sealed partial class Worker : IDisposable
     {
         readonly Process child;
         readonly StreamReader output;
         readonly StreamWriter input;
         readonly Queue<string> log = new Queue<string>();
         byte[][] pieces;
-        bool native, g2, smol;
+        bool native, g2, smol, sampled, constrained, startsThinking, rawOnly;
+        readonly bool allowRaw;
+        internal readonly Features Caps = new Features();
         string chatStart, chatEnd;
         string arch;
         int context, eos;
@@ -34,14 +29,17 @@ namespace ArcaneDesktop
         internal int ProcessId => child.Id;
         internal bool Alive { get { try { return !child.HasExited; } catch { return false; } } }
 
-        internal Worker(string exe, string model, int card, int ctx)
+        internal Worker(string exe, string model, int card, int ctx, string projector = null, bool allowRaw = false)
         {
+            this.allowRaw = allowRaw;
             if (!File.Exists(exe)) throw new FileNotFoundException("Select arcane.exe in Engine settings.");
             if (!File.Exists(model)) throw new FileNotFoundException("Choose a local GGUF file.");
+            if (!string.IsNullOrEmpty(projector) && !File.Exists(projector)) throw new FileNotFoundException("Choose a matching vision projector in Engine settings.");
             var info = new ProcessStartInfo {
                 FileName = Path.GetFullPath(exe), WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(exe)),
                 Arguments = "--model \"" + Path.GetFullPath(model) + "\" --card " + card +
-                    " --ctx " + ctx + " --kv f16 --temp 0 --serve",
+                    " --ctx " + ctx + " --kv f16 --temp 0" +
+                    (string.IsNullOrEmpty(projector) ? "" : " --vision \"" + Path.GetFullPath(projector) + "\"") + " --serve",
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
                 RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
@@ -120,24 +118,31 @@ namespace ArcaneDesktop
             string line;
             do {
                 line = Read();
-                if (line.StartsWith("@@CAP ")) g2 = Field(line, "g2") == "1";
+                if (line.StartsWith("@@CAP ")) {
+                    g2 = Field(line, "g2") == "1";
+                    Caps.Sampling = Field(line, "sampling") == "1";
+                    Caps.Images = Field(line, "vision") == "1";
+                    Caps.Json = Field(line, "json_schema") == "1";
+                }
             } while (!line.StartsWith("@@READY "));
             arch = Field(line, "arch");
             native = !string.IsNullOrEmpty(Field(line, "native_text_chat"));
+            Caps.Images &= arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "gemma4" || arch.StartsWith("lfm", StringComparison.Ordinal);
+            Caps.Thinking = arch == "qwen3" || arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || native && Field(line, "native_text_chat") != "smollm";
             if (Field(line, "tok") != "1") throw new InvalidDataException("This GGUF has no embedded tokenizer.");
             context = int.Parse(Field(line, "ctx"));
             eos = int.Parse(Field(line, "eos"));
-            if (!native) {
+            if (!native && arch != "gemma4" && arch != "phi3") {
                 chatStart = Encode("<|im_start|>", true);
                 chatEnd = Encode("<|im_end|>", true);
                 // SmolLM2 Instruct uses Llama layers with the SmolLM ChatML vocabulary.
                 // Do not apply this template to arbitrary Llama GGUFs or trust the filename.
                 smol = arch == "llama" && Field(line, "vocab") == "49152" && eos == 2
                     && chatStart == "1" && chatEnd == "2" && Encode("<|endoftext|>", true) == "0";
-                if (!smol && arch != "qwen2" && arch != "qwen3")
-                    throw new NotSupportedException("No verified chat template for " + arch + ". Try SmolLM2 Instruct, Qwen2.5 or Qwen3.");
-                if (!int.TryParse(chatStart, out _) || !int.TryParse(chatEnd, out _) || chatStart == chatEnd)
-                    throw new InvalidDataException("This model does not provide ChatML control tokens.");
+                rawOnly = (!smol && !ChatML(arch)) || !int.TryParse(chatStart, out _) ||
+                    !int.TryParse(chatEnd, out _) || chatStart == chatEnd;
+                if (rawOnly && !allowRaw) throw new NotSupportedException("No verified chat template for " + arch +
+                    ". Select Raw prompt in Chat options or connect to an Arcane server.");
             }
             int size = int.Parse(Ask("V", "@@VOCAB"));
             if (size < 1 || size > 2000000 || size != int.Parse(Field(line, "vocab")))
@@ -147,47 +152,151 @@ namespace ArcaneDesktop
             for (int i = 0; i < size; i++) pieces[i] = Bytes(Read());
         }
 
+        internal static bool ChatML(string family) => new[] {"qwen2","qwen3","qwen3moe","qwen35","qwen35moe","qwen4exp"}.Contains(family);
+
+        string Special(string text)
+        {
+            var id = Encode(text, true);
+            if (!int.TryParse(id, out _)) throw new NotSupportedException("Missing template token " + text);
+            return id;
+        }
+
         string Encode(string s, bool special) => Ask((special ? "E " : "E0 ") + Hex(s), "@@IDS");
 
-        internal string Format(IList<Turn> history, out string stops)
+        internal string Format(IList<Turn> history, out string stops, Generation options = null)
         {
+            var opt = options ?? new Generation();
+            startsThinking = false;
+            if (opt.Raw) {
+                var prompt = history.Last().Text;
+                stops = eos >= 0 ? eos.ToString() : "";
+                if (opt.Input == "Raw prompt") return Encode(prompt,true);
+                var ids = prompt.Split(new[] {',',' ','\t','\n','\r'},StringSplitOptions.RemoveEmptyEntries);
+                if (ids.Length == 0 || ids.Any(x => !int.TryParse(x, NumberStyles.None, CultureInfo.InvariantCulture,
+                    out int id) || id < 0 || id >= pieces.Length))
+                    throw new ArgumentException("Use token IDs from 0 through " + (pieces.Length-1) + ".");
+                return string.Join(" ",ids);
+            }
+            if (rawOnly) throw new ArgumentException("This model needs Raw prompt or Token IDs mode.");
+            var turns = new List<Turn>();
+            if (opt.SystemPrompt.Length > 0) turns.Add(new Turn("system", opt.SystemPrompt));
+            // Incomplete reasoning-only turns must not become empty assistant prompts.
+            for (int i = 0; i < history.Count; i++) {
+                if (history[i].Role == "user" && i + 1 < history.Count && history[i+1].Role == "assistant"
+                    && string.IsNullOrWhiteSpace(history[i+1].Text)) { i++; continue; }
+                turns.Add(history[i]);
+            }
+            if (!Caps.Images && turns.Any(t => t.Files.Count > 0))
+                throw new ArgumentException("This conversation has images. Load the matching vision model or start a new chat.");
             if (native) {
-                var result = Ask("TC 0 " + string.Join(" ", history.Select(t => t.Role + ":" + Hex(t.Text))), "@@CHAT");
+                var markers = new List<KeyValuePair<string,Attachment>>();
+                string FormatTurn(Turn t) {
+                    var content = new StringBuilder();
+                    foreach (var file in t.Files) {
+                        string marker = "ARCANE" + Guid.NewGuid().ToString("N") + "IMAGE";
+                        markers.Add(new KeyValuePair<string,Attachment>(marker,file));
+                        content.Append(marker).Append('\n');
+                    }
+                    return t.Role + ":" + Hex(content.Append(t.Text).ToString());
+                }
+                var result = Ask("TC " + (opt.Thinking == "On" ? "1 " : "0 ") +
+                    string.Join(" ", turns.Select(FormatTurn)), "@@CHAT");
                 int split = result.IndexOf(' ');
                 if (split < 1) throw new InvalidDataException("Invalid native chat template.");
                 stops = result.Substring(0, split).Replace(',', ' ');
                 if (stops == "-") stops = "";
-                return result.Substring(split + 1);
+                string ids = result.Substring(split + 1);
+                if (Caps.Thinking) {
+                    var opening = Encode("<think>", true);
+                    startsThinking = opening.Length > 0 && ids.EndsWith(" " + opening, StringComparison.Ordinal);
+                    if (startsThinking && (opt.Thinking == "Off" || opt.Structured)) {
+                        ids += " " + Encode("</think>", true) + " " + Encode("\n", false);
+                        startsThinking = false;
+                    }
+                }
+                return SpliceImages(ids,markers);
+            }
+            if (arch == "phi3" || arch == "gemma4") {
+                var tokens = new List<string>();
+                bool gemma = arch == "gemma4";
+                if (gemma) tokens.Add(Special("<bos>"));
+                string system = "";
+                foreach (var t in turns) {
+                    if (gemma && t.Role == "system") { system = t.Text + "\n\n"; continue; }
+                    if (gemma) {
+                        tokens.Add(Special("<|turn>"));
+                        tokens.Add(Encode((t.Role == "assistant" ? "model" : "user") + "\n" + system, false));
+                        system = "";
+                    } else tokens.Add(Special("<|" + t.Role + "|>"));
+                    tokens.AddRange(t.Files.Select(Picture));
+                    tokens.Add(Encode(t.Text,false));
+                    tokens.Add(Special(gemma ? "<turn|>" : "<|end|>"));
+                    if (gemma) tokens.Add(Encode("\n",false));
+                }
+                tokens.Add(Special(gemma ? "<|turn>" : "<|assistant|>"));
+                if (gemma) tokens.Add(Encode("model\n",false));
+                stops = Special(gemma ? "<turn|>" : "<|end|>") + " " + Special(gemma ? "<eos>" : "<|endoftext|>");
+                return string.Join(" ", tokens.Where(x=>x.Length>0));
             }
             // Never parse user text as controls.
             var user = Encode("user\n", false);
             var assistant = Encode("assistant\n", false);
             var newline = Encode("\n", false);
             var fields = new List<string>();
-            if (smol) {
+            bool q4 = arch == "qwen4exp";
+            if (q4) {
+                fields.Add(chatStart);
+                fields.Add(Encode("system\nReasoning effort is set to " + (opt.Thinking == "On" ? "high." : "off."), false));
+                fields.Add(chatEnd);
+                fields.Add(newline);
+            }
+            if (smol && opt.SystemPrompt.Length == 0) {
                 fields.Add(chatStart);
                 fields.Add(Encode("system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face", false));
                 fields.Add(chatEnd);
                 fields.Add(newline);
             }
-            foreach (var turn in history) {
+            foreach (var turn in turns) {
                 fields.Add(chatStart);
-                fields.Add(turn.Role == "user" ? user : assistant);
+                fields.Add(turn.Role == "system" ? Encode("system\n", false) : turn.Role == "user" ? user : assistant);
+                if (q4 && turn.Role == "assistant") fields.Add(Encode("<think></think>", true));
+                fields.AddRange(turn.Files.Select(Picture));
                 fields.Add(Encode(turn.Text, false));
                 fields.Add(chatEnd);
                 fields.Add(newline);
             }
             fields.Add(chatStart);
             fields.Add(assistant);
+            if (q4) {
+                startsThinking = opt.Thinking == "On";
+                fields.Add(Encode(startsThinking ? "<think>" : "<think></think>",true));
+            } else if (arch == "qwen35" || arch == "qwen35moe" || (arch == "qwen3" && (opt.Structured || opt.Thinking != "Auto"))) {
+                startsThinking = !opt.Structured && opt.Thinking == "On";
+                fields.Add(Encode(startsThinking ? "<think>\n" : "<think>\n\n</think>\n\n", true));
+            }
             stops = chatEnd;
+            if (q4 || arch == "qwen35" || arch == "qwen35moe") stops += " " + Special("<|endoftext|>");
             return string.Join(" ", fields.Where(s => s.Length > 0));
         }
 
-        internal int Generate(IList<Turn> history, int limit, Action<string> append)
+        internal int Generate(IList<Turn> history, int limit, Action<string> append, Generation options = null, Action openThought = null)
         {
             LimitReason = null;
+            var opt = options ?? new Generation();
+            opt.Validate(Caps);
             Ask("R", "@@OK");
-            string ids = Format(history, out var stops);
+            // R clears sequence state, but the worker retains both controls.
+            if (sampled || opt.Sampling) {
+                Ask(opt.Sampling ? opt.SamplingCommand : "S reset", "@@OK");
+                sampled = opt.Sampling;
+            }
+            if (constrained || opt.Structured) {
+                Ask(!opt.Structured ? "J reset" : opt.Format == "JSON object" ? "J json_object"
+                    : "J schema_hex " + Hex(Json.Write(opt.Schema)), "@@OK");
+                constrained = opt.Structured;
+            }
+            string ids = Format(history, out var stops, opt);
+            if (startsThinking) openThought?.Invoke();
             int count = ids.Split(' ').Length;
             int room = context - count;
             if (room < 1) throw new ArgumentException("Context is full. Start a new chat or increase context in Engine settings.");
