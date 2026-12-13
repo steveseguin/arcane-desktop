@@ -1,0 +1,41 @@
+name: Companion engine installer
+on:
+  workflow_dispatch:
+    inputs:
+      asset:
+        description: Numeric release asset ID for Arcane Xe-LPG setup
+        required: true
+        type: string
+      sha256:
+        description: Expected SHA-256 from the local build
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 8
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch and verify the selected release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ inputs.asset }}
+          DIGEST: ${{ inputs.sha256 }}
+        run: |
+          if ($env:ASSET -notmatch '^\d+$' -or $env:DIGEST -notmatch '^[a-fA-F0-9]{64}$') { throw 'Invalid input' }
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/assets/$env:ASSET"
+          $headers = @{Authorization="Bearer $env:GH_TOKEN"; Accept='application/octet-stream'}
+          Invoke-WebRequest -Uri $uri -Headers $headers -UseBasicParsing -OutFile engine-setup.exe
+          if ((Get-FileHash -LiteralPath engine-setup.exe).Hash -ne $env:DIGEST) { throw 'Digest mismatch' }
+      - name: Install without oneAPI and test PATH and update preferences
+        run: .\tests\clean-engine.ps1
