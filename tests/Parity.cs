@@ -157,7 +157,9 @@ internal static partial class Smoke
                     Console.WriteLine("@@TOK 8");
                     Console.WriteLine("@@DONE reason=stop");
                     break;
-                default: return 6;
+                default:
+                    Console.Error.WriteLine("Unexpected vision test command " + BitConverter.ToString(Encoding.UTF8.GetBytes(f[0])));
+                    return 6;
             }
         }
     }
