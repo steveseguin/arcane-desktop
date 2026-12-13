@@ -13,7 +13,7 @@ function Invoke-EngineSetup([string]$File, [string]$Target = 'xe-lpg') {
     $options = '/S'
     if ($Combined -and $File -eq $setup) { $options += " /ENGINE=$Target" }
     $p = Start-Process -FilePath $File -ArgumentList $options -WindowStyle Hidden -Wait -PassThru
-    if ($p.ExitCode) { throw "Installer exited $($p.ExitCode)" }
+    if ($p.ExitCode) { throw "$File ($options) exited $($p.ExitCode)" }
 }
 foreach ($path in $dir,$key,"$env:ProgramFiles\Intel\oneAPI","${env:ProgramFiles(x86)}\Intel\oneAPI") {
     if (Test-Path -LiteralPath $path) { throw "Existing installation at $path" }
@@ -63,6 +63,9 @@ if ($Combined) {
         throw 'Combined setup Desktop failed to launch or close'
     }
     Remove-Item -LiteralPath "$dir\keep.txt"
+    # The sentinel deliberately kept this directory alive during uninstall.
+    # Setup refuses pre-existing, unregistered locations, even when empty.
+    [IO.Directory]::Delete($dir, $false)
     Invoke-EngineSetup $setup 'b70'
     $help = & "$dir\arcane.exe" --help
     if ($LASTEXITCODE -or $help[0] -notmatch 'Xe2 SYCL' -or (Get-ItemProperty $key).Target -ne 'b70') {
