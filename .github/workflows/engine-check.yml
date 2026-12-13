@@ -17,6 +17,10 @@ permissions:
 jobs:
   engine:
     if: github.ref == 'refs/heads/main'
+    # GitHub requires push access to read unpublished release assets. Only the
+    # fetch step receives the token. The workflow performs no repository writes.
+    permissions:
+      contents: write
     runs-on: windows-2022
     timeout-minutes: 8
     defaults:
