@@ -1,6 +1,6 @@
 # Make something with Arcane Desktop
 
-These features are in the Windows 0.6.0 source build. Start with **New chat**. Choose a card, edit its message if you like, then press **Enter**. The first three projects work offline without downloading a model.
+These features are included in the Windows 0.6.0 preview. Start with **New chat**. Choose a card, edit its message if you like, then press **Enter**. The first three projects work offline without downloading a model.
 
 ![The three project starters in a compact window](starters.png)
 

@@ -24,8 +24,34 @@ if ((Get-ArcaneUpdate) -or $env:ONEAPI_ROOT -or (Get-Command icx.exe -ErrorActio
 $before = Get-UserPath
 $setup = (Resolve-Path .\engine-setup.exe).Path
 $desktop = "$env:LOCALAPPDATA\Programs\Arcane Desktop"
-if ($Combined -and (Test-Path -LiteralPath $desktop)) { throw 'Existing Desktop installation' }
+if ($Combined) {
+    # Exercise the public upgrade path only on this disposable release runner.
+    $desktopKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ArcaneDesktop'
+    $prefs = "$env:LOCALAPPDATA\Arcane Desktop\settings.services"
+    foreach ($path in $desktop,$desktopKey,$prefs) {
+        if (Test-Path -LiteralPath $path) { throw "Existing Desktop state at $path" }
+    }
+    $old = Join-Path $env:RUNNER_TEMP 'ArcaneDesktop-Setup-x64-0.4.0.exe'
+    $url = 'https://github.com/steveseguin/arcane-desktop/releases/download/v0.4.0-preview.1/ArcaneDesktop-Setup-x64-0.4.0.exe'
+    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $old
+    if ((Get-FileHash -LiteralPath $old).Hash -ne '91355d14f8e3d79427e9d3165c8112561f38ec1247cfc128c1169036ca06dc04') {
+        throw 'Unexpected previous release installer'
+    }
+    Invoke-EngineSetup $old
+    if ((Get-ItemProperty -LiteralPath $desktopKey).DisplayVersion -ne '0.4.0') { throw 'Previous setup failed' }
+    [IO.Directory]::CreateDirectory((Split-Path -Parent $prefs)) | Out-Null
+    Set-Content -LiteralPath $prefs -Encoding ascii -Value '{"Idle":7,"Updates":false,"Tray":false}'
+    $prefsHash = (Get-FileHash -LiteralPath $prefs).Hash
+}
 Invoke-EngineSetup $setup
+if ($Combined) {
+    $version = (Get-Item -LiteralPath $setup).VersionInfo.FileVersion
+    $appVersion = ([version](Get-Item -LiteralPath "$desktop\ArcaneDesktop.exe").VersionInfo.FileVersion).ToString(3)
+    if ([version]$version -le [version]'0.4.0' -or $appVersion -ne $version -or
+        (Get-ItemProperty -LiteralPath $desktopKey).DisplayVersion -ne $version -or
+        (Get-FileHash -LiteralPath $prefs).Hash -ne $prefsHash) { throw 'Desktop upgrade failed' }
+    Write-Host "PASS Desktop 0.4.0 to $version with saved preferences"
+}
 $installed = Get-ItemProperty -LiteralPath $key
 $expected = if ($before) { "$before;$dir" } else { $dir }
 if ($installed.Target -ne 'xe-lpg' -or $installed.InstallLocation -ne $dir -or (Get-UserPath) -cne $expected -or
@@ -49,7 +75,6 @@ if ((Test-Path $key) -or (Test-Path "$dir\arcane.exe") -or !(Test-Path "$dir\kee
     (Get-ArcaneUpdate) -or (Get-UserPath) -cne $before) { throw 'Uninstall failed' }
 Write-Host 'PASS no-oneAPI runtime startup, default PATH, sign-in registration, offline update matching, reinstall, opt-out and removal'
 if ($Combined) {
-    $desktopKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ArcaneDesktop'
     $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Arcane Desktop.lnk'
     if ((Get-ItemProperty -LiteralPath $desktopKey).InstallLocation -ne $desktop -or
         (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -ne "$desktop\ArcaneDesktop.exe") {

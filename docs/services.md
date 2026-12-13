@@ -1,6 +1,6 @@
 # Local services in Arcane Desktop
 
-In the 0.6.0 source build, open **Advanced** in the sidebar to find **Local services**. The public 0.4.0 preview has the same settings directly in the sidebar.
+Open **Advanced → Local services** in the sidebar. In the older 0.4.0 preview, **Local services** appears directly in the sidebar.
 
 ## Voice chat
 
@@ -18,7 +18,7 @@ Choose **Local services → Browser API → Start server** and then **Open demo*
 
 ## Speech
 
-- Choose a voice under **Local services → Speech**, click **Preview** and **Save settings**. On an answer, **Read aloud** plays the complete audio. **Save WAV** exports it. Separate reasoning is excluded. In the browser, **Stream audio** plays PCM as phrases arrive. **Stop** cancels playback and the fetch. If the browser cannot open the audio device, choose **Save WAV**.
+- Choose a voice under **Local services → Speech**, click **Preview** and **Save settings**. On an answer, **Read aloud** plays the complete audio. **••• → Save WAV** exports it. Separate reasoning is excluded. In the browser, **Stream audio** plays PCM as phrases arrive. **Stop** cancels playback and the fetch. If the browser cannot open the audio device, choose **Save WAV**.
 - **Automatic** uses an explicitly configured local Arcane speech server if it advertises TTS, then an installed Piper voice, then Windows voices. Select a specific voice to bypass automatic selection. The optional native adapter targets [engine request #406](https://github.com/steveseguin/b70-optimization-lab/issues/406). It expects a loopback root URL on another port, `tts: true` in health or capabilities, and mono PCM16 with the sample-rate header below. This contract was tested with a fixture. The bundled engine offers text inference and has no native speech output.
 - Use **Install** for [Piper](https://pypi.org/project/piper-tts/) with the [LJ Speech voice](https://huggingface.co/rhasspy/piper-voices/blob/787e2bde51f316fdd6727dbe37b765f37c766413/en/en_US/ljspeech/medium/MODEL_CARD), or [faster-whisper](https://pypi.org/project/faster-whisper/) with [Whisper Small](https://huggingface.co/Systran/faster-whisper-small). These optional CPU packs require 64-bit Python with the Windows launcher (`py -3`, tested with 3.12, requires 3.11+). The installer downloads Python packages from PyPI and verifies SHA-256 for pinned model files from Hugging Face, reusing matching cached files. Approximate installed sizes on the test PC were 228 MiB and 766 MiB respectively. The base app and installers include no weights or Python interpreter.
 - In local chat, **Transcribe** inserts text from a recording into your draft for review. If you send that draft, the text becomes part of the conversation, including saved history if enabled. In a connected server session, its transcription controls use that server. The browser accepts a recording in the **Transcribe** tab. Try WAV, FLAC, Ogg or MP3 up to 16 MiB.

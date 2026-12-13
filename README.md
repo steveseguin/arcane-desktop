@@ -4,25 +4,27 @@ A native Windows chat app for the [Arcane inference engine](https://github.com/s
 
 **[Download the experimental Windows preview](https://neural.download/windows/)** · [Report GPU compatibility](https://github.com/steveseguin/arcane-desktop/issues/new?template=windows-compatibility.yml)
 
-**The 0.6.0 source build** adds per-chat drafts, [project editing and previews](docs/creations.md), camera photos, local voice chat and [optional ctxkeeper sessions](docs/context.md). Open **Advanced** for chat options, GPU tests, local services and engine settings. The public 0.4.0 preview still opens the model library and uses the earlier layout.
+**[Desktop 0.6.0 preview 1](https://github.com/steveseguin/arcane-desktop/releases/tag/v0.6.0-preview.1)** adds per-chat drafts, [project editing and previews](docs/creations.md), camera photos, local voice chat and [optional ctxkeeper sessions](docs/context.md). Open **Advanced** for chat options, GPU tests, local services and engine settings.
 
 ![Making a game in Arcane Desktop](docs/creation.png)
 
 ## Get started
 
-The three offline starters on main work with Desktop alone. Click **Make a game**, **Plan a month** or **Design in 3D**, edit the message and press Enter. Open the result in your browser. Look in **Creations** or `Documents\Arcane Creations` to find it later.
+The three offline starters work with Desktop alone. Click **Make a game**, **Plan a month** or **Design in 3D**, edit the message and press Enter. Open the result in your browser. Look in **Creations** or `Documents\Arcane Creations` to find it later.
+
+**Upgrading from 0.4.0?** Exit Desktop, including the tray icon. Run the new installer and choose **Desktop only** to keep your existing engine and preferences. The engine packages are unchanged. Save any drafts before exiting.
 
 For local AI chat on Intel graphics, follow these steps.
 
 1. Use x64 Windows with .NET Framework 4.8, the x64 Visual C++ runtime and an Intel graphics driver with Level Zero. See [Windows releases](https://github.com/steveseguin/arcane-desktop/releases) for available preview packages, or build from source below. The installers are unsigned.
-2. Run `Arcane-Setup-x64-0.4.0.exe`. Choose **Desktop + Xe-LPG** for the tested iGPU or **Desktop + B70** for an Arc Pro B70. With an existing installation, an unknown GPU, several Intel adapters or no Intel adapter, the default is **Desktop only**. Select an engine manually if needed. Uninstall an existing engine before switching editions.
+2. Run `Arcane-Setup-x64-0.6.0.exe`. Choose **Desktop + Xe-LPG** for the tested iGPU or **Desktop + B70** for an Arc Pro B70. With an existing installation, an unknown GPU, several Intel adapters or no Intel adapter, the default is **Desktop only**. Select an engine manually if needed. Uninstall an existing engine before switching editions.
 3. Engine setup opens first if selected. User PATH and GitHub update checks at sign-in default to on for new installs. Upgrades keep your choices. Finish that wizard to continue with Desktop. Open **Arcane Desktop** from Start. **Model library** shows the Intel adapters, PCI IDs and drivers. If you install an engine later, click **Refresh**. Desktop reads the current user's `ArcaneEngine` registration. For a portable build, choose a trusted `arcane.exe` in **Engine settings**. Keep its staged DLLs next to it. The legacy `b70_engine.exe` name also works.
-4. Click **Load** beside a local model or **Choose model** to browse. For a small first download, use SmolLM2 135M Instruct. Qwen2.5 0.5B Instruct was more reliable on follow-up questions here. Click **Test GPU** when ready. It sends one short request outside the chat and checks for one generated token. The driver may take a while to compile kernels for the first prompt.
+4. Click **Load** beside a local model or **Choose model** to browse. For a small first download, use SmolLM2 135M Instruct. Qwen2.5 0.5B Instruct was more reliable on follow-up questions here. Click **Advanced → Test GPU** when ready. It sends one short request outside the chat and checks for one generated token. The driver may take a while to compile kernels for the first prompt.
 5. Type a message. Use **Model library** to switch models. The runtime label shows the device reported by the active worker.
 
 ## Local services
 
-Use **Local services → Start server → Open demo** to try speech, transcription and streamed chat from your browser. Windows voices work with **Desktop only**, without an Intel GPU or Python. For a neural voice or speech recognition, install the optional Piper or Whisper pack under **Speech**. In chat, use **Read aloud** or **Save WAV** on the answer.
+Use **Advanced → Local services → Start server → Open demo** to try speech, transcription and streamed chat from your browser. Windows voices work with **Desktop only**, without an Intel GPU or Python. For a neural voice or speech recognition, install the optional Piper or Whisper pack under **Speech**. In chat, use **Read aloud** or **••• → Save WAV** on the answer.
 
 [Setup, JavaScript examples, browser access, tray mode and updates](docs/services.md) · [JavaScript SDK](web/arcane.js)
 
@@ -126,7 +128,7 @@ Desktop 0.2.0 with [Arcane 13ba0eb5ee](https://github.com/steveseguin/b70-optimi
 | Qwen2.5 Coder 0.5B Instruct | Q4_K_M | [Q5_0 embeddings fail at the first prompt](https://github.com/steveseguin/b70-optimization-lab/issues/383). Use Q8_0. |
 | Gemma 4 E4B and 12B Instruct | Q8_0 | [Excluded by the Xe-LPG engine](https://github.com/steveseguin/b70-optimization-lab/issues/385) |
 
-Desktop 0.3.1, 0.4.0 and the 0.5.0 and 0.6.0 source builds repeated all six passing cases through the installed app on the same iGPU and driver. Each turn produced a nonempty final answer. Qwen3 also passed thinking on/off, schema-constrained sampling and reset back to plain text. A simulated vision worker checked RGB bytes, image token ranges and cleanup. Physical B70 inference, direct vision on B70 and other GPU families remain unverified.
+Desktop 0.3.1, 0.4.0, 0.5.0 and 0.6.0 repeated all six passing cases through the installed app on the same iGPU and driver. Each turn produced a nonempty final answer. Qwen3 also passed thinking on/off, schema-constrained sampling and reset back to plain text. A simulated vision worker checked RGB bytes, image token ranges and cleanup. Physical B70 inference, direct vision on B70 and other GPU families remain unverified.
 
 In 0.6.0, OBS Virtual Camera delivered 1280 × 720 frames. We tested retake, JPEG draft restoration and a reply through a local Gemma 4 12B llama.cpp server. We also passed synthetic Piper speech through Whisper Small, local Qwen2.5 0.5B and WAV output. We tested missing-device feedback. Physical camera capture and live microphone and speaker playback still need testing.
 
@@ -179,4 +181,4 @@ $files = (Get-ChildItem 'C:\Models\B70-validation' -File -Filter *.gguf).FullNam
 
 ### Continuous integration
 
-[Windows desktop](.github/workflows/windows.yml) builds on pushes to main and pull requests. A fresh Windows runner exercises the per-user setup, app launch and removal without oneAPI and uploads the unsigned desktop files and SHA-256 list. [Companion engine installer](.github/workflows/engine-check.yml) is a separate maintainer-triggered check for a release asset on main. Supply the numeric asset ID and the SHA-256 from the local build. Select combined for the single installer to check both engine runtimes, app launch and independent removal. The workflow checks the installed SIMD engine, user PATH, sign-in registration, offline update selection, opt-out and uninstall. Neither workflow publishes a release or performs GPU inference.
+[Windows desktop](.github/workflows/windows.yml) builds on pushes to main and pull requests. A fresh Windows runner exercises the per-user setup, app launch and removal without oneAPI and uploads the unsigned desktop files and SHA-256 list. [Companion engine installer](.github/workflows/engine-check.yml) is a separate maintainer-triggered check for a release asset on main. Supply the numeric asset ID and the SHA-256 from the local build. Select combined to check the upgrade from 0.4.0, preservation of preferences, both engine runtimes, app launch and independent removal. The workflow checks the installed SIMD engine, user PATH, sign-in registration, offline update selection, opt-out and uninstall. Neither workflow publishes a release or performs GPU inference.
