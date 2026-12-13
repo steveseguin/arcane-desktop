@@ -1,0 +1,104 @@
+import { Arcane } from './arcane.js'
+
+const api = new Arcane(location.origin)
+const el = id => document.getElementById(id)
+const tabs = [...document.querySelectorAll('[data-tab]')]
+const drafts = { speech: el('text').value, chat: '' }
+let tab = 'speech'
+let active
+let info
+
+function status(text) { el('status').textContent = text }
+async function refresh() {
+  const current = tab
+  try {
+    info = await api.health()
+    if (current !== tab || active) return
+    el('address').textContent = location.host
+    const selected = el('voice').value
+    el('voice').replaceChildren(new Option('Default · ' + info.voice, 'default'))
+    for (const name of info.voices) el('voice').add(new Option(name, name))
+    el('voice').value = info.voices.includes(selected) ? selected : 'default'
+    const ready = tab === 'speech' || (tab === 'chat' ? info.model : info.capabilities.audio_transcriptions)
+    status(tab === 'chat' ? (info.model || 'Load a local model in Desktop and refresh this tab.') :
+      tab === 'transcribe' ? (ready ? 'Whisper Small · CPU' : 'Install Whisper in Local services → Speech and refresh this tab.') :
+      'Ready · ' + info.voices.length + ' voice options')
+    el('start').disabled = !ready
+  } catch { status('Cannot reach Desktop. Check Local services and reload.') }
+}
+
+function select(next) {
+  if (active) return
+  drafts[tab] = el('text').value
+  tab = next
+  for (const button of tabs) button.setAttribute('aria-pressed', String(button.dataset.tab === tab))
+  el('intro').textContent = {
+    speech: 'Stream speech while it’s generated, or save a complete WAV file.',
+    chat: 'Send a single prompt to the local model selected in Desktop.',
+    transcribe: 'Turn a recording into text with the optional Whisper pack.'
+  }[tab]
+  el('voiceRow').hidden = el('save').hidden = tab !== 'speech'
+  el('upload').hidden = tab !== 'transcribe'
+  el('editor').hidden = tab === 'transcribe'
+  el('text').value = drafts[tab] || ''
+  el('caption').textContent = tab === 'chat' ? 'Message' : 'Text to read'
+  el('start').textContent = { speech: 'Stream audio', chat: 'Send message', transcribe: 'Transcribe' }[tab]
+  el('output').textContent = ''
+  el('read').hidden = true
+  refresh()
+}
+
+async function run(download) {
+  if (active) return
+  const input = el('text').value.trim()
+  const file = el('recording').files[0]
+  if (tab === 'transcribe' ? !file : !input) return status(tab === 'transcribe' ? 'Choose a recording.' : 'Enter some text.')
+  active = new AbortController()
+  const options = { signal: active.signal, voice: el('voice').value }
+  const output = el('output')
+  output.textContent = ''
+  el('start').disabled = el('save').disabled = el('read').hidden = true
+  el('stop').hidden = false
+  for (const button of tabs) button.disabled = true
+  status('Working…')
+  try {
+    if (tab === 'transcribe') {
+      output.textContent = await api.transcribe(file, options)
+    } else if (tab === 'chat') {
+      for await (const delta of api.streamChat([{ role: 'user', content: input }], options)) output.textContent += delta
+    } else if (download) {
+      const blob = await api.wav(input, options)
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(blob)
+      link.download = 'Arcane.wav'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+    } else {
+      const start = performance.now()
+      let first
+      await api.play(input, { ...options, onAudio: (_, rate) => {
+        first ??= Math.round(performance.now() - start)
+        status('Playing · ' + rate + ' Hz · First audio in ' + first + ' ms')
+      } })
+    }
+    el('read').hidden = !output.textContent
+    status(tab !== 'speech' && !output.textContent ? 'No text returned.' : 'Done')
+  } catch (error) {
+    status(active.signal.aborted ? 'Stopped' : error.message)
+  } finally {
+    active = null
+    el('stop').hidden = true
+    el('start').disabled = el('save').disabled = false
+    for (const button of tabs) button.disabled = false
+  }
+}
+
+for (const button of tabs) button.onclick = () => select(button.dataset.tab)
+el('start').onclick = () => run(false)
+el('save').onclick = () => run(true)
+el('stop').onclick = () => active?.abort()
+el('read').onclick = () => {
+  drafts.speech = el('output').textContent
+  select('speech')
+}
+refresh()

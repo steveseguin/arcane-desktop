@@ -6,7 +6,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Arcane Desktop")]
 [assembly: AssemblyProduct("Arcane Desktop")]
-[assembly: AssemblyVersion("0.3.1.0")]
+[assembly: AssemblyVersion("0.4.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace ArcaneDesktop
@@ -22,15 +22,20 @@ namespace ArcaneDesktop
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "Arcane Desktop", "settings.txt"));
                 string model = null;
-                for (int i = 0; i < args.Length; i += 2) {
+                bool tray = args.Length == 1 && args[0] == "--tray";
+                for (int i = 0; !tray && i < args.Length; i += 2) {
                     if (i + 1 >= args.Length || (args[i] != "--engine" && args[i] != "--model"))
-                        throw new ArgumentException("Usage: ArcaneDesktop.exe [--engine arcane.exe] [--model model.gguf]");
+                        throw new ArgumentException("Usage: ArcaneDesktop.exe [--engine arcane.exe] [--model model.gguf] or ArcaneDesktop.exe --tray");
                     var path = Path.GetFullPath(args[i + 1]);
                     if (args[i] == "--engine") settings.Engine = path;
                     else model = path;
                 }
                 var chat = new ChatWindow(settings);
+                bool initialized = false;
                 chat.Window.Loaded += async (_, e) => {
+                    if (initialized) return;
+                    initialized = true;
+                    chat.StartServices(tray);
                     if (model != null) await chat.OpenModel(model);
                     else chat.ShowLibrary(true);
                 };
@@ -54,6 +59,7 @@ namespace ArcaneDesktop
         internal string Edition => string.Equals(Engine, Installed, StringComparison.OrdinalIgnoreCase) ? Target : null;
         readonly string file, uninstallKey;
         internal string HistoryPath => Path.ChangeExtension(file, ".chats");
+        internal string ServicePath => Path.ChangeExtension(file, ".services");
 
         internal void RefreshInstallation()
         {

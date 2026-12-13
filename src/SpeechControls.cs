@@ -1,0 +1,143 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Media;
+using System.Net.Http;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Controls;
+using Microsoft.Win32;
+
+namespace ArcaneDesktop
+{
+    internal sealed partial class ChatWindow
+    {
+        async Task InstallPack(SpeechPack pack,string name,string size)
+        {
+            if (installing) return;
+            if (System.Windows.MessageBox.Show(Window,
+                "Install " + name + " for this account? The model is about " + size +
+                " plus a separate Python environment. Setup uses the Python launcher (py -3), PyPI and Hugging Face. Keep Desktop open during setup.",
+                "Optional speech pack",System.Windows.MessageBoxButton.YesNo,System.Windows.MessageBoxImage.Question)
+                != System.Windows.MessageBoxResult.Yes) return;
+            installing = true;
+            PopulateVoices((string)Get<ComboBox>("Voice").SelectedItem);
+            Feedback("Installing " + name + "…");
+            try { await pack.Install(); Feedback(name + " is ready."); }
+            catch (System.ComponentModel.Win32Exception) { Feedback("Install 64-bit Python 3.11+ with the Windows py launcher first."); }
+            catch (Exception ex) { Feedback(ex.Message); }
+            finally {
+                installing = false;
+                PopulateVoices((string)Get<ComboBox>("Voice").SelectedItem);
+                RefreshServices();
+            }
+        }
+
+        async Task LocalTranscript()
+        {
+            if (Busy) return;
+            var picker = new OpenFileDialog { Title="Transcribe a local recording",
+                Filter="Recordings|*.wav;*.mp3;*.ogg;*.flac;*.m4a;*.webm;*.aac" };
+            if (picker.ShowDialog(Window) != true || Busy) return;
+            cancel = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            Refresh("Transcribing…");
+            try {
+                if (new FileInfo(picker.FileName).Length > 16*1024*1024) throw new IOException("Select a recording up to 16 MiB.");
+                var token = cancel.Token;
+                var text = await Task.Run(() => speech.Transcribe(File.ReadAllBytes(picker.FileName),token),token);
+                if (string.IsNullOrWhiteSpace(text)) throw new IOException("No speech detected.");
+                Draft(Prompt.Text + (Prompt.Text.Length > 0 ? "\n" : "") + text);
+                Notice("Transcript added to your draft. Review it before sending.",true);
+            } catch (Exception ex) { Notice(cancel.IsCancellationRequested ? "Transcription cancelled." : ex.Message); }
+            finally { EndOperation(); }
+        }
+
+        async Task PlaySpeech(string text, Button button,string voice,string endpoint)
+        {
+            if (playback != null) {
+                playback.Cancel();
+                if (speaking == button) return;
+            }
+            var current = playback = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            speaking = button;
+            var label = button.Content;
+            button.Content = "Stop audio";
+            try {
+                await Task.Run(() => {
+                    var token = current.Token;
+                    byte[] data = speech.Wave(text,voice,endpoint,token);
+                    using (var input = new MemoryStream(data))
+                    using (var player = new SoundPlayer(input))
+                    using (token.Register(player.Stop)) {
+                        token.ThrowIfCancellationRequested();
+                        player.PlaySync();
+                    }
+                });
+            } catch (Exception ex) {
+                if (!current.IsCancellationRequested) {
+                    if (PanelOpen("ServicesPanel")) Feedback(ex.Message); else Notice(ex.Message);
+                }
+            } finally {
+                button.Content = label;
+                if (playback == current) { playback = null; speaking = null; }
+                current.Dispose();
+            }
+        }
+
+        async Task SaveSpeech(string text)
+        {
+            var picker = new SaveFileDialog { Title="Save answer as audio", FileName="Arcane.wav", Filter="WAV audio|*.wav" };
+            if (picker.ShowDialog(Window) != true) return;
+            var opt = services;
+            using (var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3))) {
+                try {
+                    var data = await Task.Run(() => speech.Wave(text,opt.Voice,opt.Native,limit.Token));
+                    File.WriteAllBytes(picker.FileName,data);
+                    Notice("WAV saved.",true);
+                } catch (Exception ex) { Notice(ex.Message); }
+            }
+        }
+
+        internal static string LatestRelease(string json, Version installed)
+        {
+            string latest = null;
+            Version best = new Version(installed.Major,installed.Minor,installed.Build);
+            int preview = 1;
+            foreach (var release in Json.Read(json) as object[] ?? new object[0]) {
+                var tag = Json.Str(release,"tag_name") ?? "";
+                var match = Regex.Match(tag,@"^v(\d+\.\d+\.\d+)(?:-preview\.(\d+))?$");
+                if (!match.Success || Json.Flag(release,"draft") || !Version.TryParse(match.Groups[1].Value,out var version)) continue;
+                int number = int.MaxValue;
+                if (match.Groups[2].Success && !int.TryParse(match.Groups[2].Value,out number)) continue;
+                if (version > best || (version == best && number > preview)) {
+                    latest = tag;
+                    best = version;
+                    preview = number;
+                }
+            }
+            return latest;
+        }
+
+        async Task CheckUpdates(bool manual)
+        {
+            if (!Button("CheckNow").IsEnabled) return;
+            Button("CheckNow").IsEnabled = false;
+            if (manual) Feedback("Checking GitHub…");
+            try {
+                using (var client = new HttpClient { Timeout=TimeSpan.FromSeconds(12),MaxResponseContentBufferSize=2*1024*1024 }) {
+                    client.DefaultRequestHeaders.UserAgent.ParseAdd("ArcaneDesktop/" + Version.ToString(3));
+                    string data = await client.GetStringAsync("https://api.github.com/repos/steveseguin/arcane-desktop/releases?per_page=20");
+                    string tag = LatestRelease(data,Version);
+                    string info = tag == null ? "Desktop " + Version.ToString(3) + " is up to date." : "Desktop " + tag + " is available on GitHub.";
+                    if (manual) Feedback(info);
+                    else if (tag != null && !closing) {
+                        Notice(info + " Open Local services → Desktop to view releases.",true);
+                        trayIcon?.ShowBalloonTip(7000,"Arcane Desktop",info, System.Windows.Forms.ToolTipIcon.Info);
+                    }
+                }
+            } catch (Exception) { if (manual) Feedback("Could not check GitHub. Try View releases."); }
+            finally { Button("CheckNow").IsEnabled = true; }
+        }
+    }
+}

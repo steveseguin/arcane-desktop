@@ -1,6 +1,6 @@
 # Arcane Desktop
 
-A native Windows chat app for the [Arcane inference engine](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane). Find local GGUF models, check your Intel GPU and stream replies. Local chat runs offline through a child process with no listening port. You can also connect to a running Arcane server.
+A native Windows chat app for the [Arcane inference engine](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane). Find local GGUF models, check your Intel GPU and stream replies. Local chat runs offline through a child process. The optional browser API is off by default. You can also connect to a running Arcane server.
 
 **[Download the experimental Windows preview](https://neural.download/windows/)** · [Report GPU compatibility](https://github.com/steveseguin/arcane-desktop/issues/new?template=windows-compatibility.yml)
 
@@ -9,10 +9,18 @@ A native Windows chat app for the [Arcane inference engine](https://github.com/s
 ## Get started
 
 1. Use x64 Windows with .NET Framework 4.8, the x64 Visual C++ runtime and an Intel graphics driver with Level Zero. See [Windows releases](https://github.com/steveseguin/arcane-desktop/releases) for available preview packages, or build from source below. The installers are unsigned.
-2. Run `Arcane-Setup-x64-0.3.1.exe`. Choose **Desktop + Xe-LPG** for the tested iGPU or **Desktop + B70** for an Arc Pro B70. With an existing installation, an unknown GPU, several Intel adapters or no Intel adapter, the default is **Desktop only**. Select an engine manually if needed. Uninstall an existing engine before switching editions.
+2. Run `Arcane-Setup-x64-0.4.0.exe`. Choose **Desktop + Xe-LPG** for the tested iGPU or **Desktop + B70** for an Arc Pro B70. With an existing installation, an unknown GPU, several Intel adapters or no Intel adapter, the default is **Desktop only**. Select an engine manually if needed. Uninstall an existing engine before switching editions.
 3. Engine setup opens first if selected. User PATH and GitHub update checks at sign-in default to on for new installs. Upgrades keep your choices. Finish that wizard to continue with Desktop. Open **Arcane Desktop** from Start. **Model library** shows the Intel adapters, PCI IDs and drivers. If you install an engine later, click **Refresh**. Desktop reads the current user's `ArcaneEngine` registration. For a portable build, choose a trusted `arcane.exe` in **Engine settings**. Keep its staged DLLs next to it. The legacy `b70_engine.exe` name also works.
 4. Click **Load** beside a local model or **Choose model** to browse. For a small first download, use SmolLM2 135M Instruct. Qwen2.5 0.5B Instruct was more reliable on follow-up questions here. Click **Test GPU** when ready. It sends one short request outside the chat and checks for one generated token. The driver may take a while to compile kernels for the first prompt.
 5. Type a message. Use **Model library** to switch models. The runtime label shows the device reported by the active worker.
+
+## Local services
+
+Use **Local services → Start server → Open demo** to try speech, transcription and streamed chat from your browser. Windows voices work with **Desktop only**, without an Intel GPU or Python. For a neural voice or speech recognition, install the optional Piper or Whisper pack under **Speech**. In chat, use **Read aloud** or **Save WAV** on the answer.
+
+[Setup, JavaScript examples, browser access, tray mode and updates](docs/services.md) · [JavaScript SDK](web/arcane.js)
+
+![Local browser speech demo](docs/studio.png)
 
 ## Which engine should I use?
 
@@ -77,7 +85,7 @@ Optionally pass an engine, a model, or both for this launch.
 .\build\ArcaneDesktop.exe --engine 'C:\Arcane\arcane.exe' --model 'C:\Models\chat.gguf'
 ```
 
-For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.3.1.exe`. It contains the app and uninstaller. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
+For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.4.0.exe`. It contains the app and uninstaller. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
 
 ```powershell
 .\build.ps1 -Test -EngineInstallers '..\b70-optimization-lab\arcane\build\installers'
@@ -106,7 +114,7 @@ Desktop 0.2.0 with [Arcane 13ba0eb5ee](https://github.com/steveseguin/b70-optimi
 | Qwen2.5 Coder 0.5B Instruct | Q4_K_M | [Q5_0 embeddings fail at the first prompt](https://github.com/steveseguin/b70-optimization-lab/issues/383). Use Q8_0. |
 | Gemma 4 E4B and 12B Instruct | Q8_0 | [Excluded by the Xe-LPG engine](https://github.com/steveseguin/b70-optimization-lab/issues/385) |
 
-Desktop 0.3.1 repeated all six passing cases through the installed app on the same iGPU and driver. Each turn produced a nonempty final answer. Qwen3 also passed thinking on/off, schema-constrained sampling and reset back to plain text. A simulated vision worker checked RGB bytes, image token ranges and cleanup. Physical B70 inference, direct vision on B70 and other GPU families remain unverified.
+Desktop 0.3.1 and 0.4.0 repeated all six passing cases through the installed app on the same iGPU and driver. Each turn produced a nonempty final answer. Qwen3 also passed thinking on/off, schema-constrained sampling and reset back to plain text. A simulated vision worker checked RGB bytes, image token ranges and cleanup. Physical B70 inference, direct vision on B70 and other GPU families remain unverified.
 
 For a real server test on this PC, Qwen2.5 0.5B ran on Xe-LPG with a separate Gemma 4 12B vision helper, FFmpeg and CPU Whisper Small. Desktop transcribed synthetic speech, returned a screenshot heading with a targeted prompt and identified red followed by blue in an MP4. A less specific prompt selected the wrong line. Qwen3 0.6B missed the color change in a separate run. The helpers are separate from the Windows package. These are input and output checks, not model quality benchmarks.
 
@@ -133,6 +141,8 @@ $test = @{
 ```
 
 The [installed test](tests/installed.ps1) uses Windows UI Automation to drive the app targeted by the Start menu shortcut. It opens the file picker, invokes **Test GPU**, sends two messages per GGUF, checks for nonempty answers, unloads each model and checks shutdown. It uses your current engine selection. Windows may remember the most recent model folder.
+
+The [local services tests](tests/Services.cs) start a temporary loopback listener. They check origins, speech, a simulated future native adapter and optional real speech packs when present. With a worker they also check model unloading, automatic reload, streaming and isolation from Desktop drafts.
 
 The [app test](tests/Smoke.cs) checks engine discovery through a temporary registry key, streaming, follow-up messages, cancellation, recovery, context overflow, model replacement and shutdown. It writes previews under `build`. The [installer test](tests/setup.ps1) redirects setup to `build\test install` and `HKCU\Software\ArcaneDesktopSetupSmoke`, verifies a reinstall and shortcut, then checks that uninstall preserves unrelated files. Neither test changes your installed engine or desktop preferences.
 

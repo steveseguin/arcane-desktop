@@ -30,7 +30,7 @@ namespace ArcaneDesktop
         TextBlock Label(string name) => Get<TextBlock>(name);
         Button Button(string name) => Get<Button>(name);
         Brush Brush(string key) => (Brush)Window.Resources[key];
-        bool Editing => PanelOpen("Overlay") || PanelOpen("OptionsOverlay") || PanelOpen("ServerOverlay");
+        bool Editing => PanelOpen("Overlay") || PanelOpen("OptionsOverlay") || PanelOpen("ServerOverlay") || PanelOpen("ServicesPanel");
 
         internal ChatWindow(Preferences preferences)
         {
@@ -68,6 +68,7 @@ namespace ArcaneDesktop
             InitializeOptions();
             InitializeAttachments();
             InitializeHistory();
+            InitializeServices();
             Button("NewChat").Click += (_, e) => SelectChat(new List<Turn>());
             Button("ClearChats").Click += (_, e) => {
                 bool persist = server == null && saved.Enabled;
@@ -86,7 +87,8 @@ namespace ArcaneDesktop
             Prompt.TextChanged += (_, e) => UpdateSend();
             Window.PreviewKeyDown += async (_, e) => {
                 if (e.Key == Key.Escape) {
-                    if (PanelOpen("Overlay")) Settings(false);
+                    if (PanelOpen("ServicesPanel")) ServicesPanel(false);
+                    else if (PanelOpen("Overlay")) Settings(false);
                     else if (Editing) CloseOptions();
                     else if (InLibrary && !Busy) ShowLibrary(false);
                     else Stop();
@@ -105,9 +107,20 @@ namespace ArcaneDesktop
                 }
             };
             Window.Closing += (_, e) => {
+                if (installing && !exiting) {
+                    e.Cancel = true;
+                    ServicesPanel(true);
+                    Feedback("Please wait for the speech pack installation to finish.");
+                    return;
+                }
+                if (!exiting && services.Tray && trayIcon != null) {
+                    e.Cancel = true;
+                    Window.Hide();
+                    return;
+                }
                 closing = true;
                 if (Busy) { e.Cancel = true; Stop(); }
-                else { Unload(); server?.Dispose(); }
+                else { CloseServices(); Unload(); server?.Dispose(); }
             };
             Refresh();
         }
@@ -259,6 +272,7 @@ namespace ArcaneDesktop
                 : settings.Engine == settings.Installed ? settings.Description : "Portable · GPU " + settings.Card;
             Label("Runtime").ToolTip = connected ? server.Address : (ready ? Engine.Device + "\n" : "") + settings.Engine;
             Prompt.IsReadOnly = Busy;
+            RefreshServices();
             UpdateSend();
         }
 
@@ -282,6 +296,7 @@ namespace ArcaneDesktop
 
         internal void SelectChat(List<Turn> chat)
         {
+            playback?.Cancel();
             ShowLibrary(false);
             History = chat;
             pending.Clear();
@@ -359,6 +374,7 @@ namespace ArcaneDesktop
 
         void Redraw()
         {
+            playback?.Cancel();
             Get<StackPanel>("Messages").Children.Clear();
             foreach (var turn in History) AddMessage(turn);
         }

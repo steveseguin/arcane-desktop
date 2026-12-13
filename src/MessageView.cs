@@ -81,7 +81,18 @@ namespace ArcaneDesktop
                 if (shown < turn.Text.Length) body.AppendText(turn.Text.Substring(shown));
                 shown = turn.Text.Length;
                 if (!final) return;
-                if (!string.IsNullOrWhiteSpace(turn.Text)) AutomationProperties.SetAutomationId(copy,"CopyAnswer");
+                if (!string.IsNullOrWhiteSpace(turn.Text)) {
+                    AutomationProperties.SetAutomationId(copy,"CopyAnswer");
+                    Button listen = null;
+                    listen = ActionButton("Read aloud", async () => await PlaySpeech(turn.Text, listen, services.Voice, services.Native));
+                    AutomationProperties.SetAutomationId(listen,"ReadAloud");
+                    DockPanel.SetDock(listen,Dock.Right);
+                    header.Children.Insert(0, listen);
+                    var save = ActionButton("Save WAV", async () => await SaveSpeech(turn.Text));
+                    AutomationProperties.SetAutomationId(save,"SaveWave");
+                    DockPanel.SetDock(save,Dock.Right);
+                    header.Children.Insert(0,save);
+                }
                 if (HasMarkup(turn.Text)) {
                     panel.Children.Remove(body);
                     RenderMarkdown(panel, turn.Text);

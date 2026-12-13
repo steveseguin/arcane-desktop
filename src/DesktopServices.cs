@@ -1,0 +1,311 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using Forms = System.Windows.Forms;
+
+namespace ArcaneDesktop
+{
+    internal sealed partial class ChatWindow
+    {
+        internal readonly Speech speech = new Speech();
+        internal LocalApi api;
+        ServiceOptions services;
+        Forms.NotifyIcon trayIcon;
+        readonly DispatcherTimer idleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+        DateTime lastActive = DateTime.UtcNow;
+        bool exiting, installing;
+        CancellationTokenSource playback;
+        Button speaking;
+        const string ReleaseUrl = "https://github.com/steveseguin/arcane-desktop/releases";
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        static readonly string Startup = "\"" + Assembly.GetExecutingAssembly().Location + "\" --tray";
+        static readonly Version Version = Assembly.GetExecutingAssembly().GetName().Version;
+        CheckBox Check(string name) => Get<CheckBox>(name);
+        TextBox Field(string name) => Get<TextBox>(name);
+        void Feedback(string text) => Label("ServiceStatus").Text = text;
+
+        void InitializeServices()
+        {
+            try { services = ServiceOptions.Read(settings.ServicePath); }
+            catch { services = new ServiceOptions(); Notice("Could not read Local services settings. Using defaults."); }
+            Button("Services").Click += (_,e) => ServicesPanel(true);
+            Button("ServicesClose").Click += (_,e) => ServicesPanel(false);
+            Button("SaveServices").Click += (_,e) => {
+                try {
+                    ApplyServices(api != null);
+                    Feedback(services.LaunchServer && api == null ? "Saved. Server will start next time Desktop opens." : "Settings saved.");
+                }
+                catch (Exception ex) { Feedback(ex.Message); }
+            };
+            Button("ServerToggle").Click += (_,e) => {
+                try {
+                    if (api != null) { StopApi(); RefreshServices(); Feedback("Server stopped."); }
+                    else { ApplyServices(true); Feedback("Server started. Open the browser demo to try it."); }
+                } catch (Exception ex) { Feedback(ex.Message); }
+            };
+            Button("OpenDemo").Click += (_,e) => { if (api != null) Browse(api.Address + "/"); };
+            Button("InstallPiper").Click += async (_,e) => await InstallPack(speech.Piper,"Piper","64 MB");
+            Button("InstallWhisper").Click += async (_,e) => await InstallPack(speech.Whisper,"Whisper Small","486 MB");
+            Button("LocalTranscript").Click += async (_,e) => await LocalTranscript();
+            Button("PreviewVoice").Click += async (_,e) => {
+                try {
+                    var opt = FormOptions();
+                    await PlaySpeech("Hello from Arcane. This is a preview of your selected voice.",
+                        Button("PreviewVoice"),opt.Voice,opt.Native);
+                } catch (Exception ex) { Feedback(ex.Message); }
+            };
+            Button("CopyReport").Click += (_,e) => {
+                try { Clipboard.SetText(Field("DiagnosticReport").Text); Feedback("Report copied."); }
+                catch (Exception) { Feedback("Clipboard unavailable."); }
+            };
+            Button("ReportIssue").Click += (_,e) => Browse("https://github.com/steveseguin/arcane-desktop/issues/new?template=windows-compatibility.yml");
+            Button("DesktopReleases").Click += (_,e) => Browse(ReleaseUrl);
+            Button("CheckNow").Click += async (_,e) => await CheckUpdates(true);
+            idleTimer.Tick += (_,e) => ExpireIdle(DateTime.UtcNow);
+        }
+
+        internal void StartServices(bool tray)
+        {
+            idleTimer.Start();
+            try {
+                if (tray || services.Tray) ShowTray();
+                if (services.LaunchServer) StartApi(services);
+                if (tray && trayIcon != null) Window.Hide();
+            } catch (Exception ex) { Notice("Local services could not start. " + ex.Message); }
+            if (services.Updates) _ = CheckUpdates(false);
+        }
+
+        internal void ExpireIdle(DateTime now)
+        {
+            if (services.Idle == 0 || closing) return;
+            var cutoff = now.AddMinutes(-services.Idle);
+            if (!Busy && Engine != null && lastActive < cutoff) {
+                Unload();
+                Refresh("Idle");
+                Notice("Model unloaded after inactivity. Send a message to reload it.", true);
+            }
+            speech.Piper.Expire(cutoff);
+            speech.Whisper.Expire(cutoff);
+        }
+
+        internal void StartApi(ServiceOptions opt)
+        {
+            api = new LocalApi(opt,speech,(request,token) =>
+                Window.Dispatcher.InvokeAsync(() => ServeChat(request,token)).Task.Unwrap().GetAwaiter().GetResult());
+            RefreshServices();
+        }
+
+        internal void StopApi()
+        {
+            var live = api;
+            api = null;
+            live?.Dispose();
+        }
+
+        void RefreshServices()
+        {
+            bool running = api != null;
+            if (running) {
+                api.Arch = server == null ? Engine?.Architecture : null;
+                api.Context = server == null ? Engine?.Caps.Context ?? settings.Context : 0;
+                api.Model = server == null && model != null ? Path.GetFileNameWithoutExtension(model) : null;
+            }
+            Label("ServicesLabel").Text = running ? "Local services  ·  On" : "Local services";
+            Button("LocalTranscript").Visibility = server == null && speech.Whisper.Ready ? Visibility.Visible : Visibility.Collapsed;
+            Button("LocalTranscript").IsEnabled = !Busy;
+            Button("ServerToggle").Content = running ? "Stop server" : "Start server";
+            Button("OpenDemo").IsEnabled = running;
+            Label("ListenerStatus").Text = running ? "Listening on " + api.Address : "Local API off";
+            if (trayIcon != null) trayIcon.Text = running ? "Arcane Desktop · " + api.Address : "Arcane Desktop";
+        }
+
+        async Task ServeChat(ChatRequest job, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (closing || Busy || PanelOpen("Overlay")) throw new ServiceError(409,"Desktop is busy.");
+            if (server != null || model == null || Path.GetFileNameWithoutExtension(model) != job.Model)
+                throw new ServiceError(409,"Local model changed. Try again.");
+            cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var ct = cancel.Token;
+            try {
+                Refresh("API request…");
+                if (Engine == null || !Engine.Alive) {
+                    Unload();
+                    Engine = new Worker(settings.Engine,model,settings.Card,settings.Context,projector);
+                    using (ct.Register(Engine.Abort)) await Task.Run(Engine.Load,ct);
+                }
+                var worker = Engine;
+                using (ct.Register(worker.Abort)) await Task.Run(() => {
+                    var turn = new Turn("assistant","");
+                    int sent = 0;
+                    var stream = new ReplyStream(turn,() => {
+                        if (turn.Text.Length > sent) {
+                            job.Delta?.Invoke(turn.Text.Substring(sent));
+                            sent = turn.Text.Length;
+                        }
+                    });
+                    job.CompletionTokens = worker.Generate(job.Turns,job.Limit,x => stream.Push(x),
+                        new Generation(),() => stream.Push("<think>"));
+                    stream.Finish();
+                    job.Answer = turn.Text;
+                    job.PromptTokens = worker.Caps.PromptTokens;
+                    job.Reason = worker.LimitReason == null ? "stop" : "length";
+                },ct);
+            } catch (ArgumentException) {
+                throw new ServiceError(400,"Check the message format and available context.");
+            } catch {
+                Unload();
+                throw;
+            } finally { EndOperation(); }
+        }
+
+        internal async void ServicesPanel(bool show)
+        {
+            Get<Grid>("ServicesPanel").Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            Get<Grid>("Workspace").IsEnabled = !show;
+            if (!show) {
+                if (speaking == Button("PreviewVoice")) playback?.Cancel();
+                return;
+            }
+            Feedback(installing ? "Installing a speech pack…" : "");
+            Field("ApiPort").Text = services.Port.ToString();
+            Field("IdleMinutes").Text = services.Idle.ToString();
+            Field("NativeSpeech").Text = services.Native;
+            Field("Origins").Text = services.Origins;
+            Check("LoopbackApps").IsChecked = services.LoopbackApps;
+            Check("KeepTray").IsChecked = services.Tray;
+            Check("LaunchServer").IsChecked = services.LaunchServer;
+            Check("UpdateChecks").IsChecked = services.Updates;
+            try {
+                using (var key = Registry.CurrentUser.OpenSubKey(RunKey))
+                    Check("Login").IsChecked = key?.GetValue("ArcaneDesktop") as string == Startup;
+            } catch (Exception) { Check("Login").IsEnabled = false; }
+            RefreshServices();
+            PopulateVoices(services.Voice);
+            Field("DiagnosticReport").Text = "Reading hardware…";
+            try {
+                var devices = await Task.Run(Hardware.Discover);
+                Field("DiagnosticReport").Text = "Desktop " + Version.ToString(3) + " · " + Environment.OSVersion.VersionString +
+                    "\nEngine " + (settings.Edition ?? "portable or unselected") + " · GPU index " + settings.Card +
+                    "\nLevel Zero loader " + (File.Exists(Path.Combine(Environment.SystemDirectory,"ze_loader.dll")) ? "present" : "missing") +
+                    "\n" + string.Join("\n",devices.Select(g => g.Details)) + "\n" + Hardware.Guide(devices,settings.Edition) +
+                    "\nWorker " + (Engine?.Device ?? "idle") + " " + Engine?.Architecture + " " + Engine?.Memory +
+                    "\nPiper " + PackState(speech.Piper) + " · Whisper " + PackState(speech.Whisper) +
+                    "\n" + Label("ListenerStatus").Text;
+            } catch (Exception) { Field("DiagnosticReport").Text = "Hardware details unavailable."; }
+        }
+
+        static string PackState(SpeechPack pack) => pack.Loaded ? "loaded" : pack.Ready ? "installed" : "optional";
+        void PopulateVoices(string choice)
+        {
+            var list = Get<ComboBox>("Voice");
+            list.ItemsSource = speech.Voices(services.Native).ToArray();
+            list.SelectedItem = choice;
+            if (list.SelectedIndex < 0) list.SelectedIndex = 0;
+            void Pack(string id,SpeechPack pack) {
+                Button(id).Content = pack.Ready ? "Installed" : "Install";
+                Button(id).IsEnabled = !pack.Ready && !installing;
+            }
+            Pack("InstallPiper",speech.Piper);
+            Pack("InstallWhisper",speech.Whisper);
+        }
+
+        ServiceOptions FormOptions()
+        {
+            if (!int.TryParse(Field("ApiPort").Text,out int port) || !int.TryParse(Field("IdleMinutes").Text,out int idle))
+                throw new ArgumentException("Enter a port and idle time in minutes.");
+            var opt = new ServiceOptions {
+                Port=port, Idle=idle, Voice=(string)Get<ComboBox>("Voice").SelectedItem,
+                Native=Field("NativeSpeech").Text.Trim(), Origins=Field("Origins").Text.Trim(),
+                LoopbackApps=Check("LoopbackApps").IsChecked==true, Tray=Check("KeepTray").IsChecked==true,
+                LaunchServer=Check("LaunchServer").IsChecked==true, Updates=Check("UpdateChecks").IsChecked==true
+            };
+            opt.Validate();
+            return opt;
+        }
+
+        void ApplyServices(bool run)
+        {
+            var next = FormOptions();
+            if (run && api != null && Busy) throw new ArgumentException("Finish the active request before restarting the server.");
+            bool restart = api != null;
+            if (restart) StopApi();
+            try {
+                if (run) StartApi(next);
+                next.Save(settings.ServicePath);
+            } catch {
+                StopApi();
+                if (restart) StartApi(services);
+                RefreshServices();
+                throw;
+            }
+            services = next;
+            if (next.Tray) ShowTray(); else RemoveTray();
+            PopulateVoices(next.Voice);
+            RefreshServices();
+            if (Check("Login").IsEnabled) {
+                using (var key = Registry.CurrentUser.CreateSubKey(RunKey)) {
+                    if (Check("Login").IsChecked == true) key.SetValue("ArcaneDesktop",Startup);
+                    else if (key.GetValue("ArcaneDesktop") as string == Startup) key.DeleteValue("ArcaneDesktop",false);
+                }
+            }
+        }
+
+        void Browse(string url)
+        {
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute=true }); }
+            catch (Exception ex) { Feedback(ex.Message); }
+        }
+
+        void ShowTray()
+        {
+            if (trayIcon != null) return;
+            var menu = new Forms.ContextMenuStrip();
+            void Open() {
+                Window.Show();
+                Window.WindowState = WindowState.Normal;
+                Window.Activate();
+            }
+            menu.Items.Add("Open Desktop",null,(_,e) => Open());
+            menu.Items.Add("Local services",null,(_,e) => { Open(); if (!Editing) ServicesPanel(true); });
+            menu.Items.Add("Stop local server",null,(_,e) => { StopApi(); RefreshServices(); });
+            menu.Items.Add("Exit",null,(_,e) => {
+                if (installing) { Open(); ServicesPanel(true); return; }
+                exiting = true;
+                Window.Close();
+            });
+            trayIcon = new Forms.NotifyIcon {
+                Icon=System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location),
+                ContextMenuStrip=menu, Text="Arcane Desktop", Visible=true
+            };
+            trayIcon.DoubleClick += (_,e) => Open();
+        }
+
+        void RemoveTray()
+        {
+            if (trayIcon == null) return;
+            trayIcon.Visible = false;
+            trayIcon.ContextMenuStrip.Dispose();
+            trayIcon.Icon.Dispose();
+            trayIcon.Dispose();
+            trayIcon = null;
+        }
+
+        void CloseServices()
+        {
+            idleTimer.Stop();
+            StopApi();
+            playback?.Cancel();
+            RemoveTray();
+            _ = Task.Run(speech.Dispose);
+        }
+    }
+}

@@ -198,6 +198,7 @@ namespace ArcaneDesktop
 
         void EndOperation()
         {
+            lastActive = DateTime.UtcNow;
             cancel.Dispose();
             cancel = null;
             Refresh();

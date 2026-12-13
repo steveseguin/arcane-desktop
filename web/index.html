@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arcane · Local studio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f5fb;color:#212339;font:15px/1.55 "Segoe UI",system-ui,sans-serif}
+main,header{max-width:940px;margin:auto;padding:0 24px}header,.row,nav,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{padding-block:25px;justify-content:space-between}header strong{font-size:21px;letter-spacing:-.6px}
+svg{width:34px;vertical-align:middle;margin-right:8px}#address{font-size:13px;color:#595580}
+h1{font-size:clamp(28px,5vw,40px);letter-spacing:-1.4px;line-height:1.2;margin:24px 0 9px}p{margin:0 0 18px}
+p,footer,label,#status{color:#595d76}section{background:white;padding:clamp(18px,4vw,32px);border:1px solid #dddfea;border-radius:18px;box-shadow:0 10px 30px #31266c08}
+button,input,textarea,select{font:inherit;color:inherit;max-width:100%}button,a{font-weight:600;cursor:pointer}
+a{color:#5336c5}button{border:none;background:#efedfc;color:#5032bd;padding:10px 17px;border-radius:10px}
+button:hover{filter:brightness(.95)}button:disabled{opacity:.48;cursor:default}button.primary{background:#6144d3;color:white}
+nav{margin:28px 0 12px;gap:5px}nav button{background:none;color:#555972}nav [aria-pressed=true]{background:#e6e1ff;color:#4427ad}
+textarea,select,input{background:#fafaff;border:1px solid #d4d4e6;border-radius:10px;padding:10px 12px}
+textarea{width:100%;display:block;resize:vertical;font-size:17px;line-height:1.55;min-height:124px;margin:6px 0 16px}
+label{font-weight:600;font-size:13px}select{min-width:184px}#stop{color:#aa304b;background:#faebef}#status{margin:18px 0 0;font-size:14px}
+#output{white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px;border-top:1px solid #e8e7f0;padding:16px 0;margin-top:16px}
+#output:empty{display:none}footer{font-size:13px;margin:18px 0 28px;justify-content:space-between}#voiceRow{margin-bottom:16px}
+#address:before{content:"";background:#20986c;width:8px;height:8px;display:inline-block;border-radius:50%;margin-right:7px}
+#recording{width:100%;margin:6px 0 16px}button:focus-visible,textarea:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #a99df9;outline-offset:3px}
+[hidden]{display:none!important}@media(max-width:520px){main,header{padding-inline:15px}button{padding:10px 12px}nav{gap:0}header{padding-block:16px}h1{margin-top:8px}}
+</style>
+<script type="module" src="/demo.js"></script>
+</head>
+<body>
+<header><strong><svg viewBox="0 0 60 58" aria-hidden="true"><path fill="#684ce0" d="M1 54 26 5Q29 0 32 5L58 54H42L29 26 16 54Z"/><path fill="#38268c" d="M16 54 29 26 35 39 29 54Z"/><path fill="#b19bff" d="M49 0 52 8 60 11 52 14 49 22 46 14 38 11 46 8Z"/></svg>Arcane</strong><span id="address">Connecting…</span></header>
+<main>
+<h1>Local studio</h1>
+<p id="intro">Stream speech while it’s generated, or save a complete WAV file.</p>
+<nav aria-label="Service">
+<button data-tab="speech" aria-pressed="true">Speech</button>
+<button data-tab="chat" aria-pressed="false">Chat</button>
+<button data-tab="transcribe" aria-pressed="false">Transcribe</button>
+</nav>
+<section>
+<div class="row" id="voiceRow"><label for="voice">Voice</label><select id="voice"><option value="default">Desktop default</option></select></div>
+<div id="editor"><label for="text" id="caption">Text to read</label>
+<textarea id="text" rows="4" maxlength="8192">Welcome to Arcane. This voice is running on your computer. You can start listening before the entire message is ready.</textarea></div>
+<div id="upload" hidden><label for="recording">Audio file · up to 16 MiB</label><input id="recording" type="file" accept="audio/*"></div>
+<div class="row">
+<button class="primary" id="start">Stream audio</button><button id="save">Save WAV</button>
+<button id="stop" hidden>Stop</button><button id="read" hidden>Use in Speech</button>
+</div>
+<div id="output"></div>
+<div role="status" id="status">Checking Desktop…</div>
+</section>
+<footer><span>Requests go to Arcane Desktop on this PC.</span><a href="/arcane.js" download>Download JavaScript SDK ↓</a></footer>
+</main>
+</body></html>

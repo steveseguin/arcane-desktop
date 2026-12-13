@@ -183,6 +183,7 @@ internal static partial class Smoke
         try {
             Snapshot(win, "welcome");
             Snapshot(win, "compact", 844, 580);
+            await CheckServices(chat);
             chat.ShowLibrary(true);
             await chat.Scan();
             Snapshot(win, "library", 1120, 724);
@@ -226,6 +227,7 @@ internal static partial class Smoke
             ((ComboBox)win.FindName("Limit")).SelectedItem = 128;
             await chat.SaveSettings();
             Check(chat.Engine != null && chat.Engine.Alive, "load via settings " + Label("Notice").Text);
+            await CheckApiModel(chat);
             Check(new Preferences(file).Limit == 128, "preferences round-trip");
             Console.WriteLine(chat.Engine.Device + " " + chat.Engine.Architecture);
             Snapshot(win, "ready");

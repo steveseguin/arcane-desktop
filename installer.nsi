@@ -83,6 +83,12 @@ Section "Uninstall"
     MessageBox MB_OK|MB_ICONSTOP "Close Arcane Desktop before uninstalling." /SD IDOK
     Abort
   Delete "${LINK}"
+  !ifndef SMOKE
+    ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "ArcaneDesktop"
+    ${If} $0 == '"$INSTDIR\ArcaneDesktop.exe" --tray'
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "ArcaneDesktop"
+    ${EndIf}
+  !endif
   Delete "$INSTDIR\Uninstall.exe"
   DeleteRegKey HKCU "${KEY}"
   RMDir "$INSTDIR"

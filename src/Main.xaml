@@ -117,6 +117,12 @@
                 <TextBlock x:Name="Runtime" Margin="0,4,0,0" Text="No engine selected" FontSize="13" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
             </Border>
+            <Button x:Name="Services" HorizontalContentAlignment="Left" Padding="9,9" FontWeight="SemiBold">
+              <StackPanel Orientation="Horizontal">
+                <Path Stroke="{StaticResource Ink}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="0,0,10,0" VerticalAlignment="Center" Data="M1,7 V11 M5,4 V14 M9,1 V17 M13,5 V13 M17,7 V11"/>
+                <TextBlock x:Name="ServicesLabel" Text="Local services"/>
+              </StackPanel>
+            </Button>
             <Button x:Name="Server" HorizontalContentAlignment="Left" Padding="9,10" FontWeight="SemiBold">
               <StackPanel Orientation="Horizontal">
                 <TextBlock Style="{StaticResource Glyph}" Text="&#xE839;" Margin="0,0,10,0"/>
@@ -226,6 +232,7 @@
                   <TextBlock Style="{StaticResource Glyph}" Text="&#xE723;"/>
                 </Button>
                 <Button x:Name="Options" DockPanel.Dock="Left" Content="Chat options" Foreground="{StaticResource Violet}" Padding="7,5" FontSize="13"/>
+                <Button x:Name="LocalTranscript" DockPanel.Dock="Left" Content="Transcribe" Visibility="Collapsed" Foreground="{StaticResource Violet}" Padding="6,5" FontSize="13" ToolTip="Transcribe a recording with local Whisper"/>
                 <TextBlock x:Name="Inputs" VerticalAlignment="Center" FontSize="12" Margin="6,0" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}"/>
               </DockPanel>
             </StackPanel>
@@ -322,6 +329,104 @@
               </Expander>
             </StackPanel>
           </ScrollViewer>
+        </DockPanel>
+      </Border>
+    </Grid>
+    <Grid x:Name="ServicesPanel" Visibility="Collapsed" Background="#550E1026">
+      <Border Width="636" Margin="0,14" VerticalAlignment="Center" Background="White" CornerRadius="20" Padding="24,20">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+            <Button x:Name="ServicesClose" DockPanel.Dock="Right" Content="Close" Foreground="{StaticResource Muted}" Padding="10,4"/>
+            <TextBlock Text="Local services" FontSize="23" FontWeight="SemiBold"/>
+          </DockPanel>
+          <StackPanel DockPanel.Dock="Bottom">
+            <TextBlock x:Name="ServiceStatus" Foreground="{StaticResource Violet}" TextWrapping="Wrap" Margin="0,8,0,0" MaxHeight="56"/>
+            <DockPanel Margin="0,12,0,0">
+              <Button x:Name="SaveServices" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Save settings"/>
+              <TextBlock x:Name="ListenerStatus" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+            </DockPanel>
+          </StackPanel>
+          <TabControl x:Name="ServiceTabs" BorderBrush="{StaticResource Line}" Padding="16,13">
+            <TabControl.Resources>
+              <Style TargetType="TabItem">
+                <Setter Property="Padding" Value="13,7"/>
+                <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+              </Style>
+              <Style TargetType="CheckBox"><Setter Property="Margin" Value="0,9,0,0"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+            </TabControl.Resources>
+            <TabItem Header="Browser API">
+              <StackPanel>
+                <TextBlock Text="Serve this PC only" FontSize="17" FontWeight="SemiBold"/>
+                <TextBlock Text="Local apps can send speech requests and use the selected model for text chat. They cannot read your Desktop conversations." TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,5,0,10"/>
+                <DockPanel>
+                  <Button x:Name="ServerToggle" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Start server" Margin="9,0,0,0"/>
+                  <Button x:Name="OpenDemo" DockPanel.Dock="Right" Style="{StaticResource Tile}" Content="Open demo" Margin="9,0,0,0"/>
+                  <TextBlock Text="http://127.0.0.1:" VerticalAlignment="Center"/>
+                  <TextBox x:Name="ApiPort" Style="{StaticResource Input}" Width="76" HorizontalAlignment="Left" MaxLength="5" AutomationProperties.Name="Local API port"/>
+                </DockPanel>
+                <CheckBox x:Name="LaunchServer" Content="Start the server when Desktop opens"/>
+                <CheckBox x:Name="LoopbackApps" Content="Allow browser apps on localhost and loopback ports"/>
+                <TextBlock Text="Other trusted browser origins · optional" Style="{StaticResource Label}" Margin="0,13,0,5"/>
+                <TextBox x:Name="Origins" AutomationProperties.Name="Allowed web origins" Style="{StaticResource Input}" MaxLength="1024"/>
+                <TextBlock Text="Separate exact origins with commas. Only add sites you trust. Other local programs can access the server while it runs." TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,6,0,0"/>
+              </StackPanel>
+            </TabItem>
+            <TabItem Header="Speech">
+              <StackPanel>
+                <TextBlock Text="Read aloud" FontSize="17" FontWeight="SemiBold"/>
+                <DockPanel Margin="0,7,0,6">
+                  <Button x:Name="PreviewVoice" DockPanel.Dock="Right" Content="Preview" Style="{StaticResource Tile}" Margin="9,0,0,0"/>
+                  <ComboBox x:Name="Voice" AutomationProperties.Name="Speech voice" Padding="8,6"/>
+                </DockPanel>
+                <TextBlock Text="Automatic tries a configured Arcane voice first, then Piper, then a Windows voice. Only the visible answer is read." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13"/>
+                <TextBlock Text="Native speech server · optional loopback URL" Style="{StaticResource Label}" Margin="0,10,0,4"/>
+                <TextBox x:Name="NativeSpeech" AutomationProperties.Name="Native speech server" Style="{StaticResource Input}" MaxLength="120"/>
+                <DockPanel Margin="0,11,0,0">
+                  <Button x:Name="InstallPiper" DockPanel.Dock="Right" Content="Install" Padding="12,6" Style="{StaticResource Tile}"/>
+                  <TextBlock Text="Piper · English neural voice" VerticalAlignment="Center"/>
+                </DockPanel>
+                <DockPanel Margin="0,6,0,0">
+                  <Button x:Name="InstallWhisper" DockPanel.Dock="Right" Content="Install" Padding="12,6" Style="{StaticResource Tile}"/>
+                  <TextBlock Text="Whisper Small · Speech recognition" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock Text="Optional CPU packs use Python 3.11+ and download separately. Use Transcribe to insert a recording into a local draft." TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,7,0,0"/>
+              </StackPanel>
+            </TabItem>
+            <TabItem Header="Desktop">
+              <StackPanel>
+                <TextBlock Text="Background activity" FontSize="17" FontWeight="SemiBold"/>
+                <CheckBox x:Name="KeepTray" Content="Keep Desktop running in the system tray when I close it"/>
+                <CheckBox x:Name="Login" Content="Start Desktop in the tray when I sign in to Windows"/>
+                <DockPanel Margin="0,13,0,10">
+                  <TextBox x:Name="IdleMinutes" DockPanel.Dock="Right" Width="70" MaxLength="4" Style="{StaticResource Input}" AutomationProperties.Name="Idle minutes"/>
+                  <TextBlock Text="Idle timeout in minutes (0 keeps models loaded)" VerticalAlignment="Center"/>
+                </DockPanel>
+                <Border BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+                  <StackPanel>
+                    <TextBlock Text="Desktop updates" FontSize="17" FontWeight="SemiBold"/>
+                    <CheckBox x:Name="UpdateChecks" Content="Check GitHub for new Desktop previews and releases at launch"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                      <Button x:Name="CheckNow" Style="{StaticResource Tile}" Content="Check now"/>
+                      <Button x:Name="DesktopReleases" Content="View releases ↗" Foreground="{StaticResource Violet}"/>
+                    </StackPanel>
+                    <TextBlock Text="Notifications only. You choose when to download and install." FontSize="12" Foreground="{StaticResource Muted}" Margin="0,9,0,0"/>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </TabItem>
+            <TabItem Header="Diagnostics">
+              <StackPanel>
+                <TextBlock Text="Compatibility report" FontSize="17" FontWeight="SemiBold"/>
+                <TextBox x:Name="DiagnosticReport" AutomationProperties.Name="Compatibility report" IsReadOnly="True" BorderThickness="0" Background="#F6F5FC" FontSize="13" Padding="10" TextWrapping="Wrap" Height="188" VerticalScrollBarVisibility="Auto" Margin="0,8,0,10"/>
+                <StackPanel Orientation="Horizontal">
+                  <Button x:Name="CopyReport" Style="{StaticResource Tile}" Content="Copy report"/>
+                  <Button x:Name="ReportIssue" Foreground="{StaticResource Violet}" Content="Open GitHub form ↗"/>
+                </StackPanel>
+                <TextBlock Text="Review before sharing. Paths, prompts and chat history are excluded." FontSize="12" Foreground="{StaticResource Muted}" Margin="0,7,0,0"/>
+              </StackPanel>
+            </TabItem>
+          </TabControl>
         </DockPanel>
       </Border>
     </Grid>
