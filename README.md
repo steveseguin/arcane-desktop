@@ -30,15 +30,30 @@ Optionally pass an engine, a model, or both for this launch.
 .\build\ArcaneDesktop.exe --engine 'C:\Arcane\arcane.exe' --model 'C:\Models\chat.gguf'
 ```
 
-For a per-user installer, install NSIS 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.1.0.exe`. It contains the app and uninstaller. Close the app before upgrading. Building a package leaves installation and publication to the operator.
+For a per-user installer, install NSIS 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.1.1.exe`. It contains the app and uninstaller. Close the app before upgrading. Building a package leaves installation and publication to the operator.
 
 ## Compatibility
 
-Desktop uses the engine's [worker protocol](https://github.com/steveseguin/b70-optimization-lab/blob/main/arcane/ARCHITECTURE.md#worker-pipe-protocol). It reads capabilities and the vocabulary at model load, then streams UTF-8 text. It requests native chat formatting with `TC` when advertised. For dense Qwen2 and Qwen3 it uses the engine's tokenizer with ChatML controls, keeping user text separate from control tokens. Other families without a native template produce a diagnostic.
+Desktop uses the engine's [worker protocol](https://github.com/steveseguin/b70-optimization-lab/blob/main/arcane/ARCHITECTURE.md#worker-pipe-protocol). It reads capabilities and the vocabulary at model load, then streams UTF-8 text. It requests native chat formatting with `TC` when advertised. For dense Qwen2, Qwen3 and SmolLM2 Instruct it uses the engine's tokenizer with ChatML controls, keeping user text separate from control tokens. SmolLM2 reports `arch=llama`, so Desktop checks its vocabulary size, EOS and control IDs before applying its default system message. This fallback cannot distinguish every fine-tune that shares the same vocabulary. [Engine template support is tracked upstream](https://github.com/steveseguin/b70-optimization-lab/issues/384).
 
 This version uses one GPU, FP16 KV and greedy text generation. The app sends the current conversation on each turn. If the prompt fills the context, start a new chat or increase the context in **Engine settings**. The reply limit includes any thinking text returned by the model.
 
-**Windows 11 validation** used the Core Ultra 7 265K iGPU (Xe-LPG), Intel driver `32.0.101.9261` and [Arcane 13ba0eb5ee](https://github.com/steveseguin/b70-optimization-lab/commit/13ba0eb5ee34aee0d5f9c61b221b726f69d997e8) with Qwen2.5-0.5B-Instruct Q8_0 and Qwen3-0.6B Q4_K_M. Paths with spaces and Unicode worked with the engine and oneAPI directories off PATH. Physical B70 inference, other model families and a clean Windows account without oneAPI remain unverified.
+### Windows 11 results
+
+Desktop 0.1.1 with [Arcane 13ba0eb5ee](https://github.com/steveseguin/b70-optimization-lab/commit/13ba0eb5ee34aee0d5f9c61b221b726f69d997e8) ran on a Core Ultra 7 265K iGPU (Xe-LPG), driver `32.0.101.9261`. Each passing GGUF loaded in the installed app, produced two replies and unloaded. The two smallest models answered 2 + 2 correctly but missed the follow-up asking them to add one.
+
+| Model | Tested GGUF | Result |
+| --- | --- | --- |
+| SmolLM2 135M Instruct | [Q8_0](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/blob/09816acd5d99df7be770d85ea30822623dab342c/SmolLM2-135M-Instruct-Q8_0.gguf) | Pass |
+| SmolLM2 360M Instruct | [Q4_K_M](https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/blob/7be6f65f1db715fe5dc5a4634c0d459b4eed42ec/SmolLM2-360M-Instruct-Q4_K_M.gguf) | Pass |
+| Qwen2 0.5B Instruct | [Q4_K_M](https://huggingface.co/Qwen/Qwen2-0.5B-Instruct-GGUF/blob/198f08841147e5196a6a69bd0053690fb1fd3857/qwen2-0_5b-instruct-q4_k_m.gguf) | Pass |
+| Qwen2.5 0.5B Instruct | [Q8_0](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q8_0.gguf) | Pass |
+| Qwen2.5 Coder 0.5B Instruct | [Q8_0](https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/blob/ebb2015119c907b064c512bf053e945850b5875f/qwen2.5-coder-0.5b-instruct-q8_0.gguf) | Pass |
+| Qwen3 0.6B | [Q4_K_M](https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/blob/50968a4468ef4233ed78cd7c3de230dd1d61a56b/Qwen3-0.6B-Q4_K_M.gguf) | Pass |
+| Qwen2.5 Coder 0.5B Instruct | Q4_K_M | [Q5_0 embeddings fail at the first prompt](https://github.com/steveseguin/b70-optimization-lab/issues/383). Use Q8_0. |
+| Gemma 4 E4B and 12B Instruct | Q8_0 | [Excluded by the Xe-LPG engine](https://github.com/steveseguin/b70-optimization-lab/issues/385) |
+
+The installed engine also matched the [Xe-LPG reference test](https://github.com/steveseguin/b70-optimization-lab/blob/main/arcane/tests/check_xe_lpg.py) for all 153 Qwen2.5 and Qwen3 token IDs. Portable engine and model paths with spaces and Unicode worked with oneAPI and Arcane off PATH. Physical B70 inference and a clean Windows account without oneAPI remain unverified.
 
 ## Test
 
@@ -53,6 +68,11 @@ $test = @{
     SecondModel = 'C:\Models\Qwen3-0.6B-Q4_K_M.gguf'
 }
 .\build.ps1 -Test @test
+
+# After installing both packages, run in an unlocked Windows session.
+.\tests\installed.ps1 -Models @($test.Model, $test.SecondModel)
 ```
+
+The [installed test](tests/installed.ps1) uses Windows UI Automation to drive the app targeted by the Start menu shortcut. It opens the file picker, sends two messages per GGUF, checks for nonempty answers, unloads each model and checks shutdown. It uses your current engine selection. Windows may remember the most recent model folder.
 
 The [app test](tests/Smoke.cs) checks engine discovery through a temporary registry key, streaming, follow-up messages, cancellation, recovery, context overflow, model replacement and shutdown. It writes previews under `build`. The [installer test](tests/setup.ps1) redirects setup to `build\test install` and `HKCU\Software\ArcaneDesktopSetupSmoke`, verifies a reinstall and shortcut, then checks that uninstall preserves unrelated files. Neither test changes your installed engine or desktop preferences.

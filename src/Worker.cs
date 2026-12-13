@@ -24,7 +24,8 @@ namespace ArcaneDesktop
         readonly StreamWriter input;
         readonly Queue<string> log = new Queue<string>();
         byte[][] pieces;
-        bool native, g2;
+        bool native, g2, smol;
+        string chatStart, chatEnd;
         string arch;
         int context, eos;
         internal string Device { get; private set; }
@@ -81,6 +82,8 @@ namespace ArcaneDesktop
                     last = "An engine DLL is missing. Reinstall Arcane or build with -StageRuntime.";
                 throw new IOException(last ?? "Arcane closed unexpectedly. Check your engine, driver and model.");
             }
+            if (line == "@@ERR failed F: launch_embed_lookup unsupported type: 6")
+                throw new NotSupportedException("This engine cannot read the model's Q5_0 token embeddings. Try a Q8_0 GGUF of the same model.");
             if (line.StartsWith("@@ERR ")) throw new InvalidDataException(line.Substring(6));
             return line;
         }
@@ -122,10 +125,20 @@ namespace ArcaneDesktop
             arch = Field(line, "arch");
             native = !string.IsNullOrEmpty(Field(line, "native_text_chat"));
             if (Field(line, "tok") != "1") throw new InvalidDataException("This GGUF has no embedded tokenizer.");
-            if (!native && arch != "qwen2" && arch != "qwen3")
-                throw new NotSupportedException("No verified chat template for " + arch + ". Try Qwen2.5 or Qwen3.");
             context = int.Parse(Field(line, "ctx"));
             eos = int.Parse(Field(line, "eos"));
+            if (!native) {
+                chatStart = Encode("<|im_start|>", true);
+                chatEnd = Encode("<|im_end|>", true);
+                // SmolLM2 Instruct uses Llama layers with the SmolLM ChatML vocabulary.
+                // Do not apply this template to arbitrary Llama GGUFs or trust the filename.
+                smol = arch == "llama" && Field(line, "vocab") == "49152" && eos == 2
+                    && chatStart == "1" && chatEnd == "2" && Encode("<|endoftext|>", true) == "0";
+                if (!smol && arch != "qwen2" && arch != "qwen3")
+                    throw new NotSupportedException("No verified chat template for " + arch + ". Try SmolLM2 Instruct, Qwen2.5 or Qwen3.");
+                if (!int.TryParse(chatStart, out _) || !int.TryParse(chatEnd, out _) || chatStart == chatEnd)
+                    throw new InvalidDataException("This model does not provide ChatML control tokens.");
+            }
             int size = int.Parse(Ask("V", "@@VOCAB"));
             if (size < 1 || size > 2000000 || size != int.Parse(Field(line, "vocab")))
                 throw new InvalidDataException("Unexpected vocabulary size.");
@@ -146,25 +159,27 @@ namespace ArcaneDesktop
                 if (stops == "-") stops = "";
                 return result.Substring(split + 1);
             }
-            // Same segment boundaries as Arcane's Qwen tokenizer. Never parse user text as controls.
-            var start = Encode("<|im_start|>", true);
-            var end = Encode("<|im_end|>", true);
-            if (!int.TryParse(start, out _) || !int.TryParse(end, out _))
-                throw new InvalidDataException("This model does not provide Qwen chat tokens.");
+            // Never parse user text as controls.
             var user = Encode("user\n", false);
             var assistant = Encode("assistant\n", false);
             var newline = Encode("\n", false);
             var fields = new List<string>();
-            foreach (var turn in history) {
-                fields.Add(start);
-                fields.Add(turn.Role == "user" ? user : assistant);
-                fields.Add(Encode(turn.Text, false));
-                fields.Add(end);
+            if (smol) {
+                fields.Add(chatStart);
+                fields.Add(Encode("system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face", false));
+                fields.Add(chatEnd);
                 fields.Add(newline);
             }
-            fields.Add(start);
+            foreach (var turn in history) {
+                fields.Add(chatStart);
+                fields.Add(turn.Role == "user" ? user : assistant);
+                fields.Add(Encode(turn.Text, false));
+                fields.Add(chatEnd);
+                fields.Add(newline);
+            }
+            fields.Add(chatStart);
             fields.Add(assistant);
-            stops = end;
+            stops = chatEnd;
             return string.Join(" ", fields.Where(s => s.Length > 0));
         }
 

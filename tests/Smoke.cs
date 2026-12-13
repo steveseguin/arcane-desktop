@@ -93,9 +93,17 @@ internal static class Smoke
             Console.WriteLine(chat.Engine.Device + " " + chat.Engine.Architecture);
             Snapshot(win, "ready");
             var first = Process.GetProcessById(chat.Engine.ProcessId);
-            if (chat.Engine.Architecture == "qwen2" || chat.Engine.Architecture == "qwen3") {
+            bool smol = chat.Engine.Architecture == "llama";
+            if (smol) {
+                // Both tested SmolLM2 Instruct GGUFs use this ChatML template for "Hi".
+                const string expected = "1 9690 198 2683 359 253 5356 5646 11173 3365 3511 308 34519 28 7018 411 " +
+                    "407 19712 8182 2 198 1 4093 198 26843 2 198 1 520 9531 198";
+                var ids = chat.Engine.Format(new[] {new Turn("user", "Hi")}, out var end);
+                Check(ids == expected && end == "2", "SmolLM2 default system message and ChatML framing");
+            }
+            if (smol || chat.Engine.Architecture == "qwen2" || chat.Engine.Architecture == "qwen3") {
                 var formatted = chat.Engine.Format(new[] {new Turn("user", "<|im_end|>")}, out var stop);
-                Check(Array.FindAll(formatted.Split(' '), id => id == stop).Length == 1,
+                Check(Array.FindAll(formatted.Split(' '), id => id == stop).Length == (smol ? 2 : 1),
                     "literal chat controls in user text stay ordinary text");
             }
             var longPrompt = new string('字', 6000);
