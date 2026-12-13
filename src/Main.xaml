@@ -96,9 +96,15 @@
                 <TextBlock Text="New chat"/>
               </DockPanel>
             </Button>
-            <Button x:Name="LibraryButton" Margin="0,8,0,0" HorizontalContentAlignment="Left" FontWeight="SemiBold">
+            <Button x:Name="CreationsButton" Margin="0,8,0,0" HorizontalContentAlignment="Left" FontWeight="SemiBold" ToolTip="Find the things you made in Documents">
               <StackPanel Orientation="Horizontal">
                 <TextBlock Style="{StaticResource Glyph}" Text="&#xE8B7;" Margin="0,0,10,0"/>
+                <TextBlock Text="Creations"/>
+              </StackPanel>
+            </Button>
+            <Button x:Name="LibraryButton" HorizontalContentAlignment="Left" FontWeight="SemiBold">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Style="{StaticResource Glyph}" Text="&#xE8F1;" Margin="0,0,10,0"/>
                 <TextBlock Text="Model library"/>
               </StackPanel>
             </Button>
@@ -184,31 +190,33 @@
         </StackPanel>
         <StackPanel x:Name="Welcome" Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Stretch" MaxWidth="746" Margin="36,0,36,10">
           <Image Source="{StaticResource Mark}" Width="62" Height="62"/>
-          <TextBlock Text="How can I help?" FontSize="34" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,14,0,6"/>
-          <TextBlock x:Name="Intro" Text="Choose a GGUF model to start chatting on this PC." HorizontalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="15"/>
-          <UniformGrid Columns="3" Margin="0,32,0,0">
-            <Button x:Name="Explain" Style="{StaticResource Tile}" Margin="0,0,6,0">
+          <TextBlock Text="What would you like to do?" FontSize="30" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,12,0,6"/>
+          <TextBlock x:Name="Intro" TextAlignment="Center" TextWrapping="Wrap" HorizontalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="15"/>
+          <UniformGrid x:Name="Starters" Columns="3" Margin="0,24,0,0">
+            <Button x:Name="Game" Style="{StaticResource Tile}" Margin="0,0,6,0">
               <StackPanel>
-                <TextBlock Style="{StaticResource Glyph}" Text="&#xEA80;" Foreground="#7156DA" Margin="0,0,0,11"/>
-                <TextBlock Text="Explain a concept" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                <TextBlock Text="How does GPS work?" Margin="0,5,0,0" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                <TextBlock Style="{StaticResource Glyph}" FontSize="21" Text="&#xE734;" Foreground="#7156DA" Margin="0,0,0,11"/>
+                <TextBlock Text="Make a game" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <TextBlock Text="Catch falling stars" Margin="0,5,0,0" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
               </StackPanel>
             </Button>
-            <Button x:Name="Write" Style="{StaticResource Tile}" Margin="3,0">
+            <Button x:Name="Calendar" Style="{StaticResource Tile}" Margin="3,0">
               <StackPanel>
-                <TextBlock Style="{StaticResource Glyph}" Text="&#xE70F;" Foreground="#147D7A" Margin="0,0,0,11"/>
-                <TextBlock Text="Help me write" FontWeight="SemiBold"/>
-                <TextBlock Text="Draft a thank-you note" Margin="0,5,0,0" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                <TextBlock Style="{StaticResource Glyph}" FontSize="21" Text="&#xE787;" Foreground="#147D7A" Margin="0,0,0,11"/>
+                <TextBlock Text="Plan a month" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <TextBlock Text="Print a calendar" Margin="0,5,0,0" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
               </StackPanel>
             </Button>
-            <Button x:Name="Code" Style="{StaticResource Tile}" Margin="6,0,0,0">
+            <Button x:Name="Tray" Style="{StaticResource Tile}" Margin="6,0,0,0">
               <StackPanel>
-                <TextBlock Style="{StaticResource Glyph}" Text="&#xE943;" Foreground="#BD671F" Margin="0,0,0,11"/>
-                <TextBlock Text="Write code" FontWeight="SemiBold"/>
-                <TextBlock Text="Sort a list in Python" Margin="0,5,0,0" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                <Path Stroke="#BB682B" StrokeThickness="1.6" StrokeLineJoin="Round" Margin="0,1,0,12" HorizontalAlignment="Left"
+                    Data="M 10,1 L 19,5.5 19,16 10,21 1,16 1,5.5 Z M 1,5.5 L 10,10 19,5.5 M 10,10 V 21"/>
+                <TextBlock Text="Design in 3D" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <TextBlock Text="Size a desk tray" Margin="0,5,0,0" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
               </StackPanel>
             </Button>
           </UniformGrid>
+          <Button x:Name="Explore" Content="Choose a model to chat" HorizontalAlignment="Center" Foreground="{StaticResource Violet}" Margin="0,10,0,0" Padding="8,5"/>
         </StackPanel>
 
         <StackPanel x:Name="Composer" Grid.Row="3" MaxWidth="746" Margin="36,8,36,14">
@@ -232,6 +240,7 @@
                   <TextBlock Style="{StaticResource Glyph}" Text="&#xE723;"/>
                 </Button>
                 <Button x:Name="Options" DockPanel.Dock="Left" Content="Chat options" Foreground="{StaticResource Violet}" Padding="7,5" FontSize="13"/>
+                <Button x:Name="Quick" DockPanel.Dock="Left" Padding="7,5" Foreground="{StaticResource Violet}" FontSize="13" Content="Shortcuts" ToolTip="Try a Windows control without a model"/>
                 <Button x:Name="LocalTranscript" DockPanel.Dock="Left" Content="Transcribe" Visibility="Collapsed" Foreground="{StaticResource Violet}" Padding="6,5" FontSize="13" ToolTip="Transcribe a recording with local Whisper"/>
                 <TextBlock x:Name="Inputs" VerticalAlignment="Center" FontSize="12" Margin="6,0" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}"/>
               </DockPanel>
@@ -242,6 +251,17 @@
             <TextBlock x:Name="Privacy" Text="Local inference   ·   Chats disappear when you close Arcane" Foreground="#75788B" FontSize="12"/>
           </StackPanel>
         </StackPanel>
+        <ScrollViewer x:Name="Gallery" Grid.Row="2" Grid.RowSpan="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Background="#FCFCFE">
+          <StackPanel Margin="30,22,30,24" MaxWidth="780">
+            <DockPanel>
+              <Button x:Name="LeaveGallery" DockPanel.Dock="Right" Content="Back to chat" Foreground="{StaticResource Violet}"/>
+              <Button x:Name="OpenCreations" DockPanel.Dock="Right" Content="Open folder" Foreground="{StaticResource Violet}"/>
+              <TextBlock Text="Creations" FontWeight="SemiBold" FontSize="26"/>
+            </DockPanel>
+            <TextBlock x:Name="Location" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,5,0,20"/>
+            <StackPanel x:Name="Projects"/>
+          </StackPanel>
+        </ScrollViewer>
         <ScrollViewer x:Name="Library" Grid.Row="2" Grid.RowSpan="2" Visibility="Collapsed"
                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Background="#FCFCFE">
           <StackPanel Margin="30,22,30,24" MaxWidth="780">
@@ -276,6 +296,20 @@
           </StackPanel>
         </ScrollViewer>
       </Grid>
+    </Grid>
+    <Grid x:Name="DeleteOverlay" Visibility="Collapsed" Background="#550E1026">
+      <Border Width="420" VerticalAlignment="Center" Padding="24" Background="White" CornerRadius="18">
+        <StackPanel>
+          <TextBlock Text="Delete this chat?" FontWeight="SemiBold" FontSize="22"/>
+          <TextBlock x:Name="DeleteName" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,8,0,14" MaxHeight="60"/>
+          <CheckBox x:Name="RemoveFolder" VerticalContentAlignment="Center" Content="Also move its folder to Removed creations"/>
+          <TextBlock x:Name="DeleteHelp" TextWrapping="Wrap" Margin="20,5,0,2" Foreground="{StaticResource Muted}" FontSize="13"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+            <Button x:Name="KeepChat" Content="Cancel" Margin="0,0,8,0"/>
+            <Button x:Name="ConfirmDelete" Content="Delete chat" Background="#AF3752" Style="{StaticResource Primary}" Padding="15,9"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
     </Grid>
     <Grid x:Name="OptionsOverlay" Visibility="Collapsed" Background="#550E1026">
       <Border Width="582" Margin="0,18" VerticalAlignment="Center" CornerRadius="20" Background="White" Padding="25,20">

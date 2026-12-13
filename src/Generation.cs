@@ -10,7 +10,7 @@ namespace ArcaneDesktop
     internal sealed class Turn
     {
         internal readonly string Role;
-        internal string Text, Reasoning = "", Notice, ToolId, Metrics;
+        internal string Text, Reasoning = "", Notice, ToolId, Metrics, Creation;
         internal bool Raw;
         internal readonly List<Attachment> Files = new List<Attachment>();
         internal readonly List<ToolCall> Calls = new List<ToolCall>();

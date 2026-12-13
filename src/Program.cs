@@ -6,7 +6,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Arcane Desktop")]
 [assembly: AssemblyProduct("Arcane Desktop")]
-[assembly: AssemblyVersion("0.4.0.0")]
+[assembly: AssemblyVersion("0.5.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace ArcaneDesktop
@@ -37,7 +37,6 @@ namespace ArcaneDesktop
                     initialized = true;
                     chat.StartServices(tray);
                     if (model != null) await chat.OpenModel(model);
-                    else chat.ShowLibrary(true);
                 };
                 return app.Run(chat.Window);
             } catch (Exception ex) {
@@ -59,6 +58,7 @@ namespace ArcaneDesktop
         internal string Edition => string.Equals(Engine, Installed, StringComparison.OrdinalIgnoreCase) ? Target : null;
         readonly string file, uninstallKey;
         internal string HistoryPath => Path.ChangeExtension(file, ".chats");
+        internal string CreationsRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Arcane Creations");
         internal string ServicePath => Path.ChangeExtension(file, ".services");
 
         internal void RefreshInstallation()

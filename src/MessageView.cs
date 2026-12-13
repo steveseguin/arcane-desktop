@@ -45,6 +45,7 @@ namespace ArcaneDesktop
             var header = new DockPanel { Margin = new Thickness(2,0,0,6) };
             var copy = ActionButton("Copy", () => CopyText(turn.Text));
             if (!user) {
+                if (server == null && !turn.Raw) AddAnswerMenu(header,turn);
                 DockPanel.SetDock(copy, Dock.Right);
                 header.Children.Add(copy);
                 header.Children.Add(new Image { Source = Window.Icon, Width = 18, Height = 18, Margin = new Thickness(0,0,8,0) });
@@ -87,13 +88,15 @@ namespace ArcaneDesktop
                     listen = ActionButton("Read aloud", async () => await PlaySpeech(turn.Text, listen, services.Voice, services.Native));
                     AutomationProperties.SetAutomationId(listen,"ReadAloud");
                     DockPanel.SetDock(listen,Dock.Right);
-                    header.Children.Insert(0, listen);
+                    header.Children.Insert(server == null && !turn.Raw ? 1 : 0, listen);
                     var save = ActionButton("Save WAV", async () => await SaveSpeech(turn.Text));
                     AutomationProperties.SetAutomationId(save,"SaveWave");
                     DockPanel.SetDock(save,Dock.Right);
-                    header.Children.Insert(0,save);
+                    header.Children.Insert(server == null && !turn.Raw ? 1 : 0,save);
                 }
-                if (HasMarkup(turn.Text)) {
+                if (turn.Creation != null && server == null) {
+                    ShowCreation(panel,turn,body);
+                } else if (HasMarkup(turn.Text)) {
                     panel.Children.Remove(body);
                     RenderMarkdown(panel, turn.Text);
                 }
@@ -107,7 +110,7 @@ namespace ArcaneDesktop
                     panel.Children.Add(new TextBlock { Foreground = Brushes.SaddleBrown, Text = turn.Notice,
                         TextWrapping = TextWrapping.Wrap, FontSize = 13, Margin = new Thickness(2,8,2,4) });
                 }
-                if (last && History.Count >= 2 && History[History.Count-2].Role == "user") {
+                if (turn.Creation == null && last && History.Count >= 2 && History[History.Count-2].Role == "user") {
                     var retry = ActionButton("Retry", async () => {
                         if (Busy || turn != History.LastOrDefault()) return;
                         if (Prompt.Text.Length > 0 || pending.Count > 0) { Notice("Send or clear your draft before retrying."); return; }

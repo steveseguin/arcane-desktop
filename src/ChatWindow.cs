@@ -30,7 +30,7 @@ namespace ArcaneDesktop
         TextBlock Label(string name) => Get<TextBlock>(name);
         Button Button(string name) => Get<Button>(name);
         Brush Brush(string key) => (Brush)Window.Resources[key];
-        bool Editing => PanelOpen("Overlay") || PanelOpen("OptionsOverlay") || PanelOpen("ServerOverlay") || PanelOpen("ServicesPanel");
+        bool Editing => PanelOpen("Overlay") || PanelOpen("OptionsOverlay") || PanelOpen("ServerOverlay") || PanelOpen("ServicesPanel") || PanelOpen("DeleteOverlay");
 
         internal ChatWindow(Preferences preferences)
         {
@@ -67,30 +67,30 @@ namespace ArcaneDesktop
             InitializeLibrary();
             InitializeOptions();
             InitializeAttachments();
+            InitializeCreations();
             InitializeHistory();
             InitializeServices();
             Button("NewChat").Click += (_, e) => SelectChat(new List<Turn>());
             Button("ClearChats").Click += (_, e) => {
                 bool persist = server == null && saved.Enabled;
-                if (MessageBox.Show(Window, persist ? "Delete all open and saved local chats?" : "Remove all chats from this session?", "Clear chats",
+                if (MessageBox.Show(Window, (persist ? "Delete all open and saved local chats?" : "Remove all chats from this session?") +
+                    "\n\nYour creations stay in Documents.", "Clear chats",
                     MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes) {
                     if (persist && !StoreHistory(new List<List<Turn>>())) return;
                     chats.Clear();
                     SelectChat(new List<Turn>());
                 }
             };
-            Button("Explain").Click += (_, e) => Draft("Explain how GPS works in simple terms.");
-            Button("Write").Click += (_, e) => Draft("Draft a short thank-you note for ");
-            Button("Code").Click += (_, e) => Draft("Show me how to sort a list in Python.");
             Button("Dismiss").Click += (_, e) => Notice("");
             Button("Send").Click += async (_, e) => { if (Busy) Stop(); else await Send(); };
             Prompt.TextChanged += (_, e) => UpdateSend();
             Window.PreviewKeyDown += async (_, e) => {
                 if (e.Key == Key.Escape) {
-                    if (PanelOpen("ServicesPanel")) ServicesPanel(false);
+                    if (PanelOpen("DeleteOverlay")) CloseDelete();
+                    else if (PanelOpen("ServicesPanel")) ServicesPanel(false);
                     else if (PanelOpen("Overlay")) Settings(false);
                     else if (Editing) CloseOptions();
-                    else if (InLibrary && !Busy) ShowLibrary(false);
+                    else if ((InLibrary || InGallery) && !Busy) ShowLibrary(false);
                     else Stop();
                     e.Handled = true;
                 } else if (!Busy && !Editing && !e.IsRepeat) {
@@ -198,6 +198,7 @@ namespace ArcaneDesktop
             Button("Send").ToolTip = Busy ? "Stop (Esc)" : "Send (Enter)";
             System.Windows.Automation.AutomationProperties.SetName(Button("Send"), Busy ? "Stop" : "Send");
             Label("SendGlyph").Text = Busy ? "\uE71A" : "\uE74A";
+            UpdateDestination();
         }
 
         void ShowFeatures(bool ready)
@@ -232,7 +233,7 @@ namespace ArcaneDesktop
             bool connected = server != null;
             bool ready = connected || (Engine != null && Engine.Alive);
             foreach (string name in new[] {"NewChat", "Model", "Unload", "Settings", "TestGpu", "LibraryButton",
-                "Configure", "Rescan", "Back", "UsePortable", "Releases", "Options", "Server"})
+                "Configure", "Rescan", "Back", "UsePortable", "Releases", "Options", "Server", "CreationsButton", "Explore"})
                 Button(name).IsEnabled = !Busy;
             Button("Attach").Visibility = CanAttach ? Visibility.Visible : Visibility.Collapsed;
             Button("Attach").IsEnabled = Get<WrapPanel>("Attachments").IsEnabled = !Busy;
@@ -241,14 +242,15 @@ namespace ArcaneDesktop
                 "Enter token IDs separated by commas or spaces…" : "Complete a single prompt without chat history…";
             Label("Inputs").ToolTip = CanAttach ? Caps.Inputs : "Choose a compatible model and projector or connect to an Arcane server with media support.";
             Prompt.ToolTip = "Shift+Enter for a new line";
+            Button("Quick").Visibility = LocalChat ? Visibility.Visible : Visibility.Collapsed;
+            Button("Quick").IsEnabled = !Busy;
             Button("Model").IsEnabled = !connected && !Busy;
             Button("Settings").Visibility = Button("LibraryButton").Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
             Label("ServerLabel").Text = connected ? "Disconnect" : "Connect to server";
             var toggle = Get<CheckBox>("SaveChats");
             toggle.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
             toggle.IsEnabled = !Busy && !historyError;
-            Label("Privacy").Text = connected ? "Sending to " + server.Address : saved.Enabled ?
-                "Local inference   ·   Recent text chats saved to this PC" : "Local inference   ·   Chats disappear when you close Arcane";
+            Button("CreationsButton").Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
             ShowFeatures(ready);
             Label("Privacy").MaxWidth = 412;
             Label("Privacy").TextTrimming = TextTrimming.CharacterEllipsis;
@@ -258,10 +260,11 @@ namespace ArcaneDesktop
             Button("Unload").Visibility = !connected && ready && !Busy ? Visibility.Visible : Visibility.Collapsed;
             Get<StackPanel>("Recent").IsEnabled = !Busy;
             Get<StackPanel>("Loading").Visibility = History.Count == 0 && Busy ? Visibility.Visible : Visibility.Collapsed;
-            Get<StackPanel>("Welcome").Visibility = !InLibrary && History.Count == 0 && !Busy ? Visibility.Visible : Visibility.Collapsed;
-            Label("Intro").Text = ready ? "Your model is ready. Ask a question or try a prompt."
-                : !Preferences.IsEngine(settings.Engine) ? "Select arcane.exe in Engine settings to get started."
-                : "Choose a GGUF model to start chatting on this PC.";
+            Get<StackPanel>("Welcome").Visibility = !InLibrary && !InGallery && History.Count == 0 && !Busy ? Visibility.Visible : Visibility.Collapsed;
+            Get<System.Windows.Controls.Primitives.UniformGrid>("Starters").Visibility = LocalChat ? Visibility.Visible : Visibility.Collapsed;
+            Button("Explore").Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
+            Label("Intro").Text = !LocalChat ? "Send a message to get started." :
+                ready ? "Ask a question or start with something you can keep." : "Try a starter below. It works offline, even without a model.";
             Label("ModelName").Text = connected ? server.Model : model == null ? "Choose model" : Path.GetFileNameWithoutExtension(model);
             Button("Model").ToolTip = connected ? server.Model : model ?? "Open a GGUF model (Ctrl+O)";
             Label("Status").Text = status ?? (ready ? "Ready" : "Idle");
@@ -280,17 +283,22 @@ namespace ArcaneDesktop
         {
             var items = Get<StackPanel>("Recent").Children;
             items.Clear();
+            var names = new Dictionary<string,int>();
             foreach (var chat in chats) {
+                string title = ChatName(chat);
+                names.TryGetValue(title,out int same);
+                names[title]=same+1;
                 var item = new Button {
-                    Content = new TextBlock { Text = chat[0].Text.Replace('\n',' ').Replace('\r',' '),
+                    Content = new TextBlock { Text = same == 0 ? title : "(" + (same+1) + ") " + title,
                         TextTrimming = TextTrimming.CharacterEllipsis },
+                    ToolTip = title,
                     HorizontalContentAlignment = HorizontalAlignment.Stretch,
                     Background = chat == History ? new SolidColorBrush(Color.FromRgb(226,222,250)) : Brushes.Transparent,
                     Foreground = chat == History ? Brush("Violet") : Brush("Ink"),
                     Margin = new Thickness(0,1,0,1)
                 };
                 item.Click += (_, e) => SelectChat(chat);
-                items.Add(item);
+                items.Add(RecentRow(chat,item));
             }
         }
 
@@ -353,10 +361,12 @@ namespace ArcaneDesktop
                 Notice("Submit the requested tool results first or start a new chat.");
                 return;
             }
+            if (LocalChat && pending.Count == 0 && HandleLocal(Prompt.Text.Trim())) return;
             if (server == null) {
                 if (model == null) {
-                    await PickModel();
-                    if (Engine == null) return;
+                    ShowLibrary(true);
+                    Notice("Choose a model, then send your message. Your draft is waiting.",true);
+                    return;
                 }
                 if (!Preferences.IsEngine(settings.Engine)) { Settings(true); return; }
             }
@@ -423,6 +433,9 @@ namespace ArcaneDesktop
                     Recents();
                 }
                 var turns = Options.Raw ? new[] {question} : History.FindAll(t => !t.Raw).ToArray();
+                string create = LocalChat && question != null && question.Files.Count == 0 ?
+                    Creations.Intent(question.Text,CurrentFile(History)) : null;
+                if (create != null) turns[turns.Length-1] = new Turn("user",question.Text + Creations.Guide(create));
                 Redraw();
                 reply = new Turn("assistant", "") { Raw = Options.Raw };
                 History.Add(reply);
@@ -452,6 +465,8 @@ namespace ArcaneDesktop
                     throw new InvalidDataException("The model returned no text. Try another prompt.");
                 var reason = server == null ? Engine.LimitReason : server.Status;
                 if (reason != null && reply.Notice == null) reply.Notice = reason + ". The answer may be incomplete.";
+                if (create != null && reply.Notice == null && reply.Calls.Count == 0)
+                    SaveReply(reply,create,false);
                 Label("Usage").Text = reason ?? (count > 0 ? count + (count == 1 ? " token" : " tokens") : "Done");
             } catch (Exception ex) {
                 if (token.IsCancellationRequested || !(ex is ArgumentException)) Unload();

@@ -4,9 +4,15 @@ A native Windows chat app for the [Arcane inference engine](https://github.com/s
 
 **[Download the experimental Windows preview](https://neural.download/windows/)** · [Report GPU compatibility](https://github.com/steveseguin/arcane-desktop/issues/new?template=windows-compatibility.yml)
 
-![Arcane Desktop model library on an Intel iGPU](docs/library.png)
+**On main, 0.5.0** opens with [Creations and Windows shortcuts](docs/creations.md). The public 0.4.0 preview opens the model library. Build from source below to try the new features.
+
+![Making a game in Arcane Desktop](docs/creation.png)
 
 ## Get started
+
+The three offline starters in 0.5.0 work with Desktop alone. Click **Make a game**, **Plan a month** or **Design in 3D**, edit the message and press Enter. Open the result in your browser. Look in **Creations** or `Documents\Arcane Creations` to find it later.
+
+For local AI chat on Intel graphics, follow these steps.
 
 1. Use x64 Windows with .NET Framework 4.8, the x64 Visual C++ runtime and an Intel graphics driver with Level Zero. See [Windows releases](https://github.com/steveseguin/arcane-desktop/releases) for available preview packages, or build from source below. The installers are unsigned.
 2. Run `Arcane-Setup-x64-0.4.0.exe`. Choose **Desktop + Xe-LPG** for the tested iGPU or **Desktop + B70** for an Arc Pro B70. With an existing installation, an unknown GPU, several Intel adapters or no Intel adapter, the default is **Desktop only**. Select an engine manually if needed. Uninstall an existing engine before switching editions.
@@ -52,7 +58,7 @@ Load a model, then open **Chat options** below the message box. These settings a
 - **Thinking** offers Auto, Off and On for supported templates. Auto keeps the default prompt. Expand **Reasoning** to inspect a model's separate reasoning output. Desktop recognizes leading `<think>` and `<thinking>` blocks, hides empty blocks and uses just the answer for **Copy** and follow-up context. If generation ends during reasoning, increase the reply limit or select Off and click **Retry**. A retry replaces the last exchange.
 - **Response format** accepts text, a JSON object or an object schema. Ask for JSON in the prompt and supply a [supported schema](https://github.com/steveseguin/b70-optimization-lab/blob/main/docs/faq.md#constrained-json). Structured output disables explicit thinking and requires a worker with JSON support. A length limit can still interrupt generation.
 - **Sampling** includes temperature, top P, top K, min P, repetition penalty and optional seed. Use decimal points. Zero temperature keeps greedy generation. **Model defaults** resets the form to greedy chat with Auto thinking. The suggested reply budget is 1,024 tokens for thinking-capable models with at least 2,048 context, 256 for contexts of 1,024 or less, otherwise 512. Apply to use these settings for this session.
-- Completed replies support headings, emphasis, bullets, inline code and fenced code. **Copy code** copies one block. Desktop displays model output as text and never executes it.
+- Completed replies support headings, emphasis, bullets, inline code and fenced code. **Copy code** copies one block. Desktop renders model output as text. In 0.5.0 you can explicitly open a saved web page in your browser. See [how files and browser previews work](docs/creations.md).
 
 ![Qwen3 final answer with reasoning folded](docs/desktop.png)
 
@@ -85,7 +91,7 @@ Optionally pass an engine, a model, or both for this launch.
 .\build\ArcaneDesktop.exe --engine 'C:\Arcane\arcane.exe' --model 'C:\Models\chat.gguf'
 ```
 
-For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.4.0.exe`. It contains the app and uninstaller. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
+For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.5.0.exe`. It contains the app and uninstaller. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
 
 ```powershell
 .\build.ps1 -Test -EngineInstallers '..\b70-optimization-lab\arcane\build\installers'
@@ -114,7 +120,9 @@ Desktop 0.2.0 with [Arcane 13ba0eb5ee](https://github.com/steveseguin/b70-optimi
 | Qwen2.5 Coder 0.5B Instruct | Q4_K_M | [Q5_0 embeddings fail at the first prompt](https://github.com/steveseguin/b70-optimization-lab/issues/383). Use Q8_0. |
 | Gemma 4 E4B and 12B Instruct | Q8_0 | [Excluded by the Xe-LPG engine](https://github.com/steveseguin/b70-optimization-lab/issues/385) |
 
-Desktop 0.3.1 and 0.4.0 repeated all six passing cases through the installed app on the same iGPU and driver. Each turn produced a nonempty final answer. Qwen3 also passed thinking on/off, schema-constrained sampling and reset back to plain text. A simulated vision worker checked RGB bytes, image token ranges and cleanup. Physical B70 inference, direct vision on B70 and other GPU families remain unverified.
+Desktop 0.3.1, 0.4.0 and the 0.5.0 source build repeated all six passing cases through the installed app on the same iGPU and driver. Each turn produced a nonempty final answer. Qwen3 also passed thinking on/off, schema-constrained sampling and reset back to plain text. A simulated vision worker checked RGB bytes, image token ranges and cleanup. Physical B70 inference, direct vision on B70 and other GPU families remain unverified.
+
+In 0.5.0 the two Qwen2.5 0.5B models saved poems and self-contained web pages. Neither produced a working click counter in a single attempt. The offline starters use built-in templates. Chromium and Firefox ran the game, reloaded an edited calendar and exported a tray with a closed STL mesh. Printer hardware and audible Windows playback were not tested.
 
 For a real server test on this PC, Qwen2.5 0.5B ran on Xe-LPG with a separate Gemma 4 12B vision helper, FFmpeg and CPU Whisper Small. Desktop transcribed synthetic speech, returned a screenshot heading with a targeted prompt and identified red followed by blue in an MP4. A less specific prompt selected the wrong line. Qwen3 0.6B missed the color change in a separate run. The helpers are separate from the Windows package. These are input and output checks, not model quality benchmarks.
 
@@ -143,6 +151,8 @@ $test = @{
 The [installed test](tests/installed.ps1) uses Windows UI Automation to drive the app targeted by the Start menu shortcut. It opens the file picker, invokes **Test GPU**, sends two messages per GGUF, checks for nonempty answers, unloads each model and checks shutdown. It uses your current engine selection. Windows may remember the most recent model folder.
 
 The [local services tests](tests/Services.cs) start a temporary loopback listener. They check origins, speech, a simulated future native adapter and optional real speech packs when present. With a worker they also check model unloading, automatic reload, streaming and isolation from Desktop drafts.
+
+The [Creations tests](tests/Creations.cs) use a temporary folder in `build`, simulate chats, copies and deletion, check Windows command recognition and write four sample pages. After `.\build.ps1 -Test`, run `node tests/creations.cjs` with Playwright, Chromium and Firefox available to check gameplay, calendar edits, print layout, STL mesh geometry and a framed web page. Playwright is only used for testing.
 
 The [app test](tests/Smoke.cs) checks engine discovery through a temporary registry key, streaming, follow-up messages, cancellation, recovery, context overflow, model replacement and shutdown. It writes previews under `build`. The [installer test](tests/setup.ps1) redirects setup to `build\test install` and `HKCU\Software\ArcaneDesktopSetupSmoke`, verifies a reinstall and shortcut, then checks that uninstall preserves unrelated files. Neither test changes your installed engine or desktop preferences.
 

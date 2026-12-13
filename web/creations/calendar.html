@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Family calendar</title>
+<!--project-->
+<style>
+*{box-sizing:border-box}
+body{font:16px 'Segoe UI',sans-serif;background:#f6f6fa;color:#242238;margin:0}
+main{width:min(98%,1150px);padding:clamp(10px,3vw,36px);margin:auto}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:clamp(26px,4vw,44px);letter-spacing:-.04em;margin:0;color:var(--ink)}
+button{border-radius:12px;padding:11px 18px;border:1px solid #e1e2ea;color:var(--ink);background:white;font:600 15px 'Segoe UI',sans-serif;cursor:pointer}
+button+button{background:var(--ink);color:white;margin-left:6px}
+section{margin:20px 0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border:1px solid #dadbe5;border-radius:15px;overflow:hidden;gap:1px;background:#dadbe5}
+b{background:var(--ink);color:white;text-align:center;font-size:14px;padding:10px 0}
+article{background:#fff;min-height:clamp(78px,13vh,152px);padding:7px;color:var(--ink);font-weight:650}
+article:nth-child(7n),article:nth-child(7n+1){background:#f9f8ff}
+article:empty{background:#eeeef5}
+article div{color:#252433;white-space:pre-wrap;overflow-wrap:anywhere;font-weight:400;min-height:70%;font-size:clamp(11px,1.3vw,16px);margin-top:4px;cursor:text}
+article:focus-within{outline:2px solid var(--ink);outline-offset:-2px}
+article div:focus{outline:none}
+footer{color:#59586c;font-size:14px}
+@page{size:landscape;margin:10mm}
+@media print{
+ body,article,article:nth-child(n){background:white}main{width:100%;padding:0}nav,footer{display:none}
+ h1{font-size:24pt}section{margin:10px 0;gap:0;border-radius:0}b,article{border:.5pt solid #bbb;color:black}
+ article{min-height:24mm;font-size:10pt}article div{font-size:10pt}b{padding:4px}
+}
+</style>
+<main>
+<header><h1></h1><nav><button id="save">Save a copy</button><button onclick="print()">Print</button></nav></header>
+<section></section>
+<footer>Click a day to add plans. Save a copy to keep your changes, or print to PDF.</footer>
+</main>
+<script>
+const {year,month,color,notes}=JSON.parse(document.querySelector('#project').textContent)
+const grid=document.querySelector('section')
+const date=new Date(year,month-1,1)
+document.title=document.querySelector('h1').textContent=date.toLocaleDateString(undefined,{month:'long',year:'numeric'})
+document.documentElement.style.setProperty('--ink',({purple:'#6244b3',blue:'#2060ad',green:'#146e67',pink:'#9a3573',red:'#af3534',orange:'#a44e13'})[color])
+if(!grid.children.length){
+  for(let i=0;i<7;i++){
+    const label=document.createElement('b')
+    label.textContent=new Date(2024,0,7+i).toLocaleDateString(undefined,{weekday:'short'})
+    grid.append(label)
+  }
+  const n=new Date(year,month,0).getDate()
+  for(let i=0;i<Math.ceil((date.getDay()+n)/7)*7;i++){
+    const cell=document.createElement('article'), day=i+1-date.getDay()
+    if(day>0 && day<=n){
+      cell.textContent=day
+      const note=document.createElement('div')
+      note.contentEditable='plaintext-only'
+      note.textContent=notes?.[day-1]||''
+      note.setAttribute('aria-label',document.title+' '+day)
+      cell.append(note)
+    }
+    grid.append(cell)
+  }
+}
+grid.onclick=e=>{if(e.target.tagName==='ARTICLE')e.target.querySelector('div')?.focus()}
+let dirty=false
+grid.oninput=()=>{dirty=true}
+onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}}
+document.querySelector('#save').onclick=()=>{
+  const copy=document.documentElement.cloneNode(true)
+  const updated=Array(31).fill(null)
+  copy.querySelectorAll('article div').forEach((el,i)=>{
+    updated[i]=grid.querySelectorAll('article div')[i].innerText
+    el.textContent=updated[i]
+  })
+  copy.querySelector('#project').textContent=JSON.stringify({year,month,color,notes:updated}).replaceAll('<','\\u003c')
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(new Blob(['<!doctype html>',copy.outerHTML],{type:'text/html'}))
+  link.download=document.title+'.html'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),10000)
+  dirty=false
+}
+</script>
+</html>

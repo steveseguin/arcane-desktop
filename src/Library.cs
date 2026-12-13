@@ -39,6 +39,8 @@ namespace ArcaneDesktop
 
         internal void ShowLibrary(bool show)
         {
+            Get<ScrollViewer>("Gallery").Visibility = Visibility.Collapsed;
+            Button("CreationsButton").Foreground = Brush("Ink");
             var library = Get<ScrollViewer>("Library");
             library.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             Get<StackPanel>("Composer").Visibility = show ? Visibility.Collapsed : Visibility.Visible;

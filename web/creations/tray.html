@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Desk tray</title>
+<!--project-->
+<style>
+*{box-sizing:border-box}
+body{background:#eeeff5;color:#252637;font:16px 'Segoe UI',sans-serif;margin:0;min-height:100svh;display:grid;place-items:center}
+main{width:min(96vw,900px);background:white;box-shadow:0 12px 58px #1418320e;border-radius:24px;overflow:hidden;margin:18px auto}
+header,form{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:24px 30px}
+h1{font-size:32px;margin:0;letter-spacing:-.04em}
+output,p{color:#67697b;font-size:14px}
+p{padding:0 30px 22px;margin:0}
+canvas{display:block;width:100%;aspect-ratio:2;touch-action:none;cursor:grab;background-color:#f9f9fc;background-image:radial-gradient(#dedfe8 1px,transparent 1px);background-size:18px 18px}
+input,button{font:600 16px 'Segoe UI',sans-serif;border:1px solid #dddde5;border-radius:10px;padding:10px}
+input{display:block;width:100px;margin-top:5px}
+label{font-size:14px;color:#55576a}
+button{align-self:end;border:0;background:#573dcc;color:#fff;padding:12px 22px;cursor:pointer}
+</style>
+<main>
+<header><h1>Desk tray</h1><output></output></header>
+<canvas width="1600" height="800" aria-label="Tray preview. Drag or use the arrow keys to rotate." tabindex="0"></canvas>
+<form>
+<label>Width (mm)<input id="w" type="number" required min="15" max="300"></label>
+<label>Depth (mm)<input id="d" type="number" required min="15" max="300"></label>
+<label>Height (mm)<input id="h" type="number" required min="5" max="150"></label>
+<button>Save STL</button>
+</form>
+<p>Drag to rotate. Walls and base are 2 mm thick. Check the size in your slicer before printing.</p>
+</main>
+<script>
+const config=JSON.parse(document.querySelector('#project').textContent)
+const form=document.querySelector('form'), canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d')
+const inputs=Array.from(document.querySelectorAll('input'))
+inputs.forEach((field,i)=>field.value=[config.width,config.depth,config.height][i])
+let angle=.65, tilt=.58, faces=[]
+const hue=({purple:252,blue:213,green:166,orange:27,red:356,pink:322})[config.color]
+// Each quad is ordered counterclockwise viewed from outside the solid.
+function build(w,d,h){
+  const ring=(inset,z)=>[[inset,inset,z],[w-inset,inset,z],[w-inset,d-inset,z],[inset,d-inset,z]]
+  const a=ring(0,0),b=ring(0,h),c=ring(2,h),f=ring(2,2)
+  const sides=(u,v)=>u.map((p,i)=>[p,u[(i+1)%4],v[(i+1)%4],v[i]])
+  return [[...a].reverse(),f,...sides(c,f),...sides(b,c),...sides(a,b)]
+}
+function normal(a,b,c){
+  const [x,y,z]=b.map((n,i)=>n-a[i]),[u,v,w]=c.map((n,i)=>n-a[i])
+  const vec=[y*w-z*v,z*u-x*w,x*v-y*u]
+  return vec.map(n=>n/Math.hypot(...vec))
+}
+function draw(){
+  const valid=form.checkValidity()
+  form.querySelector('button').disabled=!valid
+  if(!valid)return
+  const [w,d,h]=inputs.map(el=>Number(el.value))
+  document.querySelector('output').textContent=[w,d,h].join(' × ')+' mm'
+  faces=build(w,d,h)
+  const sin=Math.sin(angle),cos=Math.cos(angle),s=Math.sin(tilt),t=Math.cos(tilt)
+  const project=([x,y,z])=>{
+    x-=w/2;y-=d/2;z-=h/2
+    return [x*cos-y*sin,-(y*cos+x*sin)*s-z*t]
+  }
+  const points=faces.flat().map(project)
+  const scale=Math.min(675/Math.max(...points.map(p=>Math.abs(p[0]))),330/Math.max(...points.map(p=>Math.abs(p[1]))))
+  ctx.clearRect(0,0,1600,800)
+  faces.forEach((face,i)=>{
+    const [x,y,z]=normal(...face)
+    if(z*s-(x*sin+y*cos)*t<=0)return
+    ctx.beginPath()
+    face.map(project).forEach(([x,y])=>ctx.lineTo(800+scale*x,400+scale*y))
+    ctx.closePath()
+    const shade=(i===1?64:i<6?44:i<10?83:56)-13*(x*cos-y*sin)
+    ctx.fillStyle='hsl('+hue+' 61% '+shade+'%)'
+    ctx.fill()
+    ctx.strokeStyle=ctx.fillStyle
+    ctx.stroke()
+  })
+}
+function spin(x,y){angle+=x;tilt=Math.max(.12,Math.min(1.5,tilt+y));draw()}
+canvas.onpointerdown=e=>canvas.setPointerCapture(e.pointerId)
+canvas.onpointermove=e=>{if(canvas.hasPointerCapture(e.pointerId))spin(e.movementX*.01,e.movementY*.01)}
+canvas.onkeydown=e=>{if(e.key.startsWith('Arrow')){e.preventDefault();spin(e.key==='ArrowRight'?.1:e.key==='ArrowLeft'?-.1:0,e.key==='ArrowUp'?.1:e.key==='ArrowDown'?-.1:0)}}
+form.oninput=draw
+form.onsubmit=e=>{
+  e.preventDefault()
+  if(!form.checkValidity())return
+  let stl='solid tray\n'
+  for(const [a,b,c,d] of faces)for(const tri of [[a,b,c],[a,c,d]]){
+    stl+='facet normal '+normal(...tri).join(' ')+'\n outer loop\n'
+    for(const p of tri)stl+='  vertex '+p.join(' ')+'\n'
+    stl+=' endloop\nendfacet\n'
+  }
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(new Blob([stl+'endsolid tray\n'],{type:'model/stl'}))
+  link.download='Desk tray '+inputs.map(e=>e.value).join('x')+' mm.stl'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),10000)
+}
+draw()
+</script>
+</html>

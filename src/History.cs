@@ -36,13 +36,17 @@ namespace ArcaneDesktop
             if (bytes == null) return result;
             var plain = ProtectedData.Unprotect(bytes, null, DataProtectionScope.CurrentUser);
             using (var reader = new BinaryReader(new MemoryStream(plain))) {
-                if (reader.ReadInt32() != 1) throw new InvalidDataException();
+                int version = reader.ReadInt32();
+                if (version != 1 && version != 2) throw new InvalidDataException();
                 while (reader.BaseStream.Position < plain.Length) {
                     int n = reader.ReadInt32();
                     if (result.Count >= MaxChats || n <= 0 || n > 512 || n % 2 != 0) throw new InvalidDataException();
                     var chat = new List<Turn>();
-                    for (int i = 0; i < n; i++)
-                        chat.Add(new Turn(i % 2 == 0 ? "user" : "assistant", reader.ReadString()));
+                    for (int i = 0; i < n; i++) {
+                        var turn = new Turn(i % 2 == 0 ? "user" : "assistant", reader.ReadString());
+                        if (version == 2 && reader.ReadBoolean()) turn.Creation = reader.ReadString();
+                        chat.Add(turn);
+                    }
                     result.Add(chat);
                 }
             }
@@ -54,17 +58,25 @@ namespace ArcaneDesktop
         {
             using (var stream = new MemoryStream())
             using (var writer = new BinaryWriter(stream)) {
-                writer.Write(1);
+                var snapshot = chats.ToList();
+                bool links = snapshot.Any(chat=>chat.Any(turn=>turn.Creation != null));
+                writer.Write(links ? 2 : 1);
                 int count = 0;
-                foreach (var chat in chats) {
+                foreach (var chat in snapshot) {
                     if (chat.Count == 0 || chat.Count > 512 || chat.Count % 2 != 0 ||
                         chat.Where((t,i) => t.Role != (i % 2 == 0 ? "user" : "assistant") ||
                             t.Raw || t.Files.Count != 0 || t.Calls.Count != 0 || t.Notice != null ||
                             string.IsNullOrWhiteSpace(t.Text)).Any()) continue;
-                    if (stream.Length + 4 + chat.Sum(t => (long)Encoding.UTF8.GetByteCount(t.Text) + 5) > MaxBytes)
+                    if (stream.Length + 4 + chat.Sum(t => (long)Encoding.UTF8.GetByteCount(t.Text) +
+                        Encoding.UTF8.GetByteCount(t.Creation ?? "") + 11) > MaxBytes)
                         continue;
                     writer.Write(chat.Count);
-                    foreach (var turn in chat) writer.Write(turn.Text);
+                    foreach (var turn in chat) {
+                        writer.Write(turn.Text);
+                        if (!links) continue;
+                        writer.Write(turn.Creation != null);
+                        if (turn.Creation != null) writer.Write(turn.Creation);
+                    }
                     if (++count >= MaxChats) break;
                 }
                 return ProtectedData.Protect(stream.ToArray(), null, DataProtectionScope.CurrentUser);
@@ -117,7 +129,7 @@ namespace ArcaneDesktop
                 bool enable = toggle.IsChecked == true;
                 string text = enable
                     ? "Save up to 30 recent local text chats, including this session, protected by your Windows account? Server chats, media chats, raw prompts and reasoning are excluded."
-                    : "Delete saved chats from this PC and stop saving? Open chats stay in memory until you exit.";
+                    : "Delete saved chats from this PC and stop saving? Open chats stay in memory until you exit. Your creations stay in Documents.";
                 if (MessageBox.Show(Window,text,"Save local chats", MessageBoxButton.YesNo,
                     MessageBoxImage.Question,MessageBoxResult.No) == MessageBoxResult.Yes)
                     StoreHistory(enable ? localChats : null);

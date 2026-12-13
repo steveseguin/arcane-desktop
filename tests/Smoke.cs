@@ -171,6 +171,7 @@ internal static partial class Smoke
         if (args.Length == 2 && args[0] == "--server") { await ServerCheck(args[1]); return; }
         await CheckFeatures();
         DesktopChecks();
+        await CreationChecks();
         string file = Path.GetFullPath("build/test-" + Guid.NewGuid() + ".txt");
         await CheckDownloads();
         Check(new Hardware("Intel(R) Arc(TM) Pro B70 Graphics","test","0000").B70 &&
