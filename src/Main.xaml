@@ -103,11 +103,12 @@
               </StackPanel>
             </Button>
             <DockPanel Margin="9,14,4,10">
-              <Button x:Name="ClearChats" DockPanel.Dock="Right" ToolTip="Clear session history" AutomationProperties.Name="Clear session history" Padding="5" Foreground="#737487">
+              <Button x:Name="ClearChats" DockPanel.Dock="Right" ToolTip="Clear chats" AutomationProperties.Name="Clear chats" Padding="5" Foreground="#737487">
                 <TextBlock Text="&#xE74D;" Style="{StaticResource Glyph}" FontSize="14"/>
               </Button>
               <TextBlock Text="Recent chats" Style="{StaticResource Label}" VerticalAlignment="Center"/>
             </DockPanel>
+            <CheckBox x:Name="SaveChats" Margin="9,0,0,10" FontSize="13" VerticalContentAlignment="Center" Foreground="{StaticResource Muted}" Content="Save local text chats" ToolTip="Keep up to 30 chats protected by your Windows account. Turn off to delete saved chats."/>
           </StackPanel>
           <StackPanel DockPanel.Dock="Bottom" Margin="0,14,0,18">
             <Border BorderBrush="#DCDDE8" BorderThickness="0,1,0,0" Padding="9,17,0,9">
@@ -137,7 +138,8 @@
 
       <Grid Grid.Column="1">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <Border BorderBrush="#E9E9F0" BorderThickness="0,0,0,1" Padding="19,13">
+        <Border BorderBrush="#E9E9F0" BorderThickness="0,0,0,1" Padding="19,10">
+          <StackPanel>
           <DockPanel>
             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="8,0,8,0">
               <Button x:Name="CancelFetch" Content="Cancel download" Padding="9,5" Margin="0,0,8,0" FontSize="13" Foreground="#605886" Visibility="Collapsed"/>
@@ -155,6 +157,8 @@
               </DockPanel>
             </Button>
           </DockPanel>
+          <WrapPanel x:Name="Features" Margin="10,2,0,0" Visibility="Collapsed"/>
+          </StackPanel>
         </Border>
         <Border x:Name="Banner" Visibility="Collapsed" Grid.Row="1" Background="#FFF1E5" Padding="14,9" Margin="24,12,24,0" CornerRadius="8">
           <DockPanel>
@@ -270,7 +274,7 @@
       <Border Width="582" Margin="0,18" VerticalAlignment="Center" CornerRadius="20" Background="White" Padding="25,20">
         <DockPanel>
           <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
-            <Button x:Name="ResetOptions" DockPanel.Dock="Right" Padding="8,4" Foreground="{StaticResource Violet}" Content="Reset defaults"/>
+            <Button x:Name="ResetOptions" DockPanel.Dock="Right" Padding="8,4" Foreground="{StaticResource Violet}" Content="Model defaults"/>
             <TextBlock Text="Chat options" FontWeight="SemiBold" FontSize="23"/>
           </DockPanel>
           <StackPanel DockPanel.Dock="Bottom">
@@ -367,7 +371,7 @@
             <Button x:Name="ClearProjector" DockPanel.Dock="Right" Content="Clear" Padding="6,5"/>
             <TextBox x:Name="Projector" AutomationProperties.Name="Vision projector" Style="{StaticResource Input}" IsReadOnly="True"/>
           </DockPanel>
-          <TextBlock Text="Use the Intel Level Zero index. Changing the engine, GPU, projector or context unloads the model. Projector selection lasts for this session." TextWrapping="Wrap" Margin="0,13,0,0" Foreground="{StaticResource Muted}" FontSize="13"/>
+          <TextBlock Text="Use the Intel Level Zero index. Matching projectors load automatically on compatible engines. Clear to disable for the current model." TextWrapping="Wrap" Margin="0,13,0,0" Foreground="{StaticResource Muted}" FontSize="13"/>
           <TextBlock x:Name="SettingsError" TextWrapping="Wrap" Foreground="#A43438" Margin="0,9,0,0"/>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
             <Button x:Name="Cancel" Content="Cancel" Margin="0,0,8,0"/>

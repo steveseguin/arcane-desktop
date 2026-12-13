@@ -12,6 +12,15 @@ namespace ArcaneDesktop
         internal readonly string Name, Driver, Pci;
         internal bool B70 => Regex.IsMatch(Name, @"\bB70\b", RegexOptions.IgnoreCase);
         internal bool Tested => Pci == "7D67";
+        // Installer probe exit codes. Avoid choosing a target automatically
+        // when Windows lists multiple Intel adapters or reports an unknown GPU.
+        internal static int Recommendation(List<Hardware> devices)
+        {
+            if (devices.Count == 0) return 0;
+            if (devices.Count > 1) return 4;
+            if (devices[0].B70) return 2;
+            return devices[0].Tested ? 1 : 3;
+        }
 
         internal Hardware(string name, string driver, string pci)
         {

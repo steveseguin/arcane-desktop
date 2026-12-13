@@ -2,13 +2,15 @@
 
 A native Windows chat app for the [Arcane inference engine](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane). Find local GGUF models, check your Intel GPU and stream replies. Local chat runs offline through a child process with no listening port. You can also connect to a running Arcane server.
 
+**[Download the experimental Windows preview](https://neural.download/windows/)** · [Report GPU compatibility](https://github.com/steveseguin/arcane-desktop/issues/new?template=windows-compatibility.yml)
+
 ![Arcane Desktop model library on an Intel iGPU](docs/library.png)
 
 ## Get started
 
 1. Use x64 Windows with .NET Framework 4.8, the x64 Visual C++ runtime and an Intel graphics driver with Level Zero. See [Windows releases](https://github.com/steveseguin/arcane-desktop/releases) for available preview packages, or build from source below. The installers are unsigned.
-2. Install Desktop for your account and open **Arcane Desktop** from Start. **Model library** shows the Intel display adapters reported by Windows, their PCI device IDs and driver versions. Use the engine guidance below. The companion engine has its own installer and version. It offers optional user PATH and sign-in update checks, both enabled by default. Desktop needs neither option.
-3. After installing the engine, click **Refresh**. Desktop reads the current user's `ArcaneEngine` registration. For a portable build, choose a trusted `arcane.exe` in **Engine settings**. Keep its staged DLLs next to it. The legacy `b70_engine.exe` name also works.
+2. Run `Arcane-Setup-x64-0.3.1.exe`. Choose **Desktop + Xe-LPG** for the tested iGPU or **Desktop + B70** for an Arc Pro B70. With an existing installation, an unknown GPU, several Intel adapters or no Intel adapter, the default is **Desktop only**. Select an engine manually if needed. Uninstall an existing engine before switching editions.
+3. Engine setup opens first if selected. User PATH and GitHub update checks at sign-in default to on for new installs. Upgrades keep your choices. Finish that wizard to continue with Desktop. Open **Arcane Desktop** from Start. **Model library** shows the Intel adapters, PCI IDs and drivers. If you install an engine later, click **Refresh**. Desktop reads the current user's `ArcaneEngine` registration. For a portable build, choose a trusted `arcane.exe` in **Engine settings**. Keep its staged DLLs next to it. The legacy `b70_engine.exe` name also works.
 4. Click **Load** beside a local model or **Choose model** to browse. For a small first download, use SmolLM2 135M Instruct. Qwen2.5 0.5B Instruct was more reliable on follow-up questions here. Click **Test GPU** when ready. It sends one short request outside the chat and checks for one generated token. The driver may take a while to compile kernels for the first prompt.
 5. Type a message. Use **Model library** to switch models. The runtime label shows the device reported by the active worker.
 
@@ -30,23 +32,25 @@ Catalog downloads contact Hugging Face only after a click. Each uses a fixed rev
 
 Press **Enter** to send, **Shift+Enter** for a new line and **Ctrl+N** for a new chat. **Esc** stops loading or generation. A stopped reply stays visible and the app reloads the model on your next message. **Unload** frees the worker and lets you choose another model. Switching models keeps the current conversation, so start a new chat for a fresh context.
 
-Chats stay in memory until you clear them or exit. Saving settings writes only the engine path, GPU index, context size and reply limit to `%LOCALAPPDATA%\Arcane Desktop\settings.txt`. Uninstalling Desktop leaves those preferences, the engine and your models in place.
+Chats stay in memory by default. **Save local text chats** opts in to a Windows account-protected file at `%LOCALAPPDATA%\Arcane Desktop\settings.chats` using DPAPI. It keeps up to 30 recent, complete local text conversations within 2 MiB, up to 512 messages each. The snapshot includes eligible open chats. Chats with media, raw turns, tool calls or interrupted replies are skipped. Server sessions, separate reasoning, system prompts and unsent drafts are excluded. A response can still quote sensitive content.
+
+Reopen a saved chat and choose a model to continue. The next message includes prior visible turns. Turn saving off to delete the file, or use the trash icon to clear the active chat list including saved chats in local mode. Uninstalling leaves user data, models and the separate engine in place. `settings.txt` contains only the engine path, GPU index, context size and reply limit.
 
 ## Chat options
 
-Load a model, then open **Chat options** below the message box. These settings apply to the current session. The model and the active engine determine which controls are available.
+Load a model, then open **Chat options** below the message box. These settings apply to the current session. The header shows the active capabilities and context. The memory figure is the local worker's estimate at load when available. Integrated GPUs share system memory. Replies show prompt plus output tokens against the context window when reported. Speed is generated tokens per second including prompt processing and server time. It is specific to that request.
 
 - **Chat** includes previous turns and an optional system prompt. **Raw prompt** completes one message without chat formatting. **Token IDs** accepts a comma-separated or space-separated list of vocabulary IDs on the local worker. Raw turns stay out of subsequent chat prompts. You can select raw mode before loading a model by choosing **Back to chat**.
 - **Thinking** offers Auto, Off and On for supported templates. Auto keeps the default prompt. Expand **Reasoning** to inspect a model's separate reasoning output. Desktop recognizes leading `<think>` and `<thinking>` blocks, hides empty blocks and uses just the answer for **Copy** and follow-up context. If generation ends during reasoning, increase the reply limit or select Off and click **Retry**. A retry replaces the last exchange.
 - **Response format** accepts text, a JSON object or an object schema. Ask for JSON in the prompt and supply a [supported schema](https://github.com/steveseguin/b70-optimization-lab/blob/main/docs/faq.md#constrained-json). Structured output disables explicit thinking and requires a worker with JSON support. A length limit can still interrupt generation.
-- **Sampling** includes temperature, top P, top K, min P, repetition penalty and optional seed. Use decimal points. Zero temperature keeps greedy generation. **Reset defaults** restores the preset values when you apply the form.
+- **Sampling** includes temperature, top P, top K, min P, repetition penalty and optional seed. Use decimal points. Zero temperature keeps greedy generation. **Model defaults** resets the form to greedy chat with Auto thinking. The suggested reply budget is 1,024 tokens for thinking-capable models with at least 2,048 context, 256 for contexts of 1,024 or less, otherwise 512. Apply to use these settings for this session.
 - Completed replies support headings, emphasis, bullets, inline code and fenced code. **Copy code** copies one block. Desktop displays model output as text and never executes it.
 
 ![Qwen3 final answer with reasoning folded](docs/desktop.png)
 
 ## Images, audio, video and tools
 
-**Local vision is experimental.** In **Engine settings**, choose the matching vision projector GGUF before loading a supported vision model. The paperclip appears only when the worker advertises vision on a supported chat path. Drop files on the composer, use the paperclip or paste a screenshot with Ctrl+V. PNG and JPEG work through Windows imaging. WebP needs a compatible Windows codec. Desktop stages packed RGB temporarily for the engine and removes the file after registration. The current pipe requires a temp path without spaces. The Xe-LPG engine is text only.
+**Local vision is experimental.** For a supported vision family, Desktop looks beside the model for an exact `mmproj-<model filename>` match, then accepts a unique match with a different quantization suffix. Verify the pairing in **Engine settings**, choose manually or clear the selection for this model. Overrides last for the session and reset on a model switch. The paperclip appears only when the worker advertises vision on a supported chat path. Drop files on the composer, use the paperclip or paste a screenshot with Ctrl+V. PNG and JPEG work through Windows imaging. WebP needs a compatible Windows codec. Desktop stages packed RGB temporarily for the engine and removes the file after registration. The current pipe requires a temp path without spaces. The Xe-LPG engine is text only.
 
 **Connect to server** uses an already running [Arcane server](https://github.com/steveseguin/b70-optimization-lab/blob/main/arcane/README.md#http-and-multimodal-inputs) on this PC or a trusted host. Enter its root URL, for example `http://127.0.0.1:8001`. Desktop checks `/health` and shows the destination under the composer. Use HTTPS on shared networks. Server sessions have separate chat lists and settings. Sending transmits that conversation, including previous attachments, to the selected server. A server can use other helpers and retain data. Disconnecting clears the server chat list in Desktop, restores your local draft and leaves the server running.
 
@@ -73,7 +77,13 @@ Optionally pass an engine, a model, or both for this launch.
 .\build\ArcaneDesktop.exe --engine 'C:\Arcane\arcane.exe' --model 'C:\Models\chat.gguf'
 ```
 
-For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.3.0.exe`. It contains the app and uninstaller. Close the app before upgrading. Building a package leaves installation and publication to the operator.
+For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.3.1.exe`. It contains the app and uninstaller. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
+
+```powershell
+.\build.ps1 -Test -EngineInstallers '..\b70-optimization-lab\arcane\build\installers'
+```
+
+Check both printed hashes against the trusted build outputs. Setup embeds the original installers unchanged with their respective licenses and runs only the selected one. Silent combined setup (`/S`) defaults to Desktop alone. Add `/ENGINE=xe-lpg` or `/ENGINE=b70` to include an engine silently with its normal defaults or existing choices. No models or drivers are bundled.
 
 ## Compatibility
 
@@ -96,7 +106,11 @@ Desktop 0.2.0 with [Arcane 13ba0eb5ee](https://github.com/steveseguin/b70-optimi
 | Qwen2.5 Coder 0.5B Instruct | Q4_K_M | [Q5_0 embeddings fail at the first prompt](https://github.com/steveseguin/b70-optimization-lab/issues/383). Use Q8_0. |
 | Gemma 4 E4B and 12B Instruct | Q8_0 | [Excluded by the Xe-LPG engine](https://github.com/steveseguin/b70-optimization-lab/issues/385) |
 
-Desktop 0.3.0 repeated all six passing tests on the same iGPU and driver. Each turn produced a nonempty final answer. Qwen3 also passed thinking on/off, schema-constrained sampling and reset back to plain text. A local Arcane server with Qwen2.5 exercised streaming chat, raw completion and JSON Schema. Media tests used real PNG, MP4 and WAV input with simulated caption and speech helpers. A simulated vision worker checked RGB bytes, image token ranges and file cleanup. These checks leave physical B70 inference, real vision and speech models, and other GPU families pending.
+Desktop 0.3.1 repeated all six passing cases through the installed app on the same iGPU and driver. Each turn produced a nonempty final answer. Qwen3 also passed thinking on/off, schema-constrained sampling and reset back to plain text. A simulated vision worker checked RGB bytes, image token ranges and cleanup. Physical B70 inference, direct vision on B70 and other GPU families remain unverified.
+
+For a real server test on this PC, Qwen2.5 0.5B ran on Xe-LPG with a separate Gemma 4 12B vision helper, FFmpeg and CPU Whisper Small. Desktop transcribed synthetic speech, returned a screenshot heading with a targeted prompt and identified red followed by blue in an MP4. A less specific prompt selected the wrong line. Qwen3 0.6B missed the color change in a separate run. The helpers are separate from the Windows package. These are input and output checks, not model quality benchmarks.
+
+![Local Arcane server returning a transcript from a WAV attachment](docs/speech.png)
 
 The installed engine also matched the [Xe-LPG reference test](https://github.com/steveseguin/b70-optimization-lab/blob/main/arcane/tests/check_xe_lpg.py) for all 153 Qwen2.5 and Qwen3 token IDs. Portable engine and model paths with spaces and Unicode worked with oneAPI and Arcane off PATH. Separate clean Windows CI runs verified both installers without oneAPI. Inference on physical B70 hardware and on a clean PC without the SDK remains unverified.
 
@@ -137,4 +151,4 @@ $files = (Get-ChildItem 'C:\Models\B70-validation' -File -Filter *.gguf).FullNam
 
 ### Continuous integration
 
-[Windows desktop](.github/workflows/windows.yml) builds on pushes to main and pull requests. A fresh Windows runner exercises the per-user setup, app launch and removal without oneAPI and uploads the unsigned desktop files and SHA-256 list. [Companion engine installer](.github/workflows/engine-check.yml) is a separate maintainer-triggered check for a release asset on main. Supply the numeric asset ID and the SHA-256 from the local build. It checks the installed SIMD engine, user PATH, sign-in registration, offline update selection, opt-out and uninstall. Neither workflow publishes a release or performs GPU inference.
+[Windows desktop](.github/workflows/windows.yml) builds on pushes to main and pull requests. A fresh Windows runner exercises the per-user setup, app launch and removal without oneAPI and uploads the unsigned desktop files and SHA-256 list. [Companion engine installer](.github/workflows/engine-check.yml) is a separate maintainer-triggered check for a release asset on main. Supply the numeric asset ID and the SHA-256 from the local build. Select combined for the single installer to check both engine runtimes, app launch and independent removal. The workflow checks the installed SIMD engine, user PATH, sign-in registration, offline update selection, opt-out and uninstall. Neither workflow publishes a release or performs GPU inference.

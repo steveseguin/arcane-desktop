@@ -6,7 +6,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Arcane Desktop")]
 [assembly: AssemblyProduct("Arcane Desktop")]
-[assembly: AssemblyVersion("0.3.0.0")]
+[assembly: AssemblyVersion("0.3.1.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace ArcaneDesktop
@@ -53,6 +53,7 @@ namespace ArcaneDesktop
         internal string Installed, Description, Target;
         internal string Edition => string.Equals(Engine, Installed, StringComparison.OrdinalIgnoreCase) ? Target : null;
         readonly string file, uninstallKey;
+        internal string HistoryPath => Path.ChangeExtension(file, ".chats");
 
         internal void RefreshInstallation()
         {

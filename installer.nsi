@@ -14,7 +14,11 @@ Name "Arcane Desktop"
   !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ArcaneDesktop"
   !define LINK "$SMPROGRAMS\Arcane Desktop.lnk"
   InstallDir "$LOCALAPPDATA\Programs\Arcane Desktop"
-  OutFile "build\ArcaneDesktop-Setup-x64-${VERSION}.exe"
+  !ifdef BUNDLE
+    OutFile "build\Arcane-Setup-x64-${VERSION}.exe"
+  !else
+    OutFile "build\ArcaneDesktop-Setup-x64-${VERSION}.exe"
+  !endif
 !endif
 
 VIProductVersion "${VERSION}.0"
@@ -27,9 +31,14 @@ AllowSkipFiles off
 !define MUI_ICON "build\Arcane.ico"
 !define MUI_UNICON "build\Arcane.ico"
 !define MUI_ABORTWARNING
+!ifdef BUNDLE
+!include engine-page.nsh
+Page custom EnginePage EngineSelection
+!else
 !define MUI_WELCOMEPAGE_TITLE "Install Arcane Desktop"
 !define MUI_WELCOMEPAGE_TEXT "Install the chat app for your Windows account in $INSTDIR.$\r$\n$\r$\nUse a local Arcane engine and GGUF model or connect to an existing Arcane server. This installer includes the desktop app only.$\r$\n$\r$\nClose Arcane Desktop before upgrading."
 !insertmacro MUI_PAGE_WELCOME
+!endif
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\ArcaneDesktop.exe"
 !insertmacro MUI_PAGE_FINISH
@@ -44,9 +53,15 @@ Function .onInit
   ${EndIf}
   SetRegView 64
   SetShellVarContext current
+  !ifdef BUNDLE
+    Call ChooseEngine
+  !endif
 FunctionEnd
 
 Section "Arcane Desktop"
+  !ifdef BUNDLE
+    Call InstallEngine
+  !endif
   SetOutPath "$INSTDIR"
   File "build\ArcaneDesktop.exe"
   WriteUninstaller "$INSTDIR\Uninstall.exe"

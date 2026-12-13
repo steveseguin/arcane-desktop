@@ -21,7 +21,8 @@ namespace ArcaneDesktop
         List<List<Turn>> chats;
         internal List<Turn> History { get; private set; } = new List<Turn>();
         internal Worker Engine { get; private set; }
-        string model, pendingModel, projector = "";
+        string model, pendingModel, projector = "", projectorModel;
+        bool overrideProjector;
         CancellationTokenSource cancel;
         bool closing;
         bool Busy => cancel != null;
@@ -66,10 +67,13 @@ namespace ArcaneDesktop
             InitializeLibrary();
             InitializeOptions();
             InitializeAttachments();
+            InitializeHistory();
             Button("NewChat").Click += (_, e) => SelectChat(new List<Turn>());
             Button("ClearChats").Click += (_, e) => {
-                if (MessageBox.Show(Window, "Remove all chats from this session?", "Clear chats",
+                bool persist = server == null && saved.Enabled;
+                if (MessageBox.Show(Window, persist ? "Delete all open and saved local chats?" : "Remove all chats from this session?", "Clear chats",
                     MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes) {
+                    if (persist && !StoreHistory(new List<List<Turn>>())) return;
                     chats.Clear();
                     SelectChat(new List<Turn>());
                 }
@@ -121,7 +125,7 @@ namespace ArcaneDesktop
             Get<Grid>("Workspace").IsEnabled = !open;
             if (!open) { pendingModel = null; if (!InLibrary) Prompt.Focus(); return; }
             Get<TextBox>("EnginePath").Text = settings.Engine;
-            Get<TextBox>("Projector").Text = projector;
+            Get<TextBox>("Projector").Text = settings.Edition == "xe-lpg" ? "" : projector;
             Get<TextBox>("Card").Text = settings.Card.ToString();
             Get<ComboBox>("Context").SelectedItem = settings.Context;
             Get<ComboBox>("Limit").SelectedItem = sessionLimit;
@@ -142,12 +146,20 @@ namespace ArcaneDesktop
                 return;
             }
             int context = (int)Get<ComboBox>("Context").SelectedItem;
-            string vision = Get<TextBox>("Projector").Text;
+            string vision = settings.Target == "xe-lpg" && string.Equals(selected, settings.Installed,
+                StringComparison.OrdinalIgnoreCase) ? "" : Get<TextBox>("Projector").Text;
             bool changed = selected != settings.Engine || card != settings.Card || context != settings.Context || projector != vision;
             try {
                 settings.Save(Path.GetFullPath(selected), card, context, (int)Get<ComboBox>("Limit").SelectedItem);
             } catch (Exception ex) { error.Text = ex.Message; return; }
-            projector = vision;
+            if (settings.Edition == "xe-lpg") {
+                overrideProjector = false;
+                projector = "";
+            } else if (projector != vision) {
+                overrideProjector = true;
+                projectorModel = model;
+                projector = vision;
+            }
             sessionLimit = settings.Limit;
             string resume = pendingModel;
             Settings(false);
@@ -175,6 +187,33 @@ namespace ArcaneDesktop
             Label("SendGlyph").Text = Busy ? "\uE71A" : "\uE74A";
         }
 
+        void ShowFeatures(bool ready)
+        {
+            var row = Get<WrapPanel>("Features");
+            row.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
+            row.Children.Clear();
+            if (!ready) return;
+            void Chip(string name, string help = null)
+            {
+                row.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(242,240,252)),
+                    CornerRadius = new CornerRadius(6), Margin = new Thickness(0,0,6,3), Padding = new Thickness(7,2,7,2),
+                    Child = new TextBlock { Text = name, FontSize = 12, Foreground = Brush("Violet") }, ToolTip = help });
+            }
+            var caps = Caps;
+            if (Options.Raw) Chip(Options.Input);
+            else {
+                Chip("Text");
+                if (caps.Images) Chip("Vision");
+                if (caps.Video) Chip("Video");
+                if (caps.Audio) Chip("Audio");
+                if (caps.Thinking) Chip("Thinking");
+                if (caps.Tools) Chip("Tools", "Review calls and enter tool results manually.");
+            }
+            if (caps.Json) Chip("JSON");
+            if (caps.Context > 0) Chip(caps.Context.ToString("N0") + " context", "Maximum prompt and output tokens combined.");
+            if (Engine?.Memory != null) Chip("≈ " + Engine.Memory, "Worker memory estimate at load. Integrated GPUs use shared memory.");
+        }
+
         void Refresh(string status = null)
         {
             bool connected = server != null;
@@ -192,7 +231,12 @@ namespace ArcaneDesktop
             Button("Model").IsEnabled = !connected && !Busy;
             Button("Settings").Visibility = Button("LibraryButton").Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
             Label("ServerLabel").Text = connected ? "Disconnect" : "Connect to server";
-            Label("Privacy").Text = connected ? "Sending to " + server.Address : "Local inference   ·   Chats disappear when you close Arcane";
+            var toggle = Get<CheckBox>("SaveChats");
+            toggle.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
+            toggle.IsEnabled = !Busy && !historyError;
+            Label("Privacy").Text = connected ? "Sending to " + server.Address : saved.Enabled ?
+                "Local inference   ·   Recent text chats saved to this PC" : "Local inference   ·   Chats disappear when you close Arcane";
+            ShowFeatures(ready);
             Label("Privacy").MaxWidth = 412;
             Label("Privacy").TextTrimming = TextTrimming.CharacterEllipsis;
             Label("Privacy").ToolTip = Label("Privacy").Text;
@@ -277,6 +321,12 @@ namespace ArcaneDesktop
                 MessageBoxResult.No) != MessageBoxResult.Yes) return;
             ShowLibrary(false);
             Unload();
+            if (settings.Edition == "xe-lpg" || !overrideProjector ||
+                (projectorModel != null && !string.Equals(projectorModel, path, StringComparison.OrdinalIgnoreCase))) {
+                overrideProjector = false;
+                projector = Gguf.ProjectorFor(path, settings.Edition, summary);
+            }
+            projectorModel = path;
             model = path;
             await Run(null);
         }
@@ -368,6 +418,7 @@ namespace ArcaneDesktop
                     update(false);
                     if (follow) scroll.ScrollToEnd();
                 });
+                var timer = System.Diagnostics.Stopwatch.StartNew();
                 int count;
                 if (server != null) {
                     count = await server.Generate(turns,sessionLimit,Options,reply,stream.Push,token);
@@ -379,6 +430,7 @@ namespace ArcaneDesktop
                         count = await Task.Run(() => Engine.Generate(turns, sessionLimit, Push, Options, () => Push("<think>")), token);
                 }
                 token.ThrowIfCancellationRequested();
+                reply.Metrics = Caps.Metrics(count, timer.Elapsed.TotalSeconds);
                 stream.Finish();
                 if (reply.Text.Length == 0 && reply.Reasoning.Length == 0 && reply.Calls.Count == 0)
                     throw new InvalidDataException("The model returned no text. Try another prompt.");
@@ -411,6 +463,7 @@ namespace ArcaneDesktop
                 if (reply != null) {
                     bool follow = scroll.ScrollableHeight - scroll.VerticalOffset < 30;
                     update(true);
+                    if (server == null && saved.Enabled) StoreHistory(localChats);
                     if (follow) scroll.ScrollToEnd();
                 }
                 EndOperation();

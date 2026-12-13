@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.MemoryMappedFiles;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace ArcaneDesktop
 {
@@ -110,6 +111,34 @@ namespace ArcaneDesktop
             catch (UnauthorizedAccessException) { return "No read access"; }
             catch (NotSupportedException) { return "Unrecognized or unusually large GGUF header"; }
             catch (ArgumentException) { return "Invalid GGUF directory"; }
+        }
+
+        internal static string ProjectorFor(string path, string edition, string family)
+        {
+            if (edition == "xe-lpg" || (family != "gemma4" && family != "qwen35" && family != "qwen35moe"
+                && family != "qwen4exp" && family != "lfm2" && family != "lfm2moe" && family != "lfm3")) return "";
+            // Match model identity, including size and instruction variant. Projector
+            // precision can differ. Never guess based on a generic mmproj filename.
+            string Stem(string name) => Regex.Replace(name, @"[-_.](?:BF16|F16|F32|I?Q\d(?:_[A-Z0-9]+)*)$", "",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            string model = Path.GetFileNameWithoutExtension(path);
+            string stem = Stem(model), candidate = "";
+            bool ambiguous = false;
+            try {
+                int visited = 0;
+                foreach (var file in new DirectoryInfo(Path.GetDirectoryName(path)).EnumerateFiles("mmproj-*.gguf")) {
+                    if (++visited > 100) return "";
+                    if ((file.Attributes & (FileAttributes.Offline | FileAttributes.ReparsePoint)) != 0 ||
+                        !file.Name.StartsWith("mmproj-", StringComparison.OrdinalIgnoreCase) || file.Length < 24) continue;
+                    string name = Path.GetFileNameWithoutExtension(file.Name).Substring(7);
+                    if (name.Equals(model, StringComparison.OrdinalIgnoreCase)) return file.FullName;
+                    if (!Stem(name).Equals(stem, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (candidate.Length > 0) ambiguous = true;
+                    candidate = file.FullName;
+                }
+            } catch (IOException) { return ""; }
+            catch (UnauthorizedAccessException) { return ""; }
+            return ambiguous ? "" : candidate;
         }
 
         internal static IEnumerable<string> Roots()

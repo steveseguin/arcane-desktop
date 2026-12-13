@@ -1,4 +1,5 @@
 # This test changes a disposable runner's real HKCU and installation directory.
+param([switch]$Combined)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Requires a disposable GitHub-hosted Windows runner.'
@@ -8,8 +9,10 @@ $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ArcaneEngine'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 function Get-ArcaneUpdate { (Get-ItemProperty -LiteralPath $run -ErrorAction SilentlyContinue).ArcaneEngineUpdateCheck }
 function Get-UserPath { [Environment]::GetEnvironmentVariable('Path','User') }
-function Invoke-EngineSetup([string]$File) {
-    $p = Start-Process -FilePath $File -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+function Invoke-EngineSetup([string]$File, [string]$Target = 'xe-lpg') {
+    $options = '/S'
+    if ($Combined -and $File -eq $setup) { $options += " /ENGINE=$Target" }
+    $p = Start-Process -FilePath $File -ArgumentList $options -WindowStyle Hidden -Wait -PassThru
     if ($p.ExitCode) { throw "Installer exited $($p.ExitCode)" }
 }
 foreach ($path in $dir,$key,"$env:ProgramFiles\Intel\oneAPI","${env:ProgramFiles(x86)}\Intel\oneAPI") {
@@ -20,6 +23,8 @@ if ((Get-ArcaneUpdate) -or $env:ONEAPI_ROOT -or (Get-Command icx.exe -ErrorActio
 }
 $before = Get-UserPath
 $setup = (Resolve-Path .\engine-setup.exe).Path
+$desktop = "$env:LOCALAPPDATA\Programs\Arcane Desktop"
+if ($Combined -and (Test-Path -LiteralPath $desktop)) { throw 'Existing Desktop installation' }
 Invoke-EngineSetup $setup
 $installed = Get-ItemProperty -LiteralPath $key
 $expected = if ($before) { "$before;$dir" } else { $dir }
@@ -43,3 +48,31 @@ Invoke-EngineSetup "$dir\Uninstall.exe"
 if ((Test-Path $key) -or (Test-Path "$dir\arcane.exe") -or !(Test-Path "$dir\keep.txt") -or
     (Get-ArcaneUpdate) -or (Get-UserPath) -cne $before) { throw 'Uninstall failed' }
 Write-Host 'PASS no-oneAPI runtime startup, default PATH, sign-in registration, offline update matching, reinstall, opt-out and removal'
+if ($Combined) {
+    $desktopKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ArcaneDesktop'
+    $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Arcane Desktop.lnk'
+    if ((Get-ItemProperty -LiteralPath $desktopKey).InstallLocation -ne $desktop -or
+        (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -ne "$desktop\ArcaneDesktop.exe") {
+        throw 'Combined setup did not register the Desktop app'
+    }
+    $p = Start-Process -FilePath "$desktop\ArcaneDesktop.exe" -WindowStyle Hidden -PassThru
+    if (!$p.WaitForInputIdle(30000)) { throw 'No Desktop input loop' }
+    Start-Sleep -Seconds 2
+    $p.Refresh()
+    if ($p.MainWindowTitle -ne 'Arcane Desktop' -or !$p.CloseMainWindow() -or !$p.WaitForExit(10000)) {
+        throw 'Combined setup Desktop failed to launch or close'
+    }
+    Remove-Item -LiteralPath "$dir\keep.txt"
+    Invoke-EngineSetup $setup 'b70'
+    $help = & "$dir\arcane.exe" --help
+    if ($LASTEXITCODE -or $help[0] -notmatch 'Xe2 SYCL' -or (Get-ItemProperty $key).Target -ne 'b70') {
+        throw 'B70 package runtime failed to start'
+    }
+    Invoke-EngineSetup "$desktop\Uninstall.exe"
+    if ((Test-Path $desktopKey) -or (Test-Path $link) -or !(Test-Path "$dir\arcane.exe")) {
+        throw 'Independent Desktop uninstall failed'
+    }
+    Invoke-EngineSetup "$dir\Uninstall.exe"
+    if ((Test-Path $key) -or (Get-ArcaneUpdate) -or (Get-UserPath) -cne $before) { throw 'B70 cleanup failed' }
+    Write-Host 'PASS combined setup, Desktop launch, independent removal and B70 runtime startup without inference'
+}

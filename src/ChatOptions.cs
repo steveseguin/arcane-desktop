@@ -34,7 +34,8 @@ namespace ArcaneDesktop
                 UpdateOptionInputs();
             };
             Button("Options").Click += (_,e) => EditOptions(Options,sessionLimit);
-            Button("ResetOptions").Click += (_,e) => EditOptions(new Generation(),settings.Limit);
+            Button("ResetOptions").Click += (_,e) => EditOptions(new Generation(),
+                server == null && Engine == null ? settings.Limit : Caps.SuggestedLimit);
             Button("CloseOptions").Click += (_,e) => CloseOptions();
             Button("ApplyOptions").Click += (_,e) => ApplyOptions();
             Button("Server").Click += (_,e) => {
@@ -136,7 +137,9 @@ namespace ArcaneDesktop
             Get<Grid>("OptionsOverlay").Visibility = Visibility.Visible;
             Label("OptionError").Text = "";
             Label("Capabilities").Text = (server?.Model ?? Engine?.Architecture ?? "Load a model to see its controls")
-                + "  ·  " + caps.Inputs + (caps.Tools ? " · Tools" : "");
+                + "  ·  " + caps.Inputs + (caps.Thinking ? " · Thinking" : "") + (caps.Tools ? " · Tools" : "");
+            Button("ResetOptions").ToolTip = "Reset this form to greedy chat with Auto thinking and " +
+                (server == null && Engine == null ? settings.Limit : caps.SuggestedLimit) + " reply tokens.";
             Get<TextBox>("SystemPrompt").Text = opt.SystemPrompt;
             var input = Get<ComboBox>("InputMode");
             input.ItemsSource = server == null ? new[] {"Chat","Raw prompt","Token IDs"} : new[] {"Chat","Raw prompt"};

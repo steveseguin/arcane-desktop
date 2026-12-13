@@ -99,7 +99,7 @@ internal static partial class Smoke
         {
             string body;
             if (req.RequestUri.AbsolutePath == "/health") {
-                body = Json.Write(new { model="Test model", arch="qwen35", vision_helper=true, audio_helper=true,
+                body = Json.Write(new { model="Test model", arch="qwen35", max_context=4096, vision_helper=true, audio_helper=true,
                     tool_dialect="qwen", capabilities=new {vision=false,sampling=true,json_schema=true} });
             } else if (req.RequestUri.AbsolutePath == "/v1/audio/transcriptions") {
                 Check(req.Content is MultipartFormDataContent, "multipart transcript request");
@@ -112,7 +112,7 @@ internal static partial class Smoke
                     body = Event(new { tool_calls = new[] {new {index=0,id="c1",function=new {name="time", arguments="{"}}} }) +
                         Event(new { tool_calls = new[] {new { index=0,function=new {arguments="}"}}} });
                 }
-                if (!Incomplete) body += "data: {\"choices\":[],\"usage\":{\"completion_tokens\":7}}\n\ndata: [DONE]\n\n";
+                if (!Incomplete) body += "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":43,\"completion_tokens\":7}}\n\ndata: [DONE]\n\n";
             }
             return new HttpResponseMessage(HttpStatusCode.OK) {Content=new StringContent(body)};
         }
@@ -242,6 +242,8 @@ internal static partial class Smoke
         chat.Options.SystemPrompt = "private";
         chat.Prompt.Text = "private";
         chat.SwitchServer(server);
+        Check(((CheckBox)chat.Window.FindName("SaveChats")).Visibility == Visibility.Collapsed &&
+            ((WrapPanel)chat.Window.FindName("Features")).Children.Count == 8, "server badges and local history isolation");
         Check(chat.History.Count == 0 && chat.Prompt.Text == "" && chat.Options.SystemPrompt.Length == 0, "isolate server session");
         var bytes = new byte[]{1,2,3};
         var audio = new Attachment("clip.ogg",bytes,server.Caps);
@@ -253,6 +255,8 @@ internal static partial class Smoke
             && fixture.Request.Contains("image_url") && fixture.Request.Contains("video_url") && fixture.Request.Contains("input_audio")
             && !fixture.Request.Contains("private"), "media content parts and separate streamed reasoning");
         var original = chat.History[1];
+        Check(original.Metrics.Contains("50 / ") && original.Metrics.Contains("tok/s") &&
+            server.Caps.SuggestedLimit == 1024, "server usage and model defaults");
         await Activate("Retry");
         Check(chat.History.Count == 2 && original != chat.History[1] && chat.History[0].Files.Count == 3,
             "retry replaces one exchange and preserves attachments");

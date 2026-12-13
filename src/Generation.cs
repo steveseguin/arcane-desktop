@@ -10,7 +10,7 @@ namespace ArcaneDesktop
     internal sealed class Turn
     {
         internal readonly string Role;
-        internal string Text, Reasoning = "", Notice, ToolId;
+        internal string Text, Reasoning = "", Notice, ToolId, Metrics;
         internal bool Raw;
         internal readonly List<Attachment> Files = new List<Attachment>();
         internal readonly List<ToolCall> Calls = new List<ToolCall>();
@@ -26,6 +26,16 @@ namespace ArcaneDesktop
     internal sealed class Features
     {
         internal bool Sampling, Json, Thinking, Images, Video, Audio, Tools;
+        internal int Context, PromptTokens;
+        internal int SuggestedLimit => Thinking && Context >= 2048 ? 1024 : Context > 0 && Context <= 1024 ? 256 : 512;
+        internal string Metrics(int count, double seconds)
+        {
+            var values = new List<string>();
+            if (count > 0 && seconds > 0) values.Add((count / seconds).ToString("0.0") + " tok/s");
+            if (PromptTokens > 0 && Context > 0 && count > 0)
+                values.Add(((long)PromptTokens + count).ToString("N0") + " / " + Context.ToString("N0") + " context");
+            return string.Join("   ·   ", values);
+        }
         internal string Inputs => "Text" + (Images ? " · Images" : "") + (Video ? " · Video" : "") + (Audio ? " · Audio" : "");
     }
 

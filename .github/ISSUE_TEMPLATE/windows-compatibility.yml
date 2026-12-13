@@ -1,0 +1,28 @@
+name: Windows GPU compatibility
+description: Share a working configuration or a specific failure on Intel graphics.
+title: "Windows GPU compatibility — "
+body:
+  - type: markdown
+    attributes:
+      value: Reports are public. Omit personal paths, prompt text and sensitive data.
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Intel GPU, PCI device ID, driver and Windows version
+      description: Copy the adapter details from Model library. Include the active GPU if several are installed.
+    validations:
+      required: true
+  - type: textarea
+    id: software
+    attributes:
+      label: Desktop version, engine edition and version, GGUF filename
+      description: Mention the projector, quantization and server helpers if applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened during setup, Test GPU, chat and unload?
+      description: Include reproducible steps and any error message. Working combinations are welcome.
+    validations:
+      required: true

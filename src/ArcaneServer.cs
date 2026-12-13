@@ -39,6 +39,7 @@ namespace ArcaneDesktop
                     var caps = Json.Get(health,"capabilities");
                     Model = Json.Str(health,"model");
                     Arch = Json.Str(health,"arch");
+                    if (Json.Get(health,"max_context") is int ctx && ctx > 0) Caps.Context = ctx;
                     if (caps == null || string.IsNullOrWhiteSpace(Model) || string.IsNullOrWhiteSpace(Arch))
                         throw new InvalidDataException("Expected an Arcane /health response with a model, architecture and capabilities.");
                     Caps.Sampling = Json.Flag(caps,"sampling");
@@ -134,6 +135,7 @@ namespace ArcaneDesktop
             Action<string,bool> append, CancellationToken token)
         {
             Status = null;
+            Caps.PromptTokens = 0;
             var payload = await Task.Run(() => Request(history, limit, opt), token);
             using (var request = new HttpRequestMessage(HttpMethod.Post, opt.Raw ? "v1/completions" : "v1/chat/completions"))
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token)) {
@@ -156,7 +158,9 @@ namespace ArcaneDesktop
                             object item = Json.Read(json);
                             var error = Json.Get(item,"error");
                             if (error != null) throw new IOException(Json.Str(error,"message") ?? error.ToString());
-                            if (Json.Get(Json.Get(item,"usage"),"completion_tokens") is int n) tokens = n;
+                            var usage = Json.Get(item,"usage");
+                            if (Json.Get(usage,"completion_tokens") is int n) tokens = n;
+                            if (Json.Get(usage,"prompt_tokens") is int prompt) Caps.PromptTokens = prompt;
                             var choices = Json.Get(item,"choices") as object[];
                             if (choices == null || choices.Length == 0) continue;
                             if (Json.Str(choices[0],"finish_reason") == "length") Status = "Reply limit reached";

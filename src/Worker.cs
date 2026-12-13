@@ -25,6 +25,7 @@ namespace ArcaneDesktop
         int context, eos;
         internal string Device { get; private set; }
         internal string Architecture => arch;
+        internal string Memory { get; private set; }
         internal string LimitReason { get; private set; }
         internal int ProcessId => child.Id;
         internal bool Alive { get { try { return !child.HasExited; } catch { return false; } } }
@@ -49,6 +50,8 @@ namespace ArcaneDesktop
                 if (string.IsNullOrEmpty(e.Data)) return;
                 var match = Regex.Match(e.Data, @"\bname=(.+?) arch=([^ ]+)");
                 if (match.Success) Device = match.Groups[1].Value + " · " + match.Groups[2].Value;
+                var size = Regex.Match(e.Data, @"\bVRAM=(\d+(?:\.\d+)? GiB)\b");
+                if (size.Success) Memory = size.Groups[1].Value;
                 lock (log) {
                     if (log.Count == 6) log.Dequeue();
                     log.Enqueue(e.Data);
@@ -135,7 +138,7 @@ namespace ArcaneDesktop
             Caps.Images &= arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "gemma4" || arch.StartsWith("lfm", StringComparison.Ordinal);
             Caps.Thinking = arch == "qwen3" || arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || native && Field(line, "native_text_chat") != "smollm";
             if (Field(line, "tok") != "1") throw new InvalidDataException("This GGUF has no embedded tokenizer.");
-            context = int.Parse(Field(line, "ctx"));
+            Caps.Context = context = int.Parse(Field(line, "ctx"));
             eos = int.Parse(Field(line, "eos"));
             if (!native && arch != "gemma4" && arch != "phi3") {
                 chatStart = Encode("<|im_start|>", true);
@@ -303,6 +306,7 @@ namespace ArcaneDesktop
             string ids = Format(history, out var stops, opt);
             if (startsThinking) openThought?.Invoke();
             int count = ids.Split(' ').Length;
+            Caps.PromptTokens = count;
             int room = context - count;
             if (room < 1) throw new ArgumentException("Context is full. Start a new chat or increase context in Engine settings.");
             var fed = Ask("F " + ids, "@@FED");

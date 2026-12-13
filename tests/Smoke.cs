@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -111,10 +112,65 @@ internal static partial class Smoke
         }
     }
 
+    static void DesktopChecks()
+    {
+        var gpu = new Hardware("Intel Arc Pro B70", "", "0000");
+        var lpg = new Hardware("Intel Graphics", "", "7D67");
+        var arc = new Hardware("Intel Arc 140V", "", "0000");
+        int Probe(params Hardware[] cards) => Hardware.Recommendation(cards.ToList());
+        Check(Probe() == 0 && Probe(lpg) == 1 && Probe(gpu) == 2 && Probe(arc) == 3 && Probe(lpg,gpu) == 4,
+            "installer distinguishes tested, B70, unknown, multiple and missing Intel devices");
+        var dir = Directory.CreateDirectory(Path.GetFullPath("build/check-" + Guid.NewGuid())).FullName;
+        var file = Path.Combine(dir,"settings.chats");
+        var model = Path.Combine(dir,"Gemma4-12B-Q8_0.gguf");
+        string Match(string edition = null) => Gguf.ProjectorFor(model,edition,"gemma4");
+        var exact = Path.Combine(dir,"mmproj-Gemma4-12B-Q8_0.gguf");
+        var f16 = Path.Combine(dir,"mmproj-Gemma4-12B-F16.gguf");
+        var other = Path.Combine(dir,"mmproj-Gemma4-12B-Q4_K_M.gguf");
+        try {
+            File.WriteAllBytes(f16,new byte[24]);
+            Check(Match() == f16 && Match("xe-lpg") == "" && Gguf.ProjectorFor(model,null,"qwen2") == "",
+                "pair unique model-matched projector only on compatible engines");
+            File.WriteAllBytes(other,new byte[24]);
+            Check(Match() == "", "skip ambiguous projector");
+            File.WriteAllBytes(exact,new byte[24]);
+            Check(Match() == exact, "prefer exact projector");
+            var store = new SavedChats(file);
+            Check(store.Load().Count == 0 && !store.Enabled && !File.Exists(file),"history off by default");
+            var question = new Turn("user","Private question");
+            var answer = new Turn("assistant","Visible answer") { Reasoning="Private reasoning" };
+            var image = new Turn("user","Image");
+            image.Files.Add(TestImage(new Features { Images=true }));
+            var chats = new List<Turn>[] {
+                new List<Turn> {question,answer},
+                new List<Turn> {image,answer},
+                new List<Turn> {new Turn("user","raw"){Raw=true},answer}
+            };
+            store.Save(chats);
+            var second = new SavedChats(file);
+            var chat = second.Load().Single();
+            Check(chat[0].Text == question.Text && chat[1].Text == answer.Text && chat[1].Reasoning.Length == 0 &&
+                !File.ReadAllText(file).Contains(question.Text), "protected text-only history without media, raw turns or reasoning");
+            var window = new ChatWindow(new Preferences(Path.Combine(dir,"settings.txt"), @"Software\ArcaneNoInstallTest"));
+            Check(((StackPanel)window.Window.FindName("Recent")).Children.Count == 1 &&
+                ((CheckBox)window.Window.FindName("SaveChats")).IsChecked == true, "reopen saved chats without auto-sending");
+            window.Window.Close();
+            store.Save(chats.Take(0));
+            Check(new SavedChats(file).Load().Count == 0,"clear saved chats");
+            try { second.Save(chats); throw new Exception("stale write accepted"); } catch (IOException) { }
+            store.Save(null);
+            Check(!File.Exists(file) && !store.Enabled,"remove saved chats on opt out");
+        } finally {
+            foreach (string name in new[] {file,f16,other,exact}) File.Delete(name);
+            Directory.Delete(dir);
+        }
+    }
+
     static async Task Run(string[] args)
     {
         if (args.Length == 2 && args[0] == "--server") { await ServerCheck(args[1]); return; }
         await CheckFeatures();
+        DesktopChecks();
         string file = Path.GetFullPath("build/test-" + Guid.NewGuid() + ".txt");
         await CheckDownloads();
         Check(new Hardware("Intel(R) Arc(TM) Pro B70 Graphics","test","0000").B70 &&
@@ -195,6 +251,7 @@ internal static partial class Smoke
             chat.Prompt.Text = "What is 2 + 2?";
             await chat.Send();
             Check(chat.History.Count == 2 && chat.History[1].Text.Length > 0, "first answer " + Label("Notice").Text);
+            Check(chat.History[1].Metrics.Contains("tok/s") && chat.History[1].Metrics.Contains("context"),"local throughput and token usage");
             Console.WriteLine(chat.History[1].Text);
             chat.Prompt.Text = "Write that number in French.";
             await chat.Send();

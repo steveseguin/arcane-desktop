@@ -1,12 +1,17 @@
 [CmdletBinding()]
 param(
     [switch]$Setup,
+    [string]$EngineInstallers,
     [switch]$Test,
     [string]$Engine,
     [string]$Model,
     [string]$SecondModel
 )
 $ErrorActionPreference = 'Stop'
+if ($EngineInstallers) {
+    $Setup = $true
+    $EngineInstallers = (Resolve-Path -LiteralPath $EngineInstallers).Path
+}
 if (($Engine -or $Model -or $SecondModel) -and !($Test -and $Engine -and $Model)) {
     throw 'Pass both -Engine and -Model with -Test.'
 }
@@ -24,7 +29,7 @@ $wpf = "$fw\WPF"
 $flags = @('/nologo','/langversion:7.3','/platform:x64','/optimize+','/utf8output','/codepage:65001',
     "/r:$wpf\WindowsBase.dll", "/r:$wpf\PresentationCore.dll", "/r:$wpf\PresentationFramework.dll",
     "/r:$fw\System.Xaml.dll", '/r:System.Core.dll', '/r:System.Xml.dll', '/r:System.Management.dll',
-    '/r:System.Net.Http.dll', '/r:System.Web.Extensions.dll', '/resource:src\Main.xaml,Main.xaml')
+    '/r:System.Net.Http.dll', '/r:System.Security.dll', '/r:System.Web.Extensions.dll', '/resource:src\Main.xaml,Main.xaml')
 
 Push-Location -LiteralPath $PSScriptRoot
 try {
@@ -48,5 +53,23 @@ try {
         & $nsis /V2 "/DVERSION=$version" .\installer.nsi
         if ($LASTEXITCODE) { throw 'Installer build failed.' }
         Write-Host "Built $out\ArcaneDesktop-Setup-x64-$version.exe"
+        if ($EngineInstallers) {
+            & $csc /nologo /target:winexe /langversion:7.3 /codepage:65001 /platform:x64 /r:System.Management.dll /out:build\DetectGpu.exe src\Hardware.cs tools\DetectGpu.cs
+            if ($LASTEXITCODE) { throw 'GPU probe build failed.' }
+            $packages = @{}
+            foreach ($target in 'xe-lpg','b70') {
+                $file = "$EngineInstallers\Arcane-Setup-x64-$target-0.1.0.exe"
+                $info = (Get-Item -LiteralPath $file).VersionInfo
+                $gpu = if ($target -eq 'b70') { 'Intel Arc Pro B70' } else { 'Intel Xe-LPG (experimental)' }
+                if ($info.FileDescription -ne "Arcane Engine Setup for $gpu" -or $info.FileVersion -ne '0.1.0') {
+                    throw "Unexpected installer $file"
+                }
+                Write-Host "$target SHA256 $((Get-FileHash -LiteralPath $file).Hash)"
+                $packages[$target] = $file
+            }
+            & $nsis /V2 /DBUNDLE "/DVERSION=$version" "/DLPG=$($packages['xe-lpg'])" "/DB70=$($packages['b70'])" .\installer.nsi
+            if ($LASTEXITCODE) { throw 'Combined installer build failed.' }
+            Write-Host "Built $out\Arcane-Setup-x64-$version.exe"
+        }
     }
 } finally { Pop-Location }
