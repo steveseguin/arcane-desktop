@@ -92,13 +92,18 @@ internal static partial class Smoke
 
     sealed class Fixture : HttpMessageHandler
     {
-        internal string Request;
+        internal string Request, Session;
+        internal bool SingleModel;
         internal bool Incomplete;
         static string Event(object delta) => "data: " + Json.Write(new {choices=new[] {new {delta}}}) + "\n\n";
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             string body;
-            if (req.RequestUri.AbsolutePath == "/health") {
+            if (req.RequestUri.AbsolutePath == "/health" && SingleModel) {
+                body = Json.Write(new { status="ok" });
+            } else if (req.RequestUri.AbsolutePath == "/v1/models" && SingleModel) {
+                body = Json.Write(new { data=new[] {new {id="vision.gguf"}},models=new[]{new {capabilities=new[]{"multimodal"}}} });
+            } else if (req.RequestUri.AbsolutePath == "/health") {
                 body = Json.Write(new { model="Test model", arch="qwen35", max_context=4096, vision_helper=true, audio_helper=true,
                     tool_dialect="qwen", capabilities=new {vision=false,sampling=true,json_schema=true} });
             } else if (req.RequestUri.AbsolutePath == "/v1/audio/transcriptions") {
@@ -106,6 +111,7 @@ internal static partial class Smoke
                 body = "{\"text\":\"Spoken text\"}";
             } else {
                 Check(req.RequestUri.AbsolutePath == "/v1/chat/completions","server chat endpoint");
+                Session=req.Headers.TryGetValues("X-Ctx-Session",out var sessions) ? sessions.Single() : null;
                 Request = await req.Content.ReadAsStringAsync();
                 body = Event(new {reasoning_content="test"}) + Event(new {content="Ready"});
                 if (Request.Contains("\"tools\":") && !Request.Contains("\"role\":\"tool\"")) {
@@ -220,6 +226,15 @@ internal static partial class Smoke
         Throws(() => new Attachment("a.png",new byte[]{1},caps));
         Throws(() => new ArcaneServer("file:///C:/"));
         var chat = FreshWindow();
+        void Click(string id) => ((Button)chat.Window.FindName(id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(Worker.RestoredCount("@@FED 17 0 2.3 restored=12 eval=5 restore_ms=0.4",17)==12 &&
+            Worker.RestoredCount("@@FED 17 0 2.3 restored=9 eval=5",17)==null &&
+            Worker.RestoredCount("@@FED 17 0 2.3",17)==null,"trust only matching prefix cache receipts");
+        using (var compatible=new ArcaneServer("http://127.0.0.1:11434",new Fixture {SingleModel=true})) {
+            await compatible.Connect(CancellationToken.None);
+            Check(compatible.Caps.Images && !compatible.Caps.Video && !compatible.Caps.Tools && compatible.Model=="vision.gguf",
+                "single-model vision server advertises image support only");
+        }
         StackPanel LastMessage() {
             var messages = ((StackPanel)chat.Window.FindName("Messages")).Children;
             return (StackPanel)((Border)messages[messages.Count-1]).Child;
@@ -249,15 +264,28 @@ internal static partial class Smoke
         var audio = new Attachment("clip.ogg",bytes,server.Caps);
         chat.AddFiles(new[] {TestImage(server.Caps),new Attachment("clip.mp4",bytes,server.Caps),audio});
         chat.Prompt.Text = "Describe the media.";
+        chat.Prompt.CaretIndex=6;
+        var mediaChat=chat.History;
+        var attachments=(WrapPanel)chat.Window.FindName("Attachments");
+        Click("NewChat");
+        Check(attachments.Children.Count==0,"attachments do not leak to a new chat");
+        chat.Prompt.Text="another draft";
+        chat.SelectChat(mediaChat);
+        Check(chat.Prompt.CaretIndex==6 && chat.Prompt.Text=="Describe the media." && attachments.Children.Count==4,
+            "chat restores text, caret and files");
         Snapshot(chat.Window,"media",844,580);
         await chat.Send();
         Check(chat.History.Count == 2 && chat.History[1].Text == "Ready" && chat.History[1].Reasoning == "test"
             && fixture.Request.Contains("image_url") && fixture.Request.Contains("video_url") && fixture.Request.Contains("input_audio")
             && !fixture.Request.Contains("private"), "media content parts and separate streamed reasoning");
         var original = chat.History[1];
+        Check(fixture.Session==null,"ordinary servers receive no session header");
+        server.Keeper=true;
         Check(original.Metrics.Contains("50 / ") && original.Metrics.Contains("tok/s") &&
             server.Caps.SuggestedLimit == 1024, "server usage and model defaults");
         await Activate("Retry");
+        var session=fixture.Session;
+        Check(session?.StartsWith("desktop-")==true,"ctxkeeper receives an opaque session key");
         Check(chat.History.Count == 2 && original != chat.History[1] && chat.History[0].Files.Count == 3,
             "retry replaces one exchange and preserves attachments");
         Check(await server.Transcribe(audio, CancellationToken.None) == "Spoken text", "transcript");
@@ -270,6 +298,26 @@ internal static partial class Smoke
         await Activate("Send results");
         Check(fixture.Request.Contains("\"tool_call_id\":\"c1\"") && fixture.Request.Contains("noon")
             && chat.History.Count == 6 && chat.History.Last().Text == "Ready","tool result association and follow-up");
+        Check(fixture.Session==session,"same ctxkeeper session across follow-ups");
+        chat.SelectChat(new List<Turn>());
+        chat.Options = new Generation();
+        var frame=(Image)chat.Window.FindName("Viewfinder");
+        ((Grid)chat.Window.FindName("CameraOverlay")).Visibility=Visibility.Visible;
+        frame.Source=TestImage(server.Caps).Preview;
+        ((Button)chat.Window.FindName("Take")).IsEnabled=true;
+        Click("Take");
+        Snapshot(chat.Window,"review-photo",844,580);
+        Check(attachments.Children.Count==0 && ((Button)chat.Window.FindName("UsePhoto")).Visibility==Visibility.Visible,
+            "review before adding a photo");
+        Click("UsePhoto");
+        Check(frame.Source==null && attachments.Children.Count==1 && chat.History.Count==0,"photo is only a draft until Send");
+        await chat.Send();
+        Check(fixture.Session!=null && fixture.Session!=session && fixture.Request.Contains("data:image/jpeg;base64,"),
+            "second ctxkeeper chat gets a fresh session and sends JPEG");
+        chat.SelectChat(mediaChat);
+        chat.Prompt.Text="Continue";
+        await chat.Send();
+        Check(fixture.Session==session,"A to B to A restores the original ctxkeeper key");
         fixture.Incomplete = true;
         chat.Options = new Generation();
         chat.SelectChat(new List<Turn>());

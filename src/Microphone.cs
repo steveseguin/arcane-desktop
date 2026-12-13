@@ -1,0 +1,118 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+namespace ArcaneDesktop
+{
+    // Short, queued 100 ms buffers. Close the input before transcribing or playing a reply.
+    internal static class Microphone
+    {
+        const int Rate=16000, Chunk=Rate/10*2;
+        [StructLayout(LayoutKind.Sequential,Pack=2)]
+        struct Format {
+            internal ushort Tag,Channels;
+            internal int Hz,Bytes;
+            internal ushort Align,Bits,Extra;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        struct Header {
+            internal IntPtr Data;
+            internal int Length,Recorded;
+            internal IntPtr User;
+            internal int Flags,Loops;
+            internal IntPtr Next,Reserved;
+        }
+        [DllImport("winmm.dll")] static extern int waveInOpen(out IntPtr input,int device,ref Format format,IntPtr callback,IntPtr instance,int flags);
+        [DllImport("winmm.dll")] static extern int waveInPrepareHeader(IntPtr input,IntPtr header,int size);
+        [DllImport("winmm.dll")] static extern int waveInAddBuffer(IntPtr input,IntPtr header,int size);
+        [DllImport("winmm.dll")] static extern int waveInStart(IntPtr input);
+        [DllImport("winmm.dll")] static extern int waveInReset(IntPtr input);
+        [DllImport("winmm.dll")] static extern int waveInUnprepareHeader(IntPtr input,IntPtr header,int size);
+        [DllImport("winmm.dll")] static extern int waveInClose(IntPtr input);
+        [DllImport("winmm.dll")] static extern uint waveOutGetNumDevs();
+
+        static void Check(int result)
+        {
+            if (result!=0) throw new IOException("Can’t open the microphone. Check your input device and Windows microphone permissions.");
+        }
+
+        internal sealed class Utterance
+        {
+            int frames,voiced,quiet;
+            internal bool HasSpeech => voiced>=2;
+            internal bool Complete => HasSpeech ? quiet>=11 || frames>=450 : frames>=150;
+            internal void Add(byte[] pcm)
+            {
+                long energy=0;
+                for (int i=0;i<pcm.Length;i+=2) {
+                    int sample=BitConverter.ToInt16(pcm,i);
+                    energy+=sample*sample;
+                }
+                frames++;
+                if (energy>=350L*350*(pcm.Length/2)) { voiced++; quiet=0; }
+                else quiet++;
+            }
+        }
+
+        internal static byte[] Wave(byte[] pcm,int rate)
+        {
+            // Whisper can miss the first word of a question starting at sample zero.
+            using (var audio=new MemoryStream()) {
+                audio.Position=44+rate*2*3/10;
+                audio.Write(pcm,0,pcm.Length);
+                return Speech.FinishWave(audio,rate);
+            }
+        }
+
+        internal static byte[] Listen(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (waveOutGetNumDevs()==0) throw new IOException("Connect speakers or headphones and a microphone to start voice chat.");
+            var format=new Format { Tag=1, Channels=1, Hz=Rate, Bytes=Rate*2, Align=2, Bits=16 };
+            var buffers=new IntPtr[5];
+            int size=Marshal.SizeOf<Header>();
+            using (var signal=new AutoResetEvent(false))
+            using (var audio=new MemoryStream()) {
+                var events=new WaitHandle[] {token.WaitHandle,signal};
+                var speech=new Utterance();
+                Check(waveInOpen(out var input,-1,ref format,signal.SafeWaitHandle.DangerousGetHandle(),IntPtr.Zero,0x50000));
+                try {
+                    for (int i=0;i<buffers.Length;i++) {
+                        IntPtr h=buffers[i]=Marshal.AllocHGlobal(size+Chunk);
+                        Marshal.StructureToPtr(new Header { Data=IntPtr.Add(h,size),Length=Chunk },h,false);
+                        Check(waveInPrepareHeader(input,h,size));
+                        Check(waveInAddBuffer(input,h,size));
+                    }
+                    Check(waveInStart(input));
+                    var pcm=new byte[Chunk];
+                    int next=0;
+                    while (!speech.Complete) {
+                        token.ThrowIfCancellationRequested();
+                        IntPtr h=buffers[next];
+                        var info=Marshal.PtrToStructure<Header>(h);
+                        if ((info.Flags&1)==0) {
+                            if (WaitHandle.WaitAny(events,2000)==WaitHandle.WaitTimeout)
+                                throw new IOException("The microphone stopped responding.");
+                            continue;
+                        }
+                        if (info.Recorded!=Chunk) throw new IOException("The microphone disconnected.");
+                        Marshal.Copy(info.Data,pcm,0,Chunk);
+                        speech.Add(pcm);
+                        audio.Write(pcm,0,Chunk);
+                        Check(waveInAddBuffer(input,h,size));
+                        next=(next+1)%buffers.Length;
+                    }
+                    return speech.HasSpeech ? Wave(audio.ToArray(),Rate) : null;
+                } finally {
+                    waveInReset(input);
+                    foreach (var h in buffers) if (h!=IntPtr.Zero) {
+                        waveInUnprepareHeader(input,h,size);
+                        Marshal.FreeHGlobal(h);
+                    }
+                    waveInClose(input);
+                }
+            }
+        }
+    }
+}

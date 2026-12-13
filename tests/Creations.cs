@@ -21,6 +21,9 @@ internal static partial class Smoke
         var chat = new ChatWindow(prefs);
         var win = chat.Window;
         string Current() => chat.History.Last().Creation;
+        void Click(string name) => ((Button)win.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        T Field<T>(int index) where T:Control =>
+            (T)((DockPanel)((StackPanel)win.FindName("ProjectFields")).Children[index]).Children[1];
         async Task Send(string text) {
             chat.Prompt.Text = text;
             await chat.Send();
@@ -44,6 +47,8 @@ internal static partial class Smoke
             Check(faster != game && Path.GetDirectoryName(faster) == Path.GetDirectoryName(game) &&
                 Starter.Read(files,game).speed == 1 && Starter.Read(files,faster).speed == 2,"keep earlier version");
             var original = chat.History;
+            chat.Prompt.Text="An idea for later";
+            chat.Prompt.CaretIndex=5;
             chat.Branch(first);
             Check(chat.History.Count == 2 && original.Count == 4 && Path.GetDirectoryName(Current()) != Path.GetDirectoryName(game),
                 "new chat from an earlier message has its own folder");
@@ -57,12 +62,36 @@ internal static partial class Smoke
             ((Button)win.FindName("ConfirmDelete")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(File.Exists(files.Resolve(game)) && Directory.EnumerateDirectories(Path.Combine(files.Root,Creations.Removed)).Count()==1,
                 "reversible removal leaves original intact");
+            chat.SelectChat(original);
+            Check(chat.Prompt.Text=="An idea for later" && chat.Prompt.CaretIndex==5,"starting a copy keeps the original draft");
+            chat.EditProject(faster);
+            Field<ComboBox>(0).SelectedIndex=1;
+            Field<ComboBox>(1).SelectedIndex=0;
+            Click("ProjectSave");
+            Check(Starter.Read(files,Current()).color=="blue" && Starter.Read(files,faster).color=="purple" &&
+                chat.Prompt.Text=="An idea for later" && chat.Prompt.CaretIndex==5,"edit game and preserve draft and older file");
+            chat.Prompt.Clear();
             chat.SelectChat(new List<Turn>());
             await Send("Make a calendar for February 2028");
             Check(Starter.Read(files,Current()).month == 2,"calendar uses requested month");
             await Send("Add Skating on the 29th");
             Check(Starter.Read(files,Current()).notes[28]=="Skating","add calendar entry by conversation");
             Example("calendar");
+            await Send("Add a dentist appointment for February 20 at 3pm");
+            Check(Starter.Read(files,Current()).notes[19]=="a dentist appointment at 3pm","natural calendar date and time");
+            string before=Current();
+            chat.Prompt.Text="Add lunch for May 1 at noon";
+            await chat.Send();
+            Check(Current()==before && chat.Prompt.Text.Length>0,"unknown date stays a draft");
+            Click("ProjectCancel");
+            chat.Prompt.Clear();
+            chat.EditProject(before);
+            Field<TextBox>(2).Text="Book club";
+            Snapshot(win,"edit-calendar",844,580);
+            Click("ProjectSave");
+            var notes=Starter.Read(files,Current()).notes;
+            Check(notes[0]=="Book club" && notes[28]=="Skating" && string.IsNullOrEmpty(Starter.Read(files,before).notes[0]),
+                "calendar field editing creates a new version without losing plans");
             await Send("Next month");
             Check(Starter.Read(files,Current()).month == 3 && Starter.Read(files,Current()).notes == null,"follow-up month");
             chat.SelectChat(new List<Turn>());
@@ -71,8 +100,22 @@ internal static partial class Smoke
             await Send("Make it 120 x 75 x 30 mm.");
             Check(Starter.Read(files,Current()).width == 120,"resize printable tray");
             Snapshot(win,"tray-compact",844,580);
+            chat.EditProject(Current());
+            Field<TextBox>(1).Text="0";
+            Click("ProjectSave");
+            Check(((Grid)win.FindName("ProjectOverlay")).Visibility==Visibility.Visible,"out-of-range tray stays editable");
+            Field<TextBox>(1).Text="130";
+            Click("ProjectSave");
+            Check(Starter.Read(files,Current()).width==130,"tray dimensions saved");
             chat.Gallery();
             Snapshot(win,"gallery");
+            chat.Prompt.Text="Later";
+            chat.EditProject(Current());
+            Field<TextBox>(2).Text="82";
+            Click("ProjectSave");
+            Check(Starter.Read(files,Current()).depth==82 && chat.Prompt.Text=="Later",
+                "gallery edits update the linked chat without replacing the draft");
+            chat.Prompt.Clear();
             chat.ContinueFile(game);
             Check(Current() != game && Starter.Read(files,Current()).kind == "game","reopen creation without saved chats");
             string html="<html><title>My stars</title><body><button onclick=\"this.textContent='Played'\">Play</button></body></html>";
@@ -92,6 +135,25 @@ internal static partial class Smoke
                 "only complete responses to creation requests are saved");
             string doc=files.SaveAnswer(null,"NUL",".txt");
             Check(File.ReadAllText(files.Resolve(doc))=="NUL","reserved Windows device names replaced");
+            chat.EditProject(doc);
+            ((TextBox)((StackPanel)win.FindName("ProjectFields")).Children[0]).Text="My new story";
+            Click("ProjectSave");
+            Check(File.ReadAllText(files.Resolve(Current()))=="My new story" && File.ReadAllText(files.Resolve(doc))=="NUL",
+                "document edits preserve previous file");
+            string Legacy() => "<script type=\"application/json\" id=\"project\">"+
+                Json.Write(new {year=2028,month=2,color="purple",notes})+"</script>";
+            Check(Starter.Decode(Legacy()).notes[28]=="Skating","calendar downloads without a project kind can be imported");
+            chat.SelectChat(new List<Turn>());
+            chat.Prompt.Text="What is this?";
+            ((Grid)win.FindName("CameraOverlay")).Visibility=Visibility.Visible;
+            ((Image)win.FindName("Viewfinder")).Source=TestImage(new Features{Images=true}).Preview;
+            Click("Take");
+            Check(((Button)win.FindName("UsePhoto")).Visibility==Visibility.Collapsed,
+                "text-only mode keeps camera photos out of inference");
+            Click("KeepPhoto");
+            Check(chat.Prompt.Text=="What is this?" && Path.GetExtension(Current())==".jpg" &&
+                files.Read(Current(),1024*1024)[0]==0xff,"camera save writes a JPEG and keeps the draft");
+            chat.Prompt.Clear();
             foreach (var path in new[]{@"..\a.html",@"bad\..\a.html",@"a\b.exe",@"C:\a.html",@"a\b:stream.txt",@"a\CON.txt"}) {
                 try { files.Resolve(path); throw new Exception("Unexpected path " + path); }
                 catch (IOException) {}

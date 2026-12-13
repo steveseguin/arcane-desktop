@@ -45,7 +45,7 @@ namespace ArcaneDesktop
             var header = new DockPanel { Margin = new Thickness(2,0,0,6) };
             var copy = ActionButton("Copy", () => CopyText(turn.Text));
             if (!user) {
-                if (server == null && !turn.Raw) AddAnswerMenu(header,turn);
+                AddAnswerMenu(header,turn);
                 DockPanel.SetDock(copy, Dock.Right);
                 header.Children.Add(copy);
                 header.Children.Add(new Image { Source = Window.Icon, Width = 18, Height = 18, Margin = new Thickness(0,0,8,0) });
@@ -65,6 +65,7 @@ namespace ArcaneDesktop
                 Foreground = Brush("Muted"), Margin = new Thickness(0,0,0,9) };
             if (!user) panel.Children.Add(section);
             var body = Plain(turn.Text);
+            if (turn.Building && streaming) body.Text="Creating your file…";
             panel.Children.Add(body);
             Get<StackPanel>("Messages").Children.Add(new Border {
                 Background = user ? new SolidColorBrush(Color.FromRgb(241,240,251)) : Brushes.Transparent,
@@ -78,30 +79,31 @@ namespace ArcaneDesktop
                 section.Header = !final && turn.Text.Length == 0 ? "Thinking…" : "Reasoning";
                 section.Visibility = string.IsNullOrWhiteSpace(turn.Reasoning) ? Visibility.Collapsed : Visibility.Visible;
                 if (section.IsExpanded || final) thoughts.Text = turn.Reasoning;
+                if (turn.Building && !final) return;
+                if (turn.Building) { body.Text=turn.Text; shown=turn.Text.Length; }
                 body.Visibility = turn.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                 if (shown < turn.Text.Length) body.AppendText(turn.Text.Substring(shown));
                 shown = turn.Text.Length;
                 if (!final) return;
-                if (!string.IsNullOrWhiteSpace(turn.Text)) {
+                if (!string.IsNullOrWhiteSpace(turn.Text) && !turn.Building) {
                     AutomationProperties.SetAutomationId(copy,"CopyAnswer");
                     Button listen = null;
                     listen = ActionButton("Read aloud", async () => await PlaySpeech(turn.Text, listen, services.Voice, services.Native));
                     AutomationProperties.SetAutomationId(listen,"ReadAloud");
                     DockPanel.SetDock(listen,Dock.Right);
-                    header.Children.Insert(server == null && !turn.Raw ? 1 : 0, listen);
-                    var save = ActionButton("Save WAV", async () => await SaveSpeech(turn.Text));
-                    AutomationProperties.SetAutomationId(save,"SaveWave");
-                    DockPanel.SetDock(save,Dock.Right);
-                    header.Children.Insert(server == null && !turn.Raw ? 1 : 0,save);
+                    header.Children.Insert(1, listen);
                 }
                 if (turn.Creation != null && server == null) {
                     ShowCreation(panel,turn,body);
+                } else if (turn.Building && turn.Text.Length!=0) {
+                    panel.Children.Remove(body);
+                    panel.Children.Add(new Expander { Header="View response",Content=body,Foreground=Brush("Muted") });
                 } else if (HasMarkup(turn.Text)) {
                     panel.Children.Remove(body);
                     RenderMarkdown(panel, turn.Text);
                 }
                 bool last = History.LastOrDefault() == turn;
-                if (!string.IsNullOrEmpty(turn.Metrics))
+                if (advanced && !string.IsNullOrEmpty(turn.Metrics))
                     panel.Children.Add(new TextBlock { Text = turn.Metrics, Foreground = Brush("Muted"),
                         FontSize = 12, Margin = new Thickness(2,9,2,0), TextWrapping = TextWrapping.Wrap,
                         ToolTip = "Output tokens per second including prompt processing. Context includes prompt and output tokens." });
@@ -120,7 +122,7 @@ namespace ArcaneDesktop
                         SelectChat(History);
                         Draft(question.Text);
                         AddFiles(question.Files);
-                        await Send();
+                        await SendMessage(question);
                     });
                     retry.HorizontalAlignment = HorizontalAlignment.Left;
                     retry.Margin = new Thickness(0,6,0,0);

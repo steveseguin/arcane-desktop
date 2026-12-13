@@ -1,4 +1,16 @@
-# Local services in Arcane Desktop 0.4.0
+# Local services in Arcane Desktop
+
+In the 0.6.0 source build, open **Advanced** in the sidebar to find **Local services**. The public 0.4.0 preview has the same settings directly in the sidebar.
+
+## Voice chat
+
+Choose a model and click **Voice** in regular local chat. Install the optional Whisper pack under **Speech** if prompted. Use a Windows voice, Piper or a configured local speech endpoint for replies. You need a microphone and speakers or headphones. The browser API can stay off.
+
+- **Start listening** turns on the default microphone. Speak one turn, then pause for about a second. Desktop sends the transcript to the local model automatically. A turn lasts up to 45 seconds. Fifteen seconds of silence ends listening.
+- The microphone closes while Whisper transcribes and the model answers. Only the answer is spoken. Desktop then listens again. Choose **Stop voice chat**, press **Esc**, minimize or close the window to stop.
+- Voice chat keeps audio in memory. The transcript and reply follow the normal chat history setting. Active voice chat skips Windows shortcuts and automatic project creation. Check the transcript before relying on a reply. Use **Transcribe** for a recording you want to review before sending.
+
+## Browser API
 
 Choose **Local services → Browser API → Start server** and then **Open demo**. By default the demo runs at [127.0.0.1:8123](http://127.0.0.1:8123/). No Python, GPU or GGUF is needed to try a Windows voice. Use **Desktop only** during setup for speech alone.
 

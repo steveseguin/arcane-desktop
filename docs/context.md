@@ -1,0 +1,39 @@
+# Switching chats in Arcane Desktop
+
+For everyday use, stay in local chat. You can switch chats without starting a second model. Use **Advanced** to see how many prompt tokens the worker reused on a reply. You can leave it closed during ordinary use.
+
+| What you want | What to do | What survives |
+| --- | --- | --- |
+| Return to an unfinished message | Open another chat or press Ctrl+N | Draft text, caret and pending files stay with the original chat in this Desktop session, even before the first send. |
+| Get a faster follow-up | Keep the same worker loaded | Arcane can reuse matching tokens in memory across chats. Unloading, stopping generation or changing models releases that worker. |
+| Reopen a conversation after quitting | Enable **Save local text chats** | Eligible completed local text chats are protected by your Windows account. The model reads the conversation again on the next turn. |
+| Keep a project | Open **Creations** | The files remain in Documents independently of the chat and worker. |
+| Work beyond a server model’s context | Connect through an existing ctxkeeper proxy | The proxy can maintain notes and search older turns. Its files and retention settings are separate from Desktop. |
+
+## How local reuse works
+
+Desktop formats the full conversation on each turn. A worker can match a previous prefix after the sequence reset. Desktop reports `restored` only when the worker’s `@@FED` receipt accounts for the entire prompt with `restored + eval`. A missing counter means no verified figure is available. Cache admission, size and eviction depend on the engine.
+
+**Advanced → Local services → Desktop** controls idle unloading. The default is 15 minutes. Zero keeps the worker loaded until you stop it, change models or exit. This holds memory. [Engine issue #416](https://github.com/steveseguin/b70-optimization-lab/issues/416) tracks restoring dense model state across worker restarts.
+
+In one Windows test with Qwen2.5 0.5B Instruct Q8_0 on a Core Ultra 7 265K iGPU, the first chat took 3.5 seconds for a long prompt and short answer. After another chat, selecting the first took about 1 ms in the app, excluding painting. A short follow-up reused 548 tokens and finished in 187 ms. These were different prompts on one machine. Results vary by prompt, worker and hardware.
+
+## Optional ctxkeeper setup
+
+[ctxkeeper](https://github.com/steveseguin/b70-optimization-lab/tree/main/tools/ctxkeeper) runs separately. Desktop adds a random `X-Ctx-Session` ID per chat when you enable it, reuses the ID when you return and skips it for raw completions. Local chat and ordinary server connections require no proxy. Use a model that can write notes and reliably call the proxy’s recall tool.
+
+1. Start a trusted Arcane or single-model llama.cpp server. In this example the server already listens on port 11434.
+2. From a checkout of the optimization lab with Python 3.10 or newer, run the following in PowerShell. Port 18200 is the proxy. The small budget exercises compaction on short test chats.
+
+```powershell
+py -3 .\tools\ctxkeeper\ctxkeeper.py --host 127.0.0.1 --port 18200 `
+  --upstream http://127.0.0.1:11434 --recipe agent --budget 4096 --inplace-fit `
+  --state-dir "$env:LOCALAPPDATA\Arcane Desktop\ctxkeeper"
+```
+
+3. In Desktop choose **Connect to server** and check **Use an existing ctxkeeper proxy for long chats**. Verify the address is `http://127.0.0.1:18200` before connecting. Checking the box selects the proxy address and enables session IDs. It does not launch or configure Python.
+4. Give two chats different facts and switch back. To check session separation locally, open `http://127.0.0.1:18200/ctxkeeper/status`. A growing `cut` and `notes_chars` indicate compaction. For normal use allow enough model context for the budget plus the answer. The upstream default view is 32K. Leave out the small test budget if the server has room.
+
+On Windows with ctxkeeper 1.3.0 and a local Gemma 4 12B server, two chats received distinct IDs. With the 4,096-token test budget, after six inventory messages and a switch between chats, the model recalled the booth name and signup date from the first chat. The proxy reported `cut=12` and 116 characters of notes for that chat. In a different run with repeated requests to answer “OK”, the model continued answering “OK” to a recall question. Verify important details.
+
+**Privacy.** Treat the proxy state directory as sensitive. The proxy can write archives and notes in plain text. The optional `--save-conversations` journal is off in this example. Turning off Desktop history, deleting a chat or disconnecting does not remove proxy files. Desktop discards server chats and their IDs on disconnect. It cannot reopen a proxy journal. Stop the proxy with Ctrl+C when finished and manage retained files separately. See [upstream conversation storage](https://github.com/steveseguin/b70-optimization-lab/blob/main/tools/ctxkeeper/CONVERSATIONS.md).

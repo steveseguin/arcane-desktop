@@ -4,13 +4,13 @@ A native Windows chat app for the [Arcane inference engine](https://github.com/s
 
 **[Download the experimental Windows preview](https://neural.download/windows/)** · [Report GPU compatibility](https://github.com/steveseguin/arcane-desktop/issues/new?template=windows-compatibility.yml)
 
-**On main, 0.5.0** opens with [Creations and Windows shortcuts](docs/creations.md). The public 0.4.0 preview opens the model library. Build from source below to try the new features.
+**The 0.6.0 source build** adds per-chat drafts, [project editing and previews](docs/creations.md), camera photos, local voice chat and [optional ctxkeeper sessions](docs/context.md). Open **Advanced** for chat options, GPU tests, local services and engine settings. The public 0.4.0 preview still opens the model library and uses the earlier layout.
 
 ![Making a game in Arcane Desktop](docs/creation.png)
 
 ## Get started
 
-The three offline starters in 0.5.0 work with Desktop alone. Click **Make a game**, **Plan a month** or **Design in 3D**, edit the message and press Enter. Open the result in your browser. Look in **Creations** or `Documents\Arcane Creations` to find it later.
+The three offline starters on main work with Desktop alone. Click **Make a game**, **Plan a month** or **Design in 3D**, edit the message and press Enter. Open the result in your browser. Look in **Creations** or `Documents\Arcane Creations` to find it later.
 
 For local AI chat on Intel graphics, follow these steps.
 
@@ -44,7 +44,9 @@ The library looks under the app's model folder, `\models` on your profile drive,
 
 Catalog downloads contact Hugging Face only after a click. Each uses a fixed revision, size and SHA-256 and saves to `%LOCALAPPDATA%\Arcane Desktop\Models`. Cancelling removes the partial file. Existing files stay untouched. **Found locally** matches filename and size, without hashing arbitrary local files. External links open in your browser. The engine's optional sign-in check reads stable releases from the [engine repository](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows) and asks before opening the download page. It does not update Desktop.
 
-Press **Enter** to send, **Shift+Enter** for a new line and **Ctrl+N** for a new chat. **Esc** stops loading or generation. A stopped reply stays visible and the app reloads the model on your next message. **Unload** frees the worker and lets you choose another model. Switching models keeps the current conversation, so start a new chat for a fresh context.
+Press **Enter** to send, **Shift+Enter** for a new line and **Ctrl+N** for a new chat. **Esc** stops loading or generation. A stopped reply stays visible and the app reloads the model on your next message. **Advanced → Unload** frees the worker and lets you choose another model. Switching models keeps the current conversation, so start a new chat for a fresh context.
+
+Switching chats keeps drafts, cursor position and unsent attachments in memory until you quit or delete the chat. [How switching, prompt reuse and ctxkeeper work](docs/context.md) explains what survives a model unload.
 
 Chats stay in memory by default. **Save local text chats** opts in to a Windows account-protected file at `%LOCALAPPDATA%\Arcane Desktop\settings.chats` using DPAPI. It keeps up to 30 recent, complete local text conversations within 2 MiB, up to 512 messages each. The snapshot includes eligible open chats. Chats with media, raw turns, tool calls or interrupted replies are skipped. Server sessions, separate reasoning, system prompts and unsent drafts are excluded. A response can still quote sensitive content.
 
@@ -52,21 +54,25 @@ Reopen a saved chat and choose a model to continue. The next message includes pr
 
 ## Chat options
 
-Load a model, then open **Chat options** below the message box. These settings apply to the current session. The header shows the active capabilities and context. The memory figure is the local worker's estimate at load when available. Integrated GPUs share system memory. Replies show prompt plus output tokens against the context window when reported. Speed is generated tokens per second including prompt processing and server time. It is specific to that request.
+Load a model, then open **Advanced → Chat options** in the sidebar. These settings apply to the current session. The header shows the active capabilities and context. The memory figure is the local worker's estimate at load when available. Integrated GPUs share system memory. Replies show prompt plus output tokens against the context window when reported. Speed is generated tokens per second including prompt processing and server time. It is specific to that request.
 
 - **Chat** includes previous turns and an optional system prompt. **Raw prompt** completes one message without chat formatting. **Token IDs** accepts a comma-separated or space-separated list of vocabulary IDs on the local worker. Raw turns stay out of subsequent chat prompts. You can select raw mode before loading a model by choosing **Back to chat**.
 - **Thinking** offers Auto, Off and On for supported templates. Auto keeps the default prompt. Expand **Reasoning** to inspect a model's separate reasoning output. Desktop recognizes leading `<think>` and `<thinking>` blocks, hides empty blocks and uses just the answer for **Copy** and follow-up context. If generation ends during reasoning, increase the reply limit or select Off and click **Retry**. A retry replaces the last exchange.
 - **Response format** accepts text, a JSON object or an object schema. Ask for JSON in the prompt and supply a [supported schema](https://github.com/steveseguin/b70-optimization-lab/blob/main/docs/faq.md#constrained-json). Structured output disables explicit thinking and requires a worker with JSON support. A length limit can still interrupt generation.
 - **Sampling** includes temperature, top P, top K, min P, repetition penalty and optional seed. Use decimal points. Zero temperature keeps greedy generation. **Model defaults** resets the form to greedy chat with Auto thinking. The suggested reply budget is 1,024 tokens for thinking-capable models with at least 2,048 context, 256 for contexts of 1,024 or less, otherwise 512. Apply to use these settings for this session.
-- Completed replies support headings, emphasis, bullets, inline code and fenced code. **Copy code** copies one block. Desktop renders model output as text. In 0.5.0 you can explicitly open a saved web page in your browser. See [how files and browser previews work](docs/creations.md).
+- Completed replies support headings, emphasis, bullets, inline code and fenced code. **Copy code** copies one block. Desktop renders model output as text. You can explicitly open a saved web page in your browser. See [how files and browser previews work](docs/creations.md).
 
 ![Qwen3 final answer with reasoning folded](docs/desktop.png)
 
 ## Images, audio, video and tools
 
+**Camera** opens a local preview. Take a photo, retake it or choose **Add to message**, then ask a question and press **Send**. Only the selected still goes in the message. In local chat you can also **Save to Creations**, even before loading a model. On Xe-LPG, Desktop can save photos. The worker [needs engine support to interpret them](https://github.com/steveseguin/b70-optimization-lab/issues/417). A running vision server is another way to ask about a photo.
+
+**Voice** starts a hands-free conversation in regular local chat. Choose a local model and install Whisper under **Advanced → Local services → Speech**. Start listening and pause to send. Desktop speaks the answer, then listens again. [See voice setup, privacy and stopping](docs/services.md#voice-chat).
+
 **Local vision is experimental.** For a supported vision family, Desktop looks beside the model for an exact `mmproj-<model filename>` match, then accepts a unique match with a different quantization suffix. Verify the pairing in **Engine settings**, choose manually or clear the selection for this model. Overrides last for the session and reset on a model switch. The paperclip appears only when the worker advertises vision on a supported chat path. Drop files on the composer, use the paperclip or paste a screenshot with Ctrl+V. PNG and JPEG work through Windows imaging. WebP needs a compatible Windows codec. Desktop stages packed RGB temporarily for the engine and removes the file after registration. The current pipe requires a temp path without spaces. The Xe-LPG engine is text only.
 
-**Connect to server** uses an already running [Arcane server](https://github.com/steveseguin/b70-optimization-lab/blob/main/arcane/README.md#http-and-multimodal-inputs) on this PC or a trusted host. Enter its root URL, for example `http://127.0.0.1:8001`. Desktop checks `/health` and shows the destination under the composer. Use HTTPS on shared networks. Server sessions have separate chat lists and settings. Sending transmits that conversation, including previous attachments, to the selected server. A server can use other helpers and retain data. Disconnecting clears the server chat list in Desktop, restores your local draft and leaves the server running.
+**Connect to server** uses an already running [Arcane server](https://github.com/steveseguin/b70-optimization-lab/blob/main/arcane/README.md#http-and-multimodal-inputs) on this PC or a trusted host. Enter its root URL, for example `http://127.0.0.1:8001`. Desktop checks `/health` and shows the destination under the composer. For a single-model llama.cpp server returning `status=ok`, Desktop reads `/v1/models` and enables images when the server advertises `multimodal`. Use HTTPS on shared networks. Server sessions have separate chat lists and settings. Sending transmits that conversation, including previous attachments, to the selected server. A server can use other helpers and retain data. Disconnecting clears the server chat list in Desktop, restores your local draft and leaves the server running.
 
 | Server feature | How to use it |
 | --- | --- |
@@ -91,7 +97,7 @@ Optionally pass an engine, a model, or both for this launch.
 .\build\ArcaneDesktop.exe --engine 'C:\Arcane\arcane.exe' --model 'C:\Models\chat.gguf'
 ```
 
-For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.5.0.exe`. It contains the app and uninstaller. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
+For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.6.0.exe`. It contains the app and uninstaller. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
 
 ```powershell
 .\build.ps1 -Test -EngineInstallers '..\b70-optimization-lab\arcane\build\installers'
@@ -120,7 +126,9 @@ Desktop 0.2.0 with [Arcane 13ba0eb5ee](https://github.com/steveseguin/b70-optimi
 | Qwen2.5 Coder 0.5B Instruct | Q4_K_M | [Q5_0 embeddings fail at the first prompt](https://github.com/steveseguin/b70-optimization-lab/issues/383). Use Q8_0. |
 | Gemma 4 E4B and 12B Instruct | Q8_0 | [Excluded by the Xe-LPG engine](https://github.com/steveseguin/b70-optimization-lab/issues/385) |
 
-Desktop 0.3.1, 0.4.0 and the 0.5.0 source build repeated all six passing cases through the installed app on the same iGPU and driver. Each turn produced a nonempty final answer. Qwen3 also passed thinking on/off, schema-constrained sampling and reset back to plain text. A simulated vision worker checked RGB bytes, image token ranges and cleanup. Physical B70 inference, direct vision on B70 and other GPU families remain unverified.
+Desktop 0.3.1, 0.4.0 and the 0.5.0 and 0.6.0 source builds repeated all six passing cases through the installed app on the same iGPU and driver. Each turn produced a nonempty final answer. Qwen3 also passed thinking on/off, schema-constrained sampling and reset back to plain text. A simulated vision worker checked RGB bytes, image token ranges and cleanup. Physical B70 inference, direct vision on B70 and other GPU families remain unverified.
+
+In 0.6.0, OBS Virtual Camera delivered 1280 × 720 frames. We tested retake, JPEG draft restoration and a reply through a local Gemma 4 12B llama.cpp server. We also passed synthetic Piper speech through Whisper Small, local Qwen2.5 0.5B and WAV output. We tested missing-device feedback. Physical camera capture and live microphone and speaker playback still need testing.
 
 In 0.5.0 the two Qwen2.5 0.5B models saved poems and self-contained web pages. Neither produced a working click counter in a single attempt. The offline starters use built-in templates. Chromium and Firefox ran the game, reloaded an edited calendar and exported a tray with a closed STL mesh. Printer hardware and audible Windows playback were not tested.
 

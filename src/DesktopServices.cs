@@ -83,14 +83,16 @@ namespace ArcaneDesktop
             if (services.Updates) _ = CheckUpdates(false);
         }
 
+        const string IdleNotice="Model unloaded after inactivity. Send a message to reload it.";
+
         internal void ExpireIdle(DateTime now)
         {
             if (services.Idle == 0 || closing) return;
             var cutoff = now.AddMinutes(-services.Idle);
-            if (!Busy && Engine != null && lastActive < cutoff) {
+            if (!Busy && !PanelOpen("CameraOverlay") && !PanelOpen("VoiceOverlay") && Engine != null && lastActive < cutoff) {
                 Unload();
                 Refresh("Idle");
-                Notice("Model unloaded after inactivity. Send a message to reload it.", true);
+                Notice(IdleNotice,true);
             }
             speech.Piper.Expire(cutoff);
             speech.Whisper.Expire(cutoff);
@@ -130,7 +132,8 @@ namespace ArcaneDesktop
         async Task ServeChat(ChatRequest job, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
-            if (closing || Busy || PanelOpen("Overlay")) throw new ServiceError(409,"Desktop is busy.");
+            if (closing || Busy || PanelOpen("Overlay") || PanelOpen("CameraOverlay") || PanelOpen("VoiceOverlay") ||
+                PanelOpen("ProjectOverlay")) throw new ServiceError(409,"Desktop is busy.");
             if (server != null || model == null || Path.GetFileNameWithoutExtension(model) != job.Model)
                 throw new ServiceError(409,"Local model changed. Try again.");
             cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -141,6 +144,7 @@ namespace ArcaneDesktop
                     Unload();
                     Engine = new Worker(settings.Engine,model,settings.Card,settings.Context,projector);
                     using (ct.Register(Engine.Abort)) await Task.Run(Engine.Load,ct);
+                    if (Label("Notice").Text==IdleNotice) Notice("");
                 }
                 var worker = Engine;
                 using (ct.Register(worker.Abort)) await Task.Run(() => {

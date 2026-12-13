@@ -29,9 +29,9 @@ footer{color:#59586c;font-size:14px}
 }
 </style>
 <main>
-<header><h1></h1><nav><button id="save">Save a copy</button><button onclick="print()">Print</button></nav></header>
+<header><h1></h1><nav><button id="save">Download a copy</button><button onclick="print()">Print</button></nav></header>
 <section></section>
-<footer>Click a day to add plans. Save a copy to keep your changes, or print to PDF.</footer>
+<footer>Click a day to add plans. Downloads go to your browser’s download folder. To bring edits into Arcane, choose Edit → Import calendar.</footer>
 </main>
 <script>
 const {year,month,color,notes}=JSON.parse(document.querySelector('#project').textContent)
@@ -70,11 +70,12 @@ document.querySelector('#save').onclick=()=>{
     updated[i]=grid.querySelectorAll('article div')[i].innerText
     el.textContent=updated[i]
   })
-  copy.querySelector('#project').textContent=JSON.stringify({year,month,color,notes:updated}).replaceAll('<','\\u003c')
+  copy.querySelector('#project').textContent=JSON.stringify({kind:'calendar',year,month,color,notes:updated}).replaceAll('<','\\u003c')
   const link=document.createElement('a')
   link.href=URL.createObjectURL(new Blob(['<!doctype html>',copy.outerHTML],{type:'text/html'}))
   link.download=document.title+'.html'
   link.click()
+  document.querySelector('footer').textContent='Check your browser downloads for '+link.download+'. Your original in Creations is unchanged.'
   setTimeout(()=>URL.revokeObjectURL(link.href),10000)
   dirty=false
 }

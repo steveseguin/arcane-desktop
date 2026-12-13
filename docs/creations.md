@@ -1,6 +1,6 @@
 # Make something with Arcane Desktop
 
-These features are in the Windows 0.5.0 source build. Start with **New chat**. Choose a card, edit its message if you like, then press **Enter**. The first three projects work offline without downloading a model.
+These features are in the Windows 0.6.0 source build. Start with **New chat**. Choose a card, edit its message if you like, then press **Enter**. The first three projects work offline without downloading a model.
 
 ![The three project starters in a compact window](starters.png)
 
@@ -10,11 +10,15 @@ These features are in the Windows 0.5.0 source build. Start with **New chat**. C
 | **Plan a month** | “Add piano on the 12th” or “Next month” | A monthly calendar you can type in and print |
 | **Design in 3D** | “Make it 120 x 75 x 30 mm” | A desk tray with a rotating preview, adjustable dimensions and STL export |
 
-Click **Open in browser** to use the file. Calendar edits made in chat create a new file in the same folder. In the browser, use **Save a copy** to keep your edits or **Print** to print or create a PDF. In the tray designer, use **Save STL** and check the size in your slicer. The browser puts downloads in its usual location. Save them in the project folder if you want to keep them together.
+Click a result to play the game, open the calendar or view the tray. Choose **Edit** in chat or Creations to change game speed and color, calendar entries, tray dimensions or plain text. **Save version** keeps the original and adds a numbered file to the project. You can edit an older file too. Your chat draft stays in place.
+
+For a calendar, try “Add a dentist appointment for February 20 at 3pm” in the matching month. In the browser, use **Print** to print or make a PDF. To keep browser changes in the project, choose **Download a copy**. In Desktop, open **Edit → Import calendar**, select that file, review the days and save a version. In the tray designer, use **Save STL** and check the size in your slicer. The browser puts downloads in its usual location. Save them in the project folder if you want to keep them together.
 
 ## Where your work goes
 
-**Creations → Open folder** opens `Documents\Arcane Creations` in Windows Explorer. Arcane makes a folder on the first save in each chat. New versions get their own filenames. The app shows up to 100 recent supported files, grouped by folder. Explorer shows everything.
+**Creations → Open folder** opens `Documents\Arcane Creations` in Windows Explorer. Arcane makes a folder on the first save in each chat. New versions get their own filenames. The app shows up to 100 recent supported files, grouped by folder. Explorer shows everything. The gallery draws previews from the built-in projects’ settings and shows thumbnails of supported photos. It never runs a web page to generate a preview.
+
+![Creations with a tray, a calendar and a game](gallery.png)
 
 - **Try a new version** under a result makes a separate copy of the conversation through that point, including files kept in those messages. On an ordinary answer, use **••• → Start a new chat from here**. Files added outside Arcane stay in their original folder.
 - **Start with a copy** in Creations starts a fresh local chat from the latest supported page, text document or design. This also works when chat history is off. With a model-generated file, its contents become part of the new local chat. The built-in projects use their own editing commands.
@@ -42,4 +46,4 @@ In regular local chat, **Shortcuts** puts an example in the message box. Type yo
 | “Play music”, “Pause music”, “Next song”, “Previous song”, “Stop music” | Sends Windows media commands to a compatible player |
 | “Open neural.download/windows/” | Opens an HTTP or HTTPS address in your default browser |
 
-Only direct commands in the local message box trigger these actions. Model replies, server chats, attachments, raw prompts, structured responses and browser API requests do not trigger them. Normal Windows device settings and media player support determine the result.
+Only direct commands in the local message box trigger these actions. Voice chat, model replies, server chats, attachments, raw prompts, structured responses and browser API requests do not trigger them. Normal Windows device settings and media player support determine the result.

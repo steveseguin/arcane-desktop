@@ -27,6 +27,14 @@ namespace ArcaneDesktop
         internal string Architecture => arch;
         internal string Memory { get; private set; }
         internal string LimitReason { get; private set; }
+        internal int? Restored { get; private set; }
+
+        internal static int? RestoredCount(string response,int total)
+        {
+            if (int.TryParse(Field(response,"restored"),out int reused) && reused >= 0 && reused <= total &&
+                int.TryParse(Field(response,"eval"),out int evaluated) && evaluated == total-reused) return reused;
+            return null;
+        }
         internal int ProcessId => child.Id;
         internal bool Alive { get { try { return !child.HasExited; } catch { return false; } } }
 
@@ -290,6 +298,7 @@ namespace ArcaneDesktop
         internal int Generate(IList<Turn> history, int limit, Action<string> append, Generation options = null, Action openThought = null)
         {
             LimitReason = null;
+            Restored = null;
             var opt = options ?? new Generation();
             opt.Validate(Caps);
             Ask("R", "@@OK");
@@ -310,6 +319,7 @@ namespace ArcaneDesktop
             int room = context - count;
             if (room < 1) throw new ArgumentException("Context is full. Start a new chat or increase context in Engine settings.");
             var fed = Ask("F " + ids, "@@FED");
+            Restored = RestoredCount(fed,count);
             if (int.Parse(fed.Split(' ')[0]) != count) throw new InvalidDataException("Incomplete prompt.");
             int budget = Math.Min(room, limit);
             input.WriteLine(((g2 ? "G2 " : "G ") + budget + " " + stops).TrimEnd());

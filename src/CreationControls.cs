@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -19,7 +20,13 @@ namespace ArcaneDesktop
         bool InGallery => Get<ScrollViewer>("Gallery").Visibility == Visibility.Visible;
         static string CurrentFile(IEnumerable<Turn> chat) => chat.LastOrDefault(t => t.Creation != null)?.Creation;
         static string Folder(IEnumerable<Turn> chat) => Path.GetDirectoryName(CurrentFile(chat));
-        static string ChatName(List<Turn> chat) => Folder(chat) ?? chat[0].Text.Replace('\n',' ').Replace('\r',' ');
+        string ChatName(List<Turn> chat)
+        {
+            if (chat.Count > 0) return Folder(chat) ?? chat[0].Text.Replace('\n',' ').Replace('\r',' ');
+            if (!drafts.TryGetValue(chat,out var draft)) return chat==History && !string.IsNullOrWhiteSpace(Prompt.Text) ?
+                Prompt.Text.Replace('\n',' ').Replace('\r',' ') : "New chat";
+            return string.IsNullOrWhiteSpace(draft.Text) ? "Attachment" : draft.Text.Replace('\n',' ').Replace('\r',' ');
+        }
 
         void InitializeCreations()
         {
@@ -31,6 +38,8 @@ namespace ArcaneDesktop
             Button("Game").Click += (_, e) => StarterDraft(Starter.Game);
             Button("Calendar").Click += (_, e) => StarterDraft(Starter.Calendar);
             Button("Tray").Click += (_, e) => StarterDraft(Starter.Tray);
+            Button("ProjectCancel").Click += (_,e)=>CloseProject();
+            Button("ProjectSave").Click += (_,e)=>saveProject?.Invoke();
             Button("KeepChat").Click += (_,e) => CloseDelete();
             Button("ConfirmDelete").Click += (_,e) => ConfirmDelete();
             Button("Quick").Click += (_,e) => {
@@ -65,9 +74,15 @@ namespace ArcaneDesktop
                 var prompt = Prompt.Text.Trim();
                 var command = Computer.Parse(prompt);
                 if (command != null) label.Text = "On this PC   ·   " + command.Description;
-                else if (Creations.Intent(prompt,CurrentFile(History)) != null || Starter.Match(prompt,()=>null) != null ||
-                    (CurrentFile(History) != null && Starter.IsChange(prompt)))
-                    label.Text = @"Saves a new file in Documents\Arcane Creations";
+                else {
+                    string current=CurrentFile(History);
+                    bool change=StartsEdit(prompt);
+                    if (Starter.Match(prompt,()=>null)!=null ||
+                        ((change || Starter.IsChange(prompt)) && Design(current)!=null))
+                        label.Text="Works offline   ·   Earlier versions stay in Creations";
+                    else if (Creations.Intent(prompt,current)!=null)
+                        label.Text=model==null ? "Choose a model to create this" : "A finished file will appear in Creations";
+                }
             }
             label.ToolTip = label.Text;
         }
@@ -80,7 +95,7 @@ namespace ArcaneDesktop
 
         void ImportFile()
         {
-            if (!CanStartCopy() || !LocalChat) return;
+            if (Busy || !LocalChat) return;
             var pick = new OpenFileDialog { Title="Keep a copy in this chat’s folder",
                 Filter="Photos, documents and media|*.png;*.jpg;*.jpeg;*.webp;*.txt;*.md;*.mp3;*.wav;*.mp4;*.webm;*.obj;*.scad" };
             if (pick.ShowDialog(Window) != true || Busy) return;
@@ -90,11 +105,15 @@ namespace ArcaneDesktop
                 string ext = info.Extension.ToLowerInvariant();
                 if (ext == ".html") throw new IOException("Choose a photo, text document or media file.");
                 var file = creations.Save(Folder(History),Path.GetFileNameWithoutExtension(info.Name),ext,File.ReadAllBytes(info.FullName));
+                ParkDraft();
                 History.Add(new Turn("user","Keep a file in Creations."));
                 History.Add(new Turn("assistant","I saved a copy. The file stays out of the model’s chat.") { Creation=file });
                 KeepChat(History);
             });
         }
+
+        static bool StartsEdit(string prompt) => Regex.IsMatch(prompt,
+            @"^(?:please )?(?:put|add|schedule|remove|change|update|revise|edit|replace|rewrite|make it|make the|give it|turn it)\b",RegexOptions.IgnoreCase);
 
         bool HandleLocal(string prompt)
         {
@@ -108,7 +127,15 @@ namespace ArcaneDesktop
                 }
                 Starter previous = null;
                 var item = Starter.Match(prompt,()=>previous=Starter.Read(creations,CurrentFile(History)));
-                if (item == null) return false;
+                if (item == null) {
+                    var current=CurrentFile(History);
+                    if (StartsEdit(prompt) && Design(current)!=null) {
+                        EditProject(current);
+                        Label("ProjectHint").Text="Make this change here. Your draft is still in chat.";
+                        return true;
+                    }
+                    return false;
+                }
                 string file = item.Save(creations,Folder(History));
                 History.Add(new Turn("user",prompt));
                 History.Add(new Turn("assistant",previous == null ? item.Hint : item.Updated) { Creation=file });
@@ -152,20 +179,22 @@ namespace ArcaneDesktop
             var button = new Button { Style=(Style)Window.Resources["Tile"], Margin=new Thickness(0,6,0,0),
                 ToolTip=file };
             var line = new DockPanel();
-            string symbol = title.StartsWith("Star Catcher") ? "\uE734" : title.StartsWith("Desk tray") ? "\uE7B8" :
-                web && DateTime.TryParseExact(title,"MMMM yyyy",System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.None,out _) ? "\uE787" : web ? "\uE774" : "\uE8A5";
-            var icon = new TextBlock { Text=symbol, Style=(Style)Window.Resources["Glyph"],
-                FontSize=23, Margin=new Thickness(1,0,15,0), Foreground=Brush("Violet") };
-            line.Children.Add(icon);
-            var label = new TextBlock { Text=web ? "Open in browser  ↗" : text ? "Open" : "Show in folder",
+            var design=Design(file);
+            var thumbnail=Thumbnail(file,design);
+            if (thumbnail!=null) line.Children.Add(new Image {Source=thumbnail,Width=78,Height=52,
+                Margin=new Thickness(0,0,13,0),Stretch=System.Windows.Media.Stretch.UniformToFill});
+            var label = new TextBlock { Text=design?.kind=="game" ? "Play  ↗" : design?.kind=="tray" ? "View in 3D  ↗" :
+                design?.kind=="calendar" ? "Open calendar  ↗" : web ? "Open in browser  ↗" : text ? "Open" : "Show in folder",
                 VerticalAlignment=VerticalAlignment.Center, Foreground=Brush("Violet"), FontWeight=FontWeights.SemiBold, Margin=new Thickness(9,0,0,0) };
             DockPanel.SetDock(label,Dock.Right);
             line.Children.Add(label);
             var names = new StackPanel();
             names.Children.Add(new TextBlock { Text=title, FontWeight=FontWeights.SemiBold, FontSize=16, TextTrimming=TextTrimming.CharacterEllipsis });
-            names.Children.Add(new TextBlock { Text=gallery ? web ? "Web page" : text ? "Text document" : ext.TrimStart('.').ToUpperInvariant()
-                : "Saved in Creations  /  " + Path.GetDirectoryName(file),
+            names.Children.Add(new TextBlock { Text=design!=null ?
+                (design.kind=="tray" ? design.width+" × "+design.depth+" × "+design.height+" mm" :
+                design.kind=="calendar" ? "Calendar · "+(design.notes?.Count(n=>!string.IsNullOrWhiteSpace(n))??0)+" days with plans" :
+                "Game · "+design.color+" · "+new[]{"Normal","Fast","Very fast"}[design.speed-1]) :
+                gallery ? web ? "Web page" : text ? "Text document" : ext.TrimStart('.').ToUpperInvariant() : "Saved in Creations",
                 Foreground=Brush("Muted"), FontSize=12, Margin=new Thickness(0,3,0,0), TextTrimming=TextTrimming.CharacterEllipsis });
             line.Children.Add(names);
             button.Content=line;
@@ -185,6 +214,8 @@ namespace ArcaneDesktop
             }
             panel.Children.Add(FileCard(turn.Creation,false));
             var actions = new WrapPanel { Margin=new Thickness(0,5,0,0) };
+            if (Design(turn.Creation)!=null || Path.GetExtension(turn.Creation)==".txt")
+                actions.Children.Add(ActionButton("Edit",()=>EditProject(turn.Creation)));
             actions.Children.Add(ActionButton("Open folder",()=>Reveal(turn.Creation)));
             actions.Children.Add(ActionButton("Try a new version",()=>Branch(turn)));
             panel.Children.Add(actions);
@@ -214,6 +245,9 @@ namespace ArcaneDesktop
         void AddAnswerMenu(DockPanel header,Turn turn)
         {
             var more = More("More options for this answer",menu=>{
+                if (!string.IsNullOrWhiteSpace(turn.Text))
+                    Choice(menu,"Save WAV",async ()=>await SaveSpeech(turn.Text));
+                if (server != null || turn.Raw) return;
                 if (turn.Creation == null && !string.IsNullOrWhiteSpace(turn.Text)) {
                     Choice(menu,"Save as a document",()=>SaveReply(turn,".txt",true));
                     if (Creations.Source(turn.Text,".html") != null)
@@ -240,22 +274,15 @@ namespace ArcaneDesktop
             return row;
         }
 
-        bool CanStartCopy()
-        {
-            if (Busy || server != null) return false;
-            if (Prompt.Text.Length == 0 && pending.Count == 0) return true;
-            Notice("Send or clear your draft first.");
-            return false;
-        }
-
         internal void Branch(Turn through)
         {
-            if (!CanStartCopy() || !History.Contains(through)) return;
+            if (Busy || server!=null || !History.Contains(through)) return;
             Attempt(()=>{
                 var copy = new List<Turn>();
                 string folder = null;
                 foreach (var turn in History) {
-                    var next = new Turn(turn.Role,turn.Text) { Raw=turn.Raw, Reasoning=turn.Reasoning, Notice=turn.Notice };
+                    var next = new Turn(turn.Role,turn.Text) { Raw=turn.Raw, Reasoning=turn.Reasoning, Notice=turn.Notice,
+                        Building=turn.Building,Spoken=turn.Spoken };
                     next.Files.AddRange(turn.Files);
                     if (turn.Creation != null) {
                         if (folder == null) {
@@ -307,7 +334,8 @@ namespace ArcaneDesktop
             if (server == null && saved.Enabled && !StoreHistory(chats.Where(c=>c!=chat).ToList())) return;
             bool gallery = InGallery;
             chats.Remove(chat);
-            if (History == chat) SelectChat(new List<Turn>());
+            drafts.Remove(chat);
+            if (History == chat) RestoreChat(new List<Turn>());
             else Recents();
             if (remove && !chats.Any(c=>Folder(c)==folder)) Attempt(()=>creations.Retire(folder));
             if (gallery && string.IsNullOrEmpty(Label("Notice").Text)) Gallery();
@@ -316,7 +344,7 @@ namespace ArcaneDesktop
 
         internal void ContinueFile(string file)
         {
-            if (!CanStartCopy()) return;
+            if (Busy || server!=null) return;
             Attempt(()=>{
                 var starter = Starter.Read(creations,file);
                 string content = starter?.Hint;
@@ -341,6 +369,7 @@ namespace ArcaneDesktop
             Button("CreationsButton").Foreground=Brush("Violet");
             Label("Location").Text=@"Documents\Arcane Creations";
             Label("Location").ToolTip=creations.Root;
+            designs.Clear();
             var projects=Get<StackPanel>("Projects");
             projects.Children.Clear();
             Notice("");
@@ -357,13 +386,25 @@ namespace ArcaneDesktop
                         DockPanel.SetDock(copy,Dock.Right);
                         bar.Children.Add(copy);
                     }
+                    if (Design(file)!=null || Path.GetExtension(file)==".txt") {
+                        var edit=ActionButton("Edit",()=>EditProject(file));
+                        DockPanel.SetDock(edit,Dock.Right);
+                        bar.Children.Add(edit);
+                    }
                     bar.Children.Add(new TextBlock { Text=group.Key, TextTrimming=TextTrimming.CharacterEllipsis,
                         FontWeight=FontWeights.SemiBold, VerticalAlignment=VerticalAlignment.Center });
                     projects.Children.Add(bar);
                     projects.Children.Add(FileCard(file,true));
                     if (group.Count() > 1) {
                         var older = new StackPanel();
-                        foreach (string version in group.Skip(1)) older.Children.Add(FileCard(version,true));
+                        foreach (string version in group.Skip(1)) {
+                            older.Children.Add(FileCard(version,true));
+                            if (Design(version)!=null || Path.GetExtension(version)==".txt") {
+                                var edit=ActionButton("Edit this version",()=>EditProject(version));
+                                edit.HorizontalAlignment=HorizontalAlignment.Left;
+                                older.Children.Add(edit);
+                            }
+                        }
                         projects.Children.Add(new Expander { Header="Other files (" + (group.Count()-1) + ")", Content=older,
                             Margin=new Thickness(4,8,0,5), FontSize=13, Foreground=Brush("Muted") });
                     }

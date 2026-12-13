@@ -17,6 +17,8 @@ namespace ArcaneDesktop
         internal string Model, Arch;
         internal readonly Features Caps = new Features();
         internal string Status;
+        internal bool Keeper;
+        internal string Session;
 
         internal ArcaneServer(string address, HttpMessageHandler handler = null)
         {
@@ -40,8 +42,11 @@ namespace ArcaneDesktop
                     Model = Json.Str(health,"model");
                     Arch = Json.Str(health,"arch");
                     if (Json.Get(health,"max_context") is int ctx && ctx > 0) Caps.Context = ctx;
-                    if (caps == null || string.IsNullOrWhiteSpace(Model) || string.IsNullOrWhiteSpace(Arch))
-                        throw new InvalidDataException("Expected an Arcane /health response with a model, architecture and capabilities.");
+                    if (caps == null || string.IsNullOrWhiteSpace(Model) || string.IsNullOrWhiteSpace(Arch)) {
+                        if (Json.Str(health,"status") != "ok") throw new InvalidDataException("Expected an Arcane or llama.cpp server.");
+                        await ConnectSingleModel(deadline.Token);
+                        return;
+                    }
                     Caps.Sampling = Json.Flag(caps,"sampling");
                     Caps.Json = Json.Flag(caps,"json_schema");
                     Caps.Images = Json.Flag(caps,"vision") || Json.Flag(health,"vision_helper");
@@ -52,6 +57,22 @@ namespace ArcaneDesktop
                     Caps.Thinking = new[] {"qwen4exp","qwen35","qwen35moe","lfm2","lfm3","minicpm5","inkling2","inkling2_loop"}
                         .Contains(Arch) || Json.Flag(caps,"thinking");
                 }
+            }
+        }
+
+        async Task ConnectSingleModel(CancellationToken token)
+        {
+            using (var response = await client.GetAsync("v1/models",token)) {
+                await Check(response);
+                var models = Json.Read(await response.Content.ReadAsStringAsync());
+                var list = Json.Get(models,"data") as object[];
+                if (list == null || list.Length != 1 || string.IsNullOrWhiteSpace(Json.Str(list[0],"id")))
+                    throw new IOException("Choose a server running one model.");
+                Model = Json.Str(list[0],"id");
+                Arch = "compatible";
+                var details = Json.Get(models,"models") as object[];
+                if (details?.Length == 1 && Json.Get(details[0],"capabilities") is object[] features)
+                    Caps.Images = features.Contains("multimodal");
             }
         }
 
@@ -141,6 +162,7 @@ namespace ArcaneDesktop
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 timeout.CancelAfter(TimeSpan.FromMinutes(10));
                 request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+                if (Keeper && !opt.Raw && Session != null) request.Headers.Add("X-Ctx-Session",Session);
                 using (var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)) {
                     await Check(response);
                     using (var body = await response.Content.ReadAsStreamAsync())

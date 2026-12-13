@@ -117,30 +117,43 @@
             <CheckBox x:Name="SaveChats" Margin="9,0,0,10" FontSize="13" VerticalContentAlignment="Center" Foreground="{StaticResource Muted}" Content="Save local text chats" ToolTip="Keep up to 30 chats protected by your Windows account. Turn off to delete saved chats."/>
           </StackPanel>
           <StackPanel DockPanel.Dock="Bottom" Margin="0,14,0,18">
-            <Border BorderBrush="#DCDDE8" BorderThickness="0,1,0,0" Padding="9,17,0,9">
-              <StackPanel>
-                <TextBlock Text="Runtime" Style="{StaticResource Label}"/>
-                <TextBlock x:Name="Runtime" Margin="0,4,0,0" Text="No engine selected" FontSize="13" TextTrimming="CharacterEllipsis"/>
-              </StackPanel>
-            </Border>
-            <Button x:Name="Services" HorizontalContentAlignment="Left" Padding="9,9" FontWeight="SemiBold">
-              <StackPanel Orientation="Horizontal">
-                <Path Stroke="{StaticResource Ink}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="0,0,10,0" VerticalAlignment="Center" Data="M1,7 V11 M5,4 V14 M9,1 V17 M13,5 V13 M17,7 V11"/>
-                <TextBlock x:Name="ServicesLabel" Text="Local services"/>
-              </StackPanel>
-            </Button>
             <Button x:Name="Server" HorizontalContentAlignment="Left" Padding="9,10" FontWeight="SemiBold">
               <StackPanel Orientation="Horizontal">
                 <TextBlock Style="{StaticResource Glyph}" Text="&#xE839;" Margin="0,0,10,0"/>
                 <TextBlock x:Name="ServerLabel" Text="Connect to server"/>
               </StackPanel>
             </Button>
-            <Button x:Name="Settings" HorizontalContentAlignment="Left" Padding="9,10" FontWeight="SemiBold">
+            <Button x:Name="Advanced" HorizontalContentAlignment="Left" Padding="9,10" FontWeight="SemiBold">
               <StackPanel Orientation="Horizontal">
-                <TextBlock Style="{StaticResource Glyph}" Text="&#xE713;" Margin="0,0,10,0"/>
-                <TextBlock Text="Engine settings"/>
+                <TextBlock Style="{StaticResource Glyph}" Text="&#xE9E9;" Margin="0,0,10,0"/>
+                <TextBlock x:Name="AdvancedLabel" Text="Advanced"/>
               </StackPanel>
             </Button>
+            <StackPanel x:Name="AdvancedPanel" Visibility="Collapsed">
+              <Border BorderBrush="#DCDDE8" BorderThickness="0,1,0,0" Padding="9,8,0,5">
+                <StackPanel>
+                  <TextBlock Text="Runtime" Style="{StaticResource Label}"/>
+                  <TextBlock x:Name="Runtime" Margin="0,4,0,0" Text="No engine selected" FontSize="13" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+              </Border>
+
+              <UniformGrid Columns="2">
+                <Button x:Name="Options" Content="Chat options" FontSize="13" Padding="5,7" Foreground="{StaticResource Violet}"/>
+                <Button x:Name="TestGpu" Content="Test GPU" Padding="9,5" FontSize="13" Foreground="#605886" Visibility="Collapsed" ToolTip="Generate one token with the loaded model"/>
+              </UniformGrid>
+              <Button x:Name="Services" HorizontalContentAlignment="Left" Padding="9,9" FontWeight="SemiBold">
+                <StackPanel Orientation="Horizontal">
+                  <Path Stroke="{StaticResource Ink}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="0,0,10,0" VerticalAlignment="Center" Data="M1,7 V11 M5,4 V14 M9,1 V17 M13,5 V13 M17,7 V11"/>
+                  <TextBlock x:Name="ServicesLabel" Text="Local services"/>
+                </StackPanel>
+              </Button>
+              <Button x:Name="Settings" HorizontalContentAlignment="Left" Padding="9,10" FontWeight="SemiBold">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Style="{StaticResource Glyph}" Text="&#xE713;" Margin="0,0,10,0"/>
+                  <TextBlock Text="Engine settings"/>
+                </StackPanel>
+              </Button>
+            </StackPanel>
           </StackPanel>
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel x:Name="Recent"/>
@@ -155,7 +168,7 @@
           <DockPanel>
             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="8,0,8,0">
               <Button x:Name="CancelFetch" Content="Cancel download" Padding="9,5" Margin="0,0,8,0" FontSize="13" Foreground="#605886" Visibility="Collapsed"/>
-              <Button x:Name="TestGpu" Content="Test GPU" Padding="9,5" FontSize="13" Foreground="#605886" Visibility="Collapsed" ToolTip="Generate one token with the loaded model"/>
+
               <Button x:Name="Unload" Content="Unload" Padding="9,5" Margin="0,0,10,0" FontSize="13" Foreground="#605886" Visibility="Collapsed"/>
               <Ellipse x:Name="Dot" Width="7" Height="7" Fill="#898CA0" Margin="0,0,8,0"/>
               <TextBlock x:Name="Status" Text="Idle" FontSize="13" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
@@ -169,7 +182,9 @@
               </DockPanel>
             </Button>
           </DockPanel>
+          <StackPanel x:Name="Details" Visibility="Collapsed">
           <WrapPanel x:Name="Features" Margin="10,2,0,0" Visibility="Collapsed"/>
+          </StackPanel>
           </StackPanel>
         </Border>
         <Border x:Name="Banner" Visibility="Collapsed" Grid.Row="1" Background="#FFF1E5" Padding="14,9" Margin="24,12,24,0" CornerRadius="8">
@@ -188,9 +203,10 @@
           <ProgressBar IsIndeterminate="True" Height="4" Width="210" Foreground="{StaticResource Violet}" Background="#ECE9FC" BorderThickness="0"/>
           <TextBlock Text="Press Esc to stop" HorizontalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,12,0,0"/>
         </StackPanel>
-        <StackPanel x:Name="Welcome" Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Stretch" MaxWidth="746" Margin="36,0,36,10">
-          <Image Source="{StaticResource Mark}" Width="62" Height="62"/>
-          <TextBlock Text="What would you like to do?" FontSize="30" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,12,0,6"/>
+        <ScrollViewer Grid.Row="2" x:Name="WelcomeScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" VerticalContentAlignment="Center">
+        <StackPanel x:Name="Welcome" VerticalAlignment="Center" HorizontalAlignment="Stretch" MaxWidth="746" Margin="36,0,36,10">
+          <Image Source="{StaticResource Mark}" x:Name="WelcomeMark" Width="54" Height="54"/>
+          <TextBlock x:Name="WelcomeTitle" Text="What would you like to do?" FontSize="30" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,12,0,6"/>
           <TextBlock x:Name="Intro" TextAlignment="Center" TextWrapping="Wrap" HorizontalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="15"/>
           <UniformGrid x:Name="Starters" Columns="3" Margin="0,24,0,0">
             <Button x:Name="Game" Style="{StaticResource Tile}" Margin="0,0,6,0">
@@ -218,6 +234,7 @@
           </UniformGrid>
           <Button x:Name="Explore" Content="Choose a model to chat" HorizontalAlignment="Center" Foreground="{StaticResource Violet}" Margin="0,10,0,0" Padding="8,5"/>
         </StackPanel>
+        </ScrollViewer>
 
         <StackPanel x:Name="Composer" Grid.Row="3" MaxWidth="746" Margin="36,8,36,14">
           <Border Background="White" BorderBrush="#DCDDE9" BorderThickness="1" CornerRadius="18" Padding="16,13,11,10">
@@ -239,7 +256,13 @@
                 <Button x:Name="Attach" DockPanel.Dock="Left" Padding="7,5" AutomationProperties.Name="Attach media" ToolTip="Choose media, drop files here or paste an image">
                   <TextBlock Style="{StaticResource Glyph}" Text="&#xE723;"/>
                 </Button>
-                <Button x:Name="Options" DockPanel.Dock="Left" Content="Chat options" Foreground="{StaticResource Violet}" Padding="7,5" FontSize="13"/>
+
+                <Button x:Name="Camera" DockPanel.Dock="Left" Padding="7,5" ToolTip="Take a photo" AutomationProperties.Name="Take a photo">
+                  <TextBlock Style="{StaticResource Glyph}" Text="&#xE722;"/>
+                </Button>
+                <Button x:Name="Talk" DockPanel.Dock="Left" Padding="7,5" Foreground="{StaticResource Violet}" ToolTip="Start a voice conversation">
+                  <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE720;"/><TextBlock Text="Voice" FontSize="13" Margin="6,0,0,0"/></StackPanel>
+                </Button>
                 <Button x:Name="Quick" DockPanel.Dock="Left" Padding="7,5" Foreground="{StaticResource Violet}" FontSize="13" Content="Shortcuts" ToolTip="Try a Windows control without a model"/>
                 <Button x:Name="LocalTranscript" DockPanel.Dock="Left" Content="Transcribe" Visibility="Collapsed" Foreground="{StaticResource Violet}" Padding="6,5" FontSize="13" ToolTip="Transcribe a recording with local Whisper"/>
                 <TextBlock x:Name="Inputs" VerticalAlignment="Center" FontSize="12" Margin="6,0" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}"/>
@@ -296,6 +319,61 @@
           </StackPanel>
         </ScrollViewer>
       </Grid>
+    </Grid>
+    <Grid x:Name="CameraOverlay" Visibility="Collapsed" Background="#550E1026">
+      <Border Width="560" MaxHeight="550" Margin="0,24" VerticalAlignment="Center" Padding="22" Background="White" CornerRadius="18">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+            <ComboBox x:Name="Cameras" Visibility="Collapsed" DockPanel.Dock="Right" MaxWidth="300" Padding="8,5" AutomationProperties.Name="Camera"/>
+            <TextBlock Text="Camera" FontSize="22" FontWeight="SemiBold"/>
+          </DockPanel>
+          <StackPanel DockPanel.Dock="Bottom">
+            <TextBlock x:Name="PhotoHint" TextWrapping="Wrap" Margin="0,12" Foreground="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite"/>
+            <DockPanel>
+              <Button x:Name="CancelCamera" DockPanel.Dock="Left" Content="Cancel"/>
+              <Button x:Name="Take" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Take photo"/>
+              <Button x:Name="UsePhoto" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Add to message"/>
+              <Button x:Name="KeepPhoto" DockPanel.Dock="Right" Content="Save to Creations"/>
+              <Button x:Name="Retake" DockPanel.Dock="Right" Content="Retake"/>
+              <Grid/>
+            </DockPanel>
+          </StackPanel>
+          <Border Height="Auto" MinHeight="168" MaxHeight="350" Background="#17162B" CornerRadius="8">
+            <Image x:Name="Viewfinder" Stretch="Uniform" AutomationProperties.Name="Camera preview"/>
+          </Border>
+        </DockPanel>
+      </Border>
+    </Grid>
+    <Grid x:Name="VoiceOverlay" Visibility="Collapsed" Background="#550E1026">
+      <Border Width="450" VerticalAlignment="Center" Padding="25" Background="White" CornerRadius="18">
+        <StackPanel>
+          <TextBlock Style="{StaticResource Glyph}" Foreground="{StaticResource Violet}" Text="&#xE720;" FontSize="30" HorizontalAlignment="Center"/>
+          <TextBlock x:Name="VoiceTitle" Text="Voice chat" TextAlignment="Center" FontSize="22" FontWeight="SemiBold" Margin="0,10,0,6" AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock x:Name="VoiceHint" TextWrapping="Wrap" TextAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,0,12"/>
+          <ScrollViewer MaxHeight="154" VerticalScrollBarVisibility="Auto">
+            <TextBlock x:Name="VoiceWords" TextWrapping="Wrap" TextAlignment="Center" FontSize="16"/>
+          </ScrollViewer>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,17,0,0">
+            <Button x:Name="EndVoice" Content="Cancel" Margin="0,0,6,0"/>
+            <Button x:Name="StartVoice" Style="{StaticResource Primary}" Content="Start listening"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+    <Grid x:Name="ProjectOverlay" Visibility="Collapsed" Background="#550E1026">
+      <Border Width="530" Margin="0,22" VerticalAlignment="Center" Padding="23" Background="White" CornerRadius="18">
+        <DockPanel>
+          <TextBlock x:Name="ProjectTitle" DockPanel.Dock="Top" Text="Edit" FontWeight="SemiBold" FontSize="22" Margin="0,0,0,10"/>
+          <DockPanel DockPanel.Dock="Bottom" Margin="0,14,0,0">
+            <Button x:Name="ProjectSave" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Save version"/>
+            <Button x:Name="ProjectCancel" DockPanel.Dock="Right" Content="Cancel" Margin="0,0,6,0"/>
+            <TextBlock x:Name="ProjectHint" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13"/>
+          </DockPanel>
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="384">
+            <StackPanel x:Name="ProjectFields" Margin="0,2,10,3"/>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
     </Grid>
     <Grid x:Name="DeleteOverlay" Visibility="Collapsed" Background="#550E1026">
       <Border Width="420" VerticalAlignment="Center" Padding="24" Background="White" CornerRadius="18">
@@ -467,10 +545,12 @@
     <Grid x:Name="ServerOverlay" Visibility="Collapsed" Background="#550E1026">
       <Border Width="500" VerticalAlignment="Center" Background="White" CornerRadius="20" Padding="26">
         <StackPanel>
-          <TextBlock Text="Connect to Arcane" FontSize="23" FontWeight="SemiBold"/>
-          <TextBlock Text="Use an existing Arcane server for vision, video, transcription or tools. Available features depend on the loaded model and helpers." Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,10,0,17"/>
+          <TextBlock Text="Connect to a server" FontSize="23" FontWeight="SemiBold"/>
+          <TextBlock Text="Use Arcane or a single-model llama.cpp server. A vision model lets you attach images or use the camera." Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,10,0,17"/>
           <TextBlock Text="Server address" Style="{StaticResource Label}"/>
           <TextBox x:Name="Address" AutomationProperties.Name="Arcane server address" Style="{StaticResource Input}" Margin="0,6,0,14" Text="http://127.0.0.1:8001"/>
+          <CheckBox x:Name="Keeper" Content="Use an existing ctxkeeper proxy for long chats" Margin="0,0,0,5"/>
+          <TextBlock Text="ctxkeeper gives each chat its own session. The proxy may store messages and notes on disk after disconnecting." Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="13" Margin="0,0,0,12"/>
           <TextBlock Text="New messages and attachments go to this server. Use a trusted server and HTTPS on shared networks. Your local chats stay on this PC. Disconnecting clears the server chat list." TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource Muted}"/>
           <TextBlock x:Name="ConnectError" TextWrapping="Wrap" Foreground="#A43438" Margin="0,9,0,0" MaxHeight="64"/>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">

@@ -53,6 +53,16 @@ namespace ArcaneDesktop
             finally { EndOperation(); }
         }
 
+        static void PlayWave(byte[] data,CancellationToken token)
+        {
+            using (var input = new MemoryStream(data))
+            using (var player = new SoundPlayer(input))
+            using (token.Register(player.Stop)) {
+                token.ThrowIfCancellationRequested();
+                player.PlaySync();
+            }
+        }
+
         async Task PlaySpeech(string text, Button button,string voice,string endpoint)
         {
             if (playback != null) {
@@ -67,12 +77,7 @@ namespace ArcaneDesktop
                 await Task.Run(() => {
                     var token = current.Token;
                     byte[] data = speech.Wave(text,voice,endpoint,token);
-                    using (var input = new MemoryStream(data))
-                    using (var player = new SoundPlayer(input))
-                    using (token.Register(player.Stop)) {
-                        token.ThrowIfCancellationRequested();
-                        player.PlaySync();
-                    }
+                    PlayWave(data,token);
                 });
             } catch (Exception ex) {
                 if (!current.IsCancellationRequested) {

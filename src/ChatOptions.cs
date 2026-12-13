@@ -14,8 +14,6 @@ namespace ArcaneDesktop
         internal ArcaneServer server;
         readonly List<List<Turn>> localChats = new List<List<Turn>>();
         List<Turn> localHistory;
-        Attachment[] localFiles;
-        string localDraft;
         Generation localOptions;
         int sessionLimit, localLimit;
         Features Caps => server?.Caps ?? Engine?.Caps ?? new Features();
@@ -52,6 +50,11 @@ namespace ArcaneDesktop
                 Get<TextBox>("Address").Focus();
             };
             Button("CancelServer").Click += (_,e) => CloseOptions();
+            Check("Keeper").Click += (_,e) => {
+                var box = Field("Address");
+                if (box.Text=="http://127.0.0.1:8001" || box.Text=="http://127.0.0.1:18200")
+                    box.Text = Check("Keeper").IsChecked == true ? "http://127.0.0.1:18200" : "http://127.0.0.1:8001";
+            };
             Button("Connect").Click += async (_,e) => await Connect();
         }
 
@@ -77,12 +80,12 @@ namespace ArcaneDesktop
         {
             if (Busy) return;
             var address = Get<TextBox>("Address");
-            address.IsEnabled = Button("Connect").IsEnabled = false;
+            address.IsEnabled = Button("Connect").IsEnabled = Check("Keeper").IsEnabled = false;
             Label("ConnectError").Text = "Checking server capabilities…";
             cancel = new CancellationTokenSource();
             ArcaneServer next = null;
             try {
-                next = new ArcaneServer(address.Text);
+                next = new ArcaneServer(address.Text) { Keeper=Check("Keeper").IsChecked == true };
                 await next.Connect(cancel.Token);
                 cancel.Token.ThrowIfCancellationRequested();
                 SwitchServer(next);
@@ -91,7 +94,7 @@ namespace ArcaneDesktop
                 Label("ConnectError").Text = ex is OperationCanceledException ? "Connection cancelled or timed out." : ex.Message;
             } finally {
                 next?.Dispose();
-                address.IsEnabled = Button("Connect").IsEnabled = true;
+                address.IsEnabled = Button("Connect").IsEnabled = Check("Keeper").IsEnabled = true;
                 bool close = cancel.IsCancellationRequested || server != null;
                 EndOperation();
                 if (close && !closing) CloseOptions();
@@ -101,9 +104,8 @@ namespace ArcaneDesktop
         internal void SwitchServer(ArcaneServer next)
         {
             if (next != null) {
+                ParkDraft();
                 localHistory = History;
-                localDraft = Prompt.Text;
-                localFiles = pending.ToArray();
                 localOptions = Options;
                 localLimit = sessionLimit;
                 Options = new Generation();
@@ -111,6 +113,7 @@ namespace ArcaneDesktop
                 chats = new List<List<Turn>>();
                 Unload();
             } else {
+                foreach (var chat in chats) drafts.Remove(chat);
                 Options = localOptions;
                 sessionLimit = localLimit;
                 chats = localChats;
@@ -118,14 +121,10 @@ namespace ArcaneDesktop
             }
             server = next;
             // A route change never reuses the old request, draft, attachments or system prompt.
-            if (server != null) SelectChat(new List<Turn>());
+            if (server != null) RestoreChat(new List<Turn>());
             else {
-                SelectChat(localHistory);
-                Draft(localDraft);
-                AddFiles(localFiles);
+                RestoreChat(localHistory);
                 localHistory = null;
-                localDraft = null;
-                localFiles = null;
                 if (model == null && History.Count == 0 && Prompt.Text.Length == 0) ShowLibrary(true);
             }
         }

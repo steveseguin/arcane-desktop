@@ -38,27 +38,35 @@ namespace ArcaneDesktop
         internal static Starter Read(Creations files,string relative)
         {
             if (relative == null || !relative.EndsWith(".html",StringComparison.OrdinalIgnoreCase)) return null;
-            var page = Encoding.UTF8.GetString(files.Read(relative,1024*1024));
+            return Decode(Encoding.UTF8.GetString(files.Read(relative,1024*1024)));
+        }
+
+        internal static Starter Decode(string page)
+        {
             int start = page.IndexOf(Marker,StringComparison.Ordinal);
             if (start < 0) return null;
             start += Marker.Length;
             int end = page.IndexOf("</script>",start,StringComparison.Ordinal);
             if (end < start || end-start > 32768) return null;
             var item = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Starter>(page.Substring(start,end-start));
-            if (item == null || !item.Valid()) return null;
+            // Calendar downloads from Desktop 0.5 omitted the project kind.
+            if (item!=null && item.kind==null && item.notes!=null) item.kind="calendar";
+            if (item == null || !item.Valid() || item.notes != null && Array.Exists(item.notes,n=>n?.Length > 800)) return null;
             return item;
         }
 
         bool Valid() => (kind == "game" || kind == "tray" || kind == "calendar") &&
             width >= 15 && width <= 300 && depth >= 15 && depth <= 300 && height >= 5 && height <= 150 &&
-            speed >= 1 && speed <= 3 && year >= 1 && year <= 9999 && month >= 1 && month <= 12 &&
+            speed >= 1 && speed <= 3 && year >= 100 && year <= 9999 && month >= 1 && month <= 12 &&
             Regex.IsMatch(color ?? "",@"^(purple|blue|green|pink|orange|red)$") && (notes == null || notes.Length == 31);
 
         internal string Save(Creations files,string folder)
         {
             if (!Valid()) throw new IOException("Use a width and depth of 15–300 mm and height of 5–150 mm.");
             using (var reader = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream(kind + ".html"))) {
-                string page = reader.ReadToEnd().Replace("<!--project-->",Marker + Json.Write(this).Replace("<",@"\u003c") + "</script>");
+                string data = Json.Write(this).Replace("<",@"\u003c");
+                if (data.Length > 32768) throw new IOException("Shorten a few entries before saving this calendar.");
+                string page = reader.ReadToEnd().Replace("<!--project-->",Marker + data + "</script>");
                 return files.Save(folder,Title,".html",Encoding.UTF8.GetBytes(page));
             }
         }
@@ -97,16 +105,21 @@ namespace ArcaneDesktop
                     return item;
                 }
             }
-            var plan = Regex.Match(prompt.Trim(),@"^(?:please )?add (.{1,90}) (?:to|on) (?:the )?([0-9]{1,2})(?:st|nd|rd|th)?[.!]?$",RegexOptions.IgnoreCase);
+            var plan = Regex.Match(prompt.Trim(),@"^(?:please )?(?:add|schedule|put) (.{1,90}?) (?:to|on|for) (?:the )?(?:([a-z]+) )?([0-9]{1,2})(?:st|nd|rd|th)?(?:,? ([0-9]{4}))?(?: (?:at )?([0-9]{1,2}(?::[0-9]{2})?\s*(?:am|pm)?))?[.!]?$",RegexOptions.IgnoreCase);
             if (plan.Success) {
                 item = previous();
                 if (item?.kind != "calendar") return null;
-                int day = int.Parse(plan.Groups[2].Value);
+                var date = new DateTime(item.year,item.month,1);
+                if (plan.Groups[2].Success && !string.Equals(plan.Groups[2].Value,date.ToString("MMMM",CultureInfo.InvariantCulture),StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(plan.Groups[2].Value,date.ToString("MMM",CultureInfo.InvariantCulture),StringComparison.OrdinalIgnoreCase)
+                    || plan.Groups[4].Success && int.Parse(plan.Groups[4].Value)!=item.year)
+                    throw new IOException("You're editing " + item.Title + ". Choose the matching calendar first.");
+                int day = int.Parse(plan.Groups[3].Value);
                 if (day < 1 || day > DateTime.DaysInMonth(item.year,item.month)) throw new IOException("That day isn't in " + item.Title + ".");
                 if (item.notes == null) item.notes = new string[31];
-                string entry = plan.Groups[1].Value;
-                if (item.notes[day-1] != null) entry = item.notes[day-1] + "\n" + entry;
-                if (entry.Length > 150) throw new IOException("That day is full. Open your calendar to edit the plans.");
+                string entry = plan.Groups[1].Value + (plan.Groups[5].Success ? " at " + plan.Groups[5].Value.Trim() : "");
+                if (!string.IsNullOrWhiteSpace(item.notes[day-1])) entry = item.notes[day-1] + "\n" + entry;
+                if (entry.Length > 800) throw new IOException("That day is full. Open your calendar to edit the plans.");
                 item.notes[day-1] = entry;
                 return item;
             }

@@ -22,11 +22,14 @@ namespace ArcaneDesktop
             name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && name == name.TrimEnd(' ','.') &&
             !Reserved.IsMatch(name);
 
-        static string Title(string title)
+        internal static string Title(string title)
         {
             var words = Regex.Replace(title,@"[^\p{L}\p{Nd} -]+"," ");
             words = Regex.Replace(words,@"\s+"," ").Trim();
-            if (words.Length > 46) words = words.Substring(0,46).TrimEnd();
+            if (words.Length > 40) {
+                int cut = words.LastIndexOf(' ',40);
+                words = words.Substring(0,cut > 15 ? cut : 40).TrimEnd();
+            }
             return Safe(words) && !words.Equals(Removed,StringComparison.OrdinalIgnoreCase) ? words : "My creation";
         }
 

@@ -78,6 +78,7 @@ try {
         $w = [AutomationElement]::RootElement.FindFirst([TreeScope]::Children, $filter)
         if ($w -and (Find-ArcaneElement 'Status' $w)) { $w }
     } 'startup' 15
+    Invoke-ArcaneButton 'Advanced'
     Write-Host "Runtime $((Find-ArcaneElement 'Runtime').Current.Name)"
     foreach ($path in $paths) {
         Write-Host (Split-Path -Leaf $path)

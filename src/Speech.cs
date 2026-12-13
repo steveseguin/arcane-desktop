@@ -135,18 +135,23 @@ namespace ArcaneDesktop
                     if (stream.Position + b.Length > 64 * 1024 * 1024) throw new ServiceError(413,"Use a shorter speech input.");
                     stream.Write(b,0,b.Length);
                 },token);
-                if (stream.Length <= 44 || stream.Length % 2 != 0) throw new InvalidDataException("No complete speech audio.");
-                stream.Position = 0;
-                var w = new BinaryWriter(stream);
-                w.Write(Encoding.ASCII.GetBytes("RIFF"));
-                w.Write((int)stream.Length - 8);
-                w.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
-                w.Write(16); w.Write((short)1); w.Write((short)1);
-                w.Write(rate); w.Write(rate*2); w.Write((short)2); w.Write((short)16);
-                w.Write(Encoding.ASCII.GetBytes("data"));
-                w.Write((int)stream.Length - 44);
-                return stream.ToArray();
+                return FinishWave(stream,rate);
             }
+        }
+
+        internal static byte[] FinishWave(MemoryStream stream,int rate)
+        {
+            if (stream.Length <= 44 || stream.Length % 2 != 0) throw new InvalidDataException("No complete speech audio.");
+            stream.Position = 0;
+            var w = new BinaryWriter(stream);
+            w.Write(Encoding.ASCII.GetBytes("RIFF"));
+            w.Write((int)stream.Length - 8);
+            w.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
+            w.Write(16); w.Write((short)1); w.Write((short)1);
+            w.Write(rate); w.Write(rate*2); w.Write((short)2); w.Write((short)16);
+            w.Write(Encoding.ASCII.GetBytes("data"));
+            w.Write((int)stream.Length - 44);
+            return stream.ToArray();
         }
 
         internal string Transcribe(byte[] data,CancellationToken token)

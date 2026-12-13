@@ -184,6 +184,31 @@ internal static partial class Smoke
         try {
             Snapshot(win, "welcome");
             Snapshot(win, "compact", 844, 580);
+            void Click(string id) => ((Button)win.FindName(id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var advanced=(StackPanel)win.FindName("AdvancedPanel");
+            Check(advanced.Visibility==Visibility.Collapsed,"advanced controls start hidden");
+            Click("Advanced");
+            Snapshot(win,"advanced",844,580);
+            Check(advanced.Visibility==Visibility.Visible,"advanced panel opens");
+            Click("Advanced");
+            Click("Talk");
+            Check(((Grid)win.FindName("VoiceOverlay")).Visibility==Visibility.Visible &&
+                (string)((Button)win.FindName("StartVoice")).Content=="Choose model","voice prompts for a model before listening");
+            Click("EndVoice");
+            var detector=new Microphone.Utterance();
+            var silence=new byte[3200];
+            var sound=Enumerable.Repeat((byte)8,3200).ToArray();
+            detector.Add(sound);detector.Add(sound);
+            for (int i=0;i<10;i++) detector.Add(silence);
+            Check(detector.HasSpeech && !detector.Complete,"voice tolerates a brief pause");
+            detector.Add(silence);
+            Check(detector.Complete,"voice finishes after a pause");
+            detector=new Microphone.Utterance();
+            for (int i=0;i<150;i++) detector.Add(silence);
+            Check(!detector.HasSpeech && detector.Complete,"idle timeout without sending silence");
+            var padded=Microphone.Wave(sound,16000);
+            Check(padded.Length==44+9600+sound.Length && padded[44]==0 && padded[9644]==8 &&
+                BitConverter.ToInt32(padded,24)==16000,"speech includes a short silent lead-in");
             await CheckServices(chat);
             chat.ShowLibrary(true);
             await chat.Scan();
@@ -204,7 +229,16 @@ internal static partial class Smoke
             chat.Prompt.Text = "Make a draft";
             Check(((Button)win.FindName("Send")).IsEnabled, "composer accepts text");
             chat.SelectChat(new System.Collections.Generic.List<Turn>());
-            Check(!((Button)win.FindName("Send")).IsEnabled, "new chat clears draft");
+            Check(!((Button)win.FindName("Send")).IsEnabled, "new chat has an empty composer");
+            var recent = (StackPanel)win.FindName("Recent");
+            var draft = (Button)((DockPanel)recent.Children[0]).Children[1];
+            draft.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(chat.Prompt.Text=="Make a draft","return to an unsent first message");
+            chat.Prompt.Text="Edited draft";
+            ((Button)((DockPanel)recent.Children[0]).Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(chat.Prompt.Text=="Edited draft","clicking the current chat keeps the draft");
+            chat.Prompt.Clear();
+            chat.SelectChat(new List<Turn>());
             if (args.Length == 0) return;
             foreach (var path in args.Skip(1)) {
                 var family = Gguf.Inspect(path, "xe-lpg", out bool warning);
@@ -232,6 +266,9 @@ internal static partial class Smoke
             Check(new Preferences(file).Limit == 128, "preferences round-trip");
             Console.WriteLine(chat.Engine.Device + " " + chat.Engine.Architecture);
             Snapshot(win, "ready");
+            Click("Talk");
+            Snapshot(win,"voice",844,580);
+            Click("EndVoice");
             var first = Process.GetProcessById(chat.Engine.ProcessId);
             bool smol = chat.Engine.Architecture == "llama";
             if (smol) {
@@ -264,12 +301,16 @@ internal static partial class Smoke
             var previous = chat.History;
             chat.SelectChat(new System.Collections.Generic.List<Turn>());
             Check(((StackPanel)win.FindName("Recent")).Children.Count == 1, "session history");
+            chat.Prompt.Text="Please say hello.";
+            await chat.Send();
+            Check(chat.History.Count==2 && chat.Engine.ProcessId==first.Id,"chat B uses the loaded worker");
             chat.SelectChat(previous);
             chat.Prompt.Text = "List 100 English nouns, one per line.";
             var pending = chat.Send();
             for (int i = 0; i < 500 && !pending.IsCompleted && chat.History[5].Text == ""; i++)
                 await Task.Delay(10);
             Check(!pending.IsCompleted && chat.History[5].Text.Length > 0, "stream before completion");
+            if (chat.Engine.Restored.HasValue) Console.WriteLine("Returning to A reused "+chat.Engine.Restored.Value+" prompt tokens.");
             chat.Stop();
             await pending;
             Check(first.WaitForExit(5000) && chat.Engine == null, "stop releases worker");
