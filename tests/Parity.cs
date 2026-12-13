@@ -99,7 +99,10 @@ internal static partial class Smoke
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             string body;
-            if (req.RequestUri.AbsolutePath == "/health" && SingleModel) {
+            if (req.RequestUri.AbsolutePath == "/ctxkeeper/status") {
+                return SingleModel ? new HttpResponseMessage(HttpStatusCode.NotFound) :
+                    new HttpResponseMessage(HttpStatusCode.OK) {Content=new StringContent("{}",Encoding.UTF8,"application/json")};
+            } else if (req.RequestUri.AbsolutePath == "/health" && SingleModel) {
                 body = Json.Write(new { status="ok" });
             } else if (req.RequestUri.AbsolutePath == "/v1/models" && SingleModel) {
                 body = Json.Write(new { data=new[] {new {id="vision.gguf"}},models=new[]{new {capabilities=new[]{"multimodal"}}} });
@@ -234,6 +237,13 @@ internal static partial class Smoke
             await compatible.Connect(CancellationToken.None);
             Check(compatible.Caps.Images && !compatible.Caps.Video && !compatible.Caps.Tools && compatible.Model=="vision.gguf",
                 "single-model vision server advertises image support only");
+            compatible.Keeper=true;
+            try { await compatible.Connect(CancellationToken.None); throw new Exception("Accepted ordinary server as proxy"); }
+            catch(IOException ex) { Check(ex.Message.Contains("ctxkeeper"),"avoid silently bypassing ctxkeeper"); }
+        }
+        using (var proxy=new ArcaneServer("http://127.0.0.1:18200",new Fixture()) {Keeper=true}) {
+            await proxy.Connect(CancellationToken.None);
+            Check(proxy.Model=="Test model","accept ctxkeeper with JSON status and upstream health");
         }
         StackPanel LastMessage() {
             var messages = ((StackPanel)chat.Window.FindName("Messages")).Children;

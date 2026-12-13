@@ -50,12 +50,18 @@ namespace ArcaneDesktop
                 Get<TextBox>("Address").Focus();
             };
             Button("CancelServer").Click += (_,e) => CloseOptions();
+            string direct=Field("Address").Text, proxy="http://127.0.0.1:18200";
             Check("Keeper").Click += (_,e) => {
                 var box = Field("Address");
-                if (box.Text=="http://127.0.0.1:8001" || box.Text=="http://127.0.0.1:18200")
-                    box.Text = Check("Keeper").IsChecked == true ? "http://127.0.0.1:18200" : "http://127.0.0.1:8001";
+                bool useProxy=Check("Keeper").IsChecked==true;
+                if (box.Text.Trim()==(useProxy ? direct : proxy)) box.Text=useProxy ? proxy : direct;
+                Label("ConnectError").Text="";
             };
-            Button("Connect").Click += async (_,e) => await Connect();
+            Button("Connect").Click += async (_,e) => {
+                await Connect();
+                if (server?.Keeper==true) proxy=Field("Address").Text.Trim();
+                else if (server!=null) direct=Field("Address").Text.Trim();
+            };
         }
 
         void UpdateOptionInputs()

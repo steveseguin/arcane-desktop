@@ -31,7 +31,7 @@ py -3 .\tools\ctxkeeper\ctxkeeper.py --host 127.0.0.1 --port 18200 `
   --state-dir "$env:LOCALAPPDATA\Arcane Desktop\ctxkeeper"
 ```
 
-3. In Desktop choose **Connect to server** and check **Use an existing ctxkeeper proxy for long chats**. Verify the address is `http://127.0.0.1:18200` before connecting. Checking the box selects the proxy address and enables session IDs. It does not launch or configure Python.
+3. In Desktop choose **Connect to server** and check **Use an existing ctxkeeper proxy for long chats**. Verify the address is `http://127.0.0.1:18200` before connecting. Desktop checks for a successful JSON response at `/ctxkeeper/status` before enabling session IDs. You start and configure the proxy yourself.
 4. Give two chats different facts and switch back. To check session separation locally, open `http://127.0.0.1:18200/ctxkeeper/status`. A growing `cut` and `notes_chars` indicate compaction. For normal use allow enough model context for the budget plus the answer. The upstream default view is 32K. Leave out the small test budget if the server has room.
 
 On Windows with ctxkeeper 1.3.0 and a local Gemma 4 12B server, two chats received distinct IDs. With the 4,096-token test budget, after six inventory messages and a switch between chats, the model recalled the booth name and signup date from the first chat. The proxy reported `cut=12` and 116 characters of notes for that chat. In a different run with repeated requests to answer “OK”, the model continued answering “OK” to a recall question. Verify important details.

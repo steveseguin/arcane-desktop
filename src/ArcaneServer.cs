@@ -35,6 +35,14 @@ namespace ArcaneDesktop
         {
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 deadline.CancelAfter(12000);
+                // An ordinary model server may silently ignore X-Ctx-Session.
+                // Check the proxy's status route without parsing other sessions.
+                if (Keeper) {
+                    using (var status=await client.GetAsync("ctxkeeper/status",HttpCompletionOption.ResponseHeadersRead,deadline.Token)) {
+                        if (!status.IsSuccessStatusCode || status.Content.Headers.ContentType?.MediaType!="application/json")
+                            throw new IOException("Enter the ctxkeeper proxy address (usually http://127.0.0.1:18200) or uncheck ctxkeeper.");
+                    }
+                }
                 using (var response = await client.GetAsync("health", deadline.Token)) {
                     await Check(response);
                     var health = Json.Read(await response.Content.ReadAsStringAsync());
