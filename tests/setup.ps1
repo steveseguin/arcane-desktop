@@ -1,0 +1,37 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Nsis,
+    [Parameter(Mandatory)][string]$Version
+)
+$ErrorActionPreference = 'Stop'
+if (![Environment]::Is64BitProcess) { throw 'Run tests in 64-bit Windows PowerShell.' }
+$root = Split-Path -Parent $PSScriptRoot
+$test = "$root\build\test install"
+$key = 'HKCU:\Software\ArcaneDesktopSetupSmoke'
+if ((Test-Path -LiteralPath $test) -or (Test-Path -LiteralPath $key)) {
+    throw 'Check previous installer test state first.'
+}
+function Invoke-DesktopSetup([string]$File) {
+    $process = Start-Process -FilePath $File -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+    if ($process.ExitCode) { throw "Setup returned $($process.ExitCode)." }
+}
+
+& $Nsis /V2 /DSMOKE "/DVERSION=$Version" "$root\installer.nsi"
+if ($LASTEXITCODE) { throw 'Test setup build failed.' }
+Invoke-DesktopSetup "$root\build\test-setup.exe"
+if ((Get-ItemProperty -LiteralPath $key).InstallLocation -ne $test) { throw 'Unexpected location.' }
+$sentinel = "$test\keep.txt"
+Set-Content -LiteralPath $sentinel -Value 'This file belongs to the user.'
+Invoke-DesktopSetup "$root\build\test-setup.exe"
+if ((Get-ItemProperty -LiteralPath $key).DisplayVersion -ne $Version) { throw 'Unexpected version.' }
+$expected = (Get-FileHash -LiteralPath "$root\build\ArcaneDesktop.exe").Hash
+if ((Get-FileHash -LiteralPath "$test\ArcaneDesktop.exe").Hash -ne $expected) { throw 'Unexpected executable.' }
+$link = (New-Object -ComObject WScript.Shell).CreateShortcut("$test\Arcane Desktop.lnk")
+if ($link.TargetPath -ne "$test\ArcaneDesktop.exe") { throw 'Unexpected shortcut target.' }
+Invoke-DesktopSetup "$test\Uninstall.exe"
+if ((Test-Path -LiteralPath $key) -or !(Test-Path -LiteralPath $sentinel) -or
+    (Get-ChildItem -Force -LiteralPath $test).Count -ne 1) { throw 'Unexpected uninstall state.' }
+Remove-Item -LiteralPath $sentinel
+[IO.Directory]::Delete($test, $false)
+Remove-Item -LiteralPath "$root\build\test-setup.exe"
+Write-Host 'PASS isolated install, reinstall, shortcut and uninstall, including user file preservation'

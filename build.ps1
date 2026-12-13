@@ -1,0 +1,51 @@
+[CmdletBinding()]
+param(
+    [switch]$Setup,
+    [switch]$Test,
+    [string]$Engine,
+    [string]$Model,
+    [string]$SecondModel
+)
+$ErrorActionPreference = 'Stop'
+if (($Engine -or $Model -or $SecondModel) -and !($Test -and $Engine -and $Model)) {
+    throw 'Pass both -Engine and -Model with -Test.'
+}
+$inputs = @()
+foreach ($path in @($Engine, $Model, $SecondModel)) {
+    if ($path) { $inputs += (Resolve-Path -LiteralPath $path).Path }
+}
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+if (!(Test-Path -LiteralPath $vswhere)) { throw 'Install Visual Studio Build Tools with the .NET desktop workload.' }
+$vs = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -property installationPath
+$csc = "$vs\MSBuild\Current\Bin\Roslyn\csc.exe"
+if (!(Test-Path -LiteralPath $csc)) { throw 'Could not find the Visual Studio Roslyn C# compiler.' }
+$fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+$wpf = "$fw\WPF"
+$flags = @('/nologo','/langversion:7.3','/platform:x64','/optimize+','/utf8output','/codepage:65001',
+    "/r:$wpf\WindowsBase.dll", "/r:$wpf\PresentationCore.dll", "/r:$wpf\PresentationFramework.dll",
+    "/r:$fw\System.Xaml.dll", '/r:System.Core.dll', '/r:System.Xml.dll', '/resource:src\Main.xaml,Main.xaml')
+
+Push-Location -LiteralPath $PSScriptRoot
+try {
+    $out = (New-Item -ItemType Directory -Path 'build' -Force).FullName
+    & .\tools\icon.ps1
+    & $csc @flags /target:winexe /out:build\ArcaneDesktop.exe /win32icon:build\Arcane.ico /win32manifest:src\app.manifest /main:ArcaneDesktop.Program src\*.cs
+    if ($LASTEXITCODE) { throw 'Desktop build failed.' }
+    $exe = Get-Item -LiteralPath "$out\ArcaneDesktop.exe"
+    $version = ([version]$exe.VersionInfo.FileVersion).ToString(3)
+    Write-Host "Built $exe"
+    if ($Test) {
+        & $csc @flags /target:exe /out:build\Smoke.exe /main:Smoke src\*.cs tests\Smoke.cs
+        if ($LASTEXITCODE) { throw 'Test build failed.' }
+        & .\build\Smoke.exe @inputs
+        if ($LASTEXITCODE) { throw 'Desktop tests failed.' }
+    }
+    if ($Setup) {
+        $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+        if (!(Test-Path -LiteralPath $nsis)) { throw 'Install NSIS to build setup.' }
+        if ($Test) { & .\tests\setup.ps1 -Nsis $nsis -Version $version }
+        & $nsis /V2 "/DVERSION=$version" .\installer.nsi
+        if ($LASTEXITCODE) { throw 'Installer build failed.' }
+        Write-Host "Built $out\ArcaneDesktop-Setup-x64-$version.exe"
+    }
+} finally { Pop-Location }

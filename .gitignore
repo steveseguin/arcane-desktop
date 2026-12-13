@@ -1,0 +1,11 @@
+/build/
+bin/
+obj/
+.vs/
+*.user
+*.exe
+*.dll
+*.gguf
+*.lnk
+*.pfx
+*.pdb

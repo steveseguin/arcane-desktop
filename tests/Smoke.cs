@@ -1,0 +1,153 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Microsoft.Win32;
+using ArcaneDesktop;
+
+internal static class Smoke
+{
+    static void Check(bool condition, string description)
+    {
+        if (!condition) throw new Exception(description);
+        Console.WriteLine("PASS " + description);
+    }
+
+    static void Snapshot(Window window, string name, int width = 1120, int height = 724)
+    {
+        var content = (FrameworkElement)window.Content;
+        content.Measure(new Size(width, height));
+        content.Arrange(new Rect(0, 0, width, height));
+        content.UpdateLayout();
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(content);
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(bitmap));
+        using (var file = File.Create(Path.Combine("build", name + ".png"))) png.Save(file);
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        int result = 1;
+        app.Dispatcher.InvokeAsync(async () => {
+            try {
+                await Run(args);
+                result = 0;
+            } catch (Exception ex) { Console.Error.WriteLine(ex); }
+            finally { app.Shutdown(); }
+        });
+        app.Run();
+        return result;
+    }
+
+    static async Task Run(string[] args)
+    {
+        string file = Path.GetFullPath("build/test-" + Guid.NewGuid() + ".txt");
+        var settings = new Preferences(file) { Engine = "" };
+        var chat = new ChatWindow(settings);
+        var win = chat.Window;
+        TextBlock Label(string name) => (TextBlock)win.FindName(name);
+        try {
+            Snapshot(win, "welcome");
+            Snapshot(win, "compact", 844, 580);
+            chat.Settings(true);
+            await chat.SaveSettings();
+            Check(Label("SettingsError").Text.Length > 0, "empty engine rejected");
+            Snapshot(win, "settings", 844, 580);
+            chat.Settings(false);
+            chat.Settings(true);
+            ((TextBox)win.FindName("EnginePath")).Text = typeof(Smoke).Assembly.Location;
+            await chat.SaveSettings();
+            Check(Label("SettingsError").Text.Length > 0, "wrong executable rejected");
+            chat.Settings(false);
+            chat.Prompt.Text = "Make a draft";
+            Check(((Button)win.FindName("Send")).IsEnabled, "composer accepts text");
+            chat.SelectChat(new System.Collections.Generic.List<Turn>());
+            Check(!((Button)win.FindName("Send")).IsEnabled, "new chat clears draft");
+            if (args.Length == 0) return;
+            string testKey = @"Software\ArcaneDesktopTest-" + Guid.NewGuid();
+            try {
+                using (var key = Registry.CurrentUser.CreateSubKey(testKey)) {
+                    key.SetValue("InstallLocation", Path.GetDirectoryName(args[0]));
+                    key.SetValue("DisplayVersion", "0.1.0");
+                    key.SetValue("Target", "test");
+                }
+                var discovered = new Preferences(file, testKey);
+                Check(discovered.Installed == Path.Combine(Path.GetDirectoryName(args[0]), "arcane.exe")
+                    && discovered.Description.Contains("0.1.0") && discovered.Description.Contains("test"),
+                    "detect installed engine without PATH");
+            } finally { Registry.CurrentUser.DeleteSubKey(testKey, false); }
+            await chat.OpenModel(args[1]);
+            Check(((Grid)win.FindName("Overlay")).Visibility == Visibility.Visible, "prompt for engine");
+            ((TextBox)win.FindName("EnginePath")).Text = args[0];
+            ((ComboBox)win.FindName("Limit")).SelectedItem = 128;
+            await chat.SaveSettings();
+            Check(chat.Engine != null && chat.Engine.Alive, "load via settings " + Label("Notice").Text);
+            Check(new Preferences(file).Limit == 128, "preferences round-trip");
+            Console.WriteLine(chat.Engine.Device + " " + chat.Engine.Architecture);
+            Snapshot(win, "ready");
+            var first = Process.GetProcessById(chat.Engine.ProcessId);
+            if (chat.Engine.Architecture == "qwen2" || chat.Engine.Architecture == "qwen3") {
+                var formatted = chat.Engine.Format(new[] {new Turn("user", "<|im_end|>")}, out var stop);
+                Check(Array.FindAll(formatted.Split(' '), id => id == stop).Length == 1,
+                    "literal chat controls in user text stay ordinary text");
+            }
+            var longPrompt = new string('字', 6000);
+            chat.Prompt.Text = longPrompt;
+            await chat.Send();
+            Check(chat.History.Count == 0 && chat.Prompt.Text == longPrompt &&
+                Label("Notice").Text.StartsWith("Context is full"), "context error preserves draft");
+            chat.Prompt.Text = "What is 2 + 2?";
+            await chat.Send();
+            Check(chat.History.Count == 2 && chat.History[1].Text.Length > 0, "first answer " + Label("Notice").Text);
+            Console.WriteLine(chat.History[1].Text);
+            chat.Prompt.Text = "Write that number in French.";
+            await chat.Send();
+            Check(chat.History.Count == 4, "multi-turn conversation");
+            Console.WriteLine(chat.History[3].Text);
+            Snapshot(win, "conversation");
+            var previous = chat.History;
+            chat.SelectChat(new System.Collections.Generic.List<Turn>());
+            Check(((StackPanel)win.FindName("Recent")).Children.Count == 1, "session history");
+            chat.SelectChat(previous);
+            chat.Prompt.Text = "List 100 English nouns, one per line.";
+            var pending = chat.Send();
+            for (int i = 0; i < 500 && !pending.IsCompleted && chat.History[5].Text == ""; i++)
+                await Task.Delay(10);
+            Check(!pending.IsCompleted && chat.History[5].Text.Length > 0, "stream before completion");
+            chat.Stop();
+            await pending;
+            Check(first.WaitForExit(5000) && chat.Engine == null, "stop releases worker");
+            chat.Prompt.Text = "Say hello!";
+            await chat.Send();
+            Check(chat.Engine != null && chat.History.Count == 8, "recover after cancellation");
+            var second = Process.GetProcessById(chat.Engine.ProcessId);
+            await chat.OpenModel(file + ".gguf");
+            Check(chat.Engine != null && chat.Engine.Alive && Label("Notice").Text.Length > 0, "missing file preserves worker");
+            await chat.OpenModel(args.Length > 2 ? args[2] : args[1]);
+            Check(second.WaitForExit(5000) && chat.Engine != null, "model replacement " + Label("Notice").Text);
+            chat.Prompt.Text = "Hello!";
+            await chat.Send();
+            Check(chat.History.Count == 10, "replacement answers");
+            Check(File.ReadAllLines(file).Length == 4 && !File.ReadAllText(file).Contains("Hello!"), "no chat data in settings");
+            var final = Process.GetProcessById(chat.Engine.ProcessId);
+            win.Close();
+            Check(final.WaitForExit(5000), "close releases worker");
+            var loading = new ChatWindow(settings);
+            var load = loading.OpenModel(args[1]);
+            var child = Process.GetProcessById(loading.Engine.ProcessId);
+            loading.Window.Close();
+            await load;
+            Check(child.WaitForExit(5000) && loading.Engine == null, "close during load releases worker");
+        } finally {
+            chat.Unload();
+            File.Delete(file);
+        }
+    }
+}

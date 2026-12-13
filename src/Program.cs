@@ -1,0 +1,99 @@
+using System;
+using System.IO;
+using System.Reflection;
+using System.Windows;
+using Microsoft.Win32;
+
+[assembly: AssemblyTitle("Arcane Desktop")]
+[assembly: AssemblyProduct("Arcane Desktop")]
+[assembly: AssemblyVersion("0.1.0.0")]
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+
+namespace ArcaneDesktop
+{
+    internal static class Program
+    {
+        [STAThread]
+        static int Main(string[] args)
+        {
+            try {
+                var app = new Application();
+                var settings = new Preferences(Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Arcane Desktop", "settings.txt"));
+                string model = null;
+                for (int i = 0; i < args.Length; i += 2) {
+                    if (i + 1 >= args.Length || (args[i] != "--engine" && args[i] != "--model"))
+                        throw new ArgumentException("Usage: ArcaneDesktop.exe [--engine arcane.exe] [--model model.gguf]");
+                    var path = Path.GetFullPath(args[i + 1]);
+                    if (args[i] == "--engine") settings.Engine = path;
+                    else model = path;
+                }
+                var chat = new ChatWindow(settings);
+                chat.Window.Loaded += async (_, e) => {
+                    chat.Prompt.Focus();
+                    if (model != null) await chat.OpenModel(model);
+                };
+                return app.Run(chat.Window);
+            } catch (Exception ex) {
+                MessageBox.Show(ex.GetBaseException().Message, "Arcane Desktop", MessageBoxButton.OK, MessageBoxImage.Error);
+                return 1;
+            }
+        }
+    }
+
+    // Keep model names and all conversation data out of the preferences file.
+    internal sealed class Preferences
+    {
+        const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ArcaneEngine";
+        internal static readonly int[] Contexts = { 1024, 2048, 4096, 8192 };
+        internal static readonly int[] Limits = { 128, 256, 512, 1024 };
+        internal int Card, Context = 4096, Limit = 512;
+        internal string Engine = "";
+        internal readonly string Installed, Description;
+        readonly string file;
+
+        internal Preferences(string path, string uninstallKey = UninstallKey)
+        {
+            file = path;
+            using (var key = Registry.CurrentUser.OpenSubKey(uninstallKey)) {
+                var dir = key?.GetValue("InstallLocation") as string;
+                if (!string.IsNullOrEmpty(dir)) {
+                    var exe = Path.Combine(dir, "arcane.exe");
+                    if (File.Exists(exe)) {
+                        Installed = Engine = exe;
+                        Description = "Arcane " + key.GetValue("DisplayVersion") + " · " + key.GetValue("Target");
+                    }
+                }
+            }
+            try {
+                if (!File.Exists(file)) return;
+                var lines = File.ReadAllLines(file);
+                if (lines.Length != 4) return;
+                if (IsEngine(lines[0])) Engine = lines[0];
+                if (int.TryParse(lines[1], out var card) && card >= 0) Card = card;
+                if (int.TryParse(lines[2], out var ctx) && Array.IndexOf(Contexts, ctx) >= 0) Context = ctx;
+                if (int.TryParse(lines[3], out var limit) && Array.IndexOf(Limits, limit) >= 0) Limit = limit;
+            } catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        internal static bool IsEngine(string path)
+        {
+            if (!File.Exists(path)) return false;
+            var name = Path.GetFileName(path);
+            return name.Equals("arcane.exe", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("b70_engine.exe", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal void Save(string engine, int card, int context, int limit)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            File.WriteAllLines(file, new[] {engine, card.ToString(), context.ToString(), limit.ToString()});
+            Engine = engine;
+            Card = card;
+            Context = context;
+            Limit = limit;
+        }
+    }
+}
