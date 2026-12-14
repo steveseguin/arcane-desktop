@@ -82,6 +82,7 @@ namespace ArcaneDesktop
             InitializeHistory();
             InitializeServices();
             InitializeCapture();
+            InitializeApps();
             Button("Advanced").Click += (_,e) => {
                 advanced = !advanced;
                 if (!Busy) Redraw();
@@ -273,6 +274,8 @@ namespace ArcaneDesktop
             Prompt.ToolTip = "Shift+Enter for a new line";
             Button("Quick").Visibility = LocalChat ? Visibility.Visible : Visibility.Collapsed;
             Button("Quick").IsEnabled = !Busy;
+            Button("Apps").Visibility = AppsAllowed ? Visibility.Visible : Visibility.Collapsed;
+            Button("Apps").IsEnabled = !Busy;
             Button("Camera").IsEnabled = Button("Talk").IsEnabled = !Busy;
             Button("Camera").Visibility = Options.Raw ? Visibility.Collapsed : Visibility.Visible;
             Button("Talk").Visibility = Options.Raw ? Visibility.Collapsed : Visibility.Visible;
@@ -434,7 +437,7 @@ namespace ArcaneDesktop
             }
             if (Options.Raw && pending.Count != 0) { Notice("Remove attachments or choose Chat mode."); return; }
             string text=Options.Raw ? Prompt.Text : string.IsNullOrWhiteSpace(Prompt.Text) ? "Describe the attached media." : Prompt.Text.Trim();
-            await Run(text,spoken:retry?.Spoken==true);
+            await Run(text,spoken:retry?.Spoken==true,allowApps:retry==null);
         }
 
         internal void Stop() { cancel?.Cancel(); }
@@ -452,7 +455,7 @@ namespace ArcaneDesktop
             foreach (var turn in History) AddMessage(turn);
         }
 
-        async Task Run(string prompt, bool test = false, bool continuation = false, bool spoken = false)
+        async Task Run(string prompt, bool test = false, bool continuation = false, bool spoken = false, bool allowApps = true)
         {
             cancel = new CancellationTokenSource();
             var token = cancel.Token;
@@ -485,6 +488,15 @@ namespace ArcaneDesktop
                 }
                 if (prompt == null && !continuation) return;
                 Options.Validate(Caps);
+                string appData=null;
+                if (!continuation && allowApps && AppsAllowed && pending.Count==0 && enabledApps.Count>0) {
+                    var matches=enabledApps.FindAll(a=>AppGuide.Mentions(prompt,a.Name));
+                    if (matches.Count>1) throw new ArgumentException("Ask about one connected app at a time.");
+                    if (matches.Count==1) {
+                        appData=await UseApp(matches[0],prompt,token);
+                        if (appData==null) { Notice("Action cancelled.",true); return; }
+                    }
+                }
                 if (!continuation) {
                     Prompt.Clear();
                     question = new Turn("user", prompt) { Raw = Options.Raw, Spoken = spoken };
@@ -497,7 +509,8 @@ namespace ArcaneDesktop
                     Recents();
                 }
                 var turns = Options.Raw ? new[] {question} : History.FindAll(t => !t.Raw).ToArray();
-                string create = !spoken && LocalChat && question != null && question.Files.Count == 0 ?
+                if (appData!=null) turns[turns.Length-1]=new Turn("user",prompt+appData);
+                string create = appData==null && !spoken && LocalChat && question != null && question.Files.Count == 0 ?
                     Creations.Intent(question.Text,CurrentFile(History)) : null;
                 if (create != null) turns[turns.Length-1] = new Turn("user",question.Text + Creations.Guide(create));
                 Redraw();

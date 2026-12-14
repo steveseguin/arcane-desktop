@@ -177,6 +177,7 @@ internal static partial class Smoke
 
     static async Task Run(string[] args)
     {
+        if (args.Length==3 && args[0]=="--ssapp") { await SocialApp(args[1],args[2]); return; }
         if (args.Length == 2 && args[0] == "--server") { await ServerCheck(args[1]); return; }
         if (args.Length == 1 && args[0]=="--voice-check") { await VoiceCheck(); return; }
         await CheckFeatures();
@@ -193,6 +194,7 @@ internal static partial class Smoke
         TextBlock Label(string name) => (TextBlock)win.FindName(name);
         try {
             Snapshot(win, "welcome");
+            await AppTests(chat);
             Snapshot(win, "compact", 844, 580);
             void Click(string id) => ((Button)win.FindName(id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var advanced=(StackPanel)win.FindName("AdvancedPanel");

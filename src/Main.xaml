@@ -263,6 +263,7 @@
                 <Button x:Name="Talk" DockPanel.Dock="Left" Padding="7,5" Foreground="{StaticResource Violet}" ToolTip="Start a voice conversation">
                   <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE720;"/><TextBlock Text="Voice" FontSize="13" Margin="6,0,0,0"/></StackPanel>
                 </Button>
+                <Button x:Name="Apps" DockPanel.Dock="Left" Padding="7,5" Foreground="{StaticResource Violet}" FontSize="13" Content="Apps" ToolTip="Connect an app using MCP"/>
                 <Button x:Name="Quick" DockPanel.Dock="Left" Padding="7,5" Foreground="{StaticResource Violet}" FontSize="13" Content="Shortcuts" ToolTip="Try a Windows control without a model"/>
                 <Button x:Name="LocalTranscript" DockPanel.Dock="Left" Content="Transcribe" Visibility="Collapsed" Foreground="{StaticResource Violet}" Padding="6,5" FontSize="13" ToolTip="Transcribe a recording with local Whisper"/>
                 <TextBlock x:Name="Inputs" VerticalAlignment="Center" FontSize="12" Margin="6,0" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}"/>
