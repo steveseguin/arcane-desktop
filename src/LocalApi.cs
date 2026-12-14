@@ -10,37 +10,118 @@ using System.Threading.Tasks;
 
 namespace ArcaneDesktop
 {
+    // One immutable snapshot per successful selection, including while idle.
+    // The browser surface accepts text only, even with a vision projector.
+    internal sealed class BrowserModel
+    {
+        internal readonly string Name, Arch;
+        internal readonly int Context;
+        internal readonly bool Sampling, Thinking, JsonSchema;
+
+        internal BrowserModel(string name, string arch, Features caps)
+        {
+            Name = name;
+            Arch = arch;
+            Context = caps.Context;
+            Sampling = caps.Sampling;
+            Thinking = caps.Thinking;
+            JsonSchema = caps.Json;
+        }
+    }
+
     internal sealed class ChatRequest
     {
         internal readonly List<Turn> Turns = new List<Turn>();
         internal readonly int Limit;
-        internal readonly string Model;
+        internal readonly BrowserModel Model;
+        internal readonly Generation Options = new Generation();
         internal Action<string> Delta;
+        internal Action BeforePrefill;
         internal int PromptTokens, CompletionTokens;
         internal string Answer, Reason;
 
-        internal ChatRequest(object body, string model)
+        static ServiceError Unsupported(string reason) => new ServiceError(400,reason,"unsupported_input");
+
+        static string Text(object content)
         {
-            if (model == null) throw new ServiceError(503,"Load a local chat model in Desktop first.");
+            if (content is string text) return text;
+            if (!(content is object[] parts)) throw Unsupported("Expected text or an array of text parts.");
+            var result = new StringBuilder();
+            foreach (var part in parts) {
+                var type = Json.Str(part,"type");
+                if ((type != "text" && type != "input_text") || !(Json.Get(part,"text") is string value))
+                    throw Unsupported("The Desktop browser API accepts text parts only.");
+                result.Append(value);
+            }
+            return result.ToString();
+        }
+
+        static double Number(object body, string key, double fallback = 0)
+        {
+            var value = Json.Get(body,key);
+            if (value == null) return fallback;
+            if (value is int || value is long || value is decimal || value is double) {
+                double n = Convert.ToDouble(value);
+                if (!double.IsInfinity(n) && !double.IsNaN(n)) return n;
+            }
+            throw new ServiceError(400,key + " must be a finite number.");
+        }
+
+        internal ChatRequest(object body, BrowserModel model)
+        {
+            if (model == null) throw new ServiceError(503,"Load a local chat model in Desktop first.","model_not_found");
             Model = model;
             var requested = Json.Str(body,"model");
-            if (!string.IsNullOrEmpty(requested) && requested != model && requested != "local")
-                throw new ServiceError(404,"The requested model is not selected.");
+            if (!string.IsNullOrEmpty(requested) && requested != model.Name && requested != "local")
+                throw new ServiceError(404,"The requested model is not selected.","model_not_found");
             if (!(Json.Get(body,"messages") is object[] messages) || messages.Length == 0 || messages.Length > 256)
                 throw new ServiceError(400,"Provide up to 256 text messages.");
             foreach (var message in messages) {
-                string role = Json.Str(message,"role"), text = Json.Str(message,"content");
+                string role = Json.Str(message,"role"), text = Text(Json.Get(message,"content"));
                 if ((role != "user" && role != "assistant" && !(role == "system" && Turns.Count == 0)) ||
                     string.IsNullOrWhiteSpace(text)) throw new ServiceError(400,"Expected text messages from user, assistant or an initial system message.");
                 Turns.Add(new Turn(role,text));
             }
             if (Turns.Last().Role != "user") throw new ServiceError(400,"End with a user message.");
-            var limit = Json.Get(body,"max_tokens") ?? 512;
+            var limit = Json.Get(body,"max_completion_tokens") ?? Json.Get(body,"max_tokens") ?? 512;
             if (!(limit is int n) || n < 1 || n > 8192) throw new ServiceError(400,"max_tokens must be 1 to 8192.");
             Limit = n;
-            if (Json.Get(body,"tools") != null || Json.Get(body,"response_format") != null ||
-                (Json.Get(body,"temperature") != null && Json.Get(body,"temperature").ToString() != "0"))
-                throw new ServiceError(400,"Desktop serves greedy text chat. Use Arcane Server for other generation options.");
+            if (Json.Get(body,"tools") != null || Json.Get(body,"stop") != null || !Equals(Json.Get(body,"n") ?? 1,1) ||
+                Number(body,"presence_penalty") != 0 || Number(body,"frequency_penalty") != 0)
+                throw Unsupported("Use a single reply without tools, stop strings, presence or frequency penalties.");
+            Options.Temperature = Number(body,"temperature");
+            Options.TopP = Number(body,"top_p",1);
+            Options.MinP = Number(body,"min_p");
+            Options.Penalty = Number(body,"repetition_penalty",Number(body,"repeat_penalty",1));
+            if (!((Json.Get(body,"top_k") ?? 0) is int k)) throw new ServiceError(400,"top_k must be an integer.");
+            Options.TopK = k;
+            var seed = Json.Get(body,"seed");
+            if (seed != null) {
+                if (!(seed is int || seed is long)) throw new ServiceError(400,"seed must be an integer.");
+                Options.Seed = Convert.ToInt64(seed);
+            }
+            if (Options.Sampling && !model.Sampling)
+                throw Unsupported("This model uses greedy decoding. Omit sampling options.");
+            var thinking = Json.Get(Json.Get(body,"chat_template_kwargs"),"enable_thinking") ?? Json.Get(body,"enable_thinking");
+            if (thinking != null) {
+                if (!(thinking is bool enabled)) throw new ServiceError(400,"enable_thinking must be true or false.");
+                if (enabled && !model.Thinking) throw Unsupported("Thinking control is unavailable for this model.");
+                if (model.Thinking) Options.Thinking = enabled ? "On" : "Off";
+            }
+            var format = Json.Get(body,"response_format");
+            if (format != null && Json.Str(format,"type") != "text") {
+                if (!model.JsonSchema) throw Unsupported("Constrained JSON is unavailable for this model.");
+                switch (Json.Str(format,"type")) {
+                    case "json_object": Options.Format = "JSON object"; break;
+                    case "json_schema":
+                        var schema = Json.Get(Json.Get(format,"json_schema"),"schema");
+                        if (Json.Str(schema,"type") != "object") throw new ServiceError(400,"Provide an object schema.");
+                        Options.Format = "JSON schema";
+                        Options.SchemaText = Json.Write(schema);
+                        break;
+                    default: throw Unsupported("Expected text, json_object or json_schema.");
+                }
+            }
         }
     }
 
@@ -53,9 +134,7 @@ namespace ArcaneDesktop
         readonly Speech speech;
         readonly Action<ChatRequest,CancellationToken> generate;
         readonly ServiceOptions options;
-        internal volatile string Model;
-        internal volatile string Arch;
-        internal int Context;
+        internal volatile BrowserModel Selected;
         internal string Address => options.Address;
         readonly SemaphoreSlim slots = new SemaphoreSlim(8);
         internal LocalApi(ServiceOptions config,Speech speech,Action<ChatRequest,CancellationToken> generate)
@@ -181,11 +260,13 @@ namespace ArcaneDesktop
                         response.Headers["Access-Control-Allow-Origin"] = origin;
                         response.Headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS";
                         response.Headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization";
-                        response.Headers["Access-Control-Expose-Headers"] = "X-Audio-Sample-Rate, X-Audio-Format";
+                        response.Headers["Access-Control-Expose-Headers"] = "X-Audio-Sample-Rate, X-Audio-Format, " +
+                            "X-Arcane-Audio-Sample-Rate, X-Arcane-Audio-Channels, X-Arcane-Audio-Sample-Format";
                     }
                     if (request.HttpMethod == "OPTIONS") { response.StatusCode = 204; return; }
                     string path = request.Url.AbsolutePath;
-                    string model = Model;
+                    var selected = Selected;
+                    string model = selected?.Name;
                     if (request.HttpMethod == "GET") {
                         switch (path) {
                             case "/":
@@ -197,10 +278,16 @@ namespace ArcaneDesktop
                                     path.EndsWith(".js") ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8");
                                 return;
                             case "/health":
-                                Respond(new { status="ok",desktop_gateway=true, model,arch=Arch,max_context=Context,
-                                    capabilities=new { chat=model != null, tts=true, audio_transcriptions=speech.Whisper.Ready },
-                                    voices=speech.Voices(options.Native).ToArray(),voice=options.Voice,
-                                    formats=new[]{"wav","pcm"},tts=true });
+                                var voices = speech.Voices(options.Native).ToArray();
+                                var tts = voices.Any(v => v != Speech.Auto);
+                                var caps = new { chat=selected != null, text_parts=selected != null,
+                                    sampling=selected?.Sampling ?? false, thinking_control=selected?.Thinking ?? false,
+                                    json_schema=selected?.JsonSchema ?? false, vision=false, audio_input=false,
+                                    tts, audio_transcriptions=speech.Whisper.Ready };
+                                Respond(new { status="ok",desktop_gateway=true, model,arch=selected?.Arch,max_context=selected?.Context ?? 0,
+                                    max_concurrent_generations=selected == null ? 0 : 1, capabilities=caps, client_capabilities=caps,
+                                    voices,voice=options.Voice,formats=tts ? new[]{"wav","pcm"} : new string[0],
+                                    tts,streaming=tts,channels=1,sample_format="s16le" });
                                 return;
                             case "/v1/models":
                                 Respond(new { @object="list",data=model == null ? new object[0] :
@@ -232,6 +319,9 @@ namespace ArcaneDesktop
                                 if (!sent) {
                                     response.Headers["X-Audio-Sample-Rate"] = rate.ToString();
                                     response.Headers["X-Audio-Format"] = "s16le-mono";
+                                    response.Headers["X-Arcane-Audio-Sample-Rate"] = rate.ToString();
+                                    response.Headers["X-Arcane-Audio-Channels"] = "1";
+                                    response.Headers["X-Arcane-Audio-Sample-Format"] = "s16le";
                                 }
                                 Stream(block,"application/octet-stream");
                             },token);
@@ -239,12 +329,40 @@ namespace ArcaneDesktop
                         } else throw new ServiceError(400,"Request WAV for a file or PCM for streaming.");
                         return;
                     }
-                    var job = new ChatRequest(body,model);
+                    var job = new ChatRequest(body,selected);
                     string id = "chatcmpl-" + Guid.NewGuid().ToString("N");
                     void Delta(object delta, string finish = null) => Event(Json.Write(new {
                         id,model,@object="chat.completion.chunk",choices=new[]{new {index=0,delta,finish_reason=finish}} }));
-                    if (stream) job.Delta = part => Delta(new {content=part});
-                    generate(job,token);
+                    if (!stream) generate(job,token);
+                    else {
+                        // HttpListener reports browser disconnects on writes. During
+                        // prefill and private reasoning there may be no visible deltas.
+                        // Start comments only after request and context validation.
+                        var gate = new object();
+                        bool finished = false;
+                        var last = System.Diagnostics.Stopwatch.StartNew();
+                        void Write(string part) {
+                            lock (gate) {
+                                if (finished || token.IsCancellationRequested) return;
+                                try {
+                                    if (part != null) Delta(new {content=part});
+                                    else if (last.ElapsedMilliseconds >= 100)
+                                        Stream(Encoding.UTF8.GetBytes(":\n\n"),"text/event-stream; charset=utf-8");
+                                    last.Restart();
+                                } catch (Exception) {
+                                    finished = true;
+                                    deadline.Cancel();
+                                }
+                            }
+                        }
+                        using (var timer = new Timer(_ => Write(null))) {
+                            job.BeforePrefill = () => timer.Change(125,125);
+                            job.Delta = Write;
+                            try { generate(job,token); }
+                            finally { lock (gate) finished = true; }
+                        }
+                        token.ThrowIfCancellationRequested();
+                    }
                     var usage = new { prompt_tokens=job.PromptTokens,completion_tokens=job.CompletionTokens,
                         total_tokens=job.PromptTokens+job.CompletionTokens };
                     if (stream) {
@@ -258,7 +376,8 @@ namespace ArcaneDesktop
                     if (sent || token.IsCancellationRequested) { response.Abort(); return; }
                     var error = ex as ServiceError;
                     response.StatusCode = error?.Status ?? 500;
-                    Respond(new {error=new { message=error?.Message ?? "Local processing failed. Check the selected model or speech pack in Desktop." }});
+                    Respond(new {error=new { code=error?.Code ?? "server_error",
+                        message=error?.Message ?? "Local processing failed. Check the selected model or speech pack in Desktop." }});
                 } finally { response.Close(); }
             }
         }

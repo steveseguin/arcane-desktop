@@ -33,6 +33,26 @@ namespace ArcaneDesktop
             foreach (var name in windows.Value) yield return name;
         }
 
+        internal static bool OffersPcm(object data)
+        {
+            if (Json.Flag(data,"desktop_gateway") || Json.Str(data,"status") == "error") return false;
+            var tts = Json.Get(data,"tts");
+            // v2 universal servers nest helper metadata. A lazy helper may
+            // have no formats until the first request. Command helpers are WAV only.
+            if (tts is IDictionary<string,object>) {
+                if (!Json.Flag(tts,"enabled")) return false;
+            } else {
+                if (!Json.Flag(data,"tts") && !Json.Flag(Json.Get(data,"capabilities"),"tts") &&
+                    !Json.Flag(Json.Get(data,"client_capabilities"),"tts") &&
+                    !(Json.Get(data,"backend") is string && Json.Flag(data,"streaming"))) return false;
+                tts = data;
+            }
+            return !Equals(Json.Get(tts,"streaming"),false) &&
+                (!(Json.Get(tts,"formats") is object[] formats) || formats.Contains("pcm")) &&
+                (Json.Get(tts,"channels") == null || Equals(Json.Get(tts,"channels"),1)) &&
+                (Json.Get(tts,"sample_format") == null || Json.Str(tts,"sample_format") == "s16le");
+        }
+
         bool HasNative(string endpoint, CancellationToken token)
         {
             using (var limit = CancellationTokenSource.CreateLinkedTokenSource(token)) {
@@ -41,8 +61,7 @@ namespace ArcaneDesktop
                     using (var response = client.GetAsync(endpoint + "/health", limit.Token).GetAwaiter().GetResult()) {
                         if (!response.IsSuccessStatusCode) return false;
                         var data = Json.Read(response.Content.ReadAsStringAsync().GetAwaiter().GetResult());
-                        return !Json.Flag(data,"desktop_gateway") &&
-                            (Json.Flag(data,"tts") || Json.Flag(Json.Get(data,"capabilities"),"tts"));
+                        return OffersPcm(data);
                     }
                 } catch (Exception) { token.ThrowIfCancellationRequested(); return false; }
             }
@@ -52,14 +71,17 @@ namespace ArcaneDesktop
         // Keep rate metadata with the bytes. Never forward chat history or user settings.
         void FromServer(string endpoint, string text, Action<int,byte[]> output, CancellationToken token)
         {
-            var payload = Json.Write(new { model = "tts", voice = "default", input = text, stream = true, response_format = "pcm" });
+            var payload = Json.Write(new { model = "tts", input = text, stream = true, response_format = "pcm" });
             using (var request = new HttpRequestMessage(HttpMethod.Post, endpoint + "/v1/audio/speech"))
             using (request.Content = new StringContent(payload, Encoding.UTF8, "application/json"))
             using (var response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).GetAwaiter().GetResult()) {
                 response.EnsureSuccessStatusCode();
-                if (!response.Headers.TryGetValues("X-Audio-Sample-Rate",out var values) ||
-                    !int.TryParse(values.FirstOrDefault(),out int rate) || rate < 8000 || rate > 96000)
-                    throw new InvalidDataException("Expected mono PCM16 with X-Audio-Sample-Rate.");
+                string Header(string name) => response.Headers.TryGetValues(name,out var values) ? values.FirstOrDefault() : null;
+                var hz = Header("X-Arcane-Audio-Sample-Rate");
+                if (!int.TryParse(hz ?? Header("X-Audio-Sample-Rate"),out int rate) || rate < 8000 || rate > 96000 ||
+                    (hz != null && (Header("X-Arcane-Audio-Channels") != "1" || Header("X-Arcane-Audio-Sample-Format") != "s16le")) ||
+                    (Header("X-Audio-Format") ?? "s16le-mono") != "s16le-mono")
+                    throw new ServiceError(502,"Expected mono s16le audio and a valid sample rate from Arcane Server.","unsupported_audio_format");
                 using (var source = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
                 using (token.Register(source.Dispose)) {
                     var buffer = new byte[8192];

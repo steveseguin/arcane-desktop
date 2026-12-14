@@ -2,9 +2,11 @@
 
 A native Windows chat app for the [Arcane inference engine](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane). Find local GGUF models, check your Intel GPU and stream replies. Local chat runs offline through a child process. The optional browser API is off by default. You can also connect to a running Arcane server.
 
-**[Download the experimental Windows preview](https://neural.download/windows/)** · [Report GPU compatibility](https://github.com/steveseguin/arcane-desktop/issues/new?template=windows-compatibility.yml)
+**[Download the experimental Windows preview](https://github.com/steveseguin/arcane-desktop/releases/download/v0.7.0-preview.1/Arcane-Setup-x64-0.7.0.exe)** · [Windows guide](https://neural.download/windows/) · [Report GPU compatibility](https://github.com/steveseguin/arcane-desktop/issues/new?template=windows-compatibility.yml)
 
-**[Desktop 0.6.0 preview 1](https://github.com/steveseguin/arcane-desktop/releases/tag/v0.6.0-preview.1)** adds per-chat drafts, [project editing and previews](docs/creations.md), camera photos, local voice chat and [optional ctxkeeper sessions](docs/context.md). Open **Advanced** for chat options, GPU tests, local services and engine settings.
+**[Desktop 0.7.0 preview 1](https://github.com/steveseguin/arcane-desktop/releases/tag/v0.7.0-preview.1)** lets browser apps discover the selected model’s controls, send text parts and interrupt a streamed answer. It also connects to the optional Arcane v2.0 speech service. Open **Advanced → Local services** to [try the browser demo](docs/services.md).
+
+For everyday chat, see [projects and creations](docs/creations.md), [voice chat](docs/services.md#voice-chat) and [context switching](docs/context.md).
 
 ![Making a game in Arcane Desktop](docs/creation.png)
 
@@ -12,12 +14,12 @@ A native Windows chat app for the [Arcane inference engine](https://github.com/s
 
 The three offline starters work with Desktop alone. Click **Make a game**, **Plan a month** or **Design in 3D**, edit the message and press Enter. Open the result in your browser. Look in **Creations** or `Documents\Arcane Creations` to find it later.
 
-**Upgrading from 0.4.0?** Exit Desktop, including the tray icon. Run the new installer and choose **Desktop only** to keep your existing engine and preferences. The engine packages are unchanged. Save any drafts before exiting.
+**Upgrading from 0.6.0?** Exit Desktop, including the tray icon. Run the new installer and choose **Desktop only** to keep your existing engine and preferences. The engine packages are unchanged. Save any drafts before exiting.
 
 For local AI chat on Intel graphics, follow these steps.
 
 1. Use x64 Windows with .NET Framework 4.8, the x64 Visual C++ runtime and an Intel graphics driver with Level Zero. See [Windows releases](https://github.com/steveseguin/arcane-desktop/releases) for available preview packages, or build from source below. The installers are unsigned.
-2. Run `Arcane-Setup-x64-0.6.0.exe`. Choose **Desktop + Xe-LPG** for the tested iGPU or **Desktop + B70** for an Arc Pro B70. With an existing installation, an unknown GPU, several Intel adapters or no Intel adapter, the default is **Desktop only**. Select an engine manually if needed. Uninstall an existing engine before switching editions.
+2. Run `Arcane-Setup-x64-0.7.0.exe`. Choose **Desktop + Xe-LPG** for the tested iGPU or **Desktop + B70** for an Arc Pro B70. With an existing installation, an unknown GPU, several Intel adapters or no Intel adapter, the default is **Desktop only**. Select an engine manually if needed. Uninstall an existing engine before switching editions.
 3. Engine setup opens first if selected. User PATH and GitHub update checks at sign-in default to on for new installs. Upgrades keep your choices. Finish that wizard to continue with Desktop. Open **Arcane Desktop** from Start. **Model library** shows the Intel adapters, PCI IDs and drivers. If you install an engine later, click **Refresh**. Desktop reads the current user's `ArcaneEngine` registration. For a portable build, choose a trusted `arcane.exe` in **Engine settings**. Keep its staged DLLs next to it. The legacy `b70_engine.exe` name also works.
 4. Click **Load** beside a local model or **Choose model** to browse. For a small first download, use SmolLM2 135M Instruct. Qwen2.5 0.5B Instruct was more reliable on follow-up questions here. Click **Advanced → Test GPU** when ready. It sends one short request outside the chat and checks for one generated token. The driver may take a while to compile kernels for the first prompt.
 5. Type a message. Use **Model library** to switch models. The runtime label shows the device reported by the active worker.
@@ -99,7 +101,7 @@ Optionally pass an engine, a model, or both for this launch.
 .\build\ArcaneDesktop.exe --engine 'C:\Arcane\arcane.exe' --model 'C:\Models\chat.gguf'
 ```
 
-For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.6.0.exe`. It contains the app and uninstaller. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
+For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.7.0.exe`. It contains the app and uninstaller. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
 
 ```powershell
 .\build.ps1 -Test -EngineInstallers '..\b70-optimization-lab\arcane\build\installers'
@@ -181,4 +183,4 @@ $files = (Get-ChildItem 'C:\Models\B70-validation' -File -Filter *.gguf).FullNam
 
 ### Continuous integration
 
-[Windows desktop](.github/workflows/windows.yml) builds on pushes to main and pull requests. A fresh Windows runner exercises the per-user setup, app launch and removal without oneAPI and uploads the unsigned desktop files and SHA-256 list. [Companion engine installer](.github/workflows/engine-check.yml) is a separate maintainer-triggered check for a release asset on main. Supply the numeric asset ID and the SHA-256 from the local build. Select combined to check the upgrade from 0.4.0, preservation of preferences, both engine runtimes, app launch and independent removal. The workflow checks the installed SIMD engine, user PATH, sign-in registration, offline update selection, opt-out and uninstall. Neither workflow publishes a release or performs GPU inference.
+[Windows desktop](.github/workflows/windows.yml) builds on pushes to main and pull requests. A fresh Windows runner exercises the per-user setup, app launch and removal without oneAPI and uploads the unsigned desktop files and SHA-256 list. [Companion engine installer](.github/workflows/engine-check.yml) is a separate maintainer-triggered check for a release asset on main. Supply the numeric asset ID and the SHA-256 from the local build. Select combined to check the upgrade from 0.6.0, preservation of preferences, both engine runtimes, app launch and independent removal. The workflow checks the installed SIMD engine, user PATH, sign-in registration, offline update selection, opt-out and uninstall. Neither workflow publishes a release or performs GPU inference.

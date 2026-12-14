@@ -17,7 +17,10 @@ export class Arcane {
     const res = await fetch(this.base + path, options)
     if (!res.ok) {
       const detail = await res.json().catch(() => null)
-      throw new Error(detail?.error?.message || 'Arcane HTTP ' + res.status)
+      const error = new Error(detail?.error?.message || 'Arcane HTTP ' + res.status)
+      error.status = res.status
+      error.code = detail?.error?.code ?? detail?.code
+      throw error
     }
     return res
   }
@@ -26,13 +29,13 @@ export class Arcane {
     return (await this.request('/health', undefined, signal)).json()
   }
 
-  async chat(messages, { maxTokens = 512, signal } = {}) {
-    const res = await this.request('/v1/chat/completions', { messages, max_tokens: maxTokens }, signal)
+  async chat(messages, { maxTokens = 512, signal, ...options } = {}) {
+    const res = await this.request('/v1/chat/completions', { max_tokens: maxTokens, ...options, messages, stream: false }, signal)
     return (await res.json()).choices[0].message.content
   }
 
-  async *streamChat(messages, { maxTokens = 512, signal } = {}) {
-    const res = await this.request('/v1/chat/completions', { messages, max_tokens: maxTokens, stream: true }, signal)
+  async *streamChat(messages, { maxTokens = 512, signal, ...options } = {}) {
+    const res = await this.request('/v1/chat/completions', { max_tokens: maxTokens, ...options, messages, stream: true }, signal)
     const reader = res.body.getReader()
     const decoder = new TextDecoder()
     let pending = ''
@@ -66,10 +69,13 @@ export class Arcane {
 
   async *pcm(input, { voice = 'default', signal } = {}) {
     const res = await this.request('/v1/audio/speech', { input, voice, response_format: 'pcm', stream: true }, signal)
-    const sampleRate = Number(res.headers.get('X-Audio-Sample-Rate'))
+    const sampleRate = Number(res.headers.get('X-Arcane-Audio-Sample-Rate') ?? res.headers.get('X-Audio-Sample-Rate'))
     const reader = res.body.getReader()
     let carry = null
     try {
+      if ((res.headers.get('X-Arcane-Audio-Channels') ?? '1') !== '1' ||
+          (res.headers.get('X-Arcane-Audio-Sample-Format') ?? 's16le') !== 's16le')
+        throw new Error('Expected mono s16le audio.')
       if (!(sampleRate >= 8000 && sampleRate <= 96000)) throw new Error('Missing PCM sample rate.')
       for (;;) {
         const { done, value } = await reader.read()

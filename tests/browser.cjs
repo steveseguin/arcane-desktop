@@ -4,7 +4,8 @@ const { chromium, firefox } = require('playwright')
 const assert = require('node:assert/strict')
 const http = require('node:http')
 
-const base = 'http://127.0.0.1:8123'
+const base = process.env.ARCANE_TEST_ADDRESS || 'http://127.0.0.1:8123'
+assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/)
 async function check(engine, origin) {
   const browser = await engine.launch({ headless: true })
   try {
@@ -47,7 +48,25 @@ async function check(engine, origin) {
     const result = await page.evaluate(async url => {
       const { Arcane } = await import(url + '/arcane.js')
       const api = new Arcane(url)
-      const answer = await api.chat([{ role: 'user', content: 'Say hello.' }])
+      const health = await api.health()
+      const caps = health.client_capabilities
+      if (!caps?.chat || !caps.text_parts || !caps.sampling || health.max_concurrent_generations !== 1)
+        throw Error('Unexpected capabilities')
+      const messages = [{role:'system',content:'Reply in one short sentence.'},
+        {role:'user',content:[{type:'text',text:'Mia: Which mic? Jo: Hello! Who asked about the mic?'}]}]
+      const answer = await api.chat(messages, { model:'local', temperature:0.65, top_p:0.92, maxTokens:64 })
+      try {
+        await api.chat(messages, {model:'missing'})
+        throw Error('Unexpected model accepted')
+      } catch (e) { if (e.status !== 404 || e.code !== 'model_not_found') throw e }
+      const controller = new AbortController()
+      for await (const part of api.streamChat([{role:'user',content:'List 100 nouns. One per line.'}],
+        { signal:controller.signal, maxTokens:1024 })) {
+        if (part) { controller.abort(); break }
+      }
+      if (!controller.signal.aborted) throw Error('No visible token before Stop')
+      const next = await api.chat([{role:'user',content:'Say hello.'}], { maxTokens:32 })
+      if (!next) throw Error('No reply after Stop')
       let length = 0
       for await (const block of api.pcm('First sentence. Second sentence.')) {
         if (block.sampleRate !== 22050) throw Error('Unexpected sample rate')
@@ -57,7 +76,7 @@ async function check(engine, origin) {
     }, base)
     assert.ok(result.answer && result.length > 1000)
     assert.deepEqual(errors, [])
-    console.log(engine.name(), 'PASS WAV, transcription, streamed chat and cross-origin SDK')
+    console.log(engine.name(), 'PASS WAV, transcription, chat, interruption, follow-up and cross-origin SDK')
   } finally { await browser.close() }
 }
 

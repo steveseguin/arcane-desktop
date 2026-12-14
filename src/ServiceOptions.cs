@@ -77,6 +77,11 @@ namespace ArcaneDesktop
     internal sealed class ServiceError : Exception
     {
         internal readonly int Status;
-        internal ServiceError(int status, string message) : base(message) { Status = status; }
+        internal readonly string Code;
+        internal ServiceError(int status, string message, string code = "invalid_request_error") : base(message)
+        {
+            Status = status;
+            Code = code;
+        }
     }
 }

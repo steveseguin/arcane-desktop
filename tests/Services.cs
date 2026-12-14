@@ -43,7 +43,14 @@ internal static partial class Smoke
             new Version(0,4,0)) == "v0.5.0-preview.1","Desktop preview notifications ignore drafts");
         Check(ChatWindow.LatestRelease("[{\"tag_name\":\"v0.4.0-preview.2\"},{\"tag_name\":\"v0.4.0\"}]",
             new Version(0,4,0,0)) == "v0.4.0","stable release supersedes same-version previews");
-        await CheckNativeRoute(chat.speech);
+        await CheckNativeRoute(chat.speech,false);
+        await CheckNativeRoute(chat.speech,true);
+        Check(!Speech.OffersPcm(new { }) && !Speech.OffersPcm(Json.Read("{\"tts\":{\"enabled\":false}}")) &&
+            !Speech.OffersPcm(Json.Read("{\"tts\":{\"enabled\":true,\"formats\":[\"wav\"]}}")) &&
+            !Speech.OffersPcm(Json.Read("{\"desktop_gateway\":true,\"tts\":true}")) &&
+            Speech.OffersPcm(Json.Read("{\"tts\":{\"enabled\":true,\"loaded\":false}}")),
+            "skip disabled, recursive and WAV-only speech routes while allowing lazy PCM");
+        await CheckBrowserContract(chat.speech);
         chat.StartApi(cfg);
         try {
             chat.ServicesPanel(true);
@@ -70,6 +77,10 @@ internal static partial class Smoke
                 Check((await client.PostAsync("v1/audio/speech",Post(new {input=""}))).StatusCode == HttpStatusCode.BadRequest,
                     "empty speech input rejected");
                 var info = Json.Read(await client.GetStringAsync("/health"));
+                Check(Equals(Json.Get(info,"max_concurrent_generations"),0) &&
+                    !Json.Flag(Json.Get(info,"client_capabilities"),"chat") &&
+                    Json.Flag(info,"tts")==chat.speech.Voices("").Any(v=>v!=Speech.Auto),
+                    "speech-only health has no chat capacity");
                 var voices = (object[])Json.Get(info,"voices");
                 var voice = voices.Cast<string>().FirstOrDefault(v => v != Speech.Neural && v != Speech.Auto);
                 if (voice != null) {
@@ -79,6 +90,10 @@ internal static partial class Smoke
                         BitConverter.ToInt32(wav,40) == wav.Length-44 && BitConverter.ToInt32(wav,24)==Speech.Rate,"Windows WAV header and samples");
                     var pcm = await client.PostAsync("v1/audio/speech",Post(new {input="First phrase. Second phrase.",voice,stream=true}));
                     Check(pcm.Headers.TransferEncodingChunked == true && pcm.Headers.GetValues("X-Audio-Sample-Rate").Single()=="22050" &&
+                        pcm.Headers.GetValues("X-Arcane-Audio-Sample-Rate").Single()=="22050" &&
+                        pcm.Headers.GetValues("X-Arcane-Audio-Channels").Single()=="1" &&
+                        pcm.Headers.GetValues("X-Arcane-Audio-Sample-Format").Single()=="s16le" &&
+                        pcm.Headers.GetValues("Access-Control-Expose-Headers").Any(h=>h.Contains("X-Arcane-Audio-Sample-Format")) &&
                         (await pcm.Content.ReadAsByteArrayAsync()).Length > 1000,"chunked PCM16 audio");
                 } else Console.WriteLine("SKIPPED Windows audio. No Windows voices available.");
                 if (chat.speech.Piper.Ready && chat.speech.Whisper.Ready) {
@@ -102,7 +117,7 @@ internal static partial class Smoke
         Check(chat.api==null,"stop and rebind on the same port");
     }
 
-    static async Task CheckNativeRoute(Speech speech)
+    static async Task CheckNativeRoute(Speech speech,bool v2)
     {
         var address = "http://127.0.0.1:" + FreePort();
         using (var mock = new HttpListener())
@@ -117,15 +132,76 @@ internal static partial class Smoke
                 var ctx = await incoming;
                 Check(ctx.Request.Url.AbsolutePath == path,"mock native speech " + path);
                 using (var response = ctx.Response) {
-                    if (path == "/health") response.Close(Encoding.UTF8.GetBytes("{\"tts\":true}"),false);
+                    if (path == "/health") response.Close(Encoding.UTF8.GetBytes(v2 ?
+                        "{\"tts\":{\"enabled\":true,\"formats\":[\"pcm\",\"wav\"],\"streaming\":true}}" : "{\"tts\":true}"),false);
                     else {
-                        response.Headers["X-Audio-Sample-Rate"] = "24000";
+                        if (v2) {
+                            response.Headers["X-Arcane-Audio-Sample-Rate"] = "24000";
+                            response.Headers["X-Arcane-Audio-Channels"] = "1";
+                            response.Headers["X-Arcane-Audio-Sample-Format"] = "s16le";
+                        } else response.Headers["X-Audio-Sample-Rate"] = "24000";
                         response.Close(new byte[2400],false);
                     }
                 }
             }
             var wave = await call;
             Check(wave.Length==2444 && BitConverter.ToInt32(wave,24)==24000,"native adapter preserves PCM rate");
+        }
+    }
+
+    static async Task CheckBrowserContract(Speech speech)
+    {
+        var features = new Features { Sampling=true, Json=true, Thinking=true, Context=2048, Images=true };
+        var selected = new BrowserModel("fixture","qwen3",features);
+        var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using (var api = new LocalApi(new ServiceOptions { Port=FreePort() }, speech, (job,token) => {
+            if (job.Turns.Last().Text == "pause") {
+                job.BeforePrefill();
+                if (token.WaitHandle.WaitOne(5000)) cancelled.TrySetResult(true);
+                token.ThrowIfCancellationRequested();
+                return;
+            }
+            job.Options.Validate(features);
+            job.Answer = job.Turns.Last().Text;
+            job.Reason = "stop";
+        }) { Selected=selected })
+        using (var client = Browser(api)) {
+            const string path = "/v1/chat/completions";
+            var user = new {role="user",content=new[]{new {type="text",text="Who asked "},new {type="text",text="about the mic?"}}};
+            var body = new {model="local",messages=new object[]{new {role="system",content="One sentence."},user},
+                temperature=.65,top_p=.92,repetition_penalty=1.1,enable_thinking=false,stream=false};
+            var job = new ChatRequest(Json.Read(Json.Write(body)),selected);
+            Check(job.Options.Temperature==.65 && job.Options.TopP==.92 && job.Options.Penalty==1.1 && job.Options.Thinking=="Off" &&
+                job.Turns[0].Role=="system","browser sampling and thinking reach the worker options");
+            var reply = await client.PostAsync(path,Post(body));
+            Check(reply.IsSuccessStatusCode && (await reply.Content.ReadAsStringAsync()).Contains("Who asked about the mic?"),
+                "Social Stream Ninja text parts and sampling");
+            var health = Json.Read(await client.GetStringAsync("health"));
+            var caps = Json.Get(health,"client_capabilities");
+            Check(Json.Flag(caps,"text_parts") && Json.Flag(caps,"sampling") && Json.Flag(caps,"thinking_control") &&
+                Json.Flag(caps,"json_schema") && !Json.Flag(caps,"vision") && Equals(Json.Get(health,"max_concurrent_generations"),1),
+                "advertise browser capabilities separately from window attachments");
+            async Task Reject(object request,int status,string code) {
+                var response = await client.PostAsync(path,Post(request));
+                var error = Json.Get(Json.Read(await response.Content.ReadAsStringAsync()),"error");
+                Check((int)response.StatusCode == status && Json.Str(error,"code")==code, "API rejects " + code);
+            }
+            await Reject(new {messages=new[]{user},model="stale"},404,"model_not_found");
+            await Reject(new {messages=new[]{user},temperature="0.7"},400,"invalid_request_error");
+            await Reject(new {messages=new[]{new {role="user",content=new object[]{new {type="text",text="see"},
+                new {type="image_url",image_url=new {url="ignored"}}}}}},400,"unsupported_input");
+            api.Selected = new BrowserModel("greedy","x",new Features());
+            await Reject(body,400,"unsupported_input");
+            api.Selected = selected;
+            using (var request = new HttpRequestMessage(HttpMethod.Post,path) {
+                Content=Post(new {messages=new[]{new {role="user",content="pause"}},stream=true}) }) {
+                request.Headers.ConnectionClose = true;
+                using (var replyStream = await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead)) {
+                    var source = await replyStream.Content.ReadAsStreamAsync();
+                    Check(source.ReadByte()==':',"SSE comments during silent prefill");
+                }
+            }
+            Check(await Task.WhenAny(cancelled.Task,Task.Delay(3500))==cancelled.Task,"disconnect cancels a silent stream");
         }
     }
 
@@ -138,6 +214,9 @@ internal static partial class Smoke
             Check(chat.Engine == null,"idle worker released");
             using (var client = Browser(chat.api)) {
                 var messages = new[] {new {role="user",content="What is 2 + 2? Answer with one digit."}};
+                var health = Json.Read(await client.GetStringAsync("health"));
+                Check(Json.Flag(Json.Get(health,"capabilities"),"chat") && Json.Str(health,"arch") != null &&
+                    (int)Json.Get(health,"max_context")>0,"idle model keeps discovered capabilities");
                 var req = await client.PostAsync("v1/chat/completions",Post(new {messages,stream=true,max_tokens=256}));
                 var events = await req.Content.ReadAsStringAsync();
                 Check(req.IsSuccessStatusCode && events.Contains("[DONE]") && events.Contains("\"content\"") &&
@@ -146,6 +225,34 @@ internal static partial class Smoke
                 var basic = await client.PostAsync("v1/chat/completions",Post(new {messages,max_tokens=256}));
                 Check(basic.IsSuccessStatusCode && (await basic.Content.ReadAsStringAsync()).Contains("completion_tokens"),
                     "browser non-streaming reply and usage");
+                if (chat.Engine.Caps.Sampling && chat.Engine.Caps.Json) {
+                    var result = await client.PostAsync("v1/chat/completions",Post(new {
+                        model="local",temperature=.25, top_p=.9, top_k=40, seed=42,enable_thinking=false,
+                        messages=new[]{new {role="user",content=new[]{new {type="text",text="Answer 2+2 as JSON with integer answer."}}}},
+                        response_format=new {type="json_schema",json_schema=new {name="reply",schema=Json.Read(schema)}} }));
+                    var raw = await result.Content.ReadAsStringAsync();
+                    Check(result.IsSuccessStatusCode && raw.Contains("\\\"answer\\\""),"browser constrained sampling " +
+                        (result.IsSuccessStatusCode ? "" : raw));
+                }
+                var overflow = await client.PostAsync("v1/chat/completions",Post(new {
+                    messages=new[]{new {role="user",content=new string('字',6000)}},stream=true }));
+                Check(overflow.StatusCode==HttpStatusCode.BadRequest &&
+                    (await overflow.Content.ReadAsStringAsync()).Contains("context_length_exceeded"),
+                    "context errors precede SSE headers");
+                if (Environment.GetEnvironmentVariable("ARCANE_TEST_BROWSER") == "1") {
+                    var start = new System.Diagnostics.ProcessStartInfo("node","tests/browser.cjs") {
+                        UseShellExecute=false, CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true
+                    };
+                    start.EnvironmentVariables["ARCANE_TEST_ADDRESS"] = chat.api.Address;
+                    using (var browser = System.Diagnostics.Process.Start(start)) {
+                        var stdout = browser.StandardOutput.ReadToEndAsync();
+                        var stderr = browser.StandardError.ReadToEndAsync();
+                        await Task.Run(() => browser.WaitForExit());
+                        Console.Write(await stdout);
+                        Console.Write(await stderr);
+                        Check(browser.ExitCode==0,"browser integration");
+                    }
+                }
                 Check(chat.Prompt.Text == original && chat.History.Count == 0,"browser chat does not touch Desktop history or draft");
             }
         } finally { chat.StopApi(); }

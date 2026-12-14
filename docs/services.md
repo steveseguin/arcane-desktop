@@ -19,7 +19,7 @@ Choose **Local services → Browser API → Start server** and then **Open demo*
 ## Speech
 
 - Choose a voice under **Local services → Speech**, click **Preview** and **Save settings**. On an answer, **Read aloud** plays the complete audio. **••• → Save WAV** exports it. Separate reasoning is excluded. In the browser, **Stream audio** plays PCM as phrases arrive. **Stop** cancels playback and the fetch. If the browser cannot open the audio device, choose **Save WAV**.
-- **Automatic** uses an explicitly configured local Arcane speech server if it advertises TTS, then an installed Piper voice, then Windows voices. Select a specific voice to bypass automatic selection. The optional native adapter targets [engine request #406](https://github.com/steveseguin/b70-optimization-lab/issues/406). It expects a loopback root URL on another port, `tts: true` in health or capabilities, and mono PCM16 with the sample-rate header below. This contract was tested with a fixture. The bundled engine offers text inference and has no native speech output.
+- **Automatic** checks a configured local speech server for compatible streaming audio, then looks for Piper or a Windows voice. Select a specific voice to bypass automatic selection. To try [Arcane v2.0](https://github.com/steveseguin/b70-optimization-lab/releases/tag/arcane-v2.0-universal), start a separate server with a streaming TTS helper and enter its loopback root URL, such as `http://127.0.0.1:8001`, under **Speech**. Desktop 0.7.0 recognizes `tts.enabled`, checks the advertised formats and preserves the mono PCM16 sample rate. Older boolean TTS flags and headers still work. The bundled Windows engine does not contain the optional speech helper.
 - Use **Install** for [Piper](https://pypi.org/project/piper-tts/) with the [LJ Speech voice](https://huggingface.co/rhasspy/piper-voices/blob/787e2bde51f316fdd6727dbe37b765f37c766413/en/en_US/ljspeech/medium/MODEL_CARD), or [faster-whisper](https://pypi.org/project/faster-whisper/) with [Whisper Small](https://huggingface.co/Systran/faster-whisper-small). These optional CPU packs require 64-bit Python with the Windows launcher (`py -3`, tested with 3.12, requires 3.11+). The installer downloads Python packages from PyPI and verifies SHA-256 for pinned model files from Hugging Face, reusing matching cached files. Approximate installed sizes on the test PC were 228 MiB and 766 MiB respectively. The base app and installers include no weights or Python interpreter.
 - In local chat, **Transcribe** inserts text from a recording into your draft for review. If you send that draft, the text becomes part of the conversation, including saved history if enabled. In a connected server session, its transcription controls use that server. The browser accepts a recording in the **Transcribe** tab. Try WAV, FLAC, Ogg or MP3 up to 16 MiB.
 - To remove a pack, exit Desktop completely and remove only the corresponding `piper` or `whisper` folder in `%LOCALAPPDATA%\Arcane Desktop\Speech`. This leaves external model caches alone. Uninstalling Desktop preserves the packs and preferences.
@@ -28,7 +28,17 @@ Choose **Local services → Browser API → Start server** and then **Open demo*
 
 The listener is **off by default**. It binds to IPv4 loopback. Other local processes can call it without a password while it runs. Browser apps served from localhost, 127.0.0.1 and IPv6 loopback are allowed by default. Disable that option to restrict cross-origin requests to the additional origins you list. Specify exact origins such as `https://app.example.org` or `http://localhost:5173`, without paths or wildcards. Only trust sites that should be able to run local inference. Browser permissions can still apply. Open web apps over HTTP or HTTPS. Pages with a null origin, including many file URLs, are rejected.
 
-Chat uses the GGUF currently selected in Desktop. Load it in **Model library** first. Each browser request carries its own conversation and uses the same local worker as Desktop. It cannot access Desktop history or use a connected remote chat server. Only one generation can run at once. An overlapping generation returns 409. During idle unloading, the selection stays available for the next request. Restarting Desktop requires choosing the chat model again.
+Chat uses the GGUF currently selected in Desktop. Load it in **Model library** first. Each browser request carries its own conversation and uses the same local worker as Desktop. It cannot access Desktop history or use a connected remote chat server. Only one generation can run at once. During idle unloading, the selection and last confirmed capabilities stay available for the next request. Restarting Desktop requires choosing the chat model again.
+
+### Social Stream Ninja and other browser apps
+
+For a hosted page, add its exact origin, for example `https://socialstream.ninja` or `https://beta.socialstream.ninja`, to **Other trusted browser origins** and save. Use `http://127.0.0.1:8123/v1` as the OpenAI base URL. The model ID can be `local` or the ID in `GET /v1/models`.
+
+Read `GET /health` at the root. Check `client_capabilities.chat` before enabling chat. Speech can work without a selected model. The flags `text_parts`, `sampling`, `thinking_control`, `json_schema`, `tts` and `audio_transcriptions` describe this listener. Browser chat accepts text only, even when the Desktop window can take photos. If sampling is unavailable, omit sampling fields.
+
+For a spoken reply, stream the visible `choices[0].delta.content` only. Desktop keeps leading reasoning blocks out of the reply. Abort the chat and speech requests and stop queued playback when the user interrupts. While a streamed turn is processing its prompt or thinking, Desktop sends SSE comments. Ignore these lines. A disconnected stream can require reloading the local worker. A follow-up briefly waits for the interrupted turn to finish. An active generation can still return HTTP 409.
+
+Use `error.code` to distinguish `worker_busy`, `slot_changed`, `model_not_found`, `unsupported_input` and `context_length_exceeded`. The JavaScript SDK exposes the code and HTTP status as `error.code` and `error.status`.
 
 ## JavaScript
 
@@ -63,13 +73,27 @@ for await (const chunk of api.streamChat([{ role: 'user', content: text }])) {
 
 | Endpoint | Contract |
 | --- | --- |
-| GET /health | Model name, architecture, context, capabilities and available voices. |
+| GET /health | Model, architecture, context, capabilities, voices and maximum concurrent generations (zero or one). |
 | GET /v1/models | Currently selected local chat model, or an empty list. |
-| POST /v1/chat/completions | Greedy text chat. Supply messages, optional model, max_tokens (1–8192) and stream. Returns JSON or server-sent events. Supports optional initial system message. |
-| POST /v1/audio/speech | JSON with input (1–8192 characters), optional voice from health and response_format. Default WAV returns a complete file. Use pcm and stream true for chunked mono signed 16-bit little-endian audio. Read X-Audio-Sample-Rate and X-Audio-Format. Built-in and Piper output is 22050 Hz. Network chunk boundaries can split samples. |
+| POST /v1/chat/completions | Use string content or arrays of text parts. Supports an initial system message, model, max_tokens or max_completion_tokens (1–8192) and stream. Greedy by default. Returns JSON or SSE. |
+| POST /v1/audio/speech | JSON with input (1–8192 characters), optional voice from health and response_format. Default WAV returns a complete file. Use pcm and stream true for chunked mono signed 16-bit little-endian audio. Read X-Arcane-Audio-Sample-Rate, X-Arcane-Audio-Channels and X-Arcane-Audio-Sample-Format. Older X-Audio-Sample-Rate and X-Audio-Format remain available. Built-in and Piper output is 22050 Hz. Network chunk boundaries can split samples. |
 | POST /v1/audio/transcriptions | Audio body or multipart file field. Returns JSON with text. Requires the optional Whisper pack. |
 
-See [the demo source](../web/demo.js) for the file picker, download and error handling. The [optional browser test](../tests/browser.cjs) needs Node, Playwright with Chromium and Firefox, both packs, a Windows voice, Qwen2.5 Instruct loaded and the default local server running. Run `node tests/browser.cjs` where Playwright is available. It uses only loopback and synthetic prompts.
+Pass generation fields in the request body or the second argument to `api.chat` and `api.streamChat`. Supported sampling controls are `temperature`, `top_p`, `top_k`, `min_p`, `repetition_penalty` and `seed`. Use `enable_thinking` on compatible models. For constrained output, use OpenAI `response_format` with `json_object` or `json_schema` describing an object. Leave thinking off for constrained output. Options apply to one request.
+
+```js
+const { client_capabilities: caps } = await api.health()
+if (caps.chat) {
+  const messages = [
+    { role: 'system', content: 'Answer in one short sentence.' },
+    { role: 'user', content: [{ type: 'text', text: 'Mia asked about the mic. Who asked?' }] }
+  ]
+  const options = caps.sampling ? { temperature: 0.65, top_p: 0.92 } : {}
+  console.log(await api.chat(messages, { model: 'local', maxTokens: 64, ...options }))
+}
+```
+
+See [the demo source](../web/demo.js) for the file picker, download and error handling. The [optional browser test](../tests/browser.cjs) needs Node, Playwright with Chromium and Firefox, both packs, a Windows voice and a sampling-capable Qwen2.5 Instruct model. Run `node tests/browser.cjs` with the default listener running, or set `ARCANE_TEST_BROWSER=1` before running `build.ps1 -Test` with `-Engine` and `-Model` to use a temporary listener. It uses only loopback and synthetic prompts.
 
 ## Background behavior
 

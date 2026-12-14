@@ -19,10 +19,10 @@ async function refresh() {
     el('voice').replaceChildren(new Option('Default · ' + info.voice, 'default'))
     for (const name of info.voices) el('voice').add(new Option(name, name))
     el('voice').value = info.voices.includes(selected) ? selected : 'default'
-    const ready = tab === 'speech' || (tab === 'chat' ? info.model : info.capabilities.audio_transcriptions)
+    const ready = tab === 'speech' ? info.tts : (tab === 'chat' ? info.model : info.capabilities.audio_transcriptions)
     status(tab === 'chat' ? (info.model || 'Load a local model in Desktop and refresh this tab.') :
       tab === 'transcribe' ? (ready ? 'Whisper Small · CPU' : 'Install Whisper in Local services → Speech and refresh this tab.') :
-      'Ready · ' + info.voices.length + ' voice options')
+      ready ? 'Ready · ' + info.voices.length + ' voice options' : 'Choose a voice in Local services → Speech.')
     el('start').disabled = !ready
   } catch { status('Cannot reach Desktop. Check Local services and reload.') }
 }
@@ -65,7 +65,7 @@ async function run(download) {
     if (tab === 'transcribe') {
       output.textContent = await api.transcribe(file, options)
     } else if (tab === 'chat') {
-      for await (const delta of api.streamChat([{ role: 'user', content: input }], options)) output.textContent += delta
+      for await (const delta of api.streamChat([{ role: 'user', content: input }], {signal: active.signal})) output.textContent += delta
     } else if (download) {
       const blob = await api.wav(input, options)
       const link = document.createElement('a')

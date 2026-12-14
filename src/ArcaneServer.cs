@@ -46,7 +46,8 @@ namespace ArcaneDesktop
                 using (var response = await client.GetAsync("health", deadline.Token)) {
                     await Check(response);
                     var health = Json.Read(await response.Content.ReadAsStringAsync());
-                    var caps = Json.Get(health,"capabilities");
+                    var effective = Json.Get(health,"client_capabilities");
+                    var caps = effective ?? Json.Get(health,"capabilities");
                     Model = Json.Str(health,"model");
                     Arch = Json.Str(health,"arch");
                     if (Json.Get(health,"max_context") is int ctx && ctx > 0) Caps.Context = ctx;
@@ -57,12 +58,13 @@ namespace ArcaneDesktop
                     }
                     Caps.Sampling = Json.Flag(caps,"sampling");
                     Caps.Json = Json.Flag(caps,"json_schema");
-                    Caps.Images = Json.Flag(caps,"vision") || Json.Flag(health,"vision_helper");
+                    Caps.Images = Json.Flag(caps,"vision") || (effective == null && Json.Flag(health,"vision_helper"));
                     Caps.Video = Caps.Images || Json.Flag(health,"native_video");
-                    Caps.Audio = Json.Flag(health,"audio_helper");
+                    Caps.Audio = effective != null ? Json.Flag(effective,"audio_input") : Json.Flag(health,"audio_helper");
                     var dialect = Json.Str(health,"tool_dialect");
                     Caps.Tools = !string.IsNullOrEmpty(dialect) && dialect != "none";
-                    Caps.Thinking = new[] {"qwen4exp","qwen35","qwen35moe","lfm2","lfm3","minicpm5","inkling2","inkling2_loop"}
+                    Caps.Thinking = effective != null ? Json.Flag(effective,"thinking_control") :
+                        new[] {"qwen4exp","qwen35","qwen35moe","lfm2","lfm3","minicpm5","inkling2","inkling2_loop"}
                         .Contains(Arch) || Json.Flag(caps,"thinking");
                 }
             }

@@ -203,7 +203,7 @@ namespace ArcaneDesktop
             sessionLimit = settings.Limit;
             string resume = pendingModel;
             Settings(false);
-            if (changed) Unload();
+            if (changed) { Unload(); browserModel = null; }
             Notice("");
             Refresh();
             if (InLibrary) await Scan();
@@ -409,6 +409,7 @@ namespace ArcaneDesktop
                 projector = Gguf.ProjectorFor(path, settings.Edition, summary);
             }
             projectorModel = path;
+            browserModel = null;
             model = path;
             await Run(null);
         }
@@ -468,6 +469,7 @@ namespace ArcaneDesktop
                     Engine = new Worker(settings.Engine, model, settings.Card, settings.Context, projector, Options.Raw);
                     using (token.Register(Engine.Abort)) await Task.Run(Engine.Load, token);
                     token.ThrowIfCancellationRequested();
+                    RememberBrowserModel();
                 }
                 if (test) {
                     Refresh("Testing…");

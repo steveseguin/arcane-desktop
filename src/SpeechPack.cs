@@ -76,10 +76,10 @@ namespace ArcaneDesktop
         // or a failed output write, since unread frames belong to the previous caller.
         internal void Run(byte[] input, Action<byte[]> output, CancellationToken token)
         {
-            if (!Monitor.TryEnter(gate)) throw new ServiceError(429, "Speech model busy. Try again shortly.");
+            if (!Monitor.TryEnter(gate)) throw new ServiceError(429, "Speech model busy. Try again shortly.","worker_busy");
             try {
                 if (disposed) throw new OperationCanceledException();
-                if (!Ready) throw new ServiceError(503, "Install the " + name + " pack in Local services.");
+                if (!Ready) throw new ServiceError(503, "Install the " + name + " pack in Local services.","model_not_found");
                 token.ThrowIfCancellationRequested();
                 if (process == null || process.HasExited) {
                     Close();

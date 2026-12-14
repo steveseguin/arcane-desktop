@@ -17,6 +17,8 @@ namespace ArcaneDesktop
     {
         internal readonly Speech speech = new Speech();
         internal LocalApi api;
+        BrowserModel browserModel;
+        TaskCompletionSource<bool> activeBrowserTurn;
         ServiceOptions services;
         Forms.NotifyIcon trayIcon;
         readonly DispatcherTimer idleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
@@ -112,14 +114,16 @@ namespace ArcaneDesktop
             live?.Dispose();
         }
 
+        void RememberBrowserModel()
+        {
+            browserModel = Engine.SupportsChat ? new BrowserModel(Path.GetFileNameWithoutExtension(model),
+                Engine.Architecture, Engine.Caps) : null;
+        }
+
         void RefreshServices()
         {
             bool running = api != null;
-            if (running) {
-                api.Arch = server == null ? Engine?.Architecture : null;
-                api.Context = server == null ? Engine?.Caps.Context ?? settings.Context : 0;
-                api.Model = server == null && model != null ? Path.GetFileNameWithoutExtension(model) : null;
-            }
+            if (running) api.Selected = server == null && model != null ? browserModel : null;
             Label("ServicesLabel").Text = running ? "Local services  ·  On" : "Local services";
             Button("LocalTranscript").Visibility = server == null && speech.Whisper.Ready ? Visibility.Visible : Visibility.Collapsed;
             Button("LocalTranscript").IsEnabled = !Busy;
@@ -132,10 +136,17 @@ namespace ArcaneDesktop
         async Task ServeChat(ChatRequest job, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
+            // A follow-up can beat the previous stream's disconnect notification.
+            // Give that request time to unwind without interrupting an active user.
+            if (activeBrowserTurn != null) {
+                await Task.WhenAny(activeBrowserTurn.Task, Task.Delay(450,token));
+                token.ThrowIfCancellationRequested();
+            }
             if (closing || Busy || PanelOpen("Overlay") || PanelOpen("CameraOverlay") || PanelOpen("VoiceOverlay") ||
-                PanelOpen("ProjectOverlay")) throw new ServiceError(409,"Desktop is busy.");
-            if (server != null || model == null || Path.GetFileNameWithoutExtension(model) != job.Model)
-                throw new ServiceError(409,"Local model changed. Try again.");
+                PanelOpen("ProjectOverlay")) throw new ServiceError(409,"Desktop is busy.","worker_busy");
+            if (server != null || model == null || browserModel != job.Model)
+                throw new ServiceError(409,"Local model changed. Try again.","slot_changed");
+            activeBrowserTurn = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
             var ct = cancel.Token;
             try {
@@ -144,6 +155,13 @@ namespace ArcaneDesktop
                     Unload();
                     Engine = new Worker(settings.Engine,model,settings.Card,settings.Context,projector);
                     using (ct.Register(Engine.Abort)) await Task.Run(Engine.Load,ct);
+                    ct.ThrowIfCancellationRequested();
+                    if (!Engine.SupportsChat || Engine.Architecture != job.Model.Arch || Engine.Caps.Context != job.Model.Context ||
+                        Engine.Caps.Sampling != job.Model.Sampling || Engine.Caps.Json != job.Model.JsonSchema ||
+                        Engine.Caps.Thinking != job.Model.Thinking) {
+                        RememberBrowserModel();
+                        throw new ServiceError(409,"Local model changed. Try again.","slot_changed");
+                    }
                     if (Label("Notice").Text==IdleNotice) Notice("");
                 }
                 var worker = Engine;
@@ -157,18 +175,28 @@ namespace ArcaneDesktop
                         }
                     });
                     job.CompletionTokens = worker.Generate(job.Turns,job.Limit,x => stream.Push(x),
-                        new Generation(),() => stream.Push("<think>"));
+                        job.Options,() => stream.Push("<think>"),job.BeforePrefill);
                     stream.Finish();
                     job.Answer = turn.Text;
                     job.PromptTokens = worker.Caps.PromptTokens;
                     job.Reason = worker.LimitReason == null ? "stop" : "length";
                 },ct);
-            } catch (ArgumentException) {
-                throw new ServiceError(400,"Check the message format and available context.");
+            } catch (ContextFullException) {
+                throw new ServiceError(400,"Shorten the conversation or increase the context.","context_length_exceeded");
+            } catch (ArgumentException ex) {
+                throw new ServiceError(400,ex.Message);
+            } catch (InvalidDataException) when (job.Options.Structured) {
+                Unload();
+                throw new ServiceError(400,"The worker could not use this JSON constraint.","unsupported_input");
             } catch {
                 Unload();
                 throw;
-            } finally { EndOperation(); }
+            } finally {
+                var finished = activeBrowserTurn;
+                activeBrowserTurn = null;
+                EndOperation();
+                finished.TrySetResult(true);
+            }
         }
 
         internal async void ServicesPanel(bool show)

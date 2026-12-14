@@ -25,6 +25,7 @@ namespace ArcaneDesktop
         int context, eos;
         internal string Device { get; private set; }
         internal string Architecture => arch;
+        internal bool SupportsChat => !rawOnly;
         internal string Memory { get; private set; }
         internal string LimitReason { get; private set; }
         internal int? Restored { get; private set; }
@@ -295,7 +296,8 @@ namespace ArcaneDesktop
             return string.Join(" ", fields.Where(s => s.Length > 0));
         }
 
-        internal int Generate(IList<Turn> history, int limit, Action<string> append, Generation options = null, Action openThought = null)
+        internal int Generate(IList<Turn> history, int limit, Action<string> append, Generation options = null,
+            Action openThought = null, Action beforePrefill = null)
         {
             LimitReason = null;
             Restored = null;
@@ -317,7 +319,8 @@ namespace ArcaneDesktop
             int count = ids.Split(' ').Length;
             Caps.PromptTokens = count;
             int room = context - count;
-            if (room < 1) throw new ArgumentException("Context is full. Start a new chat or increase context in Engine settings.");
+            if (room < 1) throw new ContextFullException();
+            beforePrefill?.Invoke();
             var fed = Ask("F " + ids, "@@FED");
             Restored = RestoredCount(fed,count);
             if (int.Parse(fed.Split(' ')[0]) != count) throw new InvalidDataException("Incomplete prompt.");
@@ -363,5 +366,10 @@ namespace ArcaneDesktop
                 }
             } finally { child.Dispose(); }
         }
+    }
+
+    internal sealed class ContextFullException : ArgumentException
+    {
+        internal ContextFullException() : base("Context is full. Start a new chat or increase context in Engine settings.") { }
     }
 }
