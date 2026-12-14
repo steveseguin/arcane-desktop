@@ -18,6 +18,11 @@ namespace ArcaneDesktop
         internal readonly Features Caps = new Features();
         internal string Status;
         internal bool Keeper;
+        bool routed;
+        internal bool UsesKeeper => Keeper || (routed && Model?.EndsWith("+ctx",StringComparison.Ordinal)==true);
+        internal bool CanResume, Transcriptions;
+        internal string[] Models = Array.Empty<string>();
+        internal int? Restored;
         internal string Session;
 
         internal ArcaneServer(string address, HttpMessageHandler handler = null)
@@ -31,7 +36,7 @@ namespace ArcaneDesktop
             }) { BaseAddress = url, Timeout = TimeSpan.FromMinutes(10), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
         }
 
-        internal async Task Connect(CancellationToken token)
+        internal async Task Connect(CancellationToken token, string selected = null)
         {
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 deadline.CancelAfter(12000);
@@ -46,13 +51,38 @@ namespace ArcaneDesktop
                 using (var response = await client.GetAsync("health", deadline.Token)) {
                     await Check(response);
                     var health = Json.Read(await response.Content.ReadAsStringAsync());
+                    if (Json.Str(health,"status")=="idle")
+                        throw new IOException("This server is idle. Load a chat model on it, then connect again.");
+                    // The daemon always routes standalone transcription to its primary worker.
+                    Transcriptions=Json.Flag(Json.Get(health,"client_capabilities"),"audio_transcriptions") ||
+                        Json.Flag(health,"audio_helper");
+                    routed=!Keeper && response.Headers.Contains("X-B70-Slot");
+                    if (selected!=null && !routed) throw new IOException("The server changed. Reopen the connection.");
+                    if (routed) {
+                        using (var listing=await client.GetAsync("v1/models",deadline.Token)) {
+                            await Check(listing);
+                            var ids=Json.Get(Json.Read(await listing.Content.ReadAsStringAsync()),"data") as object[];
+                            Models=(ids ?? Array.Empty<object>()).Select(i=>Json.Str(i,"id"))
+                                .Where(id=>!string.IsNullOrWhiteSpace(id) && id.Length<=512).Distinct().ToArray();
+                        }
+                        if (Models.Length==0) throw new IOException("No models loaded on the server.");
+                        if (selected==null && Models.Length>1) return;
+                        selected=selected ?? Models[0];
+                        if (!Models.Contains(selected)) throw new IOException("This model was unloaded. Reopen the connection.");
+                        using (var route=await client.GetAsync("health?model="+Uri.EscapeDataString(selected),deadline.Token)) {
+                            await Check(route);
+                            health=Json.Read(await route.Content.ReadAsStringAsync());
+                        }
+                    }
                     var effective = Json.Get(health,"client_capabilities");
+                    if (Equals(Json.Get(effective,"chat"),false))
+                        throw new IOException("This worker cannot chat. Choose another model.");
                     var caps = effective ?? Json.Get(health,"capabilities");
-                    Model = Json.Str(health,"model");
+                    Model = selected ?? Json.Str(health,"model");
                     Arch = Json.Str(health,"arch");
                     if (Json.Get(health,"max_context") is int ctx && ctx > 0) Caps.Context = ctx;
                     if (caps == null || string.IsNullOrWhiteSpace(Model) || string.IsNullOrWhiteSpace(Arch)) {
-                        if (Json.Str(health,"status") != "ok") throw new InvalidDataException("Expected an Arcane or llama.cpp server.");
+                        if (routed || Json.Str(health,"status") != "ok") throw new InvalidDataException("Expected an Arcane or llama.cpp server.");
                         await ConnectSingleModel(deadline.Token);
                         return;
                     }
@@ -61,6 +91,9 @@ namespace ArcaneDesktop
                     Caps.Images = Json.Flag(caps,"vision") || (effective == null && Json.Flag(health,"vision_helper"));
                     Caps.Video = Caps.Images || Json.Flag(health,"native_video");
                     Caps.Audio = effective != null ? Json.Flag(effective,"audio_input") : Json.Flag(health,"audio_helper");
+                    var checkpoint=Json.Get(health,"prefix_checkpoint");
+                    CanResume=!UsesKeeper && Json.Flag(checkpoint,"enabled") && Json.Flag(checkpoint,"dir_configured")
+                        && Equals(Json.Get(health,"slots"),1);
                     var dialect = Json.Str(health,"tool_dialect");
                     Caps.Tools = !string.IsNullOrEmpty(dialect) && dialect != "none";
                     Caps.Thinking = effective != null ? Json.Flag(effective,"thinking_control") :
@@ -129,6 +162,7 @@ namespace ArcaneDesktop
             };
             if (opt.Raw) {
                 if (opt.Input != "Raw prompt") throw new ArgumentException("Token IDs require a local worker.");
+                if (routed && UsesKeeper) request["model"]=Model.Substring(0,Model.Length-4);
                 request.Remove("messages");
                 request["prompt"] = history.Last().Text;
             }
@@ -151,7 +185,7 @@ namespace ArcaneDesktop
 
         internal async Task<string> Transcribe(Attachment audio, CancellationToken token)
         {
-            if (!Caps.Audio || audio.Kind != "audio") throw new ArgumentException("Choose an audio file with a speech helper active.");
+            if (!Transcriptions || audio.Kind != "audio") throw new ArgumentException("Choose an audio file with a speech helper active.");
             using (var form = new MultipartFormDataContent()) {
                 form.Add(new ByteArrayContent(audio.Data), "file", "recording." + audio.Format);
                 using (var response = await client.PostAsync("v1/audio/transcriptions", form, token)) {
@@ -166,15 +200,22 @@ namespace ArcaneDesktop
             Action<string,bool> append, CancellationToken token)
         {
             Status = null;
+            Restored = null;
             Caps.PromptTokens = 0;
             var payload = await Task.Run(() => Request(history, limit, opt), token);
             using (var request = new HttpRequestMessage(HttpMethod.Post, opt.Raw ? "v1/completions" : "v1/chat/completions"))
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 timeout.CancelAfter(TimeSpan.FromMinutes(10));
                 request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
-                if (Keeper && !opt.Raw && Session != null) request.Headers.Add("X-Ctx-Session",Session);
+                bool resume=CanResume && opt.Resume && !UsesKeeper && !opt.Raw && !opt.Structured && Session!=null &&
+                    opt.Tools==null && history.All(t=>t.Files.Count==0 && t.Calls.Count==0);
+                if (UsesKeeper && !opt.Raw && Session != null) request.Headers.Add("X-Ctx-Session",Session);
+                if (resume) request.Headers.Add("X-Arcane-Session",Session);
                 using (var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)) {
                     await Check(response);
+                    if (resume && response.Headers.TryGetValues("X-Arcane-Session",out var ids) && ids.FirstOrDefault()==Session &&
+                        response.Headers.TryGetValues("X-Arcane-Prefix-Restored",out var counts) &&
+                        int.TryParse(counts.FirstOrDefault(),out int restored) && restored>=0) Restored=restored;
                     using (var body = await response.Content.ReadAsStreamAsync())
                     using (timeout.Token.Register(body.Dispose))
                     using (var reader = new StreamReader(body, Encoding.UTF8)) {

@@ -93,10 +93,11 @@ namespace ArcaneDesktop
                         string family = model.arch;
                         if (family == "clip" || family == "nomic-bert" || family == "bert")
                             return family + " is not a standalone chat model";
-                        if (edition == "xe-lpg" && family != "llama" && family != "qwen2" &&
-                            family != "qwen3" && family != "phi3" && family != "minicpm5")
-                            return family + " is unsupported by the current Xe-LPG engine";
-                        if (model.q5Embedding)
+                        if ((edition=="xe-lpg" || edition==Preferences.LegacyLpg) && family != "llama" && family != "qwen2" &&
+                            family != "qwen3" && family != "phi3" && family != "minicpm5" &&
+                            !(edition=="xe-lpg" && (family=="gemma4" || family=="lfm2")))
+                            return family + " is unsupported by this Xe-LPG engine";
+                        if (model.q5Embedding && edition!="xe-lpg")
                             return "Q5_0 token embeddings can fail on Arcane 0.1.0. Try Q8_0.";
                         if (family == "llama" && model.tokenizer == "smollm") family = "SmolLM";
                         else if (!Worker.ChatML(family) && family != "gemma4" && family != "phi3" && family != "minicpm5" &&
@@ -115,7 +116,8 @@ namespace ArcaneDesktop
 
         internal static string ProjectorFor(string path, string edition, string family)
         {
-            if (edition == "xe-lpg" || (family != "gemma4" && family != "qwen35" && family != "qwen35moe"
+            if (edition==Preferences.LegacyLpg || (edition=="xe-lpg" && family!="lfm2") ||
+                (family != "gemma4" && family != "qwen35" && family != "qwen35moe"
                 && family != "qwen4exp" && family != "lfm2" && family != "lfm2moe" && family != "lfm3")) return "";
             // Match model identity, including size and instruction variant. Projector
             // precision can differ. Never guess based on a generic mmproj filename.

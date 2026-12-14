@@ -66,11 +66,10 @@ namespace ArcaneDesktop
             };
             Button("ClearProjector").Click += (_,e) => Get<TextBox>("Projector").Clear();
             Get<TextBox>("EnginePath").TextChanged += (_,e) => {
-                bool textOnly = settings.Target == "xe-lpg" && string.Equals(Get<TextBox>("EnginePath").Text,
-                    settings.Installed,StringComparison.OrdinalIgnoreCase);
+                bool textOnly = settings.TextOnly(Get<TextBox>("EnginePath").Text);
                 Button("PickProjector").IsEnabled = !textOnly;
                 if (textOnly) Get<TextBox>("Projector").Clear();
-                Get<TextBox>("Projector").ToolTip = textOnly ? "The Xe-LPG worker is text only." : "Choose the matching mmproj GGUF before loading your model.";
+                Get<TextBox>("Projector").ToolTip = textOnly ? "Xe-LPG 0.1.0 is text only." : "Choose the matching mmproj GGUF before loading your model.";
             };
             Button("Cancel").Click += (_, e) => Settings(false);
             Button("Apply").Click += async (_, e) => await SaveSettings();
@@ -116,6 +115,7 @@ namespace ArcaneDesktop
                     else if (PanelOpen("ServicesPanel")) ServicesPanel(false);
                     else if (PanelOpen("Overlay")) Settings(false);
                     else if (Editing) CloseOptions();
+                    else if (playback!=null) playback.Cancel();
                     else if ((InLibrary || InGallery) && !Busy) ShowLibrary(false);
                     else Stop();
                     e.Handled = true;
@@ -165,7 +165,7 @@ namespace ArcaneDesktop
             Get<Grid>("Workspace").IsEnabled = !open;
             if (!open) { pendingModel = null; if (!InLibrary) Prompt.Focus(); return; }
             Get<TextBox>("EnginePath").Text = settings.Engine;
-            Get<TextBox>("Projector").Text = settings.Edition == "xe-lpg" ? "" : projector;
+            Get<TextBox>("Projector").Text = settings.TextOnly(settings.Engine) ? "" : projector;
             Get<TextBox>("Card").Text = settings.Card.ToString();
             Get<ComboBox>("Context").SelectedItem = settings.Context;
             Get<ComboBox>("Limit").SelectedItem = sessionLimit;
@@ -186,13 +186,12 @@ namespace ArcaneDesktop
                 return;
             }
             int context = (int)Get<ComboBox>("Context").SelectedItem;
-            string vision = settings.Target == "xe-lpg" && string.Equals(selected, settings.Installed,
-                StringComparison.OrdinalIgnoreCase) ? "" : Get<TextBox>("Projector").Text;
+            string vision = settings.TextOnly(selected) ? "" : Get<TextBox>("Projector").Text;
             bool changed = selected != settings.Engine || card != settings.Card || context != settings.Context || projector != vision;
             try {
                 settings.Save(Path.GetFullPath(selected), card, context, (int)Get<ComboBox>("Limit").SelectedItem);
             } catch (Exception ex) { error.Text = ex.Message; return; }
-            if (settings.Edition == "xe-lpg") {
+            if (settings.TextOnly(selected)) {
                 overrideProjector = false;
                 projector = "";
             } else if (projector != vision) {
@@ -276,7 +275,7 @@ namespace ArcaneDesktop
             Button("Quick").IsEnabled = !Busy;
             Button("Camera").IsEnabled = Button("Talk").IsEnabled = !Busy;
             Button("Camera").Visibility = Options.Raw ? Visibility.Collapsed : Visibility.Visible;
-            Button("Talk").Visibility = LocalChat ? Visibility.Visible : Visibility.Collapsed;
+            Button("Talk").Visibility = Options.Raw ? Visibility.Collapsed : Visibility.Visible;
             Button("Model").IsEnabled = !connected && !Busy;
             Button("Settings").Visibility = Button("LibraryButton").Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
             Label("ServerLabel").Text = connected ? "Disconnect" : "Connect to server";
@@ -397,16 +396,17 @@ namespace ArcaneDesktop
                 Notice("Choose an existing .gguf file.");
                 return;
             }
-            var summary = Gguf.Inspect(path, settings.Edition, out var warning);
+            string target=settings.ModelTarget;
+            var summary = Gguf.Inspect(path, target, out var warning);
             if (warning && MessageBox.Show(Window, summary + "\n\nTry loading this model anyway?",
                 "Check model compatibility", MessageBoxButton.YesNo, MessageBoxImage.Warning,
                 MessageBoxResult.No) != MessageBoxResult.Yes) return;
             ShowLibrary(false);
             Unload();
-            if (settings.Edition == "xe-lpg" || !overrideProjector ||
+            if (target==Preferences.LegacyLpg || (target=="xe-lpg" && summary!="lfm2") || !overrideProjector ||
                 (projectorModel != null && !string.Equals(projectorModel, path, StringComparison.OrdinalIgnoreCase))) {
                 overrideProjector = false;
-                projector = Gguf.ProjectorFor(path, settings.Edition, summary);
+                projector = Gguf.ProjectorFor(path, target, summary);
             }
             projectorModel = path;
             browserModel = null;
@@ -501,12 +501,13 @@ namespace ArcaneDesktop
                     Creations.Intent(question.Text,CurrentFile(History)) : null;
                 if (create != null) turns[turns.Length-1] = new Turn("user",question.Text + Creations.Guide(create));
                 Redraw();
-                reply = new Turn("assistant", "") { Raw = Options.Raw, Building=create==".html" || create==".scad" };
+                reply = new Turn("assistant", "") { Raw = Options.Raw, Spoken=spoken, Building=create==".html" || create==".scad" };
                 History.Add(reply);
                 update = AddMessage(reply, true);
                 Refresh("Generating…");
                 scroll.ScrollToEnd();
                 stream = new ReplyStream(reply, () => {
+                    if (spoken && PanelOpen("VoiceOverlay") && reply.Text.Length>0) ShowVoiceText(reply.Text);
                     bool follow = scroll.ScrollableHeight - scroll.VerticalOffset < 30;
                     update(false);
                     if (follow) scroll.ScrollToEnd();
@@ -514,7 +515,7 @@ namespace ArcaneDesktop
                 var timer = System.Diagnostics.Stopwatch.StartNew();
                 int count;
                 if (server != null) {
-                    if (server.Keeper) server.Session = sessionIds.GetValue(History,_=>"desktop-"+Guid.NewGuid().ToString("N"));
+                    if (server.UsesKeeper || Options.Resume) server.Session = sessionIds.GetValue(History,_=>"desktop-"+Guid.NewGuid().ToString("N"));
                     count = await server.Generate(turns,sessionLimit,Options,reply,stream.Push,token);
                 } else {
                     void Push(string text) => Window.Dispatcher.Invoke(() => {
@@ -527,6 +528,8 @@ namespace ArcaneDesktop
                 reply.Metrics = Caps.Metrics(count, timer.Elapsed.TotalSeconds);
                 if (server == null && Engine.Restored.HasValue)
                     reply.Metrics += "   ·   " + Engine.Restored.Value.ToString("N0") + " prompt tokens reused";
+                if (server?.Restored!=null && server.Restored.Value<=Caps.PromptTokens)
+                    reply.Metrics += "   ·   " + server.Restored.Value.ToString("N0") + " prompt tokens reused";
                 stream.Finish();
                 if (reply.Text.Length == 0 && reply.Reasoning.Length == 0 && reply.Calls.Count == 0)
                     throw new InvalidDataException("The model returned no text. Try another prompt.");

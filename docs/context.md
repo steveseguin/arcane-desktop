@@ -14,7 +14,15 @@ For everyday use, stay in local chat. You can switch chats without starting a se
 
 Desktop formats the full conversation on each turn. A worker can match a previous prefix after the sequence reset. Desktop reports `restored` only when the worker’s `@@FED` receipt accounts for the entire prompt with `restored + eval`. A missing counter means no verified figure is available. Cache admission, size and eviction depend on the engine.
 
-**Advanced → Local services → Desktop** controls idle unloading. The default is 15 minutes. Zero keeps the worker loaded until you stop it, change models or exit. This holds memory. [Engine issue #416](https://github.com/steveseguin/b70-optimization-lab/issues/416) tracks restoring dense model state across worker restarts.
+**Advanced → Local services → Desktop** controls idle unloading. The default is 15 minutes. Zero keeps the worker loaded until you stop it, change models or exit. This holds memory. Local Desktop workers use in-memory reuse.
+
+## Optional server checkpoints
+
+On main after the 0.7.0 preview, connect to a trusted Arcane server and open **Advanced → Chat options**. **Speed up returning to text chats** appears only when the selected single-slot worker reports [checkpoint support](https://github.com/steveseguin/b70-optimization-lab/issues/416) and a configured cache directory. It starts off. When enabled, each chat gets a separate random `X-Arcane-Session` ID. The server can reuse matching prompt tokens after unloading and reloading a model. Advanced view shows reuse when the server confirms the session and token count.
+
+This setting applies to ordinary text chats for this connection. Media, raw completions, structured output, tools and ctxkeeper skip it. The server may keep model state on disk after you turn it off, delete a chat or disconnect. Desktop discards the IDs on disconnect. Manage stored state on the server.
+
+If a daemon offers a model ending in `+ctx`, selecting it uses its configured ctxkeeper with a separate chat ID. The checkbox below is for connecting to a standalone proxy.
 
 In one Windows test with Qwen2.5 0.5B Instruct Q8_0 on a Core Ultra 7 265K iGPU, the first chat took 3.5 seconds for a long prompt and short answer. After another chat, selecting the first took about 1 ms in the app, excluding painting. A short follow-up reused 548 tokens and finished in 187 ms. These were different prompts on one machine. Results vary by prompt, worker and hardware.
 

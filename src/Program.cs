@@ -55,7 +55,27 @@ namespace ArcaneDesktop
         internal int Card, Context = 4096, Limit = 512;
         internal string Engine = "";
         internal string Installed, Description, Target;
+        string installedVersion;
         internal string Edition => string.Equals(Engine, Installed, StringComparison.OrdinalIgnoreCase) ? Target : null;
+        internal const string LegacyLpg = "xe-lpg-0.1.0";
+        internal bool TextOnly(string exe) => string.Equals(exe,Installed,StringComparison.OrdinalIgnoreCase)
+            && Target=="xe-lpg" && installedVersion=="0.1.0";
+        // This is a hint for choosing a projector. Only the worker can enable image input.
+        internal string ModelTarget {
+            get {
+                if (TextOnly(Engine)) return LegacyLpg;
+                if (Edition!=null || !IsEngine(Engine)) return Edition;
+                var path=Path.Combine(Path.GetDirectoryName(Engine),"arcane-build-provenance.json");
+                try {
+                    if (File.Exists(path) && new FileInfo(path).Length<=4096 &&
+                        Json.Flag(Json.Read(File.ReadAllText(path)),"xe_lpg")) return "xe-lpg";
+                } catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                catch (ArgumentException) { }
+                catch (InvalidOperationException) { }
+                return null;
+            }
+        }
         readonly string file, uninstallKey;
         internal string HistoryPath => Path.ChangeExtension(file, ".chats");
         internal string CreationsRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Arcane Creations");
@@ -64,7 +84,7 @@ namespace ArcaneDesktop
         internal void RefreshInstallation()
         {
             bool useInstalled = !IsEngine(Engine) || Engine == Installed;
-            Installed = Description = Target = null;
+            Installed = Description = Target = installedVersion = null;
             using (var key = Registry.CurrentUser.OpenSubKey(uninstallKey)) {
                 var dir = key?.GetValue("InstallLocation") as string;
                 if (!string.IsNullOrEmpty(dir)) {
@@ -72,7 +92,8 @@ namespace ArcaneDesktop
                     if (File.Exists(exe)) {
                         Installed = exe;
                         Target = key.GetValue("Target") as string;
-                        Description = "Arcane " + key.GetValue("DisplayVersion") + " · " + key.GetValue("Target");
+                        installedVersion = key.GetValue("DisplayVersion") as string;
+                        Description = "Arcane " + installedVersion + " · " + Target;
                     }
                 }
             }

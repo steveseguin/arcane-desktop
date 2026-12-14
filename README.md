@@ -8,6 +8,8 @@ A native Windows chat app for the [Arcane inference engine](https://github.com/s
 
 For everyday chat, see [projects and creations](docs/creations.md), [voice chat](docs/services.md#voice-chat) and [context switching](docs/context.md).
 
+**On main since the 0.7.0 preview** you can dictate into a draft, ask about a photo by voice and let Desktop read replies aloud. These changes require a [source build](#build). The linked installer still contains the 0.7.0 preview.
+
 ![Making a game in Arcane Desktop](docs/creation.png)
 
 ## Get started
@@ -70,11 +72,15 @@ Load a model, then open **Advanced → Chat options** in the sidebar. These sett
 
 ## Images, audio, video and tools
 
-**Camera** opens a local preview. Take a photo, retake it or choose **Add to message**, then ask a question and press **Send**. Only the selected still goes in the message. In local chat you can also **Save to Creations**, even before loading a model. On Xe-LPG, Desktop can save photos. The worker [needs engine support to interpret them](https://github.com/steveseguin/b70-optimization-lab/issues/417). A running vision server is another way to ask about a photo.
+**Camera** opens a local preview. Take a photo and review it. Choose **Retake**, **Add to message** to type a question, or **Ask by voice** to speak it. You can also **Save to Creations** in a local chat with no model loaded. The camera stops after capture. Only the selected still is attached. It stays in the draft if you cancel Voice before sending.
 
-**Voice** starts a hands-free conversation in regular local chat. Choose a local model and install Whisper under **Advanced → Local services → Speech**. Start listening and pause to send. Desktop speaks the answer, then listens again. [See voice setup, privacy and stopping](docs/services.md#voice-chat).
+**Voice** works with a local model or a connected chat server. Install Whisper under **Advanced → Local services → Speech**. Use **Dictate** to review your words first, or **Start listening** to send when you pause. **Skip to listening** interrupts a spoken reply. [Voice setup, privacy and stopping](docs/services.md#voice-chat).
 
-**Local vision is experimental.** For a supported vision family, Desktop looks beside the model for an exact `mmproj-<model filename>` match, then accepts a unique match with a different quantization suffix. Verify the pairing in **Engine settings**, choose manually or clear the selection for this model. Overrides last for the session and reset on a model switch. The paperclip appears only when the worker advertises vision on a supported chat path. Drop files on the composer, use the paperclip or paste a screenshot with Ctrl+V. PNG and JPEG work through Windows imaging. WebP needs a compatible Windows codec. Desktop stages packed RGB temporarily for the engine and removes the file after registration. The current pipe requires a temp path without spaces. The Xe-LPG engine is text only.
+**Local vision is experimental.** For a supported vision family, Desktop looks beside the model for an exact `mmproj-<model filename>` match, then accepts a unique match with a different quantization suffix. Verify the pairing in **Engine settings**, choose manually or clear the selection for this model. Overrides last for the session and reset on a model switch. The paperclip appears only when the worker advertises vision on a supported chat path. Drop files on the composer, use the paperclip or paste a screenshot with Ctrl+V. PNG and JPEG work through Windows imaging. WebP needs a compatible Windows codec. Desktop stages packed RGB temporarily for the engine and removes the file after registration. The current pipe requires a temp path without spaces.
+
+**Xe-LPG** users with the bundled 0.1.0 worker can save photos or connect to a vision server. [Newer engine source](https://github.com/steveseguin/b70-optimization-lab/blob/22bb177ac08ca02ac8699e11a20e6690ca49bc71/docs/windows-port-and-validation-plan.md#gemma-4-and-lfm2-vl-on-xe-lpg) adds experimental LFM2-VL with a matching projector and dense Gemma 4 text chat. Keep `arcane-build-provenance.json` next to a portable build so Desktop can identify Xe-LPG and avoid loading a Gemma projector. Hardware validation of those two native paths is pending.
+
+**Choosing a server model.** If an Arcane daemon lists multiple model IDs, select one and click **Connect** again. A model ending in `+ctx` uses the server’s ctxkeeper and may store messages or notes. Desktop checks the selected model’s input types. The primary worker handles standalone transcription.
 
 **Connect to server** uses an already running [Arcane server](https://github.com/steveseguin/b70-optimization-lab/blob/main/arcane/README.md#http-and-multimodal-inputs) on this PC or a trusted host. Enter its root URL, for example `http://127.0.0.1:8001`. Desktop checks `/health` and shows the destination under the composer. For a single-model llama.cpp server returning `status=ok`, Desktop reads `/v1/models` and enables images when the server advertises `multimodal`. Use HTTPS on shared networks. Server sessions have separate chat lists and settings. Sending transmits that conversation, including previous attachments, to the selected server. A server can use other helpers and retain data. Disconnecting clears the server chat list in Desktop, restores your local draft and leaves the server running.
 
@@ -169,6 +175,8 @@ The [Creations tests](tests/Creations.cs) use a temporary folder in `build`, sim
 The [app test](tests/Smoke.cs) checks engine discovery through a temporary registry key, streaming, follow-up messages, cancellation, recovery, context overflow, model replacement and shutdown. It writes previews under `build`. The [installer test](tests/setup.ps1) redirects setup to `build\test install` and `HKCU\Software\ArcaneDesktopSetupSmoke`, verifies a reinstall and shortcut, then checks that uninstall preserves unrelated files. Neither test changes your installed engine or desktop preferences.
 
 [Feature tests](tests/Parity.cs) cover reasoning boundaries, native image registration, isolated server sessions, media and tool requests, interrupted streams and generation controls. The default suite uses local fixtures. After building with `-Test`, optionally run `.\build\Smoke.exe --server http://127.0.0.1:8001` against a running Arcane server. It sends test prompts to that endpoint.
+
+For the optional voice check, install Piper and Whisper, start a single vision model on `127.0.0.1:11434` and run `.\build\Smoke.exe --voice-check`. This test opens OBS Virtual Camera only if it is the sole camera. It retakes and discards the preview, then sends a generated red image and the transcript of a synthetic question to the local vision model. It synthesizes the answer and tests playback with silence if Windows has an output device.
 
 ### Hardware validation
 

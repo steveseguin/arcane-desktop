@@ -10,13 +10,13 @@ namespace ArcaneDesktop
     {
         const int Rate=16000, Chunk=Rate/10*2;
         [StructLayout(LayoutKind.Sequential,Pack=2)]
-        struct Format {
+        internal struct Format {
             internal ushort Tag,Channels;
             internal int Hz,Bytes;
             internal ushort Align,Bits,Extra;
         }
         [StructLayout(LayoutKind.Sequential)]
-        struct Header {
+        internal struct Header {
             internal IntPtr Data;
             internal int Length,Recorded;
             internal IntPtr User;
@@ -31,6 +31,9 @@ namespace ArcaneDesktop
         [DllImport("winmm.dll")] static extern int waveInUnprepareHeader(IntPtr input,IntPtr header,int size);
         [DllImport("winmm.dll")] static extern int waveInClose(IntPtr input);
         [DllImport("winmm.dll")] static extern uint waveOutGetNumDevs();
+        [DllImport("winmm.dll")] static extern uint waveInGetNumDevs();
+        internal static bool HasInput => waveInGetNumDevs()!=0;
+        internal static bool HasOutput => waveOutGetNumDevs()!=0;
 
         static void Check(int result)
         {
@@ -41,6 +44,7 @@ namespace ArcaneDesktop
         {
             int frames,voiced,quiet;
             internal bool HasSpeech => voiced>=2;
+            internal double Level { get; private set; }
             internal bool Complete => HasSpeech ? quiet>=11 || frames>=450 : frames>=150;
             internal void Add(byte[] pcm)
             {
@@ -50,6 +54,7 @@ namespace ArcaneDesktop
                     energy+=sample*sample;
                 }
                 frames++;
+                Level=Math.Min(1,Math.Sqrt((double)energy/(pcm.Length/2))/4000);
                 if (energy>=350L*350*(pcm.Length/2)) { voiced++; quiet=0; }
                 else quiet++;
             }
@@ -65,10 +70,10 @@ namespace ArcaneDesktop
             }
         }
 
-        internal static byte[] Listen(CancellationToken token)
+        internal static byte[] Listen(CancellationToken token,Action<double> level,bool dictate)
         {
             token.ThrowIfCancellationRequested();
-            if (waveOutGetNumDevs()==0) throw new IOException("Connect speakers or headphones and a microphone to start voice chat.");
+            if (!dictate && !HasOutput) throw new IOException("Connect speakers or headphones, or use Dictate.");
             var format=new Format { Tag=1, Channels=1, Hz=Rate, Bytes=Rate*2, Align=2, Bits=16 };
             var buffers=new IntPtr[5];
             int size=Marshal.SizeOf<Header>();
@@ -99,6 +104,7 @@ namespace ArcaneDesktop
                         if (info.Recorded!=Chunk) throw new IOException("The microphone disconnected.");
                         Marshal.Copy(info.Data,pcm,0,Chunk);
                         speech.Add(pcm);
+                        level(speech.Level);
                         audio.Write(pcm,0,Chunk);
                         Check(waveInAddBuffer(input,h,size));
                         next=(next+1)%buffers.Length;

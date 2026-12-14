@@ -321,7 +321,7 @@
       </Grid>
     </Grid>
     <Grid x:Name="CameraOverlay" Visibility="Collapsed" Background="#550E1026">
-      <Border Width="560" MaxHeight="550" Margin="0,24" VerticalAlignment="Center" Padding="22" Background="White" CornerRadius="18">
+      <Border Width="610" MaxHeight="550" Margin="0,24" VerticalAlignment="Center" Padding="22" Background="White" CornerRadius="18">
         <DockPanel>
           <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
             <ComboBox x:Name="Cameras" Visibility="Collapsed" DockPanel.Dock="Right" MaxWidth="300" Padding="8,5" AutomationProperties.Name="Camera"/>
@@ -333,6 +333,7 @@
               <Button x:Name="CancelCamera" DockPanel.Dock="Left" Content="Cancel"/>
               <Button x:Name="Take" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Take photo"/>
               <Button x:Name="UsePhoto" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Add to message"/>
+              <Button x:Name="AskPhoto" DockPanel.Dock="Right" Foreground="{StaticResource Violet}" Content="Ask by voice" ToolTip="Review the photo before turning on the microphone"/>
               <Button x:Name="KeepPhoto" DockPanel.Dock="Right" Content="Save to Creations"/>
               <Button x:Name="Retake" DockPanel.Dock="Right" Content="Retake"/>
               <Grid/>
@@ -345,16 +346,20 @@
       </Border>
     </Grid>
     <Grid x:Name="VoiceOverlay" Visibility="Collapsed" Background="#550E1026">
-      <Border Width="450" VerticalAlignment="Center" Padding="25" Background="White" CornerRadius="18">
+      <Border Width="470" VerticalAlignment="Center" Padding="24" Background="White" CornerRadius="18">
         <StackPanel>
-          <TextBlock Style="{StaticResource Glyph}" Foreground="{StaticResource Violet}" Text="&#xE720;" FontSize="30" HorizontalAlignment="Center"/>
+          <Image x:Name="VoicePhoto" MaxHeight="84" MaxWidth="154" Stretch="Uniform" AutomationProperties.Name="Photo for your first question"/>
+          <TextBlock x:Name="VoiceIcon" Style="{StaticResource Glyph}" Foreground="{StaticResource Violet}" Text="&#xE720;" FontSize="30" HorizontalAlignment="Center"/>
           <TextBlock x:Name="VoiceTitle" Text="Voice chat" TextAlignment="Center" FontSize="22" FontWeight="SemiBold" Margin="0,10,0,6" AutomationProperties.LiveSetting="Polite"/>
           <TextBlock x:Name="VoiceHint" TextWrapping="Wrap" TextAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,0,12"/>
-          <ScrollViewer MaxHeight="154" VerticalScrollBarVisibility="Auto">
+          <ProgressBar x:Name="VoiceLevel" Visibility="Collapsed" Foreground="{StaticResource Violet}" Background="#EFEEFA" BorderThickness="0" Width="136" Height="5" Maximum="1" AutomationProperties.Name="Microphone level"/>
+          <ScrollViewer x:Name="VoiceScroll" MaxHeight="134" VerticalScrollBarVisibility="Auto">
             <TextBlock x:Name="VoiceWords" TextWrapping="Wrap" TextAlignment="Center" FontSize="16"/>
           </ScrollViewer>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,17,0,0">
             <Button x:Name="EndVoice" Content="Cancel" Margin="0,0,6,0"/>
+            <Button x:Name="Dictate" Content="Dictate" Margin="0,0,6,0" ToolTip="Add your words to the draft without sending"/>
+            <Button x:Name="SkipVoice" Visibility="Collapsed" Style="{StaticResource Primary}" Content="Skip to listening"/>
             <Button x:Name="StartVoice" Style="{StaticResource Primary}" Content="Start listening"/>
           </StackPanel>
         </StackPanel>
@@ -433,6 +438,9 @@
                 </UniformGrid>
                 <TextBlock Text="Temperature 0 selects the most likely token. Use a positive value for sampling." Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"/>
               </StackPanel>
+              <CheckBox x:Name="Resume" Visibility="Collapsed" Margin="0,14,0,0">
+                <TextBlock TextWrapping="Wrap" MaxWidth="420" Text="Speed up returning to text chats. This server can save model state on disk, even after you disconnect."/>
+              </CheckBox>
               <Expander x:Name="ToolArea" Header="Function tools" Margin="0,13,0,0" Visibility="Collapsed">
                 <StackPanel>
                   <TextBlock Text="Paste an OpenAI tools array. Review requests and provide results manually. Desktop never runs functions." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,7"/>
@@ -491,7 +499,8 @@
                   <Button x:Name="PreviewVoice" DockPanel.Dock="Right" Content="Preview" Style="{StaticResource Tile}" Margin="9,0,0,0"/>
                   <ComboBox x:Name="Voice" AutomationProperties.Name="Speech voice" Padding="8,6"/>
                 </DockPanel>
-                <TextBlock Text="Automatic tries a configured Arcane voice first, then Piper, then a Windows voice. Only the visible answer is read." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13"/>
+                <CheckBox x:Name="ReadReplies" Content="Read new chat replies aloud" Margin="0,2,0,5"/>
+                <TextBlock Text="Automatic tries Arcane, then Piper, then a Windows voice. Reasoning stays silent." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13"/>
                 <TextBlock Text="Native speech server · optional loopback URL" Style="{StaticResource Label}" Margin="0,10,0,4"/>
                 <TextBox x:Name="NativeSpeech" AutomationProperties.Name="Native speech server" Style="{StaticResource Input}" MaxLength="120"/>
                 <DockPanel Margin="0,11,0,0">
@@ -549,8 +558,15 @@
           <TextBlock Text="Use Arcane or a single-model llama.cpp server. A vision model lets you attach images or use the camera." Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,10,0,17"/>
           <TextBlock Text="Server address" Style="{StaticResource Label}"/>
           <TextBox x:Name="Address" AutomationProperties.Name="Arcane server address" Style="{StaticResource Input}" Margin="0,6,0,14" Text="http://127.0.0.1:8001"/>
-          <CheckBox x:Name="Keeper" Content="Use an existing ctxkeeper proxy for long chats" Margin="0,0,0,5"/>
-          <TextBlock Text="ctxkeeper gives each chat its own session. The proxy may store messages and notes on disk after disconnecting." Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="13" Margin="0,0,0,12"/>
+          <StackPanel x:Name="ModelChoice" Visibility="Collapsed" Margin="0,0,0,12">
+            <TextBlock Text="Choose a loaded model" Style="{StaticResource Label}"/>
+            <ComboBox x:Name="ServerModel" AutomationProperties.Name="Server model" Margin="0,5,0,0" Padding="8,6"/>
+            <TextBlock x:Name="KeeperHint" Text="This +ctx model can store messages and notes on the server." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,4,0,0"/>
+          </StackPanel>
+          <StackPanel x:Name="ProxyChoice">
+            <CheckBox x:Name="Keeper" Content="Use an existing ctxkeeper proxy for long chats" Margin="0,0,0,5"/>
+            <TextBlock Text="ctxkeeper gives each chat its own session. The proxy may store messages and notes on disk after disconnecting." Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="13" Margin="0,0,0,12"/>
+          </StackPanel>
           <TextBlock Text="New messages and attachments go to this server. Use a trusted server and HTTPS on shared networks. Your local chats stay on this PC. Disconnecting clears the server chat list." TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource Muted}"/>
           <TextBlock x:Name="ConnectError" TextWrapping="Wrap" Foreground="#A43438" Margin="0,9,0,0" MaxHeight="64"/>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">

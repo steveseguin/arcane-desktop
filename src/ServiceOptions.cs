@@ -10,6 +10,7 @@ namespace ArcaneDesktop
         public int Port { get; set; } = 8123;
         public int Idle { get; set; } = 15;
         public string Voice { get; set; } = Speech.Auto;
+        public bool ReadReplies { get; set; }
         public string Native { get; set; } = "";
         public bool LoopbackApps { get; set; } = true;
         public string Origins { get; set; } = "";

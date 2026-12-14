@@ -93,7 +93,8 @@ internal static partial class Smoke
     sealed class Fixture : HttpMessageHandler
     {
         internal string Request, Session;
-        internal bool SingleModel;
+        internal bool SingleModel, Daemon;
+        internal string Checkpoint, Selector;
         internal bool Incomplete;
         static string Event(object delta) => "data: " + Json.Write(new {choices=new[] {new {delta}}}) + "\n\n";
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
@@ -102,6 +103,14 @@ internal static partial class Smoke
             if (req.RequestUri.AbsolutePath == "/ctxkeeper/status") {
                 return SingleModel ? new HttpResponseMessage(HttpStatusCode.NotFound) :
                     new HttpResponseMessage(HttpStatusCode.OK) {Content=new StringContent("{}",Encoding.UTF8,"application/json")};
+            } else if (Daemon && req.RequestUri.AbsolutePath=="/v1/models") {
+                body=Json.Write(new {data=new[] {new {id="voice"},new {id="camera"},new {id="camera+ctx"}}});
+            } else if (Daemon && req.RequestUri.AbsolutePath=="/health") {
+                Selector=req.RequestUri.Query;
+                bool camera=Selector.StartsWith("?model=camera");
+                body=Json.Write(new { model="underlying",arch="lfm2",slots=1,max_context=4096,
+                    prefix_checkpoint=new {enabled=true,dir_configured=true},
+                    client_capabilities=new {chat=true,vision=camera,audio_input=false,audio_transcriptions=!camera} });
             } else if (req.RequestUri.AbsolutePath == "/health" && SingleModel) {
                 body = Json.Write(new { status="ok" });
             } else if (req.RequestUri.AbsolutePath == "/v1/models" && SingleModel) {
@@ -115,6 +124,7 @@ internal static partial class Smoke
             } else {
                 Check(req.RequestUri.AbsolutePath == "/v1/chat/completions","server chat endpoint");
                 Session=req.Headers.TryGetValues("X-Ctx-Session",out var sessions) ? sessions.Single() : null;
+                Checkpoint=req.Headers.TryGetValues("X-Arcane-Session",out var keys) ? keys.Single() : null;
                 Request = await req.Content.ReadAsStringAsync();
                 body = Event(new {reasoning_content="test"}) + Event(new {content="Ready"});
                 if (Request.Contains("\"tools\":") && !Request.Contains("\"role\":\"tool\"")) {
@@ -123,7 +133,13 @@ internal static partial class Smoke
                 }
                 if (!Incomplete) body += "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":43,\"completion_tokens\":7}}\n\ndata: [DONE]\n\n";
             }
-            return new HttpResponseMessage(HttpStatusCode.OK) {Content=new StringContent(body)};
+            var response=new HttpResponseMessage(HttpStatusCode.OK) {Content=new StringContent(body)};
+            if (Daemon) response.Headers.Add("X-B70-Slot","worker");
+            if (Checkpoint!=null) {
+                response.Headers.Add("X-Arcane-Session",Checkpoint);
+                response.Headers.Add("X-Arcane-Prefix-Restored","12");
+            }
+            return response;
         }
     }
 
@@ -173,15 +189,73 @@ internal static partial class Smoke
         }
     }
 
-    static Attachment TestImage(Features caps)
+    static Attachment TestImage(Features caps,int width=1)
     {
-        var image = System.Windows.Media.Imaging.BitmapSource.Create(1,1,96,96,
-            System.Windows.Media.PixelFormats.Rgb24,null,new byte[]{255,0,0},3);
+        var rgb=new byte[width*width*3];
+        for (int i=0;i<rgb.Length;i+=3) rgb[i]=255;
+        var image = System.Windows.Media.Imaging.BitmapSource.Create(width,width,96,96,
+            System.Windows.Media.PixelFormats.Rgb24,null,rgb,width*3);
         var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
         encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
         using (var buf = new MemoryStream()) {
             encoder.Save(buf);
             return new Attachment("pixel.png",buf.ToArray(),caps);
+        }
+    }
+
+    // Explicit local check only. Never save or transmit the camera frame.
+    static async Task VoiceCheck()
+    {
+        var chat=FreshWindow();
+        void Click(string id) => ((Button)chat.Window.FindName(id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        using (var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(90)))
+        using (var host=new ArcaneServer("http://127.0.0.1:11434")) {
+            var token=timeout.Token;
+            try {
+                await host.Connect(token);
+                Check(host.Caps.Images,"local vision server");
+                chat.SwitchServer(host);
+                var cameras=await Task.Run(Camera.List);
+                if (cameras.Count==1 && cameras[0].Name=="OBS Virtual Camera") {
+                    var take=(Button)chat.Window.FindName("Take");
+                    Click("Camera");
+                    for (int i=0;i<2;i++) {
+                        for (int n=0;!take.IsEnabled && n<120;n++) await Task.Delay(100,token);
+                        Check(take.IsEnabled,"virtual camera frame "+(i+1));
+                        Click("Take");
+                        if (i==0) Click("Retake");
+                    }
+                    Click("CancelCamera");
+                    Check(((Image)chat.Window.FindName("Viewfinder")).Source==null,"discard local preview");
+                } else Console.WriteLine("SKIPPED camera check requires OBS Virtual Camera as the sole device");
+                if (Microphone.HasOutput) {
+                    using (var speaker=new Speaker(token)) {
+                        speaker.Write(22050,new byte[31]);
+                        speaker.Write(22050,new byte[44069]);
+                        speaker.Finish();
+                        Check(true,"one second of silence through bounded Windows playback with split samples");
+                    }
+                    using (var skip=new CancellationTokenSource(150))
+                    using (var speaker=new Speaker(skip.Token)) {
+                        try { await Task.Run(()=>speaker.Write(24000,new byte[240000])); throw new Exception("Did not stop"); }
+                        catch (OperationCanceledException) { Check(true,"interrupt queued silence"); }
+                    }
+                } else Console.WriteLine("SKIPPED Windows playback. No output device.");
+                var speech=chat.speech;
+                string words=await Task.Run(()=> {
+                    var question=speech.Wave("What color is this picture? Answer with just the color.",Speech.Neural,"",token);
+                    return speech.Transcribe(Microphone.Wave(question.Skip(44).ToArray(),Speech.Rate),token);
+                });
+                Check(words.Length>0,"Piper to Whisper question");
+                chat.AddFiles(new[] {TestImage(host.Caps,160)});
+                Click("Talk");
+                chat.ListeningControls(false);
+                await chat.VoiceTurn(words,token,(answer,voice,endpoint,ct)=>{
+                    Check(answer.IndexOf("red",StringComparison.OrdinalIgnoreCase)>=0,"spoken question about red image");
+                    Check(speech.Wave(answer,Speech.Neural,"",ct).Length>44,"synthesize visible answer");
+                });
+                Click("EndVoice");
+            } finally { chat.Window.Close(); }
         }
     }
 
@@ -198,9 +272,52 @@ internal static partial class Smoke
         }
     }
 
+    static async Task CheckModelPicker()
+    {
+        var chat=FreshWindow();
+        var win=chat.Window;
+        void Click(string id) => ((Button)win.FindName(id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var picker=(ComboBox)win.FindName("ServerModel");
+        var address=(TextBox)win.FindName("Address");
+        using (var mock=new HttpListener()) {
+            string url="http://127.0.0.1:"+FreePort();
+            mock.Prefixes.Add(url+"/");
+            mock.Start();
+            try {
+                Click("Server");
+                address.Text=url;
+                for (int step=0;step<2;step++) {
+                    Click("Connect");
+                    foreach (string path in step==0 ? new[]{"/health","/v1/models"} :
+                        new[]{"/health","/v1/models","/health?model=vision%2Bctx"}) {
+                        var incoming=mock.GetContextAsync();
+                        if (await Task.WhenAny(incoming,Task.Delay(5000))!=incoming) throw new IOException("Expected "+path);
+                        var ctx=await incoming;
+                        using (var response=ctx.Response) {
+                            Check(ctx.Request.RawUrl==path,"desktop discovery "+path);
+                            response.Headers["X-B70-Slot"]="one";
+                            response.Close(Encoding.UTF8.GetBytes(path=="/v1/models" ?
+                                Json.Write(new {data=new[]{new {id="text"},new {id="vision+ctx"}}}) :
+                                Json.Write(new {model="actual",arch="lfm2",client_capabilities=new {chat=true,vision=path.Contains("?")}})),false);
+                        }
+                    }
+                    for (int i=0;i<100 && !address.IsEnabled;i++) await Task.Delay(10);
+                    if (step==0) {
+                        Check(chat.server==null && picker.Items.Count==2,"choose a model before connecting");
+                        picker.SelectedIndex=1;
+                        Snapshot(win,"server-models",844,580);
+                    }
+                }
+                Check(chat.server?.Model=="vision+ctx" && chat.server.Caps.Images &&
+                    ((Button)win.FindName("Talk")).Visibility==Visibility.Visible,"selected server enables camera and voice");
+            } finally { win.Close(); }
+        }
+    }
+
     static async Task CheckFeatures()
     {
         await CheckVision();
+        await CheckModelPicker();
         foreach (var tag in new[] {"think","thinking"}) {
             var turn = new Turn("assistant","");
             var stream = new ReplyStream(turn,() => {});
@@ -328,6 +445,36 @@ internal static partial class Smoke
         chat.Prompt.Text="Continue";
         await chat.Send();
         Check(fixture.Session==session,"A to B to A restores the original ctxkeeper key");
+        chat.SelectChat(new List<Turn>());
+        ((Grid)chat.Window.FindName("CameraOverlay")).Visibility=Visibility.Visible;
+        frame.Source=TestImage(server.Caps,160).Preview;
+        Click("Take");
+        Click("AskPhoto");
+        Snapshot(chat.Window,"voice-photo",844,580);
+        Check(((Image)chat.Window.FindName("VoicePhoto")).Source!=null && chat.History.Count==0 &&
+            attachments.Children.Count==1 && ((TextBlock)chat.Window.FindName("VoiceHint")).Text.Contains(
+                !chat.speech.Whisper.Ready ? "Whisper" : !Microphone.HasInput ? "recording" :
+                !Microphone.HasOutput ? "speakers" : server.Address),"voice reviews a photo before sharing");
+        Click("EndVoice");
+        Check(attachments.Children.Count==1 && chat.History.Count==0,"cancelling voice keeps the unsent photo");
+        Click("Talk");
+        string spoken=null;
+        chat.ListeningControls(false);
+        var speaking=chat.VoiceTurn("What do you see?",CancellationToken.None,(answer,v,url,ct)=>{
+            spoken=answer;
+            if (!ct.WaitHandle.WaitOne(5000)) throw new Exception("Skip did not cancel playback");
+            ct.ThrowIfCancellationRequested();
+        });
+        var skip=(Button)chat.Window.FindName("SkipVoice");
+        for (int i=0;i<100 && skip.Visibility!=Visibility.Visible;i++) await Task.Delay(10);
+        Snapshot(chat.Window,"voice-answer",844,580);
+        Click("SkipVoice");
+        await speaking;
+        Check(spoken=="Ready" && chat.History.Count==2 && chat.History[0].Spoken &&
+            fixture.Request.Contains("data:image/jpeg;base64,") && !fixture.Request.Contains("input_audio") &&
+            ((Grid)chat.Window.FindName("VoiceOverlay")).Visibility==Visibility.Visible,
+            "voice sends only the transcript and photo, excludes reasoning and skips speech without exiting");
+        Click("EndVoice");
         fixture.Incomplete = true;
         chat.Options = new Generation();
         chat.SelectChat(new List<Turn>());
@@ -338,6 +485,41 @@ internal static partial class Smoke
         chat.SwitchServer(null);
         Check(chat.History.Count == 2 && chat.Prompt.Text == "private" && chat.Options.SystemPrompt == "private",
             "restore local chat and unsent draft");
+        var routing=new Fixture {Daemon=true};
+        using (var host=new ArcaneServer("http://127.0.0.1:8001",routing)) {
+            await host.Connect(CancellationToken.None);
+            Check(host.Model==null && host.Models.Length==3,"daemon offers loaded IDs for selection");
+            await host.Connect(CancellationToken.None,"camera+ctx");
+            Check(host.UsesKeeper && !host.CanResume && routing.Selector=="?model=camera%2Bctx","encoded ctxkeeper route");
+            await host.Connect(CancellationToken.None,"camera");
+            Check(host.Caps.Images && host.Transcriptions && !host.Caps.Audio && host.Model=="camera" && host.CanResume,
+                "selected vision and primary speech capabilities are independent");
+            chat.SwitchServer(host);
+            chat.Prompt.Text="First";
+            await chat.Send();
+            Check(routing.Checkpoint==null && routing.Request.Contains("\"model\":\"camera\""),"no implicit disk session");
+            chat.EditOptions(new Generation(),128);
+            ((CheckBox)chat.Window.FindName("Resume")).IsChecked=true;
+            chat.ApplyOptions();
+            var former=chat.History;
+            chat.Prompt.Text="Second";
+            await chat.Send();
+            string key=routing.Checkpoint;
+            Check(key?.StartsWith("desktop-")==true && routing.Session==null && chat.History.Last().Metrics.Contains("12 prompt tokens reused"),
+                "opt-in checkpoint receipt");
+            Click("NewChat");
+            chat.Prompt.Text="Other";
+            await chat.Send();
+            Check(routing.Checkpoint!=null && routing.Checkpoint!=key,"separate server checkpoints");
+            chat.SelectChat(former);
+            chat.Prompt.Text="Return";
+            await chat.Send();
+            Check(routing.Checkpoint==key,"restore original checkpoint id after switching");
+            chat.AddFiles(new[] {TestImage(host.Caps)});
+            await chat.Send();
+            Check(routing.Checkpoint==null,"no checkpoint for media");
+            chat.SwitchServer(null);
+        }
         chat.Window.Close();
     }
 }

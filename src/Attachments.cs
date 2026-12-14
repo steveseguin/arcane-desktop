@@ -146,7 +146,7 @@ namespace ArcaneDesktop
                 System.Windows.Automation.AutomationProperties.SetName(chip,"Remove " + file.Name);
                 chip.Click += (_,e) => { pending.Remove(file); ShowFiles(); };
                 list.Children.Add(chip);
-                if (file.Kind == "audio") {
+                if (file.Kind == "audio" && server?.Transcriptions==true) {
                     var speech = new Button { Content = "Transcribe", ToolTip = "Send this recording to " + server.Address,
                         Foreground = Brush("Violet"), FontSize = 13, Padding = new Thickness(6,4,6,4) };
                     speech.Click += async (_,e) => await Transcribe(file);

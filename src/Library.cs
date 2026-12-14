@@ -94,7 +94,8 @@ namespace ArcaneDesktop
                 Label("Advice").Text = Hardware.Guide(adapters, edition) +
                     (installed ? "" : " Install the matching engine, then click Refresh.");
                 Get<WrapPanel>("GetEngine").Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
-                var local = await Task.Run(() => Gguf.Find(Gguf.Roots()).Select(p => new Local(p, edition))
+                var target=settings.ModelTarget;
+                var local = await Task.Run(() => Gguf.Find(Gguf.Roots()).Select(p => new Local(p, target))
                     .OrderBy(m => m.Warning).ThenBy(m => m.Length).ToArray());
                 if (closing || current != scan) return;
                 Label("LocalCount").Text = local.Length == 0 ? "No local models found" : "On this PC  ·  " + local.Length;

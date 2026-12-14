@@ -92,6 +92,9 @@ namespace ArcaneDesktop
                     AutomationProperties.SetAutomationId(listen,"ReadAloud");
                     DockPanel.SetDock(listen,Dock.Right);
                     header.Children.Insert(1, listen);
+                    if (streaming && services.ReadReplies && Window.IsVisible && Window.WindowState!=WindowState.Minimized &&
+                        !closing && !Editing && AutoRead(turn,Options))
+                        _ = PlaySpeech(turn.Text,listen,services.Voice,services.Native);
                 }
                 if (turn.Creation != null && server == null) {
                     ShowCreation(panel,turn,body);

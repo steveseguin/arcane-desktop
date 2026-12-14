@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Media;
 using System.Net.Http;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -53,13 +52,17 @@ namespace ArcaneDesktop
             finally { EndOperation(); }
         }
 
-        static void PlayWave(byte[] data,CancellationToken token)
+        internal static bool AutoRead(Turn reply,Generation options) =>
+            !reply.Raw && !reply.Spoken && !options.Structured && !reply.Building && reply.Creation==null &&
+            reply.Notice==null && reply.Calls.Count==0 && !string.IsNullOrWhiteSpace(reply.Text) &&
+            reply.Text.Length<=8192 && !reply.Text.Contains("```");
+
+        void SpeakNow(string text,string voice,string endpoint,CancellationToken token)
         {
-            using (var input = new MemoryStream(data))
-            using (var player = new SoundPlayer(input))
-            using (token.Register(player.Stop)) {
-                token.ThrowIfCancellationRequested();
-                player.PlaySync();
+            if (!Microphone.HasOutput) throw new IOException("Connect speakers or headphones, or use Save WAV.");
+            using (var player = new Speaker(token)) {
+                speech.Speak(text,voice,endpoint,player.Write,token);
+                player.Finish();
             }
         }
 
@@ -74,11 +77,7 @@ namespace ArcaneDesktop
             var label = button.Content;
             button.Content = "Stop audio";
             try {
-                await Task.Run(() => {
-                    var token = current.Token;
-                    byte[] data = speech.Wave(text,voice,endpoint,token);
-                    PlayWave(data,token);
-                });
+                await Task.Run(() => SpeakNow(text,voice,endpoint,current.Token));
             } catch (Exception ex) {
                 if (!current.IsCancellationRequested) {
                     if (PanelOpen("ServicesPanel")) Feedback(ex.Message); else Notice(ex.Message);

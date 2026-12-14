@@ -213,6 +213,7 @@ namespace ArcaneDesktop
             Field("NativeSpeech").Text = services.Native;
             Field("Origins").Text = services.Origins;
             Check("LoopbackApps").IsChecked = services.LoopbackApps;
+            Check("ReadReplies").IsChecked = services.ReadReplies;
             Check("KeepTray").IsChecked = services.Tray;
             Check("LaunchServer").IsChecked = services.LaunchServer;
             Check("UpdateChecks").IsChecked = services.Updates;
@@ -256,6 +257,7 @@ namespace ArcaneDesktop
                 throw new ArgumentException("Enter a port and idle time in minutes.");
             var opt = new ServiceOptions {
                 Port=port, Idle=idle, Voice=(string)Get<ComboBox>("Voice").SelectedItem,
+                ReadReplies=Check("ReadReplies").IsChecked==true,
                 Native=Field("NativeSpeech").Text.Trim(), Origins=Field("Origins").Text.Trim(),
                 LoopbackApps=Check("LoopbackApps").IsChecked==true, Tray=Check("KeepTray").IsChecked==true,
                 LaunchServer=Check("LaunchServer").IsChecked==true, Updates=Check("UpdateChecks").IsChecked==true

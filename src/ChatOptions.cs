@@ -46,12 +46,18 @@ namespace ArcaneDesktop
                 }
                 Get<Grid>("Workspace").IsEnabled = false;
                 Get<Grid>("ServerOverlay").Visibility = Visibility.Visible;
+                ResetServerModels();
                 Label("ConnectError").Text = "";
                 Get<TextBox>("Address").Focus();
             };
             Button("CancelServer").Click += (_,e) => CloseOptions();
+            Field("Address").TextChanged += (_,e) => ResetServerModels();
+            Get<ComboBox>("ServerModel").SelectionChanged += (_,e) =>
+                Label("KeeperHint").Visibility=(Get<ComboBox>("ServerModel").SelectedItem as string)?.EndsWith("+ctx",StringComparison.Ordinal)==true ?
+                    Visibility.Visible : Visibility.Collapsed;
             string direct=Field("Address").Text, proxy="http://127.0.0.1:18200";
             Check("Keeper").Click += (_,e) => {
+                ResetServerModels();
                 var box = Field("Address");
                 bool useProxy=Check("Keeper").IsChecked==true;
                 if (box.Text.Trim()==(useProxy ? direct : proxy)) box.Text=useProxy ? proxy : direct;
@@ -64,6 +70,15 @@ namespace ArcaneDesktop
             };
         }
 
+        void ResetServerModels()
+        {
+            var picker=Get<ComboBox>("ServerModel");
+            picker.ItemsSource=null;
+            Get<StackPanel>("ModelChoice").Visibility=Visibility.Collapsed;
+            Get<StackPanel>("ProxyChoice").Visibility=Visibility.Visible;
+            Label("ConnectError").Text="";
+        }
+
         void UpdateOptionInputs()
         {
             bool chat = Get<ComboBox>("InputMode").SelectedIndex == 0;
@@ -72,6 +87,7 @@ namespace ArcaneDesktop
             if (!thinking.IsEnabled) thinking.SelectedItem = "Auto";
             Get<TextBox>("SystemPrompt").IsEnabled = chat;
             Get<Expander>("ToolArea").IsEnabled = chat;
+            Check("Resume").IsEnabled=chat && Get<ComboBox>("Format").SelectedIndex==0;
         }
 
         void CloseOptions()
@@ -86,21 +102,30 @@ namespace ArcaneDesktop
         {
             if (Busy) return;
             var address = Get<TextBox>("Address");
-            address.IsEnabled = Button("Connect").IsEnabled = Check("Keeper").IsEnabled = false;
+            var picker=Get<ComboBox>("ServerModel");
+            address.IsEnabled = Button("Connect").IsEnabled = Check("Keeper").IsEnabled = picker.IsEnabled = false;
             Label("ConnectError").Text = "Checking server capabilities…";
             cancel = new CancellationTokenSource();
             ArcaneServer next = null;
             try {
                 next = new ArcaneServer(address.Text) { Keeper=Check("Keeper").IsChecked == true };
-                await next.Connect(cancel.Token);
+                await next.Connect(cancel.Token,picker.SelectedItem as string);
                 cancel.Token.ThrowIfCancellationRequested();
+                if (next.Model==null && next.Models.Length>1) {
+                    picker.ItemsSource=next.Models;
+                    picker.SelectedIndex=0;
+                    Get<StackPanel>("ModelChoice").Visibility=Visibility.Visible;
+                    Get<StackPanel>("ProxyChoice").Visibility=Visibility.Collapsed;
+                    Label("ConnectError").Text="";
+                    return;
+                }
                 SwitchServer(next);
                 next = null;
             } catch (Exception ex) {
                 Label("ConnectError").Text = ex is OperationCanceledException ? "Connection cancelled or timed out." : ex.Message;
             } finally {
                 next?.Dispose();
-                address.IsEnabled = Button("Connect").IsEnabled = Check("Keeper").IsEnabled = true;
+                address.IsEnabled = Button("Connect").IsEnabled = Check("Keeper").IsEnabled = picker.IsEnabled = true;
                 bool close = cancel.IsCancellationRequested || server != null;
                 EndOperation();
                 if (close && !closing) CloseOptions();
@@ -168,6 +193,8 @@ namespace ArcaneDesktop
             Number("Penalty", sample.Penalty);
             Number("Seed", sample.Seed);
             Get<Expander>("ToolArea").Visibility = caps.Tools ? Visibility.Visible : Visibility.Collapsed;
+            Check("Resume").Visibility=server?.CanResume==true ? Visibility.Visible : Visibility.Collapsed;
+            Check("Resume").IsChecked=opt.Resume;
             Get<TextBox>("Tools").Text = caps.Tools ? opt.ToolText : "";
             UpdateOptionInputs();
         }
@@ -185,6 +212,7 @@ namespace ArcaneDesktop
                 if (History.Count > 0 && History[History.Count-1].Calls.Count > 0 && input != "Chat")
                     throw new ArgumentException("Finish the pending tool requests or start a new chat first.");
                 var opt = new Generation {
+                    Resume = server?.CanResume==true && Check("Resume").IsEnabled && Check("Resume").IsChecked==true,
                     Input = input, SystemPrompt = input == "Chat" ? Value("SystemPrompt") : "",
                     Thinking = (string)Get<ComboBox>("Thinking").SelectedItem,
                     Format = (string)Get<ComboBox>("Format").SelectedItem, SchemaText = Value("Schema"),

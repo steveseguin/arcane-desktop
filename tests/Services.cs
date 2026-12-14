@@ -29,6 +29,14 @@ internal static partial class Smoke
     static async Task CheckServices(ChatWindow chat)
     {
         var cfg = new ServiceOptions { Port=FreePort(),Origins="https://example.org" };
+        Check(!cfg.ReadReplies,"automatic playback starts off");
+        cfg.ReadReplies=true;
+        var spoken=new Turn("assistant","An answer") { Reasoning="private" };
+        var plain=new Generation();
+        Check(ChatWindow.AutoRead(spoken,plain) && !ChatWindow.AutoRead(spoken,new Generation {Format="JSON object"}) &&
+            !ChatWindow.AutoRead(new Turn("assistant","```cs\nint x;\n```"),plain) &&
+            !ChatWindow.AutoRead(new Turn("assistant","heard"){Spoken=true},plain) &&
+            !ChatWindow.AutoRead(new Turn("assistant","partial"){Notice="Stopped"},plain),"speak only complete chat replies once");
         Check(cfg.Allow("https://example.org") && cfg.Allow("http://localhost:3000") && cfg.Allow("http://127.0.0.1:9000") &&
             !cfg.Allow("https://example.org.invalid") && !cfg.Allow("null"),"exact CORS origins");
         cfg.LoopbackApps = false;
@@ -37,7 +45,7 @@ internal static partial class Smoke
         try {
             cfg.Save(path);
             var saved = ServiceOptions.Read(path);
-            Check(saved.Port == cfg.Port && !saved.LoopbackApps && saved.Origins == cfg.Origins && !saved.LaunchServer,"service preferences");
+            Check(saved.Port == cfg.Port && !saved.LoopbackApps && saved.Origins == cfg.Origins && !saved.LaunchServer && saved.ReadReplies,"service preferences");
         } finally { File.Delete(path); }
         Check(ChatWindow.LatestRelease("[{\"tag_name\":\"v0.5.0-preview.1\"},{\"tag_name\":\"v1.0.0\",\"draft\":true}]",
             new Version(0,4,0)) == "v0.5.0-preview.1","Desktop preview notifications ignore drafts");

@@ -72,8 +72,9 @@ internal static partial class Smoke
             writer.Write(6);
             writer.Write(0UL);
         }
-        string problem = Gguf.Inspect(file, "xe-lpg", out bool warn);
+        string problem = Gguf.Inspect(file, Preferences.LegacyLpg, out bool warn);
         Check(warn && problem.Contains("Q5_0"), "identify mixed Q5_0 embeddings before launching a worker");
+        Check(Gguf.Inspect(file,"xe-lpg",out warn)=="qwen2" && !warn,"new Xe-LPG handles Q5_0 embeddings");
     }
 
     static async Task CheckDownloads()
@@ -131,6 +132,13 @@ internal static partial class Smoke
             File.WriteAllBytes(f16,new byte[24]);
             Check(Match() == f16 && Match("xe-lpg") == "" && Gguf.ProjectorFor(model,null,"qwen2") == "",
                 "pair unique model-matched projector only on compatible engines");
+            Check(Gguf.ProjectorFor(model,"xe-lpg","lfm2")==f16 &&
+                Gguf.ProjectorFor(model,Preferences.LegacyLpg,"lfm2")=="","LFM2-VL projectors require newer Xe-LPG");
+            var portable=Path.Combine(dir,"arcane.exe");
+            var portableSettings=new Preferences(Path.Combine(dir,"test.txt"),@"Software\ArcaneNoInstallTest") { Engine=portable };
+            File.WriteAllBytes(portable,new byte[1]);
+            File.WriteAllText(Path.Combine(dir,"arcane-build-provenance.json"),"{\"xe_lpg\":true}");
+            Check(portableSettings.ModelTarget=="xe-lpg","portable build metadata keeps Gemma text-only");
             File.WriteAllBytes(other,new byte[24]);
             Check(Match() == "", "skip ambiguous projector");
             File.WriteAllBytes(exact,new byte[24]);
@@ -161,7 +169,8 @@ internal static partial class Smoke
             store.Save(null);
             Check(!File.Exists(file) && !store.Enabled,"remove saved chats on opt out");
         } finally {
-            foreach (string name in new[] {file,f16,other,exact}) File.Delete(name);
+            foreach (string name in new[] {file,f16,other,exact,Path.Combine(dir,"arcane.exe"),
+                Path.Combine(dir,"arcane-build-provenance.json")}) File.Delete(name);
             Directory.Delete(dir);
         }
     }
@@ -169,6 +178,7 @@ internal static partial class Smoke
     static async Task Run(string[] args)
     {
         if (args.Length == 2 && args[0] == "--server") { await ServerCheck(args[1]); return; }
+        if (args.Length == 1 && args[0]=="--voice-check") { await VoiceCheck(); return; }
         await CheckFeatures();
         DesktopChecks();
         await CreationChecks();
@@ -195,12 +205,20 @@ internal static partial class Smoke
             Check(((Grid)win.FindName("VoiceOverlay")).Visibility==Visibility.Visible &&
                 (string)((Button)win.FindName("StartVoice")).Content=="Choose model","voice prompts for a model before listening");
             Click("EndVoice");
+            chat.Prompt.Text="Please draw a kite";
+            chat.Prompt.Select(12,1);
+            Click("Talk");
+            Check(Label("VoiceTitle").Text=="Dictate a message","voice with a draft offers dictation only");
+            chat.InsertTranscript("a blue");
+            Check(chat.Prompt.Text=="Please draw a blue kite" && chat.History.Count==0,"replace selection without sending");
+            chat.Prompt.Clear();
             var detector=new Microphone.Utterance();
             var silence=new byte[3200];
             var sound=Enumerable.Repeat((byte)8,3200).ToArray();
             detector.Add(sound);detector.Add(sound);
+            Check(detector.Level>0 && detector.Level<=1,"bounded microphone signal");
             for (int i=0;i<10;i++) detector.Add(silence);
-            Check(detector.HasSpeech && !detector.Complete,"voice tolerates a brief pause");
+            Check(detector.HasSpeech && !detector.Complete && detector.Level==0,"voice tolerates a brief pause");
             detector.Add(silence);
             Check(detector.Complete,"voice finishes after a pause");
             detector=new Microphone.Utterance();
