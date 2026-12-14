@@ -9,3 +9,6 @@ obj/
 *.lnk
 *.pfx
 *.pdb
+macos/.build/
+macos/.swiftpm/
+.DS_Store

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>download.neural.arcane.desktop</string>
+<key>CFBundleName</key><string>Arcane</string>
+<key>CFBundleExecutable</key><string>ArcaneDesktop</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSMicrophoneUsageDescription</key><string>Dictate a message to review before sending.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Turn your voice into a draft on this Mac.</string>
+<key>NSLocalNetworkUsageDescription</key><string>Connect to the Arcane server you choose.</string>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+</dict></plist>

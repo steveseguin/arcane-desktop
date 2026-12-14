@@ -1,0 +1,228 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+@main
+struct Desktop: App {
+    var body: some Scene {
+        Window("Arcane", id:"chat") {
+            Conversation().frame(minWidth:390,minHeight:390)
+        }.defaultSize(width:620,height:660)
+    }
+}
+
+struct Conversation: View {
+    @StateObject private var voice = Voice()
+    @State private var address = "http://127.0.0.1:8001"
+    @State private var key = ""
+    @State private var compatible = false
+    @State private var vision = false
+    @State private var server: Server?
+    @State private var model: Model?
+    @State private var choices = [String]()
+    @State private var selected = ""
+    @State private var draft = ""
+    @State private var photo: Data?
+    @State private var history = [Message]()
+    @State private var pinned = false
+    @State private var read = false
+    @State private var issue = ""
+    @State private var job: Task<Void, Never>?
+    @State private var active = UUID()
+    @State private var disconnect = false
+    @State private var window: NSWindow?
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:12) {
+            HStack {
+                Label("Arcane",systemImage:"waveform.circle.fill").font(.title2.bold()).foregroundStyle(.indigo)
+                if let model { Text(model.name).lineLimit(1).truncationMode(.middle) }
+                Spacer()
+                Button { pinned.toggle(); window?.level = pinned ? .floating : .normal }
+                    label: { Image(systemName:pinned ? "pin.fill":"pin") }.help("Keep above other apps")
+                if server != nil { Button("Disconnect") { disconnect = true } }
+            }
+            if server == nil { setup }
+            else {
+                Divider()
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment:.leading,spacing:18) {
+                            if history.isEmpty { Text("What would you like to do?").font(.title2).padding(.vertical) }
+                            ForEach(history) { item in
+                                VStack(alignment:.leading,spacing:5) {
+                                    Text(item.role=="user" ? "You":"Arcane").font(.headline)
+                                    if let data = item.photo, let image=NSImage(data:data) {
+                                        Image(nsImage:image).resizable().scaledToFit().frame(height:85)
+                                    }
+                                    Text(item.text.isEmpty ? "Thinking…":item.text).textSelection(.enabled)
+                                    if item.interrupted { Text("Stopped").foregroundStyle(.secondary) }
+                                    if item.role == "assistant" && !item.text.isEmpty && job == nil {
+                                        Button("Read aloud") { voice.stop(); voice.say(item.text,done:true) }
+                                    }
+                                }.frame(maxWidth:.infinity,alignment:.leading).id(item.id)
+                            }
+                        }
+                    }.onChange(of:history.last?.text) { _,_ in if let id=history.last?.id { proxy.scrollTo(id,anchor:.bottom) } }
+                }
+                if let data=photo, let image=NSImage(data:data) {
+                    HStack {
+                        Image(nsImage:image).resizable().scaledToFit().frame(height:66)
+                        Button("Remove photo") { photo=nil }
+                    }
+                }
+                TextField("Message Arcane…",text:$draft,axis:.vertical).lineLimit(1...6).textFieldStyle(.roundedBorder)
+                    .onSubmit { send() }.disabled(job != nil)
+                HStack {
+                    Button { microphone() } label: { Image(systemName:voice.listening ? "mic.fill":"mic") }
+                        .help("Dictate on this Mac").disabled(job != nil)
+                    if model?.images == true {
+                        Menu("Show") {
+                            Button("Choose photo…") { pickPhoto() }
+                            Button("Choose window…") { captureWindow() }
+                        }.disabled(job != nil)
+                    }
+                    Toggle("Read replies",isOn:$read).onChange(of:read) { _,on in if !on { voice.stop() } }
+                    Spacer()
+                    Button("Send") { send() }.keyboardShortcut(.return,modifiers:.command)
+                        .disabled(job != nil || (draft.isEmpty && photo==nil)).buttonStyle(.borderedProminent)
+                }
+                Text(voice.listening ? "Listening on this Mac. Review before sending." :
+                        "Send shares this chat and attached images with "+address).font(.caption).foregroundStyle(.secondary)
+            }
+            if !issue.isEmpty || !voice.error.isEmpty {
+                Text(issue.isEmpty ? voice.error:issue).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            HStack {
+                if job != nil { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Stop") { stop() }.keyboardShortcut(.escape,modifiers:[])
+            }
+        }
+        .padding(18).background(WindowReader { window=$0 })
+        .onDisappear { stop() }
+        .onReceive(NotificationCenter.default.publisher(for:NSWindow.didMiniaturizeNotification)) { note in
+            if note.object as? NSWindow === window { stop() }
+        }
+        .confirmationDialog("Disconnect and clear this chat and draft?",isPresented:$disconnect) {
+            Button("Disconnect",role:.destructive) {
+                stop(); server?.close(); server=nil; model=nil; choices=[]; key=""; draft=""; photo=nil; history=[]
+            }
+        }
+    }
+
+    @ViewBuilder private var setup: some View {
+        Spacer()
+        Text("Connect to Arcane").font(.title.bold())
+        Text("Use your Arcane computer for inference and this Mac for speech.").foregroundStyle(.secondary)
+        VStack(alignment:.leading) {
+            TextField("Arcane server",text:$address).textFieldStyle(.roundedBorder).onChange(of:address) { _,_ in choices=[]; key="" }
+            DisclosureGroup("Connection options") {
+                VStack(alignment:.leading) {
+                    SecureField("API key for this session, if needed",text:$key)
+                    Toggle("Use another OpenAI-compatible endpoint",isOn:$compatible)
+                        .onChange(of:compatible) { _,_ in choices=[]; key=""; vision=false }
+                    if compatible { Toggle("The selected model accepts images",isOn:$vision) }
+                }.padding(.top,6)
+            }
+            if !choices.isEmpty {
+                Picker("Model",selection:$selected) { ForEach(choices,id:\.self) { id in Text(id).tag(id) } }
+                if selected.hasSuffix("+ctx") { Text("This model can save notes on the server.") }
+            }
+            Button(choices.isEmpty ? "Find models":"Connect") { connect() }.buttonStyle(.borderedProminent)
+        }.disabled(job != nil)
+        Spacer()
+    }
+
+    private func stop() {
+        active=UUID()
+        job?.cancel(); job=nil; voice.stop()
+        if history.last?.role=="assistant" && history.last?.interrupted==true && history.last?.text=="" {
+            history.removeLast()
+            if let last=history.popLast() { draft=last.text; photo=last.photo }
+        }
+    }
+
+    private func run(_ work:@escaping () async throws -> Void) {
+        guard job==nil else { return }
+        issue=""
+        let id=UUID()
+        active=id
+        job=Task { @MainActor in
+            guard active==id else { return }
+            do { try await work() }
+            catch {
+                guard active==id else { return }
+                issue=error.localizedDescription
+                stop()
+            }
+            if active==id { job=nil }
+        }
+    }
+    private func connect() {
+        run {
+            let host = try Server(address,compatible:compatible,key:key)
+            do {
+                if choices.isEmpty {
+                    let ids = try await host.models()
+                    try Task.checkCancellation()
+                    choices=ids; selected=ids[0]
+                    if ids.count>1 || selected.hasSuffix("+ctx") { host.close(); return }
+                }
+                let next = try await host.select(selected,allowImages:vision)
+                try Task.checkCancellation()
+                model=next; server=host
+            } catch { host.close(); throw error }
+        }
+    }
+    private func microphone() {
+        if voice.listening { voice.stop(); return }
+        let prefix=draft.isEmpty ? "" : draft+" "
+        Task { await voice.dictate { draft=prefix+$0 } }
+    }
+    private func pickPhoto() {
+        let dialog=NSOpenPanel()
+        dialog.allowedContentTypes=[.jpeg,.png]
+        if dialog.runModal() == .OK, let url=dialog.url, let image=NSImage(contentsOf:url) {
+            do { photo=try Photos.jpeg(image) } catch { issue=error.localizedDescription }
+        }
+    }
+    private func captureWindow() {
+        voice.stop()
+        run {
+            let picture=try await Photos.window()
+            try Task.checkCancellation()
+            if let picture { photo=picture }
+        }
+    }
+    private func send() {
+        guard let model, let server, job==nil, !draft.isEmpty || photo != nil else { return }
+        let images=history.compactMap(\.photo).reduce(0) { $0+$1.count } + (photo?.count ?? 0)
+        guard images <= 32*1024*1024 else { issue="Start a fresh chat for more pictures."; return }
+        voice.stop()
+        history.append(Message(role:"user",text:draft.isEmpty ? "Describe the image.":draft,photo:photo))
+        draft=""; photo=nil
+        let context=history
+        history.append(Message(role:"assistant",text:"",interrupted:true))
+        let index=history.count-1
+        run {
+            try await server.answer(context,model:model,voice:read) { text in
+                guard !Task.isCancelled else { return }
+                history[index].text=text
+                if read { voice.say(text,done:false) }
+            }
+            try Task.checkCancellation()
+            history[index].interrupted=false
+            if read { voice.say(history[index].text,done:true) }
+        }
+    }
+}
+
+struct WindowReader: NSViewRepresentable {
+    let ready: (NSWindow?) -> Void
+    func makeNSView(context: Context) -> NSView {
+        let view=NSView()
+        DispatchQueue.main.async { ready(view.window) }
+        return view
+    }
+    func updateNSView(_ nsView:NSView,context:Context) {}
+}
