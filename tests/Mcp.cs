@@ -55,6 +55,19 @@ internal static partial class Smoke
             chat.ServicesPanel(false);
         }
         try {
+            var entered=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var finish=new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (var probe=new McpPipe(pipe,(_,args,ct)=>{entered.TrySetResult(true); return finish.Task;})) {
+                var firstCall=Call("list_chats");
+                await entered.Task;
+                try {
+                    Check(Json.Str(Data(await Call("list_chats")),"code")=="busy","MCP blocks overlapping work");
+                } finally { finish.SetResult(new {ready=true}); }
+                Check(Json.Flag(await firstCall,"ready"),"original MCP call finished");
+                for (int i=0;i<64;i++)
+                    if (!Json.Flag(await Call("list_chats"),"ready")) throw new Exception("Sequential MCP call reported busy");
+                Check(true,"MCP accepts 64 immediate sequential calls");
+            }
             Check(Failed(Args(await chat.McpCall("arcane_get_status",Args(null),token))),"MCP starts disabled");
             var setup=Json.Get(Json.Get(Json.Read(ChatWindow.McpSetup()),"mcpServers"),"arcane");
             Check(Json.Str(setup,"command")==typeof(Smoke).Assembly.Location && ((object[])Json.Get(setup,"args")).Single().Equals("--arcane-mcp"),

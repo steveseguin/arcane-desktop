@@ -80,7 +80,16 @@ namespace ArcaneDesktop
                     var task=dispatch(tool.Name,Json.Get(request,"arguments"),stop.Token);
                     if (await Task.WhenAny(disconnected,task)==disconnected) stop.Cancel();
                     var response=await task;
-                    if (!stop.IsCancellationRequested) await Write(stream,response,stop.Token);
+                    if (!stop.IsCancellationRequested) {
+                        var bytes=Encode(response);
+                        // The client can submit its next call as soon as it reads
+                        // the reply, before our final write continuation runs.
+                        if (reserved) {
+                            Interlocked.Exchange(ref active,0);
+                            reserved=false;
+                        }
+                        await WriteBytes(stream,bytes,stop.Token);
+                    }
                 } catch (Exception) { /* Closed connection or invalid private frame. */ }
                 finally {
                     if (reserved) Interlocked.Exchange(ref active,0);
@@ -108,11 +117,16 @@ namespace ArcaneDesktop
             await ReadBytes(stream,bytes,token);
             return Json.Read(new UTF8Encoding(false,true).GetString(bytes));
         }
-        static async Task Write(Stream stream,object value,CancellationToken token)
+        static byte[] Encode(object value)
         {
             byte[] data=Encoding.UTF8.GetBytes(Json.Write(value));
             if (data.Length>McpTools.MaxFrame)
                 data=Encoding.UTF8.GetBytes(Json.Write(McpTools.Failure("too_large","Use a shorter request.")));
+            return data;
+        }
+        static Task Write(Stream stream,object value,CancellationToken token) => WriteBytes(stream,Encode(value),token);
+        static async Task WriteBytes(Stream stream,byte[] data,CancellationToken token)
+        {
             await stream.WriteAsync(BitConverter.GetBytes(data.Length),0,4,token);
             await stream.WriteAsync(data,0,data.Length,token);
         }
