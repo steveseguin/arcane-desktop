@@ -189,6 +189,9 @@ namespace ArcaneDesktop
                     int count=History.Count;
                     ShowLibrary(false);
                     await Run(Text("prompt"),allowApps:false,external:token);
+                    if (History.Count==count+2 && History.Last().HitReplyLimit>0)
+                        return McpTools.Failure("incomplete","Reply limit reached ("+History.Last().HitReplyLimit+
+                            " tokens). Check arcane_get_chat for partial output. Ask for a shorter answer or increase the reply limit.");
                     if (History.Count!=count+2 || History.Last().Notice!=null || History.Last().Calls.Count!=0)
                         return McpTools.Failure("incomplete","Review the last response in Desktop before trying again.");
                     return Ok(new {id=McpId(History),text=History.Last().Text});

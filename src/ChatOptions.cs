@@ -15,6 +15,7 @@ namespace ArcaneDesktop
         readonly List<List<Turn>> localChats = new List<List<Turn>>();
         List<Turn> localHistory;
         Generation localOptions;
+        TextBox invalidOption;
         int sessionLimit, localLimit;
         Features Caps => server?.Caps ?? Engine?.Caps ?? new Features();
         bool PanelOpen(string id) => Get<Grid>(id).Visibility == Visibility.Visible;
@@ -22,6 +23,9 @@ namespace ArcaneDesktop
         void InitializeOptions()
         {
             sessionLimit = settings.Limit;
+            Get<Grid>("OptionsOverlay").AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((_,e)=>{
+                if (e.OriginalSource==invalidOption) ClearOptionError();
+            }));
             Get<ComboBox>("Thinking").ItemsSource = new[] {"Auto","Off","On"};
             Get<ComboBox>("InputMode").SelectionChanged += (_,e) => UpdateOptionInputs();
             Get<ComboBox>("Budget").ItemsSource = Preferences.Limits;
@@ -178,12 +182,19 @@ namespace ArcaneDesktop
             }
         }
 
+        void ClearOptionError()
+        {
+            invalidOption?.ClearValue(Control.BorderBrushProperty);
+            invalidOption=null;
+            Label("OptionError").Text="";
+        }
+
         internal void EditOptions(Generation opt,int budget)
         {
             var caps = Caps;
             Get<Grid>("Workspace").IsEnabled = false;
             Get<Grid>("OptionsOverlay").Visibility = Visibility.Visible;
-            Label("OptionError").Text = "";
+            ClearOptionError();
             Label("Capabilities").Text = (server?.Model ?? Engine?.Architecture ?? "Load a model to see its controls")
                 + "  ·  " + caps.Inputs + (caps.Thinking ? " · Thinking" : "") + (caps.Tools ? " · Tools" : "");
             Button("ResetOptions").ToolTip = "Reset this form to greedy chat with Auto thinking and " +
@@ -217,28 +228,39 @@ namespace ArcaneDesktop
             Check("Resume").IsChecked=opt.Resume;
             Get<TextBox>("Tools").Text = caps.Tools ? opt.ToolText : "";
             UpdateOptionInputs();
+            Get<ScrollViewer>("OptionsScroll").ScrollToTop();
+            input.Focus();
         }
 
         internal void ApplyOptions()
         {
+            ClearOptionError();
             string Value(string id) => Get<TextBox>(id).Text.Trim();
             double Number(string id) {
                 if (!double.TryParse(Value(id), NumberStyles.Float, CultureInfo.InvariantCulture, out double n) ||
-                    double.IsNaN(n) || double.IsInfinity(n)) throw new ArgumentException("Enter a number for " + id + ".");
+                    double.IsNaN(n) || double.IsInfinity(n))
+                    throw new Generation.InvalidSampling(id,"Enter a number for " +
+                        System.Windows.Automation.AutomationProperties.GetName(Field(id)) + ". Use a decimal point.");
                 return n;
             }
+            long Whole(string id,string label,long max) {
+                if (!long.TryParse(Value(id),NumberStyles.Integer,CultureInfo.InvariantCulture,out var n) || n>max)
+                    throw new Generation.InvalidSampling(id,"Enter a whole number for "+label+".");
+                return n;
+            }
+            Generation opt=null;
             try {
                 string input = (string)Get<ComboBox>("InputMode").SelectedItem;
                 if (History.Count > 0 && History[History.Count-1].Calls.Count > 0 && input != "Chat")
                     throw new ArgumentException("Finish the pending tool requests or start a new chat first.");
-                var opt = new Generation {
+                opt = new Generation {
                     Resume = server?.CanResume==true && Check("Resume").IsEnabled && Check("Resume").IsChecked==true,
                     Input = input, SystemPrompt = input == "Chat" ? Value("SystemPrompt") : "",
                     Thinking = (string)Get<ComboBox>("Thinking").SelectedItem,
                     Format = (string)Get<ComboBox>("Format").SelectedItem, SchemaText = Value("Schema"),
                     Temperature = Number("Temperature"), TopP = Number("TopP"), MinP = Number("MinP"),
-                    Penalty = Number("Penalty"), TopK = int.Parse(Value("TopK"),CultureInfo.InvariantCulture),
-                    Seed = Value("Seed") == "" ? (long?)null : long.Parse(Value("Seed"),CultureInfo.InvariantCulture),
+                    Penalty = Number("Penalty"), TopK = (int)Whole("TopK","Top K",int.MaxValue),
+                    Seed = Value("Seed") == "" ? (long?)null : Whole("Seed","the seed",long.MaxValue),
                     ToolText = input == "Chat" ? Value("Tools") : ""
                 };
                 opt.Validate(Caps);
@@ -246,7 +268,23 @@ namespace ArcaneDesktop
                 sessionLimit = (int)Get<ComboBox>("Budget").SelectedItem;
                 CloseOptions();
                 Refresh();
-            } catch (Exception ex) { Label("OptionError").Text = ex.Message; }
+            } catch (Exception ex) {
+                Label("OptionError").Text = ex.Message;
+                if (ex is Generation.InvalidSampling sampling) {
+                    Get<Expander>("Sampling").IsExpanded=true;
+                    invalidOption=Field(sampling.Field);
+                    invalidOption.SelectAll();
+                } else if (opt?.Format=="JSON schema" && Json.Str(opt.Schema,"type")!="object") invalidOption=Field("Schema");
+                else if (opt!=null && opt.ToolText.Length>0) {
+                    Get<Expander>("ToolArea").IsExpanded=true;
+                    invalidOption=Field("Tools");
+                }
+                if (invalidOption!=null) {
+                    invalidOption.BorderBrush=Label("OptionError").Foreground;
+                    invalidOption.Focus();
+                    invalidOption.BringIntoView();
+                }
+            }
         }
 
         void EndOperation()

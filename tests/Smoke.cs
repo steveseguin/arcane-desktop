@@ -33,6 +33,50 @@ internal static partial class Smoke
         using (var file = File.Create(Path.Combine("build", name + ".png"))) png.Save(file);
     }
 
+    static void CheckListNavigation(Window win,string list,string back)
+    {
+        var scroll=(ScrollViewer)win.FindName(list);
+        var button=(Button)win.FindName(back);
+        Snapshot(win,list.ToLowerInvariant()+"-compact",844,580);
+        scroll.ScrollToBottom();
+        Snapshot(win,list.ToLowerInvariant()+"-end",844,580);
+        Check(scroll.VerticalOffset>0 && button.ActualHeight>0 && !scroll.IsAncestorOf(button) &&
+            button.TranslatePoint(new Point(),(UIElement)win.Content).Y>=0 &&
+            button.TranslatePoint(new Point(0,button.ActualHeight),scroll).Y<=0,
+            list+" keeps Back to chat above the list while scrolling");
+    }
+
+    static void CheckEscape()
+    {
+        var chat=FreshWindow();
+        var win=chat.Window;
+        win.ShowInTaskbar=win.ShowActivated=false;
+        win.Opacity=0;
+        win.Show();
+        try {
+            chat.EditOptions(chat.Options,256);
+            var picker=(ComboBox)win.FindName("InputMode");
+            var options=(Grid)win.FindName("OptionsOverlay");
+            void Escape() {
+                var key=new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                    PresentationSource.FromVisual(win),Environment.TickCount,System.Windows.Input.Key.Escape)
+                    {RoutedEvent=System.Windows.Input.Keyboard.PreviewKeyDownEvent};
+                picker.RaiseEvent(key);
+                if (key.Handled) return;
+                key.RoutedEvent=System.Windows.Input.Keyboard.KeyDownEvent;
+                picker.RaiseEvent(key);
+            }
+            // Exercise the routed event without opening a popup over the user's desktop.
+            System.Windows.Input.KeyEventHandler consume=(_,e)=>e.Handled=true;
+            picker.KeyDown+=consume;
+            Escape();
+            Check(options.Visibility==Visibility.Visible,"Escape handled by a picker leaves the options open");
+            picker.KeyDown-=consume;
+            Escape();
+            Check(options.Visibility==Visibility.Collapsed,"unhandled Escape closes options");
+        } finally { win.Close(); }
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -208,6 +252,7 @@ internal static partial class Smoke
         if (args.Length == 2 && args[0] == "--server") { await ServerCheck(args[1]); return; }
         if (args.Length == 1 && args[0]=="--voice-check") { await VoiceCheck(); return; }
         await CheckFeatures();
+        CheckEscape();
         await CheckMcp();
         DesktopChecks();
         await CreationChecks();
@@ -289,6 +334,7 @@ internal static partial class Smoke
             await chat.Scan();
             Snapshot(win, "library", 1120, 724);
             Snapshot(win, "library-small", 844, 580);
+            CheckListNavigation(win,"Library","Back");
             Check(((StackPanel)win.FindName("CatalogRows")).Children.Count == Catalog.Choices.Length, "library with offline catalog");
             chat.ShowLibrary(false);
             chat.Settings(true);

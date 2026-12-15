@@ -58,6 +58,10 @@ Press **Enter** to send, **Shift+Enter** for a new line and **Ctrl+N** for a new
 
 Switching chats keeps drafts, cursor position and unsent attachments in memory until you quit or delete the chat. [How switching, prompt reuse and ctxkeeper work](docs/context.md) explains what survives a model unload.
 
+On Windows builds from main, **Retry** keeps the previous exchange if you stop it or the connection drops. If an answer hits the reply limit, choose **Change limit**, increase **Reply limit (tokens)** and apply the change before retrying.
+
+If a new message fails before the first response arrives, Desktop restores your original draft, selection and files. Use the **×** on a file to remove just that attachment.
+
 Chats stay in memory by default. **Save chats** opts in to a Windows account-protected file at `%LOCALAPPDATA%\Arcane Desktop\settings.chats` using DPAPI. It keeps up to 30 recent, complete local text conversations within 2 MiB, up to 512 messages each. The snapshot includes eligible open chats. Chats with media, raw turns, tool calls or interrupted replies are skipped. Server sessions, separate reasoning, system prompts and unsent drafts are excluded. A response can still quote sensitive content.
 
 Reopen a saved chat and choose a model to continue. The next message includes prior visible turns. Turn saving off to delete the file, or use the trash icon to clear the active chat list including saved chats in local mode. Uninstalling leaves user data, models and the separate engine in place. `settings.txt` contains only the engine path, GPU index, context size and reply limit.

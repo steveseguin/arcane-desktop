@@ -13,7 +13,7 @@ namespace ArcaneDesktop
 {
     internal sealed partial class ChatWindow
     {
-        bool InLibrary => Get<ScrollViewer>("Library").Visibility == Visibility.Visible;
+        bool InLibrary => Get<DockPanel>("LibraryPage").Visibility == Visibility.Visible;
         int scan;
 
         void InitializeLibrary()
@@ -40,16 +40,15 @@ namespace ArcaneDesktop
         internal void ShowLibrary(bool show)
         {
             if (show) FullWindow();
-            Get<ScrollViewer>("Gallery").Visibility = Visibility.Collapsed;
+            Get<DockPanel>("GalleryPage").Visibility = Visibility.Collapsed;
             Button("CreationsButton").Foreground = Brush("Ink");
-            var library = Get<ScrollViewer>("Library");
-            library.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            Get<DockPanel>("LibraryPage").Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             Get<StackPanel>("Composer").Visibility = show ? Visibility.Collapsed : Visibility.Visible;
             Get<ScrollViewer>("Scroll").Visibility = show ? Visibility.Collapsed : Visibility.Visible;
             Button("LibraryButton").Foreground = Brush(show ? "Violet" : "Ink");
             Refresh();
             if (show) {
-                library.ScrollToTop();
+                Get<ScrollViewer>("Library").ScrollToTop();
                 _ = Scan();
             } else {
                 scan++;

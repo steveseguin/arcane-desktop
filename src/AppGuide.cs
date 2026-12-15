@@ -92,7 +92,7 @@ namespace ArcaneDesktop
             var dialog=AppWindow(title);
             dialog.Content=new ScrollViewer {Content=stack,Background=Window.Background,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
             stack.Children.Add(new TextBlock {Text=title,FontSize=22,FontWeight=FontWeights.SemiBold});
-            dialog.PreviewKeyDown+=(_,e)=>{ if (e.Key==System.Windows.Input.Key.Escape) dialog.Close(); };
+            dialog.KeyDown+=(_,e)=>{ if (e.Key==System.Windows.Input.Key.Escape && !e.IsRepeat) dialog.Close(); };
             return dialog;
         }
 

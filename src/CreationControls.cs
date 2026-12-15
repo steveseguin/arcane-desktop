@@ -17,7 +17,7 @@ namespace ArcaneDesktop
     {
         Creations creations;
         bool LocalChat => server == null && !Options.Raw && !Options.Structured && Options.ToolText.Length == 0;
-        bool InGallery => Get<ScrollViewer>("Gallery").Visibility == Visibility.Visible;
+        bool InGallery => Get<DockPanel>("GalleryPage").Visibility == Visibility.Visible;
         static string CurrentFile(IEnumerable<Turn> chat) => chat.LastOrDefault(t => t.Creation != null)?.Creation;
         static string Folder(IEnumerable<Turn> chat) => Path.GetDirectoryName(CurrentFile(chat));
         string ChatName(List<Turn> chat)
@@ -378,9 +378,8 @@ namespace ArcaneDesktop
         {
             if (Busy || server != null) return;
             ShowLibrary(false);
-            var gallery = Get<ScrollViewer>("Gallery");
-            gallery.Visibility=Visibility.Visible;
-            gallery.ScrollToTop();
+            Get<DockPanel>("GalleryPage").Visibility=Visibility.Visible;
+            Get<ScrollViewer>("Gallery").ScrollToTop();
             Get<StackPanel>("Composer").Visibility=Get<ScrollViewer>("Scroll").Visibility=Visibility.Collapsed;
             Button("CreationsButton").Foreground=Brush("Violet");
             Label("Location").Text=@"Documents\Arcane Creations";

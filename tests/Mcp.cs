@@ -124,6 +124,20 @@ internal static partial class Smoke
             chat.Prompt.Clear();
             Check(Json.Str(await Run("send_message",new {prompt="hello"}),"text")=="Ready" && chat.History.Count==2,
                 "visible chat receives an explicitly requested turn");
+            fixture.LengthLimit=true;
+            await Run("set_chat_options",new {limit=128});
+            var limited=await Call("send_message",new {prompt="Name a color."});
+            Check(Failed(limited) && Json.Str(Data(limited),"message").Contains("128 tokens") && chat.History.Last().Text=="Ready",
+                "MCP explains a reply cutoff without discarding the partial answer");
+            Snapshot(chat.Window,"reply-limit",844,580);
+            var messages=(StackPanel)chat.Window.FindName("Messages");
+            var last=(StackPanel)((Border)messages.Children[messages.Children.Count-1]).Child;
+            var change=last.Children.OfType<DockPanel>().SelectMany(row=>row.Children.OfType<Button>())
+                .Single(b=>Equals(b.Content,"Change limit"));
+            change.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(((Grid)chat.Window.FindName("OptionsOverlay")).Visibility==Visibility.Visible &&
+                (int)((ComboBox)chat.Window.FindName("Budget")).SelectedItem==128,"cutoff offers the current reply limit in chat options");
+            ((Button)chat.Window.FindName("CloseOptions")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Enable(false);
             Check(!ServiceOptions.Read(settings.ServicePath).Mcp,"disable persists immediately");
             try { await Call("get_status");throw new Exception("MCP still listening"); }

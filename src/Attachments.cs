@@ -135,23 +135,27 @@ namespace ArcaneDesktop
             var list = Get<WrapPanel>("Attachments");
             list.Children.Clear();
             foreach (var file in pending) {
-                var content = new DockPanel();
-                if (file.Preview != null) content.Children.Add(new Image { Source = file.Preview, Width = 32, Height = 32, Margin = new Thickness(0,0,6,0) });
-                var remove = new TextBlock { Text = " ×", VerticalAlignment = VerticalAlignment.Center };
-                DockPanel.SetDock(remove,Dock.Right);
-                content.Children.Add(remove);
-                content.Children.Add(new TextBlock { Text = file.Name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
-                var chip = new Button { Content = content,
-                    ToolTip = "Remove " + file.Name, MaxWidth = 192, Foreground = Brush("Violet"), FontSize = 13, Padding = new Thickness(8,4,8,4) };
-                System.Windows.Automation.AutomationProperties.SetName(chip,"Remove " + file.Name);
-                chip.Click += (_,e) => { pending.Remove(file); ShowFiles(); };
-                list.Children.Add(chip);
+                // Keep each action next to its file even when the row wraps.
+                var content = new StackPanel { Orientation=Orientation.Horizontal };
+                list.Children.Add(new Border { Child=content,Background=Brush("Pale"),CornerRadius=new CornerRadius(9),
+                    Margin=new Thickness(0,0,6,5),Padding=new Thickness(file.Preview==null ? 9 : 4,3,3,3) });
+                if (file.Preview!=null) content.Children.Add(new Image { Source=file.Preview,Width=28,Height=28,Margin=new Thickness(0,0,6,0) });
+                content.Children.Add(new TextBlock { Text=file.Name,ToolTip=file.Name,MaxWidth=130,FontSize=13,
+                    TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center });
                 if (file.Kind == "audio" && server?.Transcriptions==true) {
-                    var speech = new Button { Content = "Transcribe", ToolTip = "Send this recording to " + server.Address,
-                        Foreground = Brush("Violet"), FontSize = 13, Padding = new Thickness(6,4,6,4) };
-                    speech.Click += async (_,e) => await Transcribe(file);
-                    list.Children.Add(speech);
+                    var speech=ActionButton("Transcribe",async ()=>await Transcribe(file));
+                    speech.ToolTip="Send "+file.Name+" to "+server.Address;
+                    System.Windows.Automation.AutomationProperties.SetName(speech,"Transcribe "+file.Name);
+                    content.Children.Add(speech);
                 }
+                var remove=ActionButton("×",()=>{ pending.Remove(file); ShowFiles(); Prompt.Focus(); });
+                remove.Width=remove.Height=28;
+                remove.FontSize=17;
+                remove.Foreground=Brush("Muted");
+                remove.Padding=new Thickness(0);
+                remove.ToolTip="Remove "+file.Name;
+                System.Windows.Automation.AutomationProperties.SetName(remove,"Remove "+file.Name);
+                content.Children.Add(remove);
             }
             UpdateSend();
         }
@@ -165,7 +169,7 @@ namespace ArcaneDesktop
                 string text = await server.Transcribe(file,cancel.Token);
                 cancel.Token.ThrowIfCancellationRequested();
                 if (string.IsNullOrWhiteSpace(text)) throw new IOException("No speech detected.");
-                Prompt.Text += (Prompt.Text.Length > 0 ? "\n" : "") + text;
+                Draft(Prompt.Text + (Prompt.Text.Length > 0 ? "\n" : "") + text);
                 pending.Remove(file);
                 ShowFiles();
             } catch (Exception ex) { Notice(cancel.IsCancellationRequested ? "Transcription cancelled." : ex.Message); }

@@ -41,7 +41,7 @@ async def run(engine, model):
             assert (await call("get_draft")).structuredContent["text"] == "Draft preserved"
             await call("new_chat")
             await call("set_chat_options", limit=128, temperature=0)
-            response = await call("send_message", prompt="Name a color.")
+            response = await call("send_message", prompt="Name a color. Answer in one word.")
             assert response.structuredContent["text"]
             await call("branch_chat")
             assert len((await call("list_chats")).structuredContent["chats"]) == 3
@@ -74,6 +74,18 @@ async def run(engine, model):
             await call("load_model", id=selected["id"])
             assert (await call("generate", prompt="Say hello", max_tokens=32)).structuredContent["text"]
             print("PASS cancellation, model reload and recovery")
+            # Tiny models sometimes give a long list for an unconstrained request.
+            await call("new_chat")
+            await call("set_chat_options", limit=128, temperature=0)
+            color = await call_raw(session, "send_message", prompt="Name a color.")
+            if color.isError:
+                assert color.structuredContent["code"] == "incomplete" and "128 tokens" in color.structuredContent["message"]
+                chat = (await call("get_chat")).structuredContent
+                assert chat["total"] == 2 and chat["turns"][1]["text"]
+                print("PASS reply limit explained and partial answer retained")
+            else:
+                assert color.structuredContent["text"]
+                print("PASS open-ended color question")
     finally:
         if host.poll() is None:
             host.stdin.close()

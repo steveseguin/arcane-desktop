@@ -112,20 +112,27 @@ namespace ArcaneDesktop
                         ToolTip = "Output tokens per second including prompt processing. Context includes prompt and output tokens." });
                 if (turn.Calls.Count != 0) ToolRequests(panel, turn, last);
                 if (!string.IsNullOrEmpty(turn.Notice)) {
-                    panel.Children.Add(new TextBlock { Foreground = Brushes.SaddleBrown, Text = turn.Notice,
+                    var warning=new DockPanel();
+                    if (last && turn.HitReplyLimit>0) {
+                        var change=ActionButton("Change limit",()=>{
+                            if (Busy || turn!=History.LastOrDefault()) return;
+                            FullWindow();
+                            EditOptions(Options,sessionLimit);
+                            Get<ComboBox>("Budget").Focus();
+                        });
+                        AutomationProperties.SetName(change,"Change reply limit");
+                        DockPanel.SetDock(change,Dock.Right);
+                        warning.Children.Add(change);
+                    }
+                    warning.Children.Add(new TextBlock { Foreground = Brushes.SaddleBrown, Text = turn.Notice,
                         TextWrapping = TextWrapping.Wrap, FontSize = 13, Margin = new Thickness(2,8,2,4) });
+                    panel.Children.Add(warning);
                 }
                 if (turn.Creation == null && last && History.Count >= 2 && History[History.Count-2].Role == "user") {
                     var retry = ActionButton("Retry", async () => {
                         if (Busy || turn != History.LastOrDefault()) return;
                         if (Prompt.Text.Length > 0 || pending.Count > 0) { Notice("Send or clear your draft before retrying."); return; }
-                        var question = History[History.Count-2];
-                        History.RemoveRange(History.Count-2,2);
-                        if (History.Count == 0) chats.Remove(History);
-                        SelectChat(History);
-                        Draft(question.Text);
-                        AddFiles(question.Files);
-                        await SendMessage(question);
+                        await SendMessage(History[History.Count-2]);
                     });
                     retry.HorizontalAlignment = HorizontalAlignment.Left;
                     retry.Margin = new Thickness(0,6,0,0);

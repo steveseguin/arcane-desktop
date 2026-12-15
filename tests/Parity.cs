@@ -98,7 +98,7 @@ internal static partial class Smoke
         internal string Access;
         internal bool SingleModel, Daemon;
         internal string Checkpoint, Selector;
-        internal bool Incomplete;
+        internal bool Incomplete, Refuse, WaitForStop, LengthLimit;
         static string Event(object delta) => "data: " + Json.Write(new {choices=new[] {new {delta}}}) + "\n\n";
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
@@ -130,7 +130,10 @@ internal static partial class Smoke
                 Session=req.Headers.TryGetValues("X-Ctx-Session",out var sessions) ? sessions.Single() : null;
                 Checkpoint=req.Headers.TryGetValues("X-Arcane-Session",out var keys) ? keys.Single() : null;
                 Request = await req.Content.ReadAsStringAsync();
+                if (Refuse) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) {Content=new StringContent("Try later")};
+                if (WaitForStop) await Task.Delay(10000,ct);
                 body = Event(new {reasoning_content="test"}) + Event(new {content="Ready"});
+                if (LengthLimit) body+="data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n";
                 if (Request.Contains("\"tools\":") && !Request.Contains("\"role\":\"tool\"")) {
                     body = Event(new { tool_calls = new[] {new {index=0,id="c1",function=new {name="time", arguments="{"}}} }) +
                         Event(new { tool_calls = new[] {new { index=0,function=new {arguments="}"}}} });
@@ -509,6 +512,30 @@ internal static partial class Smoke
         Check(((CheckBox)chat.Window.FindName("SaveChats")).Visibility == Visibility.Collapsed &&
             ((WrapPanel)chat.Window.FindName("Features")).Children.Count == 8, "server badges and local history isolation");
         Check(chat.History.Count == 0 && chat.Prompt.Text == "" && chat.Options.SystemPrompt.Length == 0, "isolate server session");
+        var options=(Grid)chat.Window.FindName("OptionsOverlay");
+        var sample=(Expander)chat.Window.FindName("Sampling");
+        var topK=(TextBox)chat.Window.FindName("TopK");
+        var topP=(TextBox)chat.Window.FindName("TopP");
+        var optionError=(TextBlock)chat.Window.FindName("OptionError");
+        chat.EditOptions(chat.Options,256);
+        topK.Text="2.5";
+        chat.ApplyOptions();
+        Check(options.Visibility==Visibility.Visible && sample.IsExpanded && topK.SelectedText=="2.5" &&
+            optionError.Text.Contains("Top K") && chat.Options.TopK==0,"invalid whole number reveals the exact sampling field");
+        topK.Text="12";
+        topP.Text="1.5";
+        sample.IsExpanded=false;
+        chat.ApplyOptions();
+        Check(sample.IsExpanded && topP.SelectedText=="1.5" && optionError.Text.Contains("Top P") &&
+            topK.Text=="12" && chat.Options.TopK==0,"range correction preserves other edits without applying them");
+        Snapshot(chat.Window,"options-invalid",844,580);
+        topP.Text="0.8";
+        Check(optionError.Text=="" && topP.BorderBrush!=optionError.Foreground,"editing the highlighted number clears the warning");
+        ((TextBox)chat.Window.FindName("Tools")).Text="[]";
+        chat.ApplyOptions();
+        Check(((Expander)chat.Window.FindName("ToolArea")).IsExpanded && optionError.Text.Contains("function"),
+            "invalid tools reopen their section");
+        Click("CloseOptions");
         var bytes = new byte[]{1,2,3};
         var audio = new Attachment("clip.ogg",bytes,server.Caps);
         chat.AddFiles(new[] {TestImage(server.Caps),new Attachment("clip.mp4",bytes,server.Caps),audio});
@@ -516,11 +543,14 @@ internal static partial class Smoke
         chat.Prompt.CaretIndex=6;
         var mediaChat=chat.History;
         var attachments=(WrapPanel)chat.Window.FindName("Attachments");
+        Button FileAction(int index,string action) =>
+            ((StackPanel)((Border)attachments.Children[index]).Child).Children.OfType<Button>()
+                .Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)==action);
         Click("NewChat");
         Check(attachments.Children.Count==0,"attachments do not leak to a new chat");
         chat.Prompt.Text="another draft";
         chat.SelectChat(mediaChat);
-        Check(chat.Prompt.CaretIndex==6 && chat.Prompt.Text=="Describe the media." && attachments.Children.Count==4,
+        Check(chat.Prompt.CaretIndex==6 && chat.Prompt.Text=="Describe the media." && attachments.Children.Count==3,
             "chat restores text, caret and files");
         Snapshot(chat.Window,"media",844,580);
         await chat.Send();
@@ -537,6 +567,51 @@ internal static partial class Smoke
         Check(session?.StartsWith("desktop-")==true,"ctxkeeper receives an opaque session key");
         Check(chat.History.Count == 2 && original != chat.History[1] && chat.History[0].Files.Count == 3,
             "retry replaces one exchange and preserves attachments");
+        var completed=chat.History.ToArray();
+        fixture.Incomplete=true;
+        await Activate("Retry");
+        Check(chat.History.SequenceEqual(completed) && attachments.Children.Count==0 &&
+            ((TextBlock)chat.Window.FindName("Notice")).Text.Contains("previous answer"),
+            "interrupted retry keeps the original exchange and clears partial output");
+        Snapshot(chat.Window,"retry-interrupted",844,580);
+        fixture.Incomplete=false;
+        fixture.WaitForStop=true;
+        var retrying=Activate("Retry");
+        chat.Stop();
+        await retrying;
+        fixture.WaitForStop=false;
+        Check(chat.History.SequenceEqual(completed) && chat.Prompt.Text=="" && attachments.Children.Count==0,
+            "stopping a retry keeps the original answer and media");
+        fixture.Refuse=true;
+        chat.Prompt.Text="  Follow up on this.  ";
+        chat.Prompt.Select(3,6);
+        chat.AddFiles(new[]{audio});
+        await chat.Send();
+        Check(chat.History.SequenceEqual(completed) && attachments.Children.Count==1 &&
+            chat.Prompt.Text=="  Follow up on this.  " && chat.Prompt.SelectionStart==3 && chat.Prompt.SelectionLength==6,
+            "failed send restores exact draft, selection and files");
+        chat.Prompt.Clear();
+        await chat.Send();
+        Check(chat.Prompt.Text=="" && attachments.Children.Count==1,"failed media-only send leaves the prompt empty");
+        fixture.Refuse=false;
+        chat.AddFiles(new[]{new Attachment("practice notes.wav",bytes,server.Caps),
+            new Attachment("Morning practice recording.ogg",bytes,server.Caps)});
+        Click("Companion");
+        Snapshot(chat.Window,"audio-compact",484,400);
+        var transcribe=FileAction(2,"Transcribe Morning practice recording.ogg");
+        Check(transcribe.TranslatePoint(new Point(),attachments).Y>30 &&
+            transcribe.TranslatePoint(new Point(0,transcribe.ActualHeight),attachments).Y<=78,
+            "wrapped recording controls fit in the compact composer");
+        transcribe.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        for (int i=0;i<100 && attachments.Children.Count==3;i++) await Task.Delay(10);
+        Check(chat.Prompt.Text=="Spoken text" && chat.Prompt.CaretIndex==chat.Prompt.Text.Length &&
+            attachments.Children.Count==2 && FileAction(0,"Transcribe clip.ogg")!=null,
+            "transcribe acts on one recording and leaves the others in the draft");
+        FileAction(1,"Remove practice notes.wav").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        FileAction(0,"Remove clip.ogg").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(attachments.Children.Count==0 && chat.Prompt.Text=="Spoken text","remove file keeps the transcript");
+        Click("Companion");
+        chat.Prompt.Clear();
         Check(await server.Transcribe(audio, CancellationToken.None) == "Spoken text", "transcript");
         chat.Options = new Generation { ToolText = "[{\"type\":\"function\",\"function\":{\"name\":\"time\",\"parameters\":{\"type\":\"object\"}}}]" };
         chat.Prompt.Text = "What time is it?";

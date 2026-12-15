@@ -51,6 +51,9 @@ async def check(directory):
         await drive("desk", "result")
         await drive("desk", "followup")
         print("PASS recovered final answer in a fresh controller, repeated refresh")
+        await received(studio, 4)
+        await drive("studio", "writing")
+        print("PASS remote stop while composing, local draft retained without Send")
 
 
 if __name__ == "__main__":

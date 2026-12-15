@@ -295,24 +295,26 @@
             <TextBlock x:Name="Privacy" Text="Local inference   ·   Chats disappear when you close Arcane" Foreground="#75788B" FontSize="12"/>
           </StackPanel>
         </StackPanel>
-        <ScrollViewer x:Name="Gallery" Grid.Row="2" Grid.RowSpan="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Background="#FCFCFE">
-          <StackPanel Margin="30,22,30,24" MaxWidth="780">
+        <DockPanel x:Name="GalleryPage" Grid.Row="2" Grid.RowSpan="2" Visibility="Collapsed" Background="#FCFCFE">
+          <StackPanel DockPanel.Dock="Top" Margin="30,16,30,12" MaxWidth="780">
             <DockPanel>
               <Button x:Name="LeaveGallery" DockPanel.Dock="Right" Content="Back to chat" Foreground="{StaticResource Violet}"/>
               <Button x:Name="OpenCreations" DockPanel.Dock="Right" Content="Open folder" Foreground="{StaticResource Violet}"/>
               <TextBlock Text="Creations" FontWeight="SemiBold" FontSize="26"/>
             </DockPanel>
-            <TextBlock x:Name="Location" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,5,0,20"/>
-            <StackPanel x:Name="Projects"/>
+            <TextBlock x:Name="Location" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,4,0,0"/>
           </StackPanel>
-        </ScrollViewer>
-        <ScrollViewer x:Name="Library" Grid.Row="2" Grid.RowSpan="2" Visibility="Collapsed"
-                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Background="#FCFCFE">
-          <StackPanel Margin="30,22,30,24" MaxWidth="780">
-            <DockPanel Margin="0,0,0,16">
-              <Button x:Name="Back" DockPanel.Dock="Right" Content="Back to chat" Padding="10,6" Foreground="{StaticResource Violet}"/>
-              <TextBlock Text="Model library" FontWeight="SemiBold" FontSize="26"/>
-            </DockPanel>
+          <ScrollViewer x:Name="Gallery" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel x:Name="Projects" Margin="30,0,30,24" MaxWidth="780"/>
+          </ScrollViewer>
+        </DockPanel>
+        <DockPanel x:Name="LibraryPage" Grid.Row="2" Grid.RowSpan="2" Visibility="Collapsed" Background="#FCFCFE">
+          <DockPanel DockPanel.Dock="Top" Margin="30,16,30,14" MaxWidth="780">
+            <Button x:Name="Back" DockPanel.Dock="Right" Content="Back to chat" Padding="10,6" Foreground="{StaticResource Violet}"/>
+            <TextBlock Text="Model library" FontWeight="SemiBold" FontSize="26"/>
+          </DockPanel>
+          <ScrollViewer x:Name="Library" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="30,0,30,24" MaxWidth="780">
             <Border Background="#F0EDFE" CornerRadius="14" Padding="17,14">
               <StackPanel>
                 <DockPanel>
@@ -338,7 +340,8 @@
             <StackPanel x:Name="CatalogRows"/>
             <TextBlock x:Name="ModelFolder" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
           </StackPanel>
-        </ScrollViewer>
+          </ScrollViewer>
+        </DockPanel>
       </Grid>
     </Grid>
     <Grid x:Name="CameraOverlay" Visibility="Collapsed" Background="#550E1026">
@@ -428,13 +431,13 @@
             <TextBlock Text="Chat options" FontWeight="SemiBold" FontSize="23"/>
           </DockPanel>
           <StackPanel DockPanel.Dock="Bottom">
-            <TextBlock x:Name="OptionError" Foreground="#A43438" TextWrapping="Wrap" MaxHeight="54"/>
+            <TextBlock x:Name="OptionError" Margin="0,6,0,0" Foreground="#A43438" TextWrapping="Wrap" MaxHeight="54" AutomationProperties.LiveSetting="Polite"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
               <Button x:Name="CloseOptions" Content="Cancel" Margin="0,0,8,0"/>
               <Button x:Name="ApplyOptions" Content="Apply to session" Style="{StaticResource Primary}"/>
             </StackPanel>
           </StackPanel>
-          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <ScrollViewer x:Name="OptionsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="0,0,6,0">
               <TextBlock x:Name="Capabilities" FontSize="13" TextWrapping="Wrap" Foreground="{StaticResource Violet}" Margin="0,0,0,11"/>
               <DockPanel Margin="0,0,0,10">

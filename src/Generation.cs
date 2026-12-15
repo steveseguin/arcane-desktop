@@ -11,6 +11,7 @@ namespace ArcaneDesktop
     {
         internal readonly string Role;
         internal string Text, Reasoning = "", Notice, ToolId, Metrics, Creation;
+        internal int HitReplyLimit;
         internal bool Raw, Building, Spoken, ReadOnce;
         internal readonly List<Attachment> Files = new List<Attachment>();
         internal readonly List<ToolCall> Calls = new List<ToolCall>();
@@ -67,6 +68,11 @@ namespace ArcaneDesktop
         internal bool Sampling => Temperature != 0 || TopP != 1 || MinP != 0 || TopK != 0 || Penalty != 1 || Seed.HasValue;
         internal object Schema;
         internal object[] Tools;
+        internal sealed class InvalidSampling : ArgumentException
+        {
+            internal readonly string Field;
+            internal InvalidSampling(string field,string message) : base(message) { Field=field; }
+        }
         internal Generation Copy() => (Generation)MemberwiseClone();
         internal Generation ForVoice(Features caps)
         {
@@ -83,9 +89,12 @@ namespace ArcaneDesktop
             if (Structured && !caps.Json) throw new ArgumentException("This worker does not support JSON mode.");
             if (Thinking != "Auto" && !caps.Thinking) throw new ArgumentException("Use Auto thinking with this model.");
             if (Structured && Thinking == "On") throw new ArgumentException("Choose Auto or Off for JSON output.");
-            if (Temperature < 0 || Temperature > 100 || TopP <= 0 || TopP > 1 || TopK < 0 || MinP < 0 ||
-                MinP >= 1 || Penalty <= 0 || Seed < 0 || Seed > 9007199254740991)
-                throw new ArgumentException("Use temperature 0–100, top P above 0 through 1, min P below 1, nonnegative top K and seed, and a positive repeat penalty.");
+            if (!(Temperature>=0 && Temperature<=100)) throw new InvalidSampling(nameof(Temperature),"Enter a temperature from 0 to 100.");
+            if (!(TopP>0 && TopP<=1)) throw new InvalidSampling(nameof(TopP),"Top P must be greater than 0 and at most 1.");
+            if (TopK<0) throw new InvalidSampling(nameof(TopK),"Top K must be zero or a positive whole number.");
+            if (!(MinP>=0 && MinP<1)) throw new InvalidSampling(nameof(MinP),"Min P must be at least 0 and less than 1.");
+            if (!(Penalty>0) || double.IsInfinity(Penalty)) throw new InvalidSampling(nameof(Penalty),"Repeat penalty must be greater than 0.");
+            if (Seed<0 || Seed>9007199254740991) throw new InvalidSampling(nameof(Seed),"Enter a seed from 0 to 9007199254740991 or leave it blank.");
             if (Format == "JSON schema") {
                 Schema = Json.Map(Json.Read(SchemaText));
                 if (Json.Str(Schema, "type") != "object") throw new ArgumentException("The schema must describe an object.");

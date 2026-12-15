@@ -32,6 +32,7 @@ namespace ArcaneDesktop
             var notice=AppHint(stack,"");
             notice.Name="WorkNotice";
             var content=new StackPanel {Name="WorkContent"};
+            var unclaimed=new HashSet<string>();
             string selected=null;
             bool manage=false,composeOpen=false,olderOpen=false;
             string S(object obj,string name) => Json.Str(obj,name);
@@ -48,6 +49,7 @@ namespace ArcaneDesktop
                 return row;
             }
             TextBox Draft(StackPanel panel,string id,string name,string hint) {
+                unclaimed.Remove(id);
                 var box=AppField(panel,66);
                 box.MaxLength=2000;
                 box.Name=name;
@@ -93,6 +95,7 @@ namespace ArcaneDesktop
                 string pair=S(item,"id"),phase=S(item,"phase");
                 Heading(panel,Name(item));
                 if (phase=="paired") {
+                    unclaimed.Remove(pair);
                     AppHint(panel,"Text requests until "+Date(item,"expires"));
                     var fields=new StackPanel();
                     var edit=new Expander {Header="Name on this PC",Content=fields,IsExpanded=drafts.ContainsKey(pair)};
@@ -179,6 +182,8 @@ namespace ArcaneDesktop
             void Render(object view) {
                 content.Children.Clear();
                 content.IsEnabled=true;
+                unclaimed.Clear();
+                unclaimed.UnionWith(drafts.Keys);
                 var pairs=(object[])Json.Get(view,"pairs");
                 var jobs=(object[])Json.Get(view,"jobs");
                 var paired=pairs.Where(p=>S(p,"phase")=="paired").ToArray();
@@ -228,6 +233,17 @@ namespace ArcaneDesktop
                 foreach (var p in paired) PairCard(computers,p);
                 var active=jobs.Where(j=>!Json.Flag(j,"ended")).OrderByDescending(j=>Json.Flag(j,"incoming")).ToArray();
                 foreach (var job in active) JobCard(content,job,paired);
+                // A refresh can retire a request or remove a pairing while someone
+                // is typing. Keep the text accessible, outside any send action.
+                foreach (var key in unclaimed.ToArray()) {
+                    var job=jobs.FirstOrDefault(j=>S(j,"pair")+"/"+S(j,"job")==key);
+                    var recovery=new StackPanel();
+                    content.Children.Insert(0,recovery);
+                    Heading(recovery,job==null ? "Unsent text" : "Unsent reply to "+S(job,"peer"));
+                    AppHint(recovery,(job==null ? "The connection is no longer available." : "This request has ended.")+
+                        " Copy the text you want to keep before leaving.");
+                    Draft(recovery,key,"WorkUnsent","Unsent text on this PC");
+                }
                 var past=jobs.Where(j=>Json.Flag(j,"ended")).ToArray();
                 int show=active.Length==0 && past.Length>0 ? 1 : 0;
                 if (show==1) JobCard(content,past[0],paired);

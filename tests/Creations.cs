@@ -171,6 +171,7 @@ internal static partial class Smoke
             Check(Starter.Read(files,Current()).width==130,"tray dimensions saved");
             chat.Gallery();
             Snapshot(win,"gallery");
+            CheckListNavigation(win,"Gallery","LeaveGallery");
             chat.Prompt.Text="Later";
             chat.EditProject(Current());
             Field<TextBox>(2).Text="82";

@@ -104,6 +104,27 @@ internal static partial class Smoke
                 Check(past.IsExpanded && ((StackPanel)past.Content).Children.OfType<TextBox>().Any(b=>b.Text==reply),
                     "past replies remain available and stay expanded on refresh");
                 break;
+            case "stop":
+                await Click("Stop");
+                Check(Heading("Stop requested"),"requester has asked the other PC to stop");
+                break;
+            case "writing":
+                Check(Heading("Needs your review") && Message("Is the morning better?"),"second request reached the other PC");
+                await Click("Accept");
+                const string unsent="I can get there by nine.";
+                Find<TextBox>("Reply").Text=unsent;
+                await WorkWindow("stop",node,adapter,Path.Combine(Path.GetDirectoryName(folder),"desk"));
+                for (int i=0;i<8 && !Heading("Stopped");i++) {
+                    await Task.Delay(150);
+                    await Click("Refresh");
+                }
+                Check(Heading("Stopped") && Find<Button>("Finish")==null && Find<TextBox>("Unsent")?.Text==unsent,
+                    "a remote stop leaves the local reply available without a send action");
+                await Press("AgentMessages");
+                await Press("AgentWork");
+                Check(Find<TextBox>("Unsent")?.Text==unsent,"unsent text stays local across tab changes");
+                Snapshot(dialog,"work-stopped",490,548);
+                break;
             default: throw new Exception("Invalid work scenario");
         }
         string path=Path.ChangeExtension(prefs.ServicePath,".jobs");
