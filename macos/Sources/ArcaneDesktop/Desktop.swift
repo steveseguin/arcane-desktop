@@ -70,7 +70,7 @@ struct Conversation: View {
                         Button("Remove photo") { photo=nil }
                     }
                 }
-                TextField("Message Arcane…",text:$draft,axis:.vertical).lineLimit(1...6).textFieldStyle(.roundedBorder)
+                TextField("Message Arcane…",text:editableDraft,axis:.vertical).lineLimit(1...6).textFieldStyle(.roundedBorder)
                     .onSubmit { send() }.disabled(job != nil)
                 HStack {
                     Button { microphone() } label: { Image(systemName:voice.listening ? "mic.fill":"mic") }
@@ -174,10 +174,19 @@ struct Conversation: View {
             } catch { host.close(); throw error }
         }
     }
+    private var editableDraft: Binding<String> {
+        Binding(get: { draft }, set: { text in
+            guard text != draft else { return }
+            // Typing takes ownership of the draft and invalidates any queued partial.
+            if voice.listening { voice.stop() }
+            draft = text
+        })
+    }
+
     private func microphone() {
         if voice.listening { voice.stop(); return }
         let prefix=draft.isEmpty ? "" : draft+" "
-        Task { await voice.dictate { draft=prefix+$0 } }
+        voice.dictate { draft=prefix+$0 }
     }
     private func pickPhoto() {
         let dialog=NSOpenPanel()
