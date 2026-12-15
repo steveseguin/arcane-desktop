@@ -51,7 +51,7 @@ namespace ArcaneDesktop
             var voice=Text("Exact voice name from list_voices. Defaults to Desktop's voice.");
             var image=Text("Base64 JPEG or PNG bytes without a data URL prefix",4*1024*1024);
             Add("get_capabilities","Check current permissions, model features and permitted tools.");
-            Add("get_status","Check the selected model, active operation, voice, UI and service availability.");
+            Add("get_status","Check the selected model, active panel, voice, UI and service availability.");
             Add("get_hardware","List graphics devices and Arcane engine guidance.");
             Add("list_models","Find up to 100 models in the Desktop library. IDs are valid for this app instance.");
             Add("load_model","Load one compatible local GGUF from list_models.","C",("!id",Text("Local model ID")));
@@ -81,11 +81,16 @@ namespace ArcaneDesktop
                 ("!title",Text("New document title",80)),("!format",Choice("txt","md","html","scad","obj")),
                 ("!text",Text("Document content",524288)),("beside",file));
             Add("copy_creation","Copy a creation into its own new folder.","RC",("!file",file));
+            Add("continue_creation","Start a new local chat with an independent copy of a text project.","RC",("!file",file));
+            Add("save_image","Save an inline JPEG or PNG in Creations without opening it.","RC",
+                ("!title",Text("Picture title",80)),("!image",image),("beside",file));
             Add("create_project","Make or revise an offline game, calendar or 3D tray with the built-in starters.","RC",
                 ("!request",Text("For example, make a game where I catch stars or make it faster.",140)),("previous",file));
             Add("attach_creation","Add media from Creations to the draft for review.","RC",("!file",file));
             Add("list_voices","List installed voices and local transcription availability.");
             Add("synthesize","Return a WAV as MCP audio without playing it.","",("!text",sound),("voice",voice));
+            Add("save_speech","Render speech directly into a new WAV in Creations without playing it.","RC",
+                ("!title",Text("Recording title",80)),("!text",sound),("voice",voice),("beside",file));
             Add("speak","Play text through the selected desktop voice.","C",("!text",sound),("voice",voice));
             Add("transcribe","Transcribe supplied audio locally using installed Whisper. Never opens the microphone.","",
                 ("!audio",Text("Base64 WAV, FLAC, MP3 or Ogg audio",5*1024*1024)));

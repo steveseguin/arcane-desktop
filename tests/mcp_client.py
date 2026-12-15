@@ -61,6 +61,8 @@ async def run(engine, model):
                 result = await call("transcribe", audio=audio.data)
                 assert "train" in result.structuredContent["text"].lower()
                 print("PASS speech to MCP audio to transcript")
+                saved = await call("save_speech", text="Save this recording.", title="A recording")
+                assert saved.structuredContent["file"].endswith(".wav")
             long_call = asyncio.create_task(call_raw(session, "generate", prompt="Write a long detailed book about snow in 50 chapters.", max_tokens=2048))
             for _ in range(100):
                 if (await call("get_status")).structuredContent["busy"]:

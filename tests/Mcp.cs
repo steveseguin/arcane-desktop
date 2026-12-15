@@ -92,6 +92,12 @@ internal static partial class Smoke
             Check(Failed(await Call("read_creation",new {file=@"..\settings.txt"})),"reject paths outside recent Creations");
             var doc=Json.Str(await Run("save_creation",new {title="Notes",format="md",text="Hello"}),"file");
             Check(Json.Str(await Run("read_creation",new {file=doc}),"text")=="Hello","write and read a document within Creations");
+            var fork=await Run("continue_creation",new {file=doc});
+            Check(Json.Str(fork,"file")!=doc && chat.History.Last().Text=="Hello","continue a document in a new conversation");
+            var pixel=Convert.ToBase64String(TestImage(new Features{Images=true},160).Data);
+            var savedImage=Json.Str(await Run("save_image",new {title="red",image=pixel,beside=doc}),"file");
+            var parts=Json.Get(await Call("read_creation",new {file=savedImage}),"content") as object[];
+            Check(Json.Str(parts.Last(),"type")=="image" && Json.Str(parts.Last(),"data")==pixel,"MCP image content round trip");
             var fixture=new Fixture();
             var server=new ArcaneServer("http://127.0.0.1:8001",fixture);
             await server.Connect(token);

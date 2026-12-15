@@ -20,6 +20,10 @@ namespace ArcaneDesktop
         readonly ConditionalWeakTable<List<Turn>,string> mcpChats=new ConditionalWeakTable<List<Turn>,string>();
         readonly Dictionary<string,string> mcpModels=new Dictionary<string,string>();
         string McpId(List<Turn> chat) => mcpChats.GetValue(chat,_=>Guid.NewGuid().ToString("N"));
+        string McpPanel => PanelOpen("VoiceOverlay") ? "voice" : PanelOpen("CameraOverlay") ? "camera" :
+            PanelOpen("ServicesPanel") ? "services" : PanelOpen("OptionsOverlay") ? "options" :
+            PanelOpen("Overlay") ? "settings" : PanelOpen("ServerOverlay") ? "server" :
+            Editing ? "dialog" : InLibrary ? "models" : InGallery ? "creations" : "chat";
 
         internal static string McpSetup() => Json.Write(new {mcpServers=new {arcane=new {
             command=Assembly.GetExecutingAssembly().Location,args=new[]{"--arcane-mcp"}
@@ -58,7 +62,8 @@ namespace ArcaneDesktop
                 if (name=="arcane_get_status") return McpTools.Success(new {
                     model=server?.Model ?? Path.GetFileName(model),source=server==null ? "local" : server.Compatible ? "compatible" : "arcane-server",
                     loaded=server!=null || Engine?.Alive==true,busy=Busy,mcp_busy=mcpWork!=null,
-                    companion,visible=Window.IsVisible,browser_api=api!=null,voice_chat=voiceStop!=null,sharing=Guiding,
+                    companion,panel=McpPanel,visible=Window.IsVisible,browser_api=api!=null,voice_chat=voiceStop!=null,sharing=Guiding,
+                    microphone_available=Microphone.HasInput,speakers_available=Microphone.HasOutput,
                     chat=services.McpWorkspace ? McpId(History) : null
                 });
                 if (name=="arcane_cancel") {
@@ -203,6 +208,17 @@ namespace ArcaneDesktop
                 case "arcane_save_creation":
                     return Ok(new {file=creations.Save(Path.GetDirectoryName(FileId("beside")),Text("title"),"."+Text("format"),Encoding.UTF8.GetBytes(Text("text")))});
                 case "arcane_copy_creation": return Ok(new {file=creations.Copy(FileId("file"))});
+                case "arcane_continue_creation":
+                    var project=FileId("file");
+                    if (server!=null || !new[]{".html",".md",".txt",".obj",".scad"}.Contains(Path.GetExtension(project).ToLowerInvariant()))
+                        throw new ArgumentException("Choose a text project in local mode.");
+                    var before=History;
+                    ContinueFile(project);
+                    if (History==before) throw new IOException();
+                    return Ok(new {id=McpId(History),file=CurrentFile(History)});
+                case "arcane_save_image":
+                    var picture=McpImage(Text("image"),true);
+                    return Ok(new {file=creations.Save(Path.GetDirectoryName(FileId("beside")),Text("title"),Path.GetExtension(picture.Name),picture.Data)});
                 case "arcane_create_project":
                     var previous=FileId("previous");
                     var item=Starter.Match(Text("request"),()=>Starter.Read(creations,previous));
@@ -216,10 +232,17 @@ namespace ArcaneDesktop
                 case "arcane_list_voices":
                     return Ok(new {voices=speech.Voices(services.Native).ToArray(),selected=services.Voice,transcription=speech.Whisper.Ready});
                 case "arcane_speak":
+                case "arcane_save_speech":
                 case "arcane_synthesize":
                     var endpoint=services.Native;
                     string voice=Text("voice") ?? services.Voice;
-                    if (name=="arcane_synthesize") return McpAudio(await Task.Run(()=>speech.Wave(Text("text"),voice,endpoint,token),token));
+                    if (name!="arcane_speak") {
+                        var folder=Path.GetDirectoryName(FileId("beside"));
+                        var wav=await Task.Run(()=>speech.Wave(Text("text"),voice,endpoint,token),token);
+                        token.ThrowIfCancellationRequested();
+                        if (name=="arcane_synthesize") return McpAudio(wav);
+                        return Ok(new {file=creations.Save(folder,Text("title"),".wav",wav),bytes=wav.Length});
+                    }
                     if (playback!=null) throw new ArgumentException("Audio is already playing.");
                     await Task.Run(()=>SpeakNow(Text("text"),voice,endpoint,token),token);
                     return Ok(new {played=true});
@@ -257,10 +280,13 @@ namespace ArcaneDesktop
             return McpTools.Success(new {bytes=wav.Length},new {type="audio",mimeType="audio/wav",data=Convert.ToBase64String(wav)});
         }
 
-        Attachment McpImage(string value)
+        Attachment McpImage(string value,bool save=false)
         {
             byte[] bytes=Convert.FromBase64String(value);
-            return new Attachment(bytes.Length>0 && bytes[0]==137 ? "image.png" : "image.jpg",bytes,Caps);
+            bool png=bytes.Take(8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10});
+            if (!png && !(bytes.Length>2 && bytes[0]==255 && bytes[1]==216 && bytes[2]==255))
+                throw new ArgumentException("Use JPEG or PNG image data.");
+            return new Attachment(png ? "image.png" : "image.jpg",bytes,save ? new Features{Images=true} : Caps);
         }
 
         // Isolated calls share the selected engine but never the conversation,
