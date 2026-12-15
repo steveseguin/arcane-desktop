@@ -8,8 +8,8 @@
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
-<key>NSMicrophoneUsageDescription</key><string>Dictate a message to review before sending.</string>
-<key>NSSpeechRecognitionUsageDescription</key><string>Turn your voice into a draft on this Mac.</string>
+<key>NSMicrophoneUsageDescription</key><string>Dictate a draft or talk to Arcane while voice chat is active.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Transcribe your words on this Mac for dictation or voice chat.</string>
 <key>NSLocalNetworkUsageDescription</key><string>Connect to the Arcane server you choose.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>

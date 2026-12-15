@@ -66,6 +66,7 @@ final class Voice: ObservableObject {
             Task { @MainActor in
                 guard let self, id == self.epoch else { return }
                 if let result { update(result.bestTranscription.formattedString) }
+                if problem != nil { self.error="Dictation stopped. Review your draft before sending." }
                 if problem != nil || result?.isFinal == true { self.stop() }
             }
         }
