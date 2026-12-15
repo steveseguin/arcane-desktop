@@ -2,6 +2,24 @@ import XCTest
 @testable import ArcaneDesktop
 
 final class ServerTests: XCTestCase {
+    func testMcp() async throws {
+        let path=NSTemporaryDirectory()+"arcane-"+UUID().uuidString.prefix(8)+".sock"
+        let link=try MacLink(path:path) { name,args in
+            guard name=="get_status" else {throw Problem("Unsupported")}
+            return ["busy":false]
+        }
+        defer {link.stop()}
+        let response=try await Task.detached {
+            try MacLink.call(["name":"arcane_get_status"],path:path)
+        }.value
+        XCTAssertEqual(response["isError"] as? Bool,false)
+        let data=try XCTUnwrap(response["structuredContent"] as? Object)
+        XCTAssertEqual(data["busy"] as? Bool,false)
+        XCTAssertThrowsError(try MacTools.validate(["name":"arcane_get_draft","arguments":["unknown":1]]))
+        XCTAssertThrowsError(try MacTools.validate(["name":"arcane_set_companion","arguments":["enabled":1]]))
+        XCTAssertThrowsError(try MacTools.validate(["name":"arcane_generate"]))
+        XCTAssertTrue(MacTools.setup("/Applications/Arcane.app/test").contains("--arcane-mcp"))
+    }
     func testRoutes() throws {
         let host = try Server("http://127.0.0.1:8001", compatible:false)
         XCTAssertEqual(try host.request("health", selector:"camera+ctx").url?.query, "model=camera%2Bctx")
