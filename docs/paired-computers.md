@@ -2,6 +2,8 @@
 
 **Design and integration test.** The 0.8.1 preview has local MCP and server connections. Pairing, a headless Arcane worker and model sharing are proposed features. The [disconnect test](#reproduce-the-disconnect-test) runs separately.
 
+**The proposed controller needs no local model.** See [one project across several agents](agent-teams.md) for the workflow, how existing Codex and Antigravity sessions fit, and the three-peer WebRTC test.
+
 ## What the person sees
 
 Pair “Studio PC” once under **Connect → Computers**. Both computers show who is connecting and what they want to share. The Studio owner chooses the permissions. Pairing alone allows no work.
@@ -23,7 +25,7 @@ An optional **Arcane Worker** belongs in the Desktop repository. One background 
 - **Desktop** owns chat, job selection, pairing, consent and a local copy of progress. It can also be a worker if the owner opts in.
 - **Worker** owns its queue, journal, project folder, model connections, local policy and results. The transport can restart while the worker continues. The controller never needs a permanently open SSH terminal.
 - **Arcane** is the preferred inference provider. The worker talks to a local Arcane server over its existing HTTP API, or owns the local Windows engine process when serving an installed Windows model. A trusted Arcane server on another machine is also possible. Compatible endpoints remain an explicit fallback.
-- **Ninja** carries messages and artifacts. Each machine needs one persistent local participant with a dedicated inbox. Give the worker sole responsibility for consuming that inbox. Other clients query the worker for status.
+- **Ninja** carries messages and artifacts. A machine may host several agents. Give each independent consumer its own identity and persistent inbox. Other clients query that worker for status.
 
 For headless installation, start with a locally approved setup command and a short-lived pairing offer. Later, support an existing SSH destination as an optional installation shortcut. Show the host identity, account, package and intended changes before installation. Use the owner's SSH client and agent. Keep SSH credentials out of chats and models. After setup the worker runs independently. Provide a visible local way to unpair even if Desktop is offline.
 
@@ -69,7 +71,7 @@ Desktop can implement this today against a single provider. Multiple independent
 
 ## First product milestone
 
-Pair two devices, send one text task, close Desktop, then reopen and collect the response once. Add explicit stop, expiry and one returned file before enabling group jobs. Expose that same restricted job interface to local MCP clients for an explicitly authorized peer. Validate two physical hosts, direct WebRTC, relay fallback, interrupted transfers, revocation and concurrent load before offering unattended access.
+Let Desktop list approved Ninja participants and send a text task with no model loaded. Pair two devices, close Desktop, then reopen and collect the response once. Add explicit stop, expiry and one returned file. Next, let a named writer and reviewer exchange work directly under the same project grant. Expose that same restricted job interface to local MCP clients. Validate two physical hosts, direct WebRTC, relay fallback, interrupted transfers, revocation and concurrent load before offering unattended access.
 
 ## Reproduce the disconnect test
 
