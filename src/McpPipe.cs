@@ -19,6 +19,7 @@ namespace ArcaneDesktop
         readonly CancellationTokenSource lifetime=new CancellationTokenSource();
         readonly PipeSecurity security=new PipeSecurity();
         readonly Mutex owner;
+        readonly SemaphoreSlim slots=new SemaphoreSlim(8);
         int active;
 
         internal McpPipe(string name,Func<string,object,CancellationToken,Task<object>> dispatch)
@@ -45,6 +46,7 @@ namespace ArcaneDesktop
             var token=lifetime.Token;
             try {
                 while (!token.IsCancellationRequested) {
+                    await slots.WaitAsync(token);
                     using (token.Register(pending.Dispose)) await pending.WaitForConnectionAsync(token);
                     token.ThrowIfCancellationRequested();
                     var connected=pending;
@@ -80,7 +82,10 @@ namespace ArcaneDesktop
                     var response=await task;
                     if (!stop.IsCancellationRequested) await Write(stream,response,stop.Token);
                 } catch (Exception) { /* Closed connection or invalid private frame. */ }
-                finally { if (reserved) Interlocked.Exchange(ref active,0); }
+                finally {
+                    if (reserved) Interlocked.Exchange(ref active,0);
+                    slots.Release();
+                }
             }
         }
 

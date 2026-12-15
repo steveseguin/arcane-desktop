@@ -83,6 +83,7 @@ namespace ArcaneDesktop
         {
             try { ConfigureMcp(services.Mcp); }
             catch (Exception ex) { Notice("MCP could not start. "+ex.Message); }
+            RefreshServices();
             idleTimer.Start();
             try {
                 if (tray || services.Tray) ShowTray();
@@ -133,7 +134,7 @@ namespace ArcaneDesktop
             Label("McpState").Text=mcp==null ? "Off · Enable and save to accept requests." : "On · For this Windows account";
             bool running = api != null;
             if (running) api.Selected = server == null && model != null ? browserModel : null;
-            Label("ServicesLabel").Text = running ? "Local services  ·  On" : "Local services";
+            Label("ServicesLabel").Text = running || mcp!=null ? "Local services  ·  On" : "Local services";
             Button("LocalTranscript").Visibility = !companion && server == null && speech.Whisper.Ready ? Visibility.Visible : Visibility.Collapsed;
             Button("LocalTranscript").IsEnabled = !Busy;
             Button("ServerToggle").Content = running ? "Stop server" : "Start server";
