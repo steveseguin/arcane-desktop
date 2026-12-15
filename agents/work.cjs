@@ -15,6 +15,8 @@ const modelId = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._+
 const text = value => typeof value === 'string' && value.trim() && !value.includes('\0') &&
     value.length <= 2000 && Buffer.byteLength(JSON.stringify(value)) <= 8000;
 const done = status => ['finished', 'failed', 'stopped'].includes(status);
+const permits = (p, mode) => !!p?.model && (p.access === mode || p.access === 'both');
+const access = value => ['team', 'live', 'both'].includes(value);
 const key = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{43}$/.test(value) && encode(decode(value)) === value;
 const newKey = () => crypto.generateKeyPairSync('x25519').privateKey.export({ format: 'jwk' });
 const requireValid = test => { if (!test) throw new Error('Invalid work record'); };
@@ -26,8 +28,9 @@ function derive(pair, room, purpose) {
         privateKey: crypto.createPrivateKey({ key: pair.local, format: 'jwk' }),
         publicKey: crypto.createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: pair.other }, format: 'jwk' })
     });
-    const transcript = [prefix, room, pair.id, pair.created, pair.a, pair.b,
-        pair.model ? ['generate-text', pair.model, 256] : 'review-text',
+    const grant = pair.model ? ['generate-text', pair.model, 256] : 'review-text';
+    if (pair.access) grant.push(pair.access);
+    const transcript = [prefix, room, pair.id, pair.created, pair.a, pair.b, grant,
         pair.incoming ? pair.other : pair.local.x, pair.incoming ? pair.local.x : pair.other];
     return Buffer.from(crypto.hkdfSync('sha256', shared, Buffer.from(hash(JSON.stringify(transcript)), 'hex'), purpose, 32));
 }
@@ -36,26 +39,45 @@ function code(pair, room) {
     return derive(pair, room, 'compare').toString('hex').slice(0, 16).toUpperCase().match(/.{4}/g).join(' ');
 }
 
-function seal(pair, room, from, packet, content) {
+function seal(secret, packet, content) {
     const iv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', derive(pair, room, 'from/' + from), iv);
+    const cipher = crypto.createCipheriv('aes-256-gcm', secret, iv);
     cipher.setAAD(Buffer.from(packet));
     const body = Buffer.concat([cipher.update(JSON.stringify(content)), cipher.final()]);
     return encode(Buffer.concat([iv, body, cipher.getAuthTag()]));
 }
 
-function open(pair, room, from, packet, content) {
+function open(secret, packet, content) {
     const data = decode(content);
-    const cipher = crypto.createDecipheriv('aes-256-gcm', derive(pair, room, 'from/' + from), data.subarray(0, 12));
+    const cipher = crypto.createDecipheriv('aes-256-gcm', secret, data.subarray(0, 12));
     cipher.setAAD(Buffer.from(packet));
     cipher.setAuthTag(data.subarray(-16));
     return JSON.parse(Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]).toString('utf8'));
 }
 
-function specification(pair, from, to, prompt, created, job = fresh(), project = fresh()) {
-    return { version: 1, operation: pair.model ? 'generate-text' : 'review-text', pair: pair.id, from, to, job, project, parent: null,
-        created, deadline: Math.min(created + day, pair.created + lifetime), maxReplies: 1,
-        maxCharacters: 2000, prompt, inputHash: hash(prompt) };
+function specification(pair, from, to, prompt, created, job = fresh(), project = fresh(), team) {
+    let operation = pair.model ? 'generate-text' : 'review-text';
+    let deadline = Math.min(created + day, pair.created + lifetime);
+    if (team !== undefined) {
+        const { writer, reviewer, secret, until } = team;
+        requireValid(permits(pair, 'team') && route(writer) && route(reviewer) && key(secret) &&
+            new Set([from, writer, reviewer]).size === 3 && [writer, reviewer].includes(to) &&
+            Number.isSafeInteger(until) && until > created && until <= deadline);
+        team = { writer, reviewer, secret, until };
+        operation = to === writer ? 'write-revise' : 'review-draft';
+        deadline = until;
+    }
+    return { version: 1, operation, pair: pair.id, from, to, job, project, parent: null,
+        created, deadline, maxReplies: 1, maxCharacters: 2000, prompt, inputHash: hash(prompt), team };
+}
+
+// The controller shares a fresh secret inside the two encrypted requests.
+// A participant can exchange only this job's draft and review with its partner.
+const teamPrefix = 'Arcane Review v1 ';
+function teamKey(s, room, sender) {
+    const context = [room, s.from, s.job, s.project, s.inputHash, s.created, s.deadline,
+        s.team.writer, s.team.reviewer, sender];
+    return crypto.hkdfSync('sha256', decode(s.team.secret), Buffer.from(room), JSON.stringify(context), 32);
 }
 
 class Work {
@@ -74,13 +96,59 @@ class Work {
 
     queue(p, body, plain = false) {
         const packet = fresh();
-        const data = plain ? body : seal(p, this.room, this.self, packet, { ...body, permit: p.theirs });
+        const data = plain ? body : seal(derive(p, this.room, 'from/' + this.self), packet, { ...body, permit: p.theirs });
         const request = prefix + JSON.stringify({ pair: p.id, packet, data });
         requireValid(request.length <= 16000);
         // While the local queue is unavailable, a newer state snapshot or
         // stop request supersedes an unsent update for this same job.
-        if (body.job) this.db.pending = this.db.pending.filter(m => m.pair !== p.id || m.job !== body.job);
+        if (body.job) this.db.pending = this.db.pending.filter(m => m.direct || m.pair !== p.id || m.job !== body.job);
         this.db.pending.push({ packet, pair: p.id, job: body.job, peer: this.peer(p), request });
+    }
+
+    direct(j, type, value = '') {
+        const s = j.spec, { writer, reviewer } = s.team;
+        const peer = this.self === writer ? reviewer : writer;
+        const packet = fresh();
+        const data = seal(teamKey(s, this.room, this.self), packet, { type, value });
+        const request = teamPrefix + JSON.stringify({ job: s.job, packet, data });
+        requireValid(request.length <= 16000);
+        this.db.pending = this.db.pending.filter(m => !m.direct || m.pair !== s.pair || m.job !== s.job);
+        this.db.pending.push({ packet, pair: s.pair, job: s.job, direct: true, peer, request });
+        j.lastDirect = this.now;
+    }
+
+    reviewPacket(from, request, stamp) {
+        const { job, packet, data } = JSON.parse(request.slice(teamPrefix.length));
+        requireValid(id(job) && id(packet) && typeof data === 'string');
+        const j = this.db.jobs.find(j => j.incoming && j.spec.team && j.spec.job === job &&
+            !j.disconnected && j.spec.deadline > this.now &&
+            (j.spec.team.writer === this.self ? j.spec.team.reviewer : j.spec.team.writer) === from);
+        if (!j) return; // The controller's request may still be in transit.
+        const s = j.spec;
+        const { type, value } = open(teamKey(s, this.room, from), packet, data);
+        const writer = s.team.writer === this.self;
+        if (type === 'stop') {
+            if (!done(j.status)) this.advance(j, 'stopped');
+        } else if (type === 'ready' && writer) {
+            j.reviewerReady = true;
+        } else if (type === 'draft' && !writer && text(value)) {
+            requireValid(!j.draft || j.draft === value);
+            j.draft = value;
+            if (j.status === 'finished') this.direct(j, 'feedback', j.result);
+        } else if (type === 'feedback' && writer && j.draft && text(value)) {
+            requireValid(!j.feedback || j.feedback === value);
+            j.feedback = value;
+        } else requireValid(false);
+        this.db.seen[stamp] = s.deadline;
+    }
+
+    stopPartner(j) {
+        const other = this.db.jobs.find(i => i !== j && !i.incoming && i.spec.job === j.spec.job &&
+            i.spec.project === j.spec.project && i.spec.team && !i.disconnected);
+        if (other && !done(other.status) && !other.stopping) {
+            other.stopping = true;
+            this.request(other);
+        }
     }
 
     revoke(p, notify) {
@@ -90,6 +158,10 @@ class Work {
         this.db.retired[p.id] = p.created + lifetime;
         // A remote revocation cannot erase a person's saved result.
         for (const j of this.db.jobs.filter(j => j.spec.pair === p.id)) {
+            if (j.spec.team && !done(j.status)) {
+                if (j.incoming) this.direct(j, 'stop');
+                else this.stopPartner(j);
+            }
             j.disconnected = true;
             if (!done(j.status)) { j.status = 'disconnected'; j.stopping = false; }
         }
@@ -113,10 +185,12 @@ class Work {
     receive(envelope) {
         const from = envelope?.from?.streamId, request = envelope?.payload?.request;
         if (envelope?.type !== 'handoff' || envelope.to !== this.self || from === this.self || !route(from) ||
-            typeof request !== 'string' || !request.startsWith(prefix) || request.length > 16000) return;
+            typeof request !== 'string' || request.length > 16000 ||
+            !(request.startsWith(prefix) || request.startsWith(teamPrefix))) return;
         const stamp = hash(from + '\0' + request);
         if (this.db.seen[stamp]) return;
         try {
+            if (request.startsWith(teamPrefix)) return this.reviewPacket(from, request, stamp);
             const { pair, packet, data } = JSON.parse(request.slice(prefix.length));
             requireValid(id(pair) && id(packet));
             if (this.db.retired[pair]) return;
@@ -133,12 +207,14 @@ class Work {
                 if (data?.type === 'answer' && !p.incoming && !p.other && key(data.publicKey)) {
                     const other = data.publicKey;
                     if (data.model !== undefined) requireValid(modelId(data.model));
-                    code({ ...p, other, model: data.model }, this.room); // reject invalid public keys before pinning
+                    if (data.access !== undefined) requireValid(data.model && access(data.access));
+                    code({ ...p, other, model: data.model, access: data.access }, this.room);
                     p.other = other;
                     if (data.model) p.model = data.model;
+                    if (data.access) p.access = data.access;
                 } else {
                     if (!p.other || typeof data !== 'string') return;
-                    const body = open(p, this.room, from, packet, data);
+                    const body = open(derive(p, this.room, 'from/' + from), packet, data);
                     if (body.type === 'confirm') {
                         requireValid(id(body.proof) && (!p.theirs || p.theirs === body.proof));
                         p.theirs = body.proof;
@@ -162,6 +238,13 @@ class Work {
         j.events.push({ seq: j.seq, status, result, resultHash: hash(result) });
         j.events = j.events.slice(-3);
         this.snapshot(j, j.seq - 1);
+        if (j.spec.team) {
+            if (status === 'failed' || status === 'stopped') this.direct(j, 'stop');
+            else if (j.spec.team.reviewer === this.self) {
+                if (status === 'accepted') this.direct(j, 'ready');
+                if (status === 'finished') this.direct(j, 'feedback', result);
+            }
+        }
     }
 
     snapshot(j, after) {
@@ -199,6 +282,7 @@ class Work {
             j.seq = last.seq;
             j.result = last.result;
             if (done(j.status)) j.stopping = false;
+            if (j.spec.team && ['failed', 'stopped'].includes(j.status)) this.stopPartner(j);
             return;
         }
 
@@ -207,7 +291,7 @@ class Work {
         const s = body.spec;
         requireValid(text(s.prompt) && Number.isSafeInteger(s.created) && s.created >= p.created - minute &&
             s.created <= this.now + minute && this.now < s.deadline + 7 * day);
-        const expected = specification(p, this.peer(p), this.self, s.prompt, s.created, job, project);
+        const expected = specification(p, this.peer(p), this.self, s.prompt, s.created, job, project, s.team);
         requireValid(JSON.stringify(s) === JSON.stringify(expected) && digest === hash(JSON.stringify(expected)));
         if (!j) {
             requireValid(this.db.jobs.length < 64);
@@ -225,8 +309,13 @@ class Work {
         const { type, peer } = action;
         const p = this.pair(action.pair);
         if (type === 'refresh') {
-            for (const j of this.db.jobs)
+            for (const j of this.db.jobs) {
                 if (!j.disconnected && !j.incoming && !done(j.status) && this.now - j.checked >= minute) this.request(j);
+                if (j.incoming && !j.disconnected && !done(j.status) && j.spec.team && this.now - j.lastDirect >= minute) {
+                    if (j.spec.team.writer === this.self && j.draft && !j.feedback) this.direct(j, 'draft', j.draft);
+                    if (j.spec.team.reviewer === this.self && !j.draft) this.direct(j, 'ready');
+                }
+            }
             return;
         }
         if (type === 'invite') {
@@ -244,13 +333,17 @@ class Work {
             if (action.model !== undefined) {
                 requireValid(modelId(action.model));
                 p.model = action.model;
+                if (action.access !== undefined) {
+                    requireValid(access(action.access));
+                    p.access = action.access;
+                }
             }
             const local = newKey();
             code({ ...p, local }, this.room);
             p.local = local;
             // The model is bound into the comparison code. An ordinary pairing
             // cannot be upgraded by a job or a later change of settings.
-            this.queue(p, { type: 'answer', publicKey: p.local.x, model: p.model }, true);
+            this.queue(p, { type: 'answer', publicKey: p.local.x, model: p.model, access: p.access }, true);
             return;
         }
         if (type === 'confirm') {
@@ -263,6 +356,21 @@ class Work {
         if (type === 'rename') {
             requireValid(typeof action.label === 'string' && action.label.length <= 32 && !/[\p{Cc}\p{Cf}]/u.test(action.label));
             p.label = action.label.trim();
+            return;
+        }
+        if (type === 'team') {
+            const r = this.pair(action.reviewer);
+            requireValid(r && r !== p && this.ready(r) && !p.incoming && !r.incoming && permits(p, 'team') &&
+                permits(r, 'team') && text(action.text) && this.db.jobs.length <= 62);
+            const job = fresh(), project = fresh();
+            const team = { writer: p.b, reviewer: r.b, secret: encode(crypto.randomBytes(32)),
+                until: Math.min(this.now + day, Math.min(p.created, r.created) + lifetime) };
+            for (const link of [p, r]) {
+                const spec = specification(link, this.self, link.b, action.text, this.now, job, project, team);
+                const j = { spec, digest: hash(JSON.stringify(spec)), seq: 0, status: 'waiting', incoming: false };
+                this.db.jobs.push(j);
+                this.request(j);
+            }
             return;
         }
         if (type === 'send') {
@@ -278,6 +386,7 @@ class Work {
         if (!j.incoming) {
             requireValid(type === 'stop' && !j.stopping);
             j.stopping = true;
+            if (j.spec.team) this.stopPartner(j);
             return this.request(j);
         }
         if (type === 'stop') return this.advance(j, 'stopped');
@@ -286,6 +395,15 @@ class Work {
         if (type === 'start' && j.status === 'accepted') return this.advance(j, 'running');
         requireValid(['accepted', 'running'].includes(j.status));
         if (type === 'fail') return this.advance(j, 'failed');
+        if (j.spec.team) {
+            requireValid(j.status === 'running');
+            if (type === 'draft') {
+                requireValid(j.spec.team.writer === this.self && j.reviewerReady && !j.draft && text(action.text));
+                j.draft = action.text;
+                return this.direct(j, 'draft', j.draft);
+            }
+            requireValid(j.draft && (j.spec.team.reviewer === this.self || j.feedback));
+        }
         requireValid(type === 'finish' && text(action.text));
         this.advance(j, 'finished', action.text);
     }
@@ -295,6 +413,7 @@ class Work {
             const active = !!this.ready(p);
             const phase = active ? 'paired' : !p.local ? 'invite' : !p.other ? 'pending' : !p.mine ? 'compare' : 'confirming';
             return { id: p.id, peer: this.peer(p), label: p.label, phase, model: p.model,
+                team: permits(p, 'team'), live: permits(p, 'live'),
                 online: available.includes(this.peer(p)),
                 expires: p.created + (active ? lifetime : invitation),
                 code: phase === 'compare' || phase === 'confirming' ? code(p, this.room) : undefined };
@@ -303,6 +422,9 @@ class Work {
             warning: this.warning, jobs: this.db.jobs.map(j => ({
                 pair: j.spec.pair, job: j.spec.job, project: j.spec.project, digest: j.digest, seq: j.seq,
                 incoming: j.incoming, prompt: j.spec.prompt, result: j.result, deadline: j.spec.deadline,
+                role: j.spec.team && (j.spec.team.writer === j.spec.to ? 'writer' : 'reviewer'),
+                partner: j.spec.team && (j.spec.team.writer === j.spec.to ? j.spec.team.reviewer : j.spec.team.writer),
+                draft: j.draft, feedback: j.feedback, reviewerReady: j.reviewerReady,
                 peer: j.incoming ? j.spec.from : j.spec.to, retainUntil: j.spec.deadline + 7 * day,
                 status: j.stopping ? 'stopping' : j.status, ended: done(j.status) || !!j.disconnected
             })).reverse() };
@@ -311,7 +433,7 @@ class Work {
 
 // Keep the application outbox separate from Ninja's delivery IDs. The host
 // acknowledges each atomic journal replacement before any publication.
-async function interact(input, api, save, now = Date.now()) {
+async function interact(input, api, save, now = Date.now(), observe) {
     const { directory, self, room, action, journal } = input;
     function verify() {
         const session = api.readAgentSession(directory);
@@ -356,16 +478,114 @@ async function interact(input, api, save, now = Date.now()) {
         }
     }
     if (db.pending.length !== count) await save(JSON.stringify(db));
+    if (observe) observe(work, mail, available);
     return { ...work.view(available), applied };
 }
 
+// Live turns use separate directional keys and a fresh challenge for every
+// question. Only Ninja handles these packets. They never enter the job journal.
+const livePrefix = 'Arcane Live v1 ';
+class LiveWire {
+    constructor(api, directory) {
+        this.api = api;
+        this.directory = directory;
+        this.seen = new Set();
+    }
+    send(work, p, frame) {
+        const session = this.api.readAgentSession(this.directory);
+        requireValid(session?.streamId === work.self && hash(session.room) === work.room &&
+            permits(p, 'live') && work.ready(p));
+        const packet = fresh(), at = Date.now();
+        const data = seal(derive(p, work.room, 'live/' + work.self), packet + at, { ...frame, permit:p.theirs });
+        const request = livePrefix + JSON.stringify({pair:p.id, packet, at, data});
+        requireValid(request.length <= 16000);
+        this.api.queueAgentAction(this.directory, { kind:'handoff', target:work.peer(p), request });
+    }
+    read(work, mail, incoming) {
+        const frames = [];
+        for (const { envelope:e } of mail) {
+            const value = e?.payload?.request;
+            if (e?.type !== 'handoff' || e.to !== work.self || typeof value !== 'string' ||
+                !value.startsWith(livePrefix) || value.length > 16000) continue;
+            try {
+                const {pair,packet,at,data} = JSON.parse(value.slice(livePrefix.length));
+                const p = work.pair(pair);
+                if (!permits(p,'live') || !work.ready(p) || p.incoming !== incoming ||
+                    e.from?.streamId !== work.peer(p) || !id(packet) || !Number.isSafeInteger(at) ||
+                    Math.abs(work.now-at)>10000 || this.seen.has(packet)) continue;
+                const f = open(derive(p, work.room, 'live/' + work.peer(p)), packet + at, data);
+                if (f.permit !== p.mine || !id(f.call)) continue;
+                this.seen.add(packet);
+                if (this.seen.size > 2048) this.seen.delete(this.seen.values().next().value);
+                frames.push({...f, pair:p.id});
+            } catch { /* unrelated or malformed traffic */ }
+        }
+        return frames;
+    }
+}
+
+async function liveAsk(input, api, update, signal) {
+    const {directory, self, room, journal, action} = input;
+    const work = new Work(JSON.parse(journal), self, room);
+    const p = work.pair(action.pair);
+    requireValid(permits(p,'live') && !p.incoming && work.ready(p) && text(action.text));
+    const wire = new LiveWire(api,directory);
+    const call = fresh(), end = Date.now()+130000;
+    let last = Date.now(), sent = 0, challenge, answer = '', closed = false;
+    const send = (type, value) => wire.send(work,p,{type,call,challenge,value});
+    try {
+        while (!signal.aborted && Date.now()<end && Date.now()-last<8500) {
+            work.now = Date.now();
+            const session = api.readAgentSession(directory);
+            if (!session?.connected || session.streamId !== self || hash(session.room) !== room ||
+                work.now-session.updatedAt>20000 || !work.ready(p)) break;
+            const mail = api.listInboxMessages(directory);
+            for (const {envelope} of mail) work.receive(envelope);
+            if (!work.pair(p.id)) break;
+            if (!sent) { send('open'); sent=work.now; }
+            for (const frame of wire.read(work,mail,false)) {
+                if (frame.call !== call || frame.pair !== p.id) continue;
+                if (frame.type === 'busy') { closed=true; return 'busy'; }
+                if (frame.type === 'offer' && !challenge && id(frame.challenge)) {
+                    challenge = frame.challenge;
+                    send('ask',action.text);
+                    sent=last=work.now;
+                    continue;
+                }
+                if (!challenge || frame.challenge !== challenge) continue;
+                last=work.now;
+                if (frame.type === 'failed') { closed=true; return 'failed'; }
+                if (!['part','done'].includes(frame.type) || !text(frame.value)) continue;
+                if (answer.startsWith(frame.value) && frame.value.length<answer.length) continue;
+                requireValid(frame.value.startsWith(answer));
+                if (answer !== frame.value) update(answer=frame.value);
+                if (frame.type === 'done') { closed=true; return 'done'; }
+            }
+            if (challenge && work.now-sent>=1500) { send('ping'); sent=work.now; }
+            await new Promise(resolve => setTimeout(resolve,100));
+        }
+        return 'interrupted';
+    } finally {
+        if (!closed) try { send('cancel'); } catch { /* the host also expires an unanswered lease */ }
+    }
+}
+
 // The Windows host supplies only the selected profile over an anonymous pipe.
-async function main() {
+async function main(api) {
     const lines = require('node:readline').createInterface({ input: process.stdin });
     const reader = lines[Symbol.asyncIterator]();
     const write = data => process.stdout.write(JSON.stringify(data) + '\n');
     const input = JSON.parse((await reader.next()).value);
-    const api = await import('@vdoninja/ninja-p2p/agent-state');
+    if (input.action.type === 'live') {
+        const stop = new AbortController();
+        lines.on('close', () => stop.abort());
+        void reader.next().then(() => stop.abort());
+        const status = await liveAsk(input,api,part => write({part}),stop.signal);
+        write({view:{status}});
+        lines.close();
+        process.stdin.pause();
+        return;
+    }
     const view = await interact(input, api, async journal => {
         write({ journal });
         requireValid((await reader.next()).value === 'saved');
@@ -375,5 +595,4 @@ async function main() {
     process.stdin.pause();
 }
 
-module.exports = { Work, prefix, hash, interact, modelId, text };
-if (process.argv[1] === 'arcane-work-v1') main().catch(() => process.exit(1));
+module.exports = { Work, prefix, hash, interact, modelId, text, LiveWire, liveAsk, main };

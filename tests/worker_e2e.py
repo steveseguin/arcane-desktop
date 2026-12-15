@@ -8,12 +8,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
 from urllib.parse import urlsplit
 
-from peer_handoff import NODE, ADAPTER, BUILD, ROOT, peers, process, until
+from peer_handoff import NODE, ADAPTER, BUILD, ROOT, peers, process, until, online
 
 
 @contextmanager
@@ -45,7 +46,19 @@ def model_gate(api, started, allow, requests):
                 reply = conn.getresponse()
                 self.send_response(reply.status)
                 self.end_headers()
-                self.wfile.write(reply.read())
+                if body and data["stream"]:
+                    # Pace interruption tests so they reach the UI before the final token.
+                    paced = len(requests) in (1,3)
+                    try:
+                        for line in reply:
+                            self.wfile.write(line)
+                            if paced and line.startswith(b"data:"):
+                                time.sleep(.08)
+                    except ConnectionError:
+                        if not paced:
+                            raise
+                else:
+                    self.wfile.write(reply.read())
             finally:
                 conn.close()
 
@@ -62,7 +75,7 @@ def model_gate(api, started, allow, requests):
             thread.join()
 
 
-async def check(directory, engine, model):
+async def check(directory, engine, model, shared=False):
     async def desk(action):
         result = await asyncio.to_thread(subprocess.run, [
             BUILD / "Smoke.exe", "--work", action, NODE, ADAPTER, directory / "desk"
@@ -89,9 +102,9 @@ async def check(directory, engine, model):
         child.stdin.write((line + "\n").encode())
         child.stdin.flush()
 
-    def worker(port):
-        return process(NODE, scripts / "worker.cjs", "--state-dir", directory / "studio",
-                       "--data-dir", directory / "private", "--model", Path(model).stem, "--port", str(port),
+    def worker(port, name="studio"):
+        return process(NODE, scripts / "worker.cjs", "--state-dir", directory / name,
+                       "--data-dir", directory / ("private-" + name), "--model", Path(model).stem, "--port", str(port),
                        graceful=True)
 
     def close(child):
@@ -107,6 +120,66 @@ async def check(directory, engine, model):
     with process(BUILD / "Smoke.exe", "--worker-api", engine, model, graceful=True) as host:
         address = urlsplit((await read(host, "API "))[4:])
         with model_gate(address, started, allow, requests) as port:
+            if shared:
+                started.set()
+                allow.set()
+                control = []
+                async with peers(directory, room, None, ("studio", "editor"), control) as clients:
+                    relay = control[0]
+                    with worker(port) as writer, worker(port, "editor") as reviewer:
+                        for i, child in enumerate((writer, reviewer)):
+                            await desk("worker-editor" if i else "invite")
+                            await read(child, "desk invite")
+                            command(child, "pair desk team" if i else "pair desk both")
+                            code = (await read(child, "desk compare ")).split(" ", 2)[2]
+                            await delivered(clients[0], 2*i+1)
+                            assert code == await desk("worker-code")
+                            await desk("confirm")
+                            command(child, "confirm desk " + code)
+                            await read(child, "desk paired")
+                            await delivered(clients[0], 2*i+2)
+                        print("PASS independent worker grants", flush=True)
+                        await desk("worker-cancel")
+                        await asyncio.sleep(1)
+                        await desk("worker-live")
+                        assert len(requests)==2 and all(r["stream"] for r in requests)
+                        print("PASS real streaming answer and WPF stop with draft recovery", flush=True)
+                        drop = asyncio.create_task(desk("worker-drop"))
+                        for _ in range(180):
+                            if drop.done() or (directory / "desk/started.txt").exists():
+                                break
+                            await asyncio.sleep(.05)
+                        command(relay,"offline")
+                        await read(relay,"offline")
+                        await drop
+                        command(relay,"online")
+                        pid = int(await asyncio.wait_for(asyncio.to_thread(relay.stdout.readline),10))
+                        await online(directory / "desk", pid)
+                        await until(lambda: clients[0]("p2p_status"), lambda s:s["peersConnected"]==2)
+                        assert len(requests)==3
+                        print("PASS live disconnect leaves a partial answer and does not retry", flush=True)
+                        allow.clear()
+                        await desk("worker-team")
+                        await desk("worker-team-ready")
+                        command(relay,"offline")
+                        await read(relay,"offline")
+                        assert len(requests)==3
+                        allow.set()
+                        await read(reviewer,"finished · reviewer with studio")
+                        await read(writer,"finished · writer with editor")
+                        assert len(requests)==6 and not any(r["stream"] for r in requests[3:])
+                        print("PASS direct draft, feedback and revision with controller sidecar offline", flush=True)
+                        command(relay,"online")
+                        pid = int(await asyncio.wait_for(asyncio.to_thread(relay.stdout.readline),10))
+                        await online(directory / "desk", pid)
+                        await until(lambda: clients[0]("p2p_status"), lambda s:s["peersConnected"]==2)
+                        await desk("worker-team-result")
+                        await desk("worker-team-result")
+                        assert len(requests)==6
+                        close(writer)
+                        close(reviewer)
+                        print("PASS reconnect, one final answer with optional review and no repeat",flush=True)
+                return
             # Start the real worker in the same private profile as this sidecar.
             async with peers(directory, room, None) as clients:
                 await desk("invite")
@@ -148,4 +221,4 @@ if __name__ == "__main__":
     if not __debug__ or not NODE:
         raise SystemExit("Run with assertions enabled and Node on PATH.")
     with tempfile.TemporaryDirectory(prefix="arcane worker ") as folder:
-        asyncio.run(asyncio.wait_for(check(Path(folder), *sys.argv[1:]), 140))
+        asyncio.run(asyncio.wait_for(check(Path(folder), *sys.argv[1:3], shared="--collaborate" in sys.argv[3:]), 140))

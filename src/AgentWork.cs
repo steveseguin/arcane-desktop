@@ -14,22 +14,29 @@ namespace ArcaneDesktop
         internal static FileStream LockWork(string file) => new FileStream(file+".lock",
             FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None,1,FileOptions.DeleteOnClose);
 
-        internal async Task<object> Work(object action,CancellationToken cancel)
+        internal async Task<object> Work(object action,CancellationToken cancel,Action<string> progress=null)
         {
             if (scope==null) throw new IOException("Connect to Ninja first.");
             string path=Path.ChangeExtension(file,".jobs");
             using (LockWork(path))
+            using (var script=new FileStream(Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".cjs"),
+                FileMode.CreateNew,FileAccess.Write,FileShare.Read,4096,FileOptions.DeleteOnClose))
             using (var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel)) {
-                timeout.CancelAfter(TimeSpan.FromSeconds(15));
+                timeout.CancelAfter(TimeSpan.FromSeconds(progress==null ? 15 : 135));
                 var token=timeout.Token;
                 token.ThrowIfCancellationRequested();
                 var profiles=File.Exists(path) ? PrivateFile.Read(path) : new Dictionary<string,object>();
                 // The executable contains the fixed helper. No keys, room names, job
                 // data or user-provided script text go on the command line.
-                var script=Encoding.UTF8.GetString(SpeechPack.Resource("work.cjs"));
+                // A Windows command line is limited to 32K. Keep the fixed helper
+                // read-only while Node uses it, and remove it even on cancellation.
+                var helper=SpeechPack.Resource("work.cjs");
+                script.Write(helper,0,helper.Length);
+                script.Flush();
+                const string launcher="import('@vdoninja/ninja-p2p/agent-state').then(api=>require(process.argv[1]).main(api)).catch(()=>process.exit(1))";
                 var start=new ProcessStartInfo {
                     FileName=Node,WorkingDirectory=Path.GetDirectoryName(Adapter),
-                    Arguments="-e "+AppConnection.Quote(script)+" arcane-work-v1",
+                    Arguments="-e "+AppConnection.Quote(launcher)+" "+AppConnection.Quote(script.Name),
                     UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
                     RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8
                 };
@@ -44,17 +51,29 @@ namespace ArcaneDesktop
                         await child.StandardInput.BaseStream.WriteAsync(bytes,0,bytes.Length,token);
                         await child.StandardInput.BaseStream.FlushAsync(token);
                     }
-                    using (token.Register(Stop)) {
+                    using (var kill=new Timer(_=>Stop(),null,Timeout.Infinite,Timeout.Infinite))
+                    using (token.Register(()=>{
+                        if (progress==null) { Stop(); return; }
+                        // EOF asks the live helper to notify the worker first.
+                        kill.Change(1200,Timeout.Infinite);
+                        try { child.StandardInput.Close(); } catch (IOException) {}
+                    })) {
                         try {
                             child.BeginErrorReadLine();
                             await Write(Json.Write(new {self=Sender,room=roomTag,directory=stateDirectory,
                                 journal=Json.Str(profiles,scope),action}));
-                            for (int step=0;step<3;step++) {
+                            for (int step=0;step<(progress==null ? 3 : 520);step++) {
                                 var line=await child.StandardOutput.ReadLineAsync();
                                 token.ThrowIfCancellationRequested();
                                 if (line==null) break;
                                 var message=Json.Read(line);
                                 if (Json.Get(message,"view") is object view) return Json.Map(view);
+                                if (progress!=null) {
+                                    var part=Json.Str(message,"part");
+                                    if (string.IsNullOrEmpty(part) || part.Length>2000) break;
+                                    progress(part);
+                                    continue;
+                                }
                                 string journal=Json.Str(message,"journal");
                                 if (journal==null || journal.Length>4000000) break;
                                 profiles[scope]=journal;

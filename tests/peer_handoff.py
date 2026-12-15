@@ -95,7 +95,7 @@ async def online(state, pid):
 
 
 @asynccontextmanager
-async def peers(directory, room, wsl, workers=("studio",)):
+async def peers(directory, room, wsl, workers=("studio",), control=None):
     # No external signaling, existing peer profiles, shares or wake hooks.
     env = {k: os.environ[k] for k in ("SystemRoot", "TEMP", "TMP", "PATH") if k in os.environ}
     opts = dict(room=room, token=secrets.token_hex(32), key=secrets.token_hex(32))
@@ -106,6 +106,8 @@ async def peers(directory, room, wsl, workers=("studio",)):
         relay.stdin.flush()
         port, pid = map(int, (await asyncio.to_thread(relay.stdout.readline)).split())
         await online(desk_dir, pid)
+        if control is not None:
+            control.append(relay)
 
         async def reachable():
             try:

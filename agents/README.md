@@ -43,12 +43,28 @@ Use the exact model ID including case. It must start with a letter or digit and 
 
 The worker receives one prompt and returns plain text. It has no file, shell, camera, microphone, browser or tool access through this protocol. An ordinary pairing with a person still requires manual review. A message in **Messages** never starts this worker.
 
+## Optional modes in the 0.10.0 source build
+
+Use the same source version on both ends. Choose one of these commands **in place of** `pair arcane` during setup. Check every permission shown with the comparison code. Existing pairings keep their original permissions. To change them, finish outstanding jobs, unpair and invite again.
+
+| Worker command | What the requesting computer can do |
+| --- | --- |
+| `pair arcane` | Send a saved text request and return later. |
+| `pair arcane live` | Also ask for a live text stream when the model is free. |
+| `pair arcane team` | Also select this worker to write or review with a second worker of the requester’s choice. |
+| `pair arcane both` | Use all three modes. |
+
+**Live answer** uses your local model’s streaming chat API. Keep both sides connected and the requesting window open. The first request reserves the model briefly. A busy or paused worker declines new live turns. The worker sends text updates and stops on cancellation, loss of contact or timeout. A stopped stream never becomes a background job. Live text stays out of the Arcane job journal. Ninja may retain encrypted packets and the local model server can keep logs.
+
+**Draft and review** needs two separate worker IDs in the same room. Pair both with the requester using `team` or `both`. Each receives the original question, the other worker’s ID and a key for that job. The writer sends one draft directly to the reviewer. The reviewer sends feedback to the writer and the requester. The writer returns one revision to the requester. Both must accept before the controller can leave. Keep the workers, their sidecars and their models running. A failed or stopped role asks the other to stop too. Drafts and feedback are stored in local journals.
+
 ## Control it locally
 
 | Terminal input | Effect |
 | --- | --- |
 | `status` | Show pairings, job IDs and progress. |
 | `pause` and `resume` | Suspend or resume new starts. The current job can finish. The setting survives a restart. |
+| `stop live` | Interrupt the current live turn on this worker. |
 | `stop JOB` | Stop one pending or running request by its displayed ID. The local server may continue computing after the connection closes. |
 | `unpair arcane` | Revoke access and cancel outstanding work for that peer. |
 | `quit` | Exit this worker. Restart with the same arguments to recover work. Ninja and your model server have separate lifetimes. |
@@ -57,8 +73,8 @@ To stop the dedicated Ninja sidecar, run `.\node_modules\.bin\ninja-p2p.cmd stop
 
 ## Limits and privacy
 
-- One active job and up to three more accepted at once. Further requests wait for capacity. A profile holds up to 64 retained jobs. Each prompt and answer is limited to 2,000 characters. A generation gets 256 tokens and two minutes including recovery. Incomplete answers fail. Try a shorter question or a small instruction model.
-- A request expires after 24 hours or at pairing expiry, whichever is earlier. Remote stop and revocation need a connection to arrive. An interrupted generation may run once more within its original time limit. A saved answer is reused.
+- One active job and up to three more accepted at once. Further requests wait for capacity. A profile holds up to 64 retained jobs. Each prompt and answer is limited to 2,000 characters. Each model call gets 256 tokens and two minutes including recovery. A team task can use three calls in total, with one recovery attempt per interrupted step. Live turns never retry. Incomplete answers fail. Try a shorter question or a small instruction model.
+- A request expires after 24 hours or at pairing expiry, whichever is earlier. Remote stop and revocation need a connection to arrive. An interrupted background generation may run once more within its original time limit. A saved answer is reused.
 - **The worker’s SQLite journal is unencrypted.** It contains pairing keys, prompts and results. Keep it private, outside sync folders and separate from Ninja. The default is `%LOCALAPPDATA%\Arcane Worker\<profile>\worker.sqlite` on Windows or `~/Arcane Worker/<profile>/worker.sqlite` on Linux. Use `--data-dir` to choose a private directory (mode 0700 on Linux). Use the same inbox, room, port and model on restart. To change models, unpair first and use a fresh data directory.
 - The worker removes old job records on its first check seven days after the deadline. Ninja and the model server manage their own logs. Unpairing leaves saved replies on both computers. To retire a worker, unpair each requester, quit and remove only that worker’s private data directory and extracted files. Stop the dedicated sidecar before removing its program files.
 - Use non-sensitive test data. [Protocol details and tests](https://github.com/steveseguin/arcane-desktop/blob/main/docs/paired-work.md) cover local recovery. Trials on separate physical networks and an independent review remain open.

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -33,13 +34,17 @@ namespace ArcaneDesktop
             notice.Name="WorkNotice";
             var content=new StackPanel {Name="WorkContent"};
             var unclaimed=new HashSet<string>();
-            string selected=null;
+            string selected=null,reviewer=null,mode="send";
+            var live=new StackPanel {Visibility=Visibility.Collapsed};
+            stack.Children.Add(live);
             bool manage=false,composeOpen=false,olderOpen=false;
             string S(object obj,string name) => Json.Str(obj,name);
             string Date(object obj,string name) => DateTimeOffset.FromUnixTimeMilliseconds(
                 Convert.ToInt64(Json.Get(obj,name))).LocalDateTime.ToString("g");
             string Name(object pair) => string.IsNullOrEmpty(S(pair,"label")) ? S(pair,"peer") :
                 S(pair,"label")+" ("+S(pair,"peer")+")";
+            string Options(object pair) => (Json.Flag(pair,"live") ? " · Live answers" : "")+
+                (Json.Flag(pair,"team") ? " · Draft and review" : "");
             void Heading(StackPanel panel,string title) => panel.Children.Add(new TextBlock {
                 Text=title,TextWrapping=TextWrapping.Wrap,FontSize=16,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,9,0,4)});
             StackPanel Row(StackPanel panel) {
@@ -91,13 +96,71 @@ namespace ArcaneDesktop
                     }
                 } finally { ui.Busy=ui.Sending=false; }
             }
+            async Task AskLive(object target,TextBox draft) {
+                if (ui.Busy || ui.Streaming) return;
+                using (var cancel=CancellationTokenSource.CreateLinkedTokenSource(ui.Closed)) {
+                    string prompt=draft.Text,pair=S(target,"id"),status=null;
+                    ui.Streaming=true;
+                    var refresh=(Button)ui.Actions.Children[0];
+                    refresh.Visibility=content.Visibility=Visibility.Collapsed;
+                    var stop=AppAction(ui.Actions,"Stop",()=>cancel.Cancel(),true);
+                    stop.Name="WorkStopLive";
+                    live.Children.Clear();
+                    live.Visibility=Visibility.Visible;
+                    var question=AppResult(prompt);
+                    question.Background=System.Windows.Media.Brushes.Transparent;
+                    question.BorderThickness=new Thickness(0);
+                    question.Padding=new Thickness(0,3,0,4);
+                    live.Children.Add(question);
+                    Heading(live,Name(target)+"  ·  "+S(target,"model"));
+                    var output=AppResult("");
+                    output.Name="WorkLiveText";
+                    output.MaxHeight=220;
+                    output.Visibility=Visibility.Collapsed;
+                    live.Children.Add(output);
+                    notice.Text="Connecting for a live answer…";
+                    ui.Body.ScrollToTop();
+                    try {
+                        var reply=await Task.Run(()=>inbox.Work(new {type="live",pair,text=prompt},cancel.Token,
+                            value=>dialog.Dispatcher.Invoke(()=>{
+                                if (cancel.IsCancellationRequested) return;
+                                notice.Text="Answering live…";
+                                output.Visibility=Visibility.Visible;
+                                output.Text=value;
+                                output.ScrollToEnd();
+                            })));
+                        status=S(reply,"status");
+                    } catch (Exception) { status="interrupted"; }
+                    finally {
+                        ui.Actions.Children.Remove(stop);
+                        refresh.Visibility=content.Visibility=Visibility.Visible;
+                        ui.Streaming=false;
+                    }
+                    if (ui.Closed.IsCancellationRequested) return;
+                    if (status=="done" && output.Text.Length>0) {
+                        draft.Clear();
+                        notice.Text="Live answer · Not saved in Paired work";
+                    } else {
+                        notice.Text=cancel.IsCancellationRequested ? "Stopped. Your question is still here." :
+                            status=="busy" ? "Worker busy or paused. Try again later." :
+                            status=="failed" ? "No complete answer. Check the model or try a shorter question." :
+                            "Connection lost. The live answer won’t resume.";
+                        if (output.Text.Length>0) AppHint(live,"Partial answer");
+                    }
+                    AppAction(Row(live),"Dismiss",()=>{
+                        live.Children.Clear();
+                        live.Visibility=Visibility.Collapsed;
+                        notice.Text="Refresh to check for invitations and replies.";
+                    });
+                }
+            }
             void PairCard(StackPanel panel,object item) {
                 string pair=S(item,"id"),phase=S(item,"phase");
                 Heading(panel,Name(item));
                 if (phase=="paired") {
                     unclaimed.Remove(pair);
                     AppHint(panel,(Json.Flag(item,"online") ? "Ninja connected" : "Ninja offline")+
-                        "  ·  "+(S(item,"model") ?? "Human review")+"  ·  Until "+Date(item,"expires"));
+                        "  ·  "+(S(item,"model") ?? "Human review")+Options(item)+"  ·  Until "+Date(item,"expires"));
                     var fields=new StackPanel();
                     var edit=new Expander {Header="Name on this PC",Content=fields,IsExpanded=drafts.ContainsKey(pair)};
                     panel.Children.Add(edit);
@@ -126,7 +189,9 @@ namespace ArcaneDesktop
                         Child=new TextBlock {Text=code,FontSize=22,FontWeight=FontWeights.SemiBold,TextAlignment=TextAlignment.Center,
                             Foreground=Brush("Violet"),Name="WorkCode"}});
                     AppHint(panel,S(item,"model") is string model ?
-                        "This worker can answer automatically with "+model+" for 30 days. Only text you send is shared." :
+                        "Automatic text replies from "+model+" for 30 days."+
+                        (Json.Flag(item,"live") ? " Live answers allowed." : "")+
+                        (Json.Flag(item,"team") ? " You can share drafts and feedback with a second worker you choose." : "") :
                         "Pairing allows text requests for 30 days. You choose which to accept. Files and computer controls stay private.");
                 }
                 AppHint(panel,(phase=="pending" ? "Waiting for the other person. " :
@@ -137,22 +202,34 @@ namespace ArcaneDesktop
                 if (phase=="invite") AppAction(buttons,"Compare codes",async ()=>await Run(new {type="compare",pair}),true).Name="WorkCompare";
                 if (phase=="compare") AppAction(buttons,"Codes match",async ()=>await Run(new {type="confirm",pair,code}),true).Name="WorkConfirm";
             }
-            void JobCard(StackPanel panel,object j,object[] paired) {
+            void JobCard(StackPanel panel,object j,object[] paired,object review) {
                 string pair=S(j,"pair"),job=S(j,"job"),project=S(j,"project"),digest=S(j,"digest"),status=S(j,"status");
                 string draftKey=pair+"/"+job;
                 var seq=Json.Get(j,"seq");
                 bool incoming=Json.Flag(j,"incoming"),ended=Json.Flag(j,"ended");
                 var other=paired.FirstOrDefault(p=>S(p,"id")==pair);
                 var model=other==null ? null : S(other,"model");
-                Heading(panel,(incoming ? "From " : "To ")+(other==null ? S(j,"peer") : Name(other))+"  ·  "+WorkStatus(status,incoming,model!=null));
+                if (review!=null) {
+                    string reviewState=S(review,"status");
+                    bool accepted=new[]{"accepted","running","finished"}.Contains(reviewState) &&
+                        (status=="accepted" || status=="running");
+                    Heading(panel,"Draft and review  ·  "+(accepted ? "In progress" : WorkStatus(status,false,true)));
+                    AppHint(panel,S(j,"peer")+" writes  ·  "+S(review,"peer")+" reviews");
+                    if (!ended && status!="stopping")
+                        AppHint(panel,accepted ? "Both accepted. You can close Desktop and check back later." :
+                            "Wait for both workers to accept before disconnecting.");
+                } else Heading(panel,(incoming ? "From " : "To ")+(other==null ? S(j,"peer") : Name(other))+"  ·  "+WorkStatus(status,incoming,model!=null));
                 var date=AppHint(panel,(ended ? "Saved until " : "Due ")+Date(j,ended ? "retainUntil" : "deadline"));
                 date.Margin=new Thickness(0,0,0,8);
                 date.FontSize=13;
                 panel.Children.Add(AppResult(S(j,"prompt")));
                 if (status=="finished") {
-                    AppHint(panel,model==null ? "Reply" : "Reply from "+model);
+                    AppHint(panel,review!=null ? "Revised answer" : model==null ? "Reply" : "Reply from "+model);
                     panel.Children.Add(AppResult(S(j,"result")));
                 }
+                if (review!=null && S(review,"status")=="finished")
+                    panel.Children.Add(new Expander {Header="Feedback from "+S(review,"peer"),
+                        Content=AppResult(S(review,"result")),Margin=new Thickness(0,6,0,0)});
                 if (status=="failed" && model!=null)
                     AppHint(panel,"No complete reply. Check the model on the other computer or try a shorter question.");
                 if (ended || status=="stopping") return;
@@ -208,25 +285,76 @@ namespace ArcaneDesktop
                     to.SelectedItem=to.Items.OfType<ComboBoxItem>().FirstOrDefault(i=>(string)i.Tag==selected);
                     if (paired.Length==1 && selected==null && !drafts.ContainsKey("send")) to.SelectedIndex=0;
                     compose.Children.Add(to);
+                    var choices=new ComboBox {Name="WorkMode",Padding=new Thickness(7),Margin=new Thickness(0,5,0,0)};
+                    var second=new ComboBox {Name="WorkReviewer",Padding=new Thickness(7),Margin=new Thickness(0,5,0,0)};
+                    AutomationProperties.SetName(choices,"Answer mode");
+                    AutomationProperties.SetName(second,"Reviewer");
+                    compose.Children.Add(choices);
+                    compose.Children.Add(second);
                     var destination=AppHint(compose,"");
                     destination.Name="WorkDestination";
                     var draft=Draft(compose,"send","WorkText","Text request");
-                    var send=AppAction(Row(compose),"Send request",async ()=>await Run(new {type="send",pair=selected,text=draft.Text},"send"),true);
+                    object Target(string id) => paired.FirstOrDefault(p=>S(p,"id")==id);
+                    var send=AppAction(Row(compose),"Send request",async ()=>{
+                        if (mode=="live") await AskLive(Target(selected),draft);
+                        else await Run(new {type=mode,pair=selected,reviewer,text=draft.Text},"send");
+                    },true);
                     send.Name="WorkSend";
                     void Update() {
-                        selected=(string)(to.SelectedItem as ComboBoxItem)?.Tag;
-                        var target=paired.FirstOrDefault(p=>S(p,"id")==selected);
-                        string model=target==null ? null : S(target,"model");
+                        var target=Target(selected);
+                        string model=S(target,"model");
+                        bool team=mode=="team",stream=mode=="live",online=Json.Flag(target,"online");
+                        second.Visibility=team ? Visibility.Visible : Visibility.Collapsed;
+                        var other=Target(reviewer);
+                        string offline=online && (!team || other==null || Json.Flag(other,"online")) ? "" : "Ninja offline. Delivery may wait. ";
+                        string roles=other==null ? "Choose a reviewer." : model==S(other,"model") ?
+                            "Both use "+model+"." : model+" writes. "+S(other,"model")+" reviews.";
                         destination.Text=target==null ? "Choose a computer to see who will answer." :
-                            (!Json.Flag(target,"online") ? "Ninja offline. Delivery may wait. " : "")+
-                            (model==null ? "A person reviews the request." : "Automatic reply from "+model+".")+
+                            stream ? (online ? "Live from "+model+". Keep this window open. This question won’t be saved as a task." :
+                                "Ninja is offline. Reconnect and refresh to ask live.") :
+                            team ? (second.Items.Count<2 ? "Pair another worker with Draft and review enabled." :
+                                offline+roles+
+                                " They share your question, a draft and feedback for one revision.") :
+                            offline+(model==null ? "A person reviews the request." : "Automatic reply from "+model+".")+
                             " Only this text is shared. Requests last up to 24 hours. Copies stay for seven more days.";
-                        send.Content=model==null ? "Send request" : "Ask worker";
-                        send.IsEnabled=selected!=null && !string.IsNullOrWhiteSpace(draft.Text);
+                        send.Content=team ? "Send to both" : stream ? "Ask live" : model==null ? "Send request" : "Ask worker";
+                        send.IsEnabled=target!=null && !string.IsNullOrWhiteSpace(draft.Text) &&
+                            (!team || other!=null && reviewer!=selected) && (!stream || online);
                     }
-                    to.SelectionChanged+=(_,e)=>Update();
+                    bool changing=false;
+                    void Choose() {
+                        changing=true;
+                        selected=(string)(to.SelectedItem as ComboBoxItem)?.Tag;
+                        var target=Target(selected);
+                        choices.Items.Clear();
+                        choices.Items.Add(new ComboBoxItem {Content="Ask and come back later",Tag="send"});
+                        if (Json.Flag(target,"live")) choices.Items.Add(new ComboBoxItem {Content="Live answer",Tag="live"});
+                        if (Json.Flag(target,"team")) choices.Items.Add(new ComboBoxItem {Content="Draft and review",Tag="team"});
+                        choices.Visibility=choices.Items.Count>1 ? Visibility.Visible : Visibility.Collapsed;
+                        choices.SelectedItem=choices.Items.OfType<ComboBoxItem>().FirstOrDefault(i=>(string)i.Tag==mode) ?? choices.Items[0];
+                        mode=(string)((ComboBoxItem)choices.SelectedItem).Tag;
+                        second.Items.Clear();
+                        second.Items.Add(new ComboBoxItem {Content="Choose a reviewer…"});
+                        foreach (var p in paired.Where(p=>Json.Flag(p,"team") && S(p,"id")!=selected))
+                            second.Items.Add(new ComboBoxItem {Content=Name(p)+"  ·  Reviewer",Tag=S(p,"id")});
+                        second.SelectedItem=second.Items.OfType<ComboBoxItem>().FirstOrDefault(i=>(string)i.Tag==reviewer) ?? second.Items[0];
+                        reviewer=(string)((ComboBoxItem)second.SelectedItem).Tag;
+                        changing=false;
+                        Update();
+                    }
+                    to.SelectionChanged+=(_,e)=>{ mode="send"; reviewer=null; Choose(); };
+                    choices.SelectionChanged+=(_,e)=>{
+                        if (changing) return;
+                        mode=(string)(choices.SelectedItem as ComboBoxItem)?.Tag;
+                        Update();
+                    };
+                    second.SelectionChanged+=(_,e)=>{
+                        if (changing) return;
+                        reviewer=(string)(second.SelectedItem as ComboBoxItem)?.Tag;
+                        Update();
+                    };
                     draft.TextChanged+=(_,e)=>Update();
-                    Update();
+                    Choose();
                 }
                 var computers=new StackPanel();
                 if (paired.Length>0)
@@ -245,8 +373,11 @@ namespace ArcaneDesktop
                     pick.SelectionChanged+=(_,e)=>invite.IsEnabled=pick.SelectedItem!=null;
                 } else if (pairs.Length==0) AppHint(computers,"No other computers available. Connect both to the same private Ninja room.");
                 foreach (var p in paired) PairCard(computers,p);
-                var active=jobs.Where(j=>!Json.Flag(j,"ended")).OrderByDescending(j=>Json.Flag(j,"incoming")).ToArray();
-                foreach (var job in active) JobCard(content,job,paired);
+                var visible=jobs.Where(j=>S(j,"role")!="reviewer").ToArray();
+                object Review(object j) => S(j,"role")=="writer" ? jobs.FirstOrDefault(r=>
+                    S(r,"role")=="reviewer" && S(r,"project")==S(j,"project") && S(r,"job")==S(j,"job")) : null;
+                var active=visible.Where(j=>!Json.Flag(j,"ended")).OrderByDescending(j=>Json.Flag(j,"incoming")).ToArray();
+                foreach (var job in active) JobCard(content,job,paired,Review(job));
                 // A refresh can retire a request or remove a pairing while someone
                 // is typing. Keep the text accessible, outside any send action.
                 foreach (var key in unclaimed.ToArray()) {
@@ -258,13 +389,13 @@ namespace ArcaneDesktop
                         " Copy the text you want to keep before leaving.");
                     Draft(recovery,key,"WorkUnsent","Unsent text on this PC");
                 }
-                var past=jobs.Where(j=>Json.Flag(j,"ended")).ToArray();
+                var past=visible.Where(j=>Json.Flag(j,"ended")).ToArray();
                 int show=active.Length==0 && past.Length>0 ? 1 : 0;
-                if (show==1) JobCard(content,past[0],paired);
+                if (show==1) JobCard(content,past[0],paired,Review(past[0]));
                 if (past.Length>show) {
                     var history=new StackPanel();
                     Section("Past requests ("+(past.Length-show)+")",history,olderOpen,open=>olderOpen=open);
-                    foreach (var job in past.Skip(show)) JobCard(history,job,paired);
+                    foreach (var job in past.Skip(show)) JobCard(history,job,paired,Review(job));
                 }
             }
             stack.Children.Add(content);

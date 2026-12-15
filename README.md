@@ -14,6 +14,8 @@ For everyday chat, see [projects and creations](docs/creations.md), [voice chat]
 
 **Optional [text worker](agents/README.md)** · Ask a local Arcane model on another Windows or Linux computer. Once accepted, a question can finish while your laptop is offline. Return to **Paired work → Refresh** for the answer. The [worker ZIP](https://github.com/steveseguin/arcane-desktop/releases/download/v0.9.0-preview.1/Arcane-Worker-0.9.0.zip) is separate. Pairing requires Ninja and verification on both devices. Use non-sensitive test data. The worker stores its journal unencrypted.
 
+**In the [0.10.0 source build](#build)** · [Ask live or have two workers draft and review](docs/paired-work.md#live-answers-and-draft-and-review). Build Desktop and the worker together. These options require a new pairing and are absent from the 0.9.0 downloads above.
+
 ![Making a game in Arcane Desktop](docs/creation.png)
 
 ## Get started
@@ -117,7 +119,7 @@ Optionally pass an engine, a model, or both for this launch.
 .\build\ArcaneDesktop.exe --engine 'C:\Arcane\arcane.exe' --model 'C:\Models\chat.gguf'
 ```
 
-For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.9.0.exe`. It contains the app and uninstaller. The optional `build\Arcane-Worker-0.9.0.zip` contains only the two scripts and their setup guide. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
+For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.10.0.exe`. It contains the app and uninstaller. The optional `build\Arcane-Worker-0.10.0.zip` contains only the two scripts and their setup guide. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
 
 ```powershell
 .\build.ps1 -Test -EngineInstallers '..\b70-optimization-lab\arcane\build\installers'

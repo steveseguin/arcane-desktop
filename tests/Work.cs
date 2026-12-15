@@ -44,7 +44,67 @@ internal static partial class Smoke
             if (!stack.IsEnabled || !notice.StartsWith("Refresh to check")) throw new Exception(name+" failed. "+notice);
         }
         Check(Find<StackPanel>("Content")?.IsEnabled==true,"open paired work from the same window");
+        void SelectMode(string choice) {
+            var to=Find<ComboBox>("To");
+            to.SelectedItem=to.Items.OfType<ComboBoxItem>().First(i=>i.Content.ToString().StartsWith("studio"));
+            var options=Find<ComboBox>("Mode");
+            options.SelectedItem=options.Items.OfType<ComboBoxItem>().First(i=>(string)i.Tag==choice);
+        }
         switch (mode) {
+            case "worker-editor":
+                Find<ComboBox>("Peer").SelectedItem="editor";
+                await Click("Invite");
+                break;
+            case "worker-team":
+                SelectMode("team");
+                Find<TextBox>("Text").Text="Write a friendly one-sentence invitation to a Saturday picnic.";
+                Check(!Find<Button>("Send").IsEnabled,"require an explicit second worker");
+                Find<ComboBox>("Reviewer").SelectedIndex=1;
+                await Click("Refresh");
+                Check(Find<Button>("Send").IsEnabled && (string)Find<Button>("Send").Content=="Send to both",
+                    "refresh keeps both workers and task mode");
+                Snapshot(dialog,"team-send",490,545);
+                await Click("Send");
+                break;
+            case "worker-team-ready":
+                for (int i=0;i<10 && !Heading("Both accepted");i++) { await Task.Delay(200); await Click("Refresh"); }
+                Check(Heading("Both accepted"),"both assignments accepted");
+                Snapshot(dialog,"team-ready",490,480);
+                break;
+            case "worker-team-result":
+                for (int i=0;i<15 && (!Heading("Revised answer") || !Feedback());i++) {
+                    await Task.Delay(300); await Click("Refresh");
+                }
+                bool Feedback() => Find<StackPanel>("Content").Children.OfType<Expander>()
+                    .Any(e=>e.Header.ToString().Contains("Feedback from editor"));
+                Check(Heading("Revised answer") && Feedback() &&
+                    Find<StackPanel>("Content").Children.OfType<TextBox>().Count(t=>t.IsReadOnly && t.Text.Length>0)==2,
+                    "one revised answer with separate feedback");
+                Snapshot(dialog,"team-result",490,535);
+                break;
+            case "worker-live":
+            case "worker-drop":
+            case "worker-cancel":
+                SelectMode("live");
+                var question="Write a short paragraph about a picnic with friends.";
+                Find<TextBox>("Text").Text=question;
+                await Press("WorkSend");
+                Check(Find<Button>("StopLive")!=null,"live stop visible");
+                for (int i=0;i<340 && Find<TextBox>("LiveText").Text.Length==0 && Find<Button>("StopLive")!=null;i++)
+                    await Task.Delay(50);
+                Check(Find<TextBox>("LiveText").Text.Length>0,"first live text "+Find<TextBlock>("Notice").Text);
+                if (mode=="worker-drop") File.WriteAllText(Path.Combine(folder,"started.txt"),"stream");
+                if (mode=="worker-cancel") {
+                    Snapshot(dialog,"worker-live",490,460);
+                    await Press("WorkStopLive");
+                }
+                for (int i=0;i<240 && Find<Button>("StopLive")!=null;i++) await Task.Delay(50);
+                string expected=mode=="worker-cancel" ? "Stopped" : mode=="worker-drop" ? "Connection lost" : "Live answer";
+                Check(Find<TextBlock>("Notice").Text.StartsWith(expected) &&
+                    Find<TextBox>("Text").Text==(mode=="worker-live" ? "" : question),
+                    "live result and draft after "+mode+" · "+Find<TextBlock>("Notice").Text);
+                Snapshot(dialog,mode=="worker-live" ? "worker-done" : mode,490,610);
+                break;
             case "invite":
                 var choices=Find<ComboBox>("Peer");
                 Check(choices?.Items.Contains("studio")==true,"studio is visible before inviting");

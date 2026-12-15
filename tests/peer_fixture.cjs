@@ -18,14 +18,23 @@ async function run() {
     for (const name of ["SystemRoot", "TEMP", "TMP", "PATH"]) {
       if (process.env[name]) env[name] = process.env[name];
     }
-    desk = spawn(process.execPath, [path.join(ninja, "dist/cli.js"), "agent", "--id", "desk",
+    const connect = () => spawn(process.execPath, [path.join(ninja, "dist/cli.js"), "agent", "--id", "desk",
                  "--state-dir", state, "--transport", "http", "--room", room],
                  {env, windowsHide: true, stdio: ["ignore", "ignore", "inherit"]});
+    desk = connect();
     await once(desk, "spawn");
     console.log(relay.port, desk.pid);
     // Keep the requester alive until the harness disconnects it.
-    const timer = setTimeout(() => input.close(), 60000);
-    await lines.next();
+    const timer = setTimeout(() => input.close(), 150000);
+    while ((await lines.next()).value === "offline") {
+      if (desk.kill()) await once(desk,"exit");
+      console.log("offline");
+      if ((await lines.next()).value === "online") {
+        desk = connect();
+        await once(desk, "spawn");
+        console.log(desk.pid);
+      } else break;
+    }
     clearTimeout(timer);
   } finally {
     if (desk && desk.exitCode === null && desk.kill()) await once(desk, "exit");

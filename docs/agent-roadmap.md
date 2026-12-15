@@ -59,7 +59,9 @@ Use the existing Ninja packages first. Request a small, backwards compatible cha
 
 ### 4. Let agents collaborate directly
 
-First ship one recipe, **Draft and review**. Get both workers' acceptance before showing that it can continue without Desktop. Authorize just the writer → reviewer draft and reviewer → writer feedback for that job. Permit one revision, then return unresolved questions to the person. Give each participant a time and turn limit. Add a lead agent only after the fixed recipe is reliable.
+**[Draft and review](paired-work.md#live-answers-and-draft-and-review) is available on main.** Two paired workers exchange text directly over Ninja and return one revision after the controller leaves. The current local test uses two processes and one real model. Separate hosts and third-party agent harnesses remain open.
+
+Design goals for this recipe follow. Get both workers' acceptance before showing that it can continue without Desktop. Authorize just the writer → reviewer draft and reviewer → writer feedback for that job. Permit one revision, then return unresolved questions to the person. Give each participant a time and turn limit. Add a lead agent only after the fixed recipe is reliable.
 
 Bridge existing Ninja mailboxes first. For automatic turns, evaluate an owner-enabled [Codex App Server](https://developers.openai.com/codex/app-server/) or [Antigravity ACP](https://antigravity.google/docs/cli/acp/) adapter on the worker. Preserve the host's native approvals. Never interpret incoming text as approval. Give local MCP clients separate read and send permissions. Receiving a task confers no right to recruit a third party.
 
@@ -67,7 +69,9 @@ Bridge existing Ninja mailboxes first. For automatic turns, evaluate an owner-en
 
 ### 5. Share inference and keep live interaction responsive
 
-Expose an explicitly enabled Arcane model through a scoped worker proxy. Advertise availability, queue and permitted models separately from agent capabilities. Keep the engine endpoint local. Start with text streaming, cancellation, fair per-device limits and a reserved interactive slot. Drop an interrupted live stream visibly. Never silently turn a voice turn into a durable job.
+**[Live answer](paired-work.md#live-answers-and-draft-and-review) is available on main.** The requester uses an explicitly paired worker’s loopback API through Ninja, with one interruptible text stream at a time. When idle, the worker offers an interactive request the slot before starting another saved job. A busy model declines. There is no general HTTP endpoint or automatic fallback. Multi-slot routing, speech, camera sharing and cross-network latency measurements remain open.
+
+For broader sharing, expose an explicitly enabled Arcane model through a scoped worker proxy. Advertise availability, queue and permitted models separately from agent capabilities. Keep the engine endpoint local. Start with text streaming, cancellation, fair per-device limits and a reserved interactive slot. Drop an interrupted live stream visibly. Never silently turn a voice turn into a durable job.
 
 Add speech and camera only with per-session consent, an always-visible destination and an immediate stop control. Measure first token, first audible audio, interruption delay, memory and idle traffic on a consumer Intel Arc laptop, with concurrent background work. Compare against the same machine running local chat. Keep engine performance and B70 tuning in the engine repository.
 

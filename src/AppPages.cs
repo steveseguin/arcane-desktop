@@ -23,6 +23,10 @@ namespace ArcaneDesktop
             internal readonly CancellationToken Closed;
             internal Func<bool> HasDraft;
             internal bool Sending;
+            internal bool Streaming {
+                get => !strip.IsEnabled;
+                set { strip.IsEnabled=back.IsEnabled=!value; }
+            }
             Action previous;
             internal bool Busy { get => !root.IsEnabled; set => root.IsEnabled=!value; }
 
@@ -51,7 +55,7 @@ namespace ArcaneDesktop
                 top.Children.Add(back);
                 top.Children.Add(heading);
                 Dialog.KeyDown+=(_,e)=>{
-                    if (e.Key!=Key.Escape || Busy || e.IsRepeat) return;
+                    if (e.Key!=Key.Escape || Busy || Streaming || e.IsRepeat) return;
                     e.Handled=true;
                     if (previous==null) Dialog.Close(); else if (Leave()) previous();
                 };

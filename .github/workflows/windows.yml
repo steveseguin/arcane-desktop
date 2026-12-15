@@ -23,7 +23,10 @@ jobs:
       - name: Test pairing and job recovery without a live network
         run: node.exe tests/work.cjs
       - name: Exercise the optional worker with a loopback model
-        run: node.exe tests/worker.cjs
+        run: |
+          node.exe tests/worker.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node.exe tests/collaboration.cjs
       - name: Build and exercise WPF and the isolated installer
         run: .\build.ps1 -Test -Setup
       - name: Test per-user setup on a clean runner without oneAPI

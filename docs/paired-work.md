@@ -31,7 +31,23 @@ Active requests appear first. Expand **Past requests** to read earlier replies. 
 
 [Start the separate worker](../agents/README.md) on the machine with the model and confirm the code on both ends. Check the computer and model in **New request**, then choose **Ask worker**. **Received by worker** means the prompt is saved. Wait for **Accepted** or **In progress** before closing the requesting laptop. Keep the other computer awake with the worker and its local model running. Use **Refresh** on return to collect its answer. If the generation fails, check the local model and try a shorter request.
 
-The worker can accept questions from multiple paired computers. It processes one at a time, with up to three more accepted. This is an asynchronous question and answer, with no live audio, streaming, project files or automatic delegation. The worker’s private journal is **unencrypted**. Use test data only.
+The worker can accept questions from multiple paired computers. It processes one at a time, with up to three more accepted. The 0.9.0 download supports saved questions. For additional modes use [the source build](../README.md#build). The worker’s private journal is **unencrypted**. Use test data only.
+
+## Live answers and draft and review
+
+These choices require the **0.10.0 source build** on the requesting PC and the corresponding [worker scripts](../agents/README.md#optional-modes-in-the-0100-source-build). A 0.9.0 pairing keeps its original access. To enable a new mode, unpair after finishing current work and check a new code on each end. The owner chooses the allowed modes at the worker terminal.
+
+**Ask and come back later** is the default for a worker. The mode picker appears only when the selected worker has extra permissions. A person or an ordinary worker has the same controls as before.
+
+**Live answer** works with one available worker that allows `live` or `both`. Select **Live answer**, enter a question and choose **Ask live**. The model runs on the other computer. Only your question goes to it. Keep the window open. Use **Stop** to interrupt generation. If the connection drops, Desktop labels any visible text as partial and keeps your draft. A busy worker declines instead of queuing a live request. Copy a useful answer before leaving, dismissing it or asking again.
+
+**Draft and review** works with two workers in the same private room. Both must allow `team` or `both`.
+
+1. In **New request**, choose the writer, then **Draft and review** and a different reviewer. Read the destinations and model names. Click **Send to both** to share the same question with both.
+2. Choose **Refresh**. Wait for **Both accepted** before closing Desktop. Keep both workers and their Ninja connections running. They exchange a draft and feedback directly, then the writer revises once. There is no onward delegation.
+3. Return to the same profile and refresh. Read **Revised answer** and optionally expand the reviewer’s feedback. Check the facts yourself, especially with small models. **Request stop** applies to both roles. A disconnected participant learns of a stop only when delivery resumes.
+
+A team uses two saved job slots. One shared deadline ends at 24 hours or the earlier pairing expiry. Each generation has a 256-token limit. There is no file transfer, audio, tool access or system control in either mode.
 
 ## Manage a pairing
 
@@ -47,6 +63,10 @@ The worker can accept questions from multiple paired computers. It processes one
 Each invitation creates a fresh [X25519 key pair](https://www.rfc-editor.org/rfc/rfc7748.html#section-6.1) on each side. [HKDF-SHA-256](https://www.rfc-editor.org/rfc/rfc5869.html) derives separate comparison and directional keys bound to the protocol, room fingerprint, both IDs, both public keys, invitation ID, issue time and allowed operation. After both people compare the 64-bit code, encrypted confirmation messages exchange fresh grants. [AES-256-GCM](https://csrc.nist.gov/pubs/sp/800/38/d/final) protects job contents with random 96-bit nonces. The routing IDs, packet sizes, pairing identifiers and timing can remain visible. This protocol has no independent security audit, hardware identity attestation or key rotation within a grant. A compromised device or trusted local installation can expose its own stored data.
 
 A job binds the pairing, sender, recipient, unique project and job IDs, input hash, budget and deadline. A human pairing allows `review-text`. A worker’s response to the invitation includes a visible model ID. Its comparison code and keys bind `generate-text`, that ID and a 256-token budget. Only the requester can send jobs on this link. Changing a manual pairing into an automatic one requires a new invitation and confirmation. Each new request starts its own project scope with no parent. The receiver checks the entire specification and the current revision before accepting a local action. Reusing an ID with different inputs is a conflict.
+
+Optional grants also bind the allowed modes to the comparison code. A team assignment commits both requests together. They share a project ID, job ID, deadline and random secret delivered through the two existing encrypted pairings. Separate sender keys bind the room, participants, clock and prompt digest. A worker accepts a direct packet only for its own active assignment and named partner. A saved draft or review cannot be replaced by redelivery. The writer waits for the reviewer’s acceptance before drafting. A saved review can be resent without another model turn.
+
+For a live answer Desktop sends a short-lived invitation first. The worker must return a fresh challenge before Desktop sends the prompt. Live traffic has separate directional keys, cumulative text updates and a heartbeat. The worker releases the slot after about 6.5 seconds without a keepalive. Desktop allows about 8.5 seconds without a response. Keep clocks synchronized. Neither Arcane job journal includes live text. Ninja can store encrypted packets, and model servers can log requests. Closing the connection cannot guarantee immediate GPU cancellation.
 
 Desktop opens its protected journal under an exclusive lock and atomically replaces it before publication. The worker holds an exclusive SQLite journal for its lifetime and commits the same protocol state before publication. The sender records Ninja delivery IDs separately. An interruption can repeat a packet. The recipient reconciles the same logical job and preserves its single terminal result. A refresh after at least a minute requests missing updates for unfinished outgoing jobs, including the last known sequence. The last three changes are retained and the newest includes the complete state. A stale update cannot undo a later result.
 
@@ -69,7 +89,9 @@ The test launches separate WPF test processes for the two profiles, compares the
 
 ```powershell
 node.exe tests/worker.cjs
+node.exe tests/collaboration.cjs
 py -3 -B -X utf8 tests/worker_e2e.py "C:\path\arcane.exe" "C:\models\qwen2.5-0.5b-instruct-q8_0.gguf"
+py -3 -B -X utf8 tests/worker_e2e.py "C:\path\arcane.exe" "C:\models\qwen2.5-0.5b-instruct-q8_0.gguf" --collaborate
 ```
 
-The second test uses a real local Desktop API and a controlled loopback connection. It terminates the worker at the first model readiness check, stops the controller, both Ninja processes and the relay, then restarts the worker. It checks for one inference request and retrieves the result twice after the model stops. These tests use one physical PC. Cross-network use and an independent security review remain open.
+The first Python worker test uses a real local Desktop API and a controlled loopback connection. It terminates the worker at the first model readiness check, stops the controller, both Ninja processes and the relay, then restarts the worker. It checks for one inference request and retrieves the result twice after the model stops. The `--collaborate` test pairs two independent worker processes to a Windows controller using an isolated Ninja relay and one real model. It checks live completion, a mid-answer stop, loss of the controller connection and no replay. It then disconnects the controller sidecar between acceptance and inference and verifies that exactly three model calls produce one revision with feedback. These tests use one physical PC. Cross-network use and an independent security review remain open.
