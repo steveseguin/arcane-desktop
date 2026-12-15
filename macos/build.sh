@@ -14,4 +14,6 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
   | "$app/Contents/MacOS/ArcaneDesktop" --arcane-mcp > .build/mcp-check.jsonl
 grep -q 'arcane_generate' .build/mcp-check.jsonl
+grep -q 'arcane_send_message' .build/mcp-check.jsonl
+test "$(wc -l < .build/mcp-check.jsonl)" -eq 2
 ditto -c -k --keepParent "$app" .build/Arcane-macOS.zip
