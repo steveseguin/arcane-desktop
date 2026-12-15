@@ -551,6 +551,25 @@
                 </Border>
               </StackPanel>
             </TabItem>
+            <TabItem Header="MCP">
+              <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                  <TextBlock Text="Let other apps use Arcane" FontSize="17" FontWeight="SemiBold"/>
+                  <TextBlock Text="Trusted apps under your Windows account can use the selected local model, speech and device information. Keep Desktop open. The browser API can stay off." TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,6,0,4"/>
+                  <CheckBox x:Name="Mcp" Content="Enable MCP on this PC" FontWeight="SemiBold"/>
+                  <StackPanel Margin="20,0,0,0" IsEnabled="{Binding IsChecked, ElementName=Mcp}">
+                    <CheckBox x:Name="McpWorkspace" Content="Share chats, drafts, creations and connected app names"/>
+                    <CheckBox x:Name="McpControl" Content="Allow changes, model loading and audio playback"/>
+                    <CheckBox x:Name="McpServer" Content="Allow requests to the connected inference server"/>
+                  </StackPanel>
+                  <TextBlock Text="Permissions apply to all local MCP clients. Sending to a chat and creating files require both sharing and changes." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,10,0,9"/>
+                  <DockPanel>
+                    <Button x:Name="CopyMcp" Style="{StaticResource Tile}" Content="Copy MCP Setup" DockPanel.Dock="Left"/>
+                    <TextBlock x:Name="McpState" Foreground="{StaticResource Muted}" Margin="12,0,0,0" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                  </DockPanel>
+                </StackPanel>
+              </ScrollViewer>
+            </TabItem>
             <TabItem Header="Diagnostics">
               <StackPanel>
                 <TextBlock Text="Compatibility report" FontSize="17" FontWeight="SemiBold"/>

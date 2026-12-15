@@ -39,6 +39,10 @@ namespace ArcaneDesktop
             try { services = ServiceOptions.Read(settings.ServicePath); }
             catch { services = new ServiceOptions(); Notice("Could not read Local services settings. Using defaults."); }
             Button("Services").Click += (_,e) => ServicesPanel(true);
+            Button("CopyMcp").Click+=(_,e)=>{
+                try { Clipboard.SetText(McpSetup()); Feedback("MCP setup copied. Paste it into your other app."); }
+                catch (Exception) { Feedback("Clipboard unavailable."); }
+            };
             Button("ServicesClose").Click += (_,e) => ServicesPanel(false);
             Button("SaveServices").Click += (_,e) => {
                 try {
@@ -77,6 +81,9 @@ namespace ArcaneDesktop
 
         internal void StartServices(bool tray)
         {
+            try { ConfigureMcp(services.Mcp); }
+            catch (Exception ex) { Notice("MCP could not start. "+ex.Message); }
+            RefreshServices();
             idleTimer.Start();
             try {
                 if (tray || services.Tray) ShowTray();
@@ -124,14 +131,15 @@ namespace ArcaneDesktop
 
         void RefreshServices()
         {
+            Label("McpState").Text=mcp==null ? "Off · Enable and save to accept requests." : "On · For this Windows account";
             bool running = api != null;
             if (running) api.Selected = server == null && model != null ? browserModel : null;
-            Label("ServicesLabel").Text = running ? "Local services  ·  On" : "Local services";
+            Label("ServicesLabel").Text = running || mcp!=null ? "Local services  ·  On" : "Local services";
             Button("LocalTranscript").Visibility = !companion && server == null && speech.Whisper.Ready ? Visibility.Visible : Visibility.Collapsed;
             Button("LocalTranscript").IsEnabled = !Busy;
             Button("ServerToggle").Content = running ? "Stop server" : "Start server";
             Button("OpenDemo").IsEnabled = running;
-            Label("ListenerStatus").Text = running ? "Listening on " + api.Address : "Local API off";
+            Label("ListenerStatus").Text = running ? "Browser API · " + api.Address : "Browser API off";
             if (trayIcon != null) trayIcon.Text = running ? "Arcane Desktop · " + api.Address : "Arcane Desktop";
         }
 
@@ -220,6 +228,10 @@ namespace ArcaneDesktop
             Check("EnglishVoice").IsChecked = services.EnglishVoice;
             Check("KeepTray").IsChecked = services.Tray;
             Check("GlobalCompanion").IsChecked = services.GlobalCompanion;
+            Check("Mcp").IsChecked=services.Mcp;
+            Check("McpControl").IsChecked=services.McpControl;
+            Check("McpWorkspace").IsChecked=services.McpWorkspace;
+            Check("McpServer").IsChecked=services.McpServer;
             Check("LaunchServer").IsChecked = services.LaunchServer;
             Check("UpdateChecks").IsChecked = services.Updates;
             try {
@@ -269,6 +281,8 @@ namespace ArcaneDesktop
                 Native=Field("NativeSpeech").Text.Trim(), Origins=Field("Origins").Text.Trim(),
                 LoopbackApps=Check("LoopbackApps").IsChecked==true, Tray=Check("KeepTray").IsChecked==true,
                 GlobalCompanion=Check("GlobalCompanion").IsChecked==true,
+                Mcp=Check("Mcp").IsChecked==true, McpControl=Check("McpControl").IsChecked==true,
+                McpWorkspace=Check("McpWorkspace").IsChecked==true, McpServer=Check("McpServer").IsChecked==true,
                 LaunchServer=Check("LaunchServer").IsChecked==true, Updates=Check("UpdateChecks").IsChecked==true
             };
             opt.Validate();
@@ -280,16 +294,21 @@ namespace ArcaneDesktop
             var next = FormOptions();
             if (run && api != null && Busy) throw new ArgumentException("Finish the active request before restarting the server.");
             bool restart = api != null;
+            bool hadMcp=mcp!=null;
             if (restart) StopApi();
             try {
+                ConfigureMcp(next.Mcp);
                 if (run) StartApi(next);
                 next.Save(settings.ServicePath);
             } catch {
+                ConfigureMcp(hadMcp);
                 StopApi();
                 if (restart) StartApi(services);
                 RefreshServices();
                 throw;
             }
+            if ((!next.Mcp || (!next.McpControl && services.McpControl) || (!next.McpWorkspace && services.McpWorkspace) ||
+                (!next.McpServer && services.McpServer))) mcpWork?.Cancel();
             services = next;
             UpdateCompanionKey();
             if (next.Tray) ShowTray(); else RemoveTray();
@@ -346,6 +365,7 @@ namespace ArcaneDesktop
         void CloseServices()
         {
             idleTimer.Stop();
+            ConfigureMcp(false);
             StopApi();
             playback?.Cancel();
             RemoveTray();

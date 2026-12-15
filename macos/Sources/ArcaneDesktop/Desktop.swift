@@ -1,7 +1,15 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import AVFoundation
 
 @main
+enum Entry {
+    @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().first=="--arcane-mcp" { MacAdapter.run(); return }
+        Desktop.main()
+    }
+}
+
 struct Desktop: App {
     var body: some Scene {
         Window("Arcane", id:"chat") {
@@ -32,6 +40,12 @@ struct Conversation: View {
     @State private var active = UUID()
     @State private var disconnect = false
     @State private var window: NSWindow?
+    @State private var link: MacLink?
+    @State private var shareWorkspace=false
+    @State private var allowChanges=false
+    @State private var allowInference=false
+    @State private var mcpJob:Task<String,Error>?
+    private var busy:Bool { job != nil || mcpJob != nil }
 
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
@@ -39,6 +53,7 @@ struct Conversation: View {
                 Label("Arcane",systemImage:"waveform.circle.fill").font(.title2.bold()).foregroundStyle(.indigo)
                 if let model { Text(model.name).lineLimit(1).truncationMode(.middle) }
                 Spacer()
+                mcpMenu
                 Button { pinned.toggle(); window?.level = pinned ? .floating : .normal }
                     label: { Image(systemName:pinned ? "pin.fill":"pin") }.help("Keep above other apps")
                 if server != nil { Button("Disconnect") { disconnect = true } }
@@ -58,7 +73,7 @@ struct Conversation: View {
                                     }
                                     Text(item.text.isEmpty ? "Thinking…":item.text).textSelection(.enabled)
                                     if item.interrupted { Text("Stopped").foregroundStyle(.secondary) }
-                                    if item.role == "assistant" && !item.text.isEmpty && job == nil && !voice.listening {
+                                    if item.role == "assistant" && !item.text.isEmpty && !busy && !voice.listening {
                                         Button("Read aloud") { voice.stop(); voice.say(item.text,done:true) }
                                     }
                                 }.frame(maxWidth:.infinity,alignment:.leading).id(item.id)
@@ -73,20 +88,20 @@ struct Conversation: View {
                     }
                 }
                 TextField("Message Arcane…",text:editableDraft,axis:.vertical).lineLimit(1...6).textFieldStyle(.roundedBorder)
-                    .onSubmit { send() }.disabled(job != nil)
+                    .onSubmit { send() }.disabled(busy)
                 HStack {
                     Button { microphone() } label: { Image(systemName:voice.listening ? "mic.fill":"mic") }
-                        .help("Dictate on this Mac").disabled(job != nil)
+                        .help("Dictate on this Mac").disabled(busy)
                     if model?.images == true {
                         Menu("Show") {
                             Button("Choose photo…") { pickPhoto() }
                             Button("Choose window…") { captureWindow() }
-                        }.disabled(job != nil)
+                        }.disabled(busy)
                     }
                     Toggle("Read replies",isOn:$read).disabled(talking).onChange(of:read) { _,on in if !on { voice.stop() } }
                     Spacer()
                     Button("Send") { send() }.keyboardShortcut(.return,modifiers:.command)
-                        .disabled(job != nil || (draft.isEmpty && photo==nil)).buttonStyle(.borderedProminent)
+                        .disabled(busy || (draft.isEmpty && photo==nil)).buttonStyle(.borderedProminent)
                 }
                 Text(talking ? (voice.listening ? "Listening. Pause to send to "+address : "Voice chat · Microphone off") :
                         voice.listening ? "Listening on this Mac. Review before sending." :
@@ -96,17 +111,18 @@ struct Conversation: View {
                 Text(issue.isEmpty ? voice.error:issue).foregroundStyle(.secondary).textSelection(.enabled)
             }
             HStack {
-                if job != nil { ProgressView().controlSize(.small) }
+                if busy { ProgressView().controlSize(.small) }
+                if mcpJob != nil { Text("MCP request") }
                 if server != nil && !talking {
                     Button("Voice chat") { confirmTalk=true }
-                        .disabled(job != nil || !draft.isEmpty || voice.listening)
+                        .disabled(busy || !draft.isEmpty || voice.listening)
                 }
                 Spacer()
                 Button("Stop") { stop() }.keyboardShortcut(.escape,modifiers:[])
             }
         }
         .padding(18).background(WindowReader { window=$0 })
-        .onDisappear { stop() }
+        .onDisappear { stop(); link?.stop();link=nil }
         .confirmationDialog("Start voice chat?",isPresented:$confirmTalk) {
             Button("Start listening") { talk() }
         } message: {
@@ -148,6 +164,7 @@ struct Conversation: View {
 
     private func stop() {
         active=UUID()
+        mcpJob?.cancel()
         talking=false
         job?.cancel(); job=nil; voice.stop()
         if history.last?.role=="assistant" && history.last?.interrupted==true && history.last?.text=="" {
@@ -271,6 +288,112 @@ struct Conversation: View {
         try Task.checkCancellation()
         history[index].interrupted=false
         if speak && (talking || read) { voice.say(history[index].text,done:true) }
+    }
+}
+
+extension Conversation {
+    private var mcpMenu:some View {
+        Menu(link==nil ? "MCP":"MCP · On") {
+            Button(link==nil ? "Enable MCP for this session":"Turn off MCP") {
+                if let link {
+                    mcpJob?.cancel()
+                    link.stop()
+                    self.link=nil
+                    shareWorkspace=false;allowChanges=false;allowInference=false
+                } else {
+                    do {link=try MacLink(handler:handleMcp)}
+                    catch {issue=error.localizedDescription}
+                }
+            }
+            Text("For trusted apps on this Mac")
+            Group {
+                Toggle("Share this chat and draft",isOn:$shareWorkspace)
+                Toggle("Allow changes and playback",isOn:$allowChanges)
+                Toggle("Allow inference on the connected server",isOn:$allowInference)
+            }.disabled(link==nil || mcpJob != nil)
+            Divider()
+            Button("Copy MCP Setup") {
+                guard let path=Bundle.main.executableURL?.path else {return}
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(MacTools.setup(path),forType:.string)
+            }
+        }.fixedSize()
+    }
+
+    @MainActor private func handleMcp(_ name:String,_ args:Object) async throws -> Object {
+        func permitted(_ key:String)->Bool {
+            (!MacTools.workspace.contains(key) || shareWorkspace) &&
+            (!MacTools.control.contains(key) || allowChanges) &&
+            (!MacTools.inference.contains(key) || allowInference)
+        }
+        guard link != nil,permitted(name) else {throw Problem("Check the MCP permissions in Arcane.")}
+        switch name {
+        case "get_capabilities":
+            return ["images":model?.images ?? false,"workspace":shareWorkspace,"control":allowChanges,
+                    "connected_server_allowed":allowInference,
+                    "permitted_tools":MacTools.names.keys.filter(permitted).sorted().map{"arcane_"+$0}]
+        case "get_status":
+            return ["model":model?.name ?? "","loaded":model != nil,"busy":busy,"mcp_busy":mcpJob != nil,"companion":pinned]
+        case "cancel":
+            mcpJob?.cancel()
+            return ["requested":mcpJob != nil]
+        case "list_models":return ["models":choices]
+        case "list_voices":return ["voices":AVSpeechSynthesisVoice.speechVoices().map {["name":$0.name,"language":$0.language]}]
+        default:break
+        }
+        guard !busy,!voice.listening,!disconnect,!confirmTalk else {throw Problem("Arcane is busy.")}
+        let text=args["text"] as? String ?? ""
+        let prompt=args["prompt"] as? String ?? ""
+        switch name {
+        case "set_companion":
+            pinned=args["enabled"] as? Bool == true
+            window?.level=pinned ? .floating:.normal
+            return ["companion":pinned]
+        case "speak":
+            guard !voice.player.isSpeaking,!text.contains("```") else {throw Problem("Choose plain text and wait for playback.")}
+            voice.stop();voice.say(text,done:true)
+            return ["queued":true]
+        default:break
+        }
+        guard let server,let model else {throw Problem("Connect to a model in Arcane first.")}
+        switch name {
+        case "get_chat":
+            return ["total":history.count,"turns":history.suffix(30).map {["role":$0.role,"text":String($0.text.prefix(4096))]}]
+        case "get_draft":return ["text":draft,"attached":photo != nil]
+        case "set_draft":
+            guard draft.isEmpty else {throw Problem("A draft is already open.")}
+            draft=text
+            return ["inserted":true]
+        case "attach_image":
+            guard model.images,photo==nil,let data=Data(base64Encoded:args["image"] as? String ?? ""),
+                  let image=NSImage(data:data) else {throw Problem("Choose an image model and an empty attachment slot.")}
+            photo=try Photos.jpeg(image)
+            return ["attached":true]
+        case "generate","send_message":
+            if name=="send_message" && (!draft.isEmpty || photo != nil || voice.player.isSpeaking) {
+                throw Problem("Finish the current draft or playback first.")
+            }
+            let task=Task<String,Error> { @MainActor in
+                try Task.checkCancellation()
+                if name=="send_message" {
+                    draft=prompt
+                    try await answer(server,model,speak:false)
+                    return history.last?.text ?? ""
+                }
+                var visible=""
+                try await server.answer([Message(role:"user",text:prompt)],model:model,voice:false) { visible=$0 }
+                try Task.checkCancellation()
+                return visible
+            }
+            mcpJob=task
+            defer {mcpJob=nil}
+            do {return ["text":try await task.value]}
+            catch {
+                if name=="send_message" { stop() }
+                throw error
+            }
+        default:throw Problem("Unsupported tool.")
+        }
     }
 }
 

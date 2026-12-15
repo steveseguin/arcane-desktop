@@ -28,6 +28,8 @@ $expected = (Get-FileHash -LiteralPath "$root\build\ArcaneDesktop.exe").Hash
 if ((Get-FileHash -LiteralPath "$test\ArcaneDesktop.exe").Hash -ne $expected) { throw 'Unexpected executable.' }
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$test\Arcane Desktop.lnk")
 if ($link.TargetPath -ne "$test\ArcaneDesktop.exe") { throw 'Unexpected shortcut target.' }
+& "$root\build\Smoke.exe" --installed-mcp $link.TargetPath
+if ($LASTEXITCODE) { throw 'The installed adapter failed MCP discovery.' }
 Invoke-DesktopSetup "$test\Uninstall.exe"
 if ((Test-Path -LiteralPath $key) -or !(Test-Path -LiteralPath $sentinel) -or
     (Get-ChildItem -Force -LiteralPath $test).Count -ne 1) { throw 'Unexpected uninstall state.' }

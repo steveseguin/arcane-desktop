@@ -16,6 +16,7 @@ namespace ArcaneDesktop
         [STAThread]
         static int Main(string[] args)
         {
+            if (args.Length==1 && args[0]=="--arcane-mcp") return McpAdapter.MainLoop(McpPipe.Name);
             try {
                 var app = new Application();
                 var settings = new Preferences(Path.Combine(

@@ -67,6 +67,7 @@ namespace ArcaneDesktop
         internal bool Sampling => Temperature != 0 || TopP != 1 || MinP != 0 || TopK != 0 || Penalty != 1 || Seed.HasValue;
         internal object Schema;
         internal object[] Tools;
+        internal Generation Copy() => (Generation)MemberwiseClone();
         internal Generation ForVoice(Features caps)
         {
             var opt=(Generation)MemberwiseClone();

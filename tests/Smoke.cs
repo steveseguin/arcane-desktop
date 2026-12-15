@@ -37,6 +37,7 @@ internal static partial class Smoke
     static int Main(string[] args)
     {
         if (args.Length > 1 && args[0] == "--model") return VisionFixture(args);
+        if (args.Length==2 && args[0]=="--mcp-test-adapter") return McpAdapter.MainLoop(args[1]);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         int result = 1;
         app.Dispatcher.InvokeAsync(async () => {
@@ -177,6 +178,16 @@ internal static partial class Smoke
 
     static async Task Run(string[] args)
     {
+        if (args.Length>=1 && args[0]=="--mcp-host") { await McpHost(args);return; }
+        if (args.Length==2 && args[0]=="--installed-mcp") {
+            var setup=Json.Write(new {mcpServers=new {arcane=new {command=args[1],args=new[]{"--arcane-mcp"}}}});
+            using (var client=new AppConnection(AppProfile.Parse("Arcane",setup))) {
+                await Task.Run(()=>client.Discover(CancellationToken.None));
+                Check(client.Tools.Count==McpTools.Catalog.Count && client.Tools.ContainsKey("arcane_generate"),
+                    "MCP discovery in the installed executable with spaces in the path");
+            }
+            return;
+        }
         if (args.Length==3 && args[0]=="--voice-timing") { await VoiceTiming(args[1],args[2]); return; }
         if (args.Length==1 && args[0]=="--docs-mcp") {
             foreach (var url in new[]{"https://learn.microsoft.com/api/mcp","https://developers.openai.com/mcp"}) {
@@ -192,6 +203,7 @@ internal static partial class Smoke
         if (args.Length == 2 && args[0] == "--server") { await ServerCheck(args[1]); return; }
         if (args.Length == 1 && args[0]=="--voice-check") { await VoiceCheck(); return; }
         await CheckFeatures();
+        await CheckMcp();
         DesktopChecks();
         await CreationChecks();
         string file = Path.GetFullPath("build/test-" + Guid.NewGuid() + ".txt");

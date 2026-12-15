@@ -392,7 +392,7 @@ namespace ArcaneDesktop
             if (dialog.ShowDialog(Window) == true) await OpenModel(dialog.FileName);
         }
 
-        internal async Task OpenModel(string path)
+        internal async Task OpenModel(string path,CancellationToken external=default(CancellationToken))
         {
             if (Busy || closing) return;
             if (!Preferences.IsEngine(settings.Engine)) {
@@ -406,6 +406,7 @@ namespace ArcaneDesktop
             }
             string target=settings.ModelTarget;
             var summary = Gguf.Inspect(path, target, out var warning);
+            if (warning && external.CanBeCanceled) throw new ArgumentException("Review this model in the Desktop library first.");
             if (warning && MessageBox.Show(Window, summary + "\n\nTry loading this model anyway?",
                 "Check model compatibility", MessageBoxButton.YesNo, MessageBoxImage.Warning,
                 MessageBoxResult.No) != MessageBoxResult.Yes) return;
@@ -419,7 +420,7 @@ namespace ArcaneDesktop
             projectorModel = path;
             browserModel = null;
             model = path;
-            await Run(null);
+            await Run(null,external:external);
         }
 
         internal Task Send() => SendMessage(null);
@@ -469,9 +470,9 @@ namespace ArcaneDesktop
         }
 
         async Task Run(string prompt, bool test = false, bool continuation = false, bool spoken = false, bool allowApps = true,
-            System.Windows.Media.Imaging.BitmapSource view=null)
+            System.Windows.Media.Imaging.BitmapSource view=null,CancellationToken external=default(CancellationToken))
         {
-            cancel = new CancellationTokenSource();
+            cancel = external.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(external) : new CancellationTokenSource();
             var token = cancel.Token;
             Notice("");
             Label("Usage").Text = "";
@@ -536,7 +537,7 @@ namespace ArcaneDesktop
                     request.Text+=appData;
                     turns[turns.Length-1]=request;
                 }
-                string create = appData==null && !spoken && LocalChat && question != null && question.Files.Count == 0 ?
+                string create = !external.CanBeCanceled && appData==null && !spoken && LocalChat && question != null && question.Files.Count == 0 ?
                     Creations.Intent(question.Text,CurrentFile(History)) : null;
                 if (create != null) turns[turns.Length-1] = new Turn("user",question.Text + Creations.Guide(create));
                 Redraw();
