@@ -116,7 +116,11 @@ final class Server: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField:"Content-Type")
         var body: Object = ["model":model.name, "messages":messages.map(\.payload), "stream":true, "max_tokens":voice ? 160 : 768]
-        if voice && model.thinking { body["enable_thinking"] = false }
+        if voice {
+            let guide=Message(role:"system",text:"Speak naturally. Keep answers short unless asked for detail.")
+            body["messages"] = ([guide]+messages).map(\.payload)
+            if model.thinking { body["enable_thinking"] = false }
+        }
         req.httpBody = try JSONSerialization.data(withJSONObject:body)
         let (bytes, response) = try await session.bytes(for:req)
         try check(response)

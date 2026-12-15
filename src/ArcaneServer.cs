@@ -13,7 +13,8 @@ namespace ArcaneDesktop
     internal sealed class ArcaneServer : IDisposable
     {
         readonly HttpClient client;
-        internal string Address => client.BaseAddress.GetLeftPart(UriPartial.Authority);
+        internal string Address => client.BaseAddress.AbsoluteUri.TrimEnd('/');
+        internal readonly bool Compatible;
         internal string Model, Arch;
         internal readonly Features Caps = new Features();
         internal string Status;
@@ -25,21 +26,46 @@ namespace ArcaneDesktop
         internal int? Restored;
         internal string Session;
 
-        internal ArcaneServer(string address, HttpMessageHandler handler = null)
+        internal ArcaneServer(string address, HttpMessageHandler handler = null,bool compatible=false,string key=null,bool images=false)
         {
             var url = new Uri(address.Trim(), UriKind.Absolute);
             if ((url.Scheme != "http" && url.Scheme != "https") || url.UserInfo.Length > 0 ||
-                url.AbsolutePath != "/" || url.Query.Length > 0 || url.Fragment.Length > 0)
+                (!compatible && url.AbsolutePath != "/") || url.Query.Length > 0 || url.Fragment.Length > 0)
                 throw new ArgumentException("Enter an Arcane server root such as http://127.0.0.1:8001");
+            if (!string.IsNullOrEmpty(key) && url.Scheme!="https" && !ServiceOptions.Local(url))
+                throw new ArgumentException("Use HTTPS to send a key to a remote server.");
+            Compatible=compatible;
+            if (compatible) {
+                string root=url.AbsoluteUri.TrimEnd('/');
+                if (root.EndsWith("/v1",StringComparison.Ordinal)) root=root.Substring(0,root.Length-3);
+                url=new Uri(root+"/");
+                Caps.Images=images;
+            }
             client = new HttpClient(handler ?? new HttpClientHandler {
                 AllowAutoRedirect = false, UseCookies = false, UseProxy = false
             }) { BaseAddress = url, Timeout = TimeSpan.FromMinutes(10), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
+            if (!string.IsNullOrEmpty(key)) client.DefaultRequestHeaders.Authorization=
+                new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",key);
         }
 
         internal async Task Connect(CancellationToken token, string selected = null)
         {
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 deadline.CancelAfter(12000);
+                if (Compatible) {
+                    using (var response=await client.GetAsync("v1/models",deadline.Token)) {
+                        await Check(response);
+                        var data=Json.Get(Json.Read(await response.Content.ReadAsStringAsync()),"data") as object[];
+                        Models=(data ?? Array.Empty<object>()).Select(m=>Json.Str(m,"id"))
+                            .Where(id=>!string.IsNullOrWhiteSpace(id) && id.Length<=512).Distinct().ToArray();
+                        if (Models.Length==0) throw new IOException("No models listed at this address.");
+                        if (selected==null && Models.Length>1) return;
+                        Model=selected ?? Models[0];
+                        if (!Models.Contains(Model)) throw new IOException("That model is no longer available.");
+                        Arch="compatible";
+                        return;
+                    }
+                }
                 // An ordinary model server may silently ignore X-Ctx-Session.
                 // Check the proxy's status route without parsing other sessions.
                 if (Keeper) {
@@ -160,6 +186,7 @@ namespace ArcaneDesktop
                 ["model"] = Model, ["messages"] = messages, ["stream"] = true,
                 ["stream_options"] = new { include_usage = true }, ["max_tokens"] = limit
             };
+            if (Compatible) request.Remove("stream_options");
             if (opt.Raw) {
                 if (opt.Input != "Raw prompt") throw new ArgumentException("Token IDs require a local worker.");
                 if (routed && UsesKeeper) request["model"]=Model.Substring(0,Model.Length-4);

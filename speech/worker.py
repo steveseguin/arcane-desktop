@@ -25,7 +25,9 @@ else:
     from faster_whisper import WhisperModel
     model = WhisperModel('.', device='cpu', compute_type='int8', cpu_threads=4, local_files_only=True)
     def run(data):
-        segments, _ = model.transcribe(io.BytesIO(data), beam_size=2)
+        english = data.startswith(b'ARCANE-EN\n')
+        segments, _ = model.transcribe(io.BytesIO(data[10:] if english else data),
+                                       language='en' if english else None, beam_size=1 if english else 2)
         emit(' '.join(s.text.strip() for s in segments).encode('utf-8') or b' ')
 
 while True:
@@ -36,5 +38,6 @@ while True:
     data = reader.read(size)
     if len(data) != size:
         break
-    run(data)
+    if data:  # Empty startup request loads the model without running inference.
+        run(data)
     emit(b'')

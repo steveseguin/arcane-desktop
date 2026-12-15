@@ -25,6 +25,8 @@ struct Conversation: View {
     @State private var history = [Message]()
     @State private var pinned = false
     @State private var read = false
+    @State private var confirmTalk = false
+    @State private var talking = false
     @State private var issue = ""
     @State private var job: Task<Void, Never>?
     @State private var active = UUID()
@@ -56,7 +58,7 @@ struct Conversation: View {
                                     }
                                     Text(item.text.isEmpty ? "Thinking…":item.text).textSelection(.enabled)
                                     if item.interrupted { Text("Stopped").foregroundStyle(.secondary) }
-                                    if item.role == "assistant" && !item.text.isEmpty && job == nil {
+                                    if item.role == "assistant" && !item.text.isEmpty && job == nil && !voice.listening {
                                         Button("Read aloud") { voice.stop(); voice.say(item.text,done:true) }
                                     }
                                 }.frame(maxWidth:.infinity,alignment:.leading).id(item.id)
@@ -81,12 +83,13 @@ struct Conversation: View {
                             Button("Choose window…") { captureWindow() }
                         }.disabled(job != nil)
                     }
-                    Toggle("Read replies",isOn:$read).onChange(of:read) { _,on in if !on { voice.stop() } }
+                    Toggle("Read replies",isOn:$read).disabled(talking).onChange(of:read) { _,on in if !on { voice.stop() } }
                     Spacer()
                     Button("Send") { send() }.keyboardShortcut(.return,modifiers:.command)
                         .disabled(job != nil || (draft.isEmpty && photo==nil)).buttonStyle(.borderedProminent)
                 }
-                Text(voice.listening ? "Listening on this Mac. Review before sending." :
+                Text(talking ? (voice.listening ? "Listening. Pause to send to "+address : "Voice chat · Microphone off") :
+                        voice.listening ? "Listening on this Mac. Review before sending." :
                         "Send shares this chat and attached images with "+address).font(.caption).foregroundStyle(.secondary)
             }
             if !issue.isEmpty || !voice.error.isEmpty {
@@ -94,12 +97,22 @@ struct Conversation: View {
             }
             HStack {
                 if job != nil { ProgressView().controlSize(.small) }
+                if server != nil && !talking {
+                    Button("Voice chat") { confirmTalk=true }
+                        .disabled(job != nil || !draft.isEmpty || voice.listening)
+                }
                 Spacer()
                 Button("Stop") { stop() }.keyboardShortcut(.escape,modifiers:[])
             }
         }
         .padding(18).background(WindowReader { window=$0 })
         .onDisappear { stop() }
+        .confirmationDialog("Start voice chat?",isPresented:$confirmTalk) {
+            Button("Start listening") { talk() }
+        } message: {
+            Text("Pause to send your words, this chat and attached images to " + address +
+                 ". Speech recognition stays on this Mac. After each spoken reply the microphone opens again. Press Stop to finish.")
+        }
         .onReceive(NotificationCenter.default.publisher(for:NSWindow.didMiniaturizeNotification)) { note in
             if note.object as? NSWindow === window { stop() }
         }
@@ -135,6 +148,7 @@ struct Conversation: View {
 
     private func stop() {
         active=UUID()
+        talking=false
         job?.cancel(); job=nil; voice.stop()
         if history.last?.role=="assistant" && history.last?.interrupted==true && history.last?.text=="" {
             history.removeLast()
@@ -176,8 +190,8 @@ struct Conversation: View {
     }
     private var editableDraft: Binding<String> {
         Binding(get: { draft }, set: { text in
-            guard text != draft else { return }
-            // Typing takes ownership of the draft and invalidates any queued partial.
+            // Voice chat intentionally controls its own auto-send draft.
+            guard !talking, text != draft else { return }
             if voice.listening { voice.stop() }
             draft = text
         })
@@ -186,7 +200,7 @@ struct Conversation: View {
     private func microphone() {
         if voice.listening { voice.stop(); return }
         let prefix=draft.isEmpty ? "" : draft+" "
-        voice.dictate { draft=prefix+$0 }
+        voice.beginManualDictation { draft=prefix+$0 }
     }
     private func pickPhoto() {
         let dialog=NSOpenPanel()
@@ -203,26 +217,60 @@ struct Conversation: View {
             if let picture { photo=picture }
         }
     }
+    private func talk() {
+        guard let model, let server, job==nil, draft.isEmpty else { return }
+        talking=true
+        run {
+            while talking {
+                try Task.checkCancellation()
+                await voice.dictate { draft=$0 }
+                try Task.checkCancellation()
+                if !voice.error.isEmpty { talking=false; return }
+                let clock=ContinuousClock()
+                let start=clock.now
+                var last=start, previous=""
+                while voice.listening {
+                    try await Task.sleep(for:.milliseconds(100))
+                    if draft != previous { last=clock.now; previous=draft }
+                    if !draft.isEmpty && last.duration(to:clock.now) >= .milliseconds(950) { break }
+                    if draft.isEmpty && start.duration(to:clock.now) >= .seconds(15) { break }
+                    if start.duration(to:clock.now) >= .seconds(45) { break }
+                }
+                try Task.checkCancellation()
+                voice.stop()
+                guard voice.error.isEmpty, !draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+                    talking=false
+                    if voice.error.isEmpty { issue="Voice chat paused. Start again when ready." }
+                    return
+                }
+                try await answer(server,model,speak:true)
+                try await Task.sleep(for:.milliseconds(200))
+                while voice.player.isSpeaking { try await Task.sleep(for:.milliseconds(80)) }
+            }
+        }
+    }
     private func send() {
         guard let model, let server, job==nil, !draft.isEmpty || photo != nil else { return }
+        if voice.listening { voice.stop() }
+        run { try await answer(server,model,speak:read) }
+    }
+    private func answer(_ server:Server,_ model:Model,speak:Bool) async throws {
         let images=history.compactMap(\.photo).reduce(0) { $0+$1.count } + (photo?.count ?? 0)
-        guard images <= 32*1024*1024 else { issue="Start a fresh chat for more pictures."; return }
+        guard images <= 32*1024*1024 else { throw Problem("Disconnect and start a fresh chat for more pictures.") }
         voice.stop()
         history.append(Message(role:"user",text:draft.isEmpty ? "Describe the image.":draft,photo:photo))
         draft=""; photo=nil
         let context=history
         history.append(Message(role:"assistant",text:"",interrupted:true))
         let index=history.count-1
-        run {
-            try await server.answer(context,model:model,voice:read) { text in
-                guard !Task.isCancelled else { return }
-                history[index].text=text
-                if read { voice.say(text,done:false) }
-            }
-            try Task.checkCancellation()
-            history[index].interrupted=false
-            if read { voice.say(history[index].text,done:true) }
+        try await server.answer(context,model:model,voice:speak) { text in
+            guard !Task.isCancelled, history.indices.contains(index) else { return }
+            history[index].text=text
+            if speak && (talking || read) { voice.say(text,done:false) }
         }
+        try Task.checkCancellation()
+        history[index].interrupted=false
+        if speak && (talking || read) { voice.say(history[index].text,done:true) }
     }
 }
 

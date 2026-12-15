@@ -56,6 +56,7 @@ namespace ArcaneDesktop
             Button("OpenDemo").Click += (_,e) => { if (api != null) Browse(api.Address + "/"); };
             Button("InstallPiper").Click += async (_,e) => await InstallPack(speech.Piper,"Piper","64 MB");
             Button("InstallWhisper").Click += async (_,e) => await InstallPack(speech.Whisper,"Whisper Small","486 MB");
+            Button("InstallTiny").Click += async (_,e) => await InstallPack(speech.Tiny,"Whisper Tiny English","78 MB");
             Button("LocalTranscript").Click += async (_,e) => await LocalTranscript();
             Button("PreviewVoice").Click += async (_,e) => {
                 try {
@@ -98,6 +99,7 @@ namespace ArcaneDesktop
             }
             speech.Piper.Expire(cutoff);
             speech.Whisper.Expire(cutoff);
+            speech.Tiny.Expire(cutoff);
         }
 
         internal void StartApi(ServiceOptions opt)
@@ -125,7 +127,7 @@ namespace ArcaneDesktop
             bool running = api != null;
             if (running) api.Selected = server == null && model != null ? browserModel : null;
             Label("ServicesLabel").Text = running ? "Local services  ·  On" : "Local services";
-            Button("LocalTranscript").Visibility = server == null && speech.Whisper.Ready ? Visibility.Visible : Visibility.Collapsed;
+            Button("LocalTranscript").Visibility = !companion && server == null && speech.Whisper.Ready ? Visibility.Visible : Visibility.Collapsed;
             Button("LocalTranscript").IsEnabled = !Busy;
             Button("ServerToggle").Content = running ? "Stop server" : "Start server";
             Button("OpenDemo").IsEnabled = running;
@@ -201,6 +203,7 @@ namespace ArcaneDesktop
 
         internal async void ServicesPanel(bool show)
         {
+            if (show) FullWindow();
             Get<Grid>("ServicesPanel").Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             Get<Grid>("Workspace").IsEnabled = !show;
             if (!show) {
@@ -214,7 +217,9 @@ namespace ArcaneDesktop
             Field("Origins").Text = services.Origins;
             Check("LoopbackApps").IsChecked = services.LoopbackApps;
             Check("ReadReplies").IsChecked = services.ReadReplies;
+            Check("EnglishVoice").IsChecked = services.EnglishVoice;
             Check("KeepTray").IsChecked = services.Tray;
+            Check("GlobalCompanion").IsChecked = services.GlobalCompanion;
             Check("LaunchServer").IsChecked = services.LaunchServer;
             Check("UpdateChecks").IsChecked = services.Updates;
             try {
@@ -249,6 +254,8 @@ namespace ArcaneDesktop
             }
             Pack("InstallPiper",speech.Piper);
             Pack("InstallWhisper",speech.Whisper);
+            Pack("InstallTiny",speech.Tiny);
+            Button("InstallTiny").IsEnabled &= speech.Whisper.Ready;
         }
 
         ServiceOptions FormOptions()
@@ -258,8 +265,10 @@ namespace ArcaneDesktop
             var opt = new ServiceOptions {
                 Port=port, Idle=idle, Voice=(string)Get<ComboBox>("Voice").SelectedItem,
                 ReadReplies=Check("ReadReplies").IsChecked==true,
+                EnglishVoice=Check("EnglishVoice").IsChecked==true,
                 Native=Field("NativeSpeech").Text.Trim(), Origins=Field("Origins").Text.Trim(),
                 LoopbackApps=Check("LoopbackApps").IsChecked==true, Tray=Check("KeepTray").IsChecked==true,
+                GlobalCompanion=Check("GlobalCompanion").IsChecked==true,
                 LaunchServer=Check("LaunchServer").IsChecked==true, Updates=Check("UpdateChecks").IsChecked==true
             };
             opt.Validate();
@@ -282,6 +291,7 @@ namespace ArcaneDesktop
                 throw;
             }
             services = next;
+            UpdateCompanionKey();
             if (next.Tray) ShowTray(); else RemoveTray();
             PopulateVoices(next.Voice);
             RefreshServices();

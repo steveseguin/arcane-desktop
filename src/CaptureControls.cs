@@ -12,6 +12,7 @@ namespace ArcaneDesktop
     internal sealed partial class ChatWindow
     {
         CancellationTokenSource cameraStop, voiceStop, replyAudio;
+        LiveSpeech liveSpeech;
         bool CanTalk => !Options.Raw && !Options.Structured && Options.ToolText.Length==0 &&
             string.IsNullOrWhiteSpace(Prompt.Text) && pending.All(p=>p.Kind=="image" && Caps.Images) &&
             (History.Count==0 || History.Last().Calls.Count==0);
@@ -24,6 +25,8 @@ namespace ArcaneDesktop
         void InitializeCapture()
         {
             Button("Camera").Click += async (_,e) => await OpenCamera();
+            Button("ShowWindow").Click+=(_,e)=>ChooseView();
+            Button("CameraGuide").Click+=(_,e)=>StartGuide((Camera.Device)Cameras.SelectedItem,null,(BitmapSource)Viewfinder.Source);
             Cameras.SelectionChanged += (_,e) => { if (Cameras.SelectedItem!=null) StartPreview(); };
             Button("Take").Click += (_,e) => FreezePhoto();
             Button("Retake").Click += (_,e) => StartPreview();
@@ -36,11 +39,18 @@ namespace ArcaneDesktop
                 else await BeginVoice(dictateOnly);
             };
             Button("Dictate").Click += async (_,e) => await BeginVoice(true);
-            Button("SkipVoice").Click += (_,e) => replyAudio?.Cancel();
+            Button("SkipVoice").Click += (_,e) => InterruptReply();
             Button("CancelCamera").Click += (_,e) => CloseCapture();
             Button("EndVoice").Click += (_,e) => CloseCapture();
             Window.StateChanged += (_,e) => { if (Window.WindowState==WindowState.Minimized) StopMedia(); };
             Window.IsVisibleChanged += (_,e) => { if (!Window.IsVisible) StopMedia(); };
+        }
+
+        void InterruptReply()
+        {
+            if (replyAudio==null) return;
+            replyAudio.Cancel();
+            if (Busy) Stop();
         }
 
         void StopMedia()
@@ -53,6 +63,9 @@ namespace ArcaneDesktop
         {
             if (!PanelOpen("CameraOverlay") && !PanelOpen("VoiceOverlay")) return;
             cameraStop?.Cancel();
+            selectedView=null;
+            selectedCamera=null;
+            guideFrame=null;
             if (voiceStop!=null) { voiceStop.Cancel(); Stop(); }
             Cameras.ItemsSource=null;
             Viewfinder.Source=null;
@@ -69,6 +82,8 @@ namespace ArcaneDesktop
             frozen=taken;
             Cameras.IsEnabled=!taken;
             Button("Take").Visibility=taken ? Visibility.Collapsed : Visibility.Visible;
+            Button("CameraGuide").Visibility=!taken && Caps.Images && CanTalk && pending.Count==0 ? Visibility.Visible : Visibility.Collapsed;
+            Button("CameraGuide").IsEnabled=false;
             Button("Retake").Visibility=taken ? Visibility.Visible : Visibility.Collapsed;
             Button("UsePhoto").Visibility=taken && Caps.Images ? Visibility.Visible : Visibility.Collapsed;
             Button("AskPhoto").Visibility=taken && Caps.Images && CanTalk ? Visibility.Visible : Visibility.Collapsed;
@@ -80,6 +95,7 @@ namespace ArcaneDesktop
         async Task OpenCamera()
         {
             if (Busy || Editing || Options.Raw) return;
+            FullWindow();
             if (server!=null && !Caps.Images) { Notice("Choose a vision model to send a photo to this server."); return; }
             Get<Grid>("Workspace").IsEnabled=false;
             Get<Grid>("CameraOverlay").Visibility=Visibility.Visible;
@@ -121,7 +137,7 @@ namespace ArcaneDesktop
                     Window.Dispatcher.Invoke(()=>{
                         if (current.IsCancellationRequested) return;
                         Viewfinder.Source=frame;
-                        Button("Take").IsEnabled=true;
+                        Button("CameraGuide").IsEnabled=Button("Take").IsEnabled=true;
                         Label("PhotoHint").Text=Caps.Images ? "Live preview stays on this PC. Take a photo to review it." :
                             "You can save a photo here. To ask about it, choose a vision model.";
                     });
@@ -197,6 +213,8 @@ namespace ArcaneDesktop
                 "Dictate adds words to your draft without sending.";
             Get<ProgressBar>("VoiceLevel").Visibility=Visibility.Collapsed;
             Button("Dictate").Visibility=talk && speech.Whisper.Ready && Microphone.HasInput && !silent ? Visibility.Visible : Visibility.Collapsed;
+            Check("InterruptVoice").IsChecked=false;
+            Check("InterruptVoice").Visibility=needsModel ? Visibility.Collapsed : Button("Dictate").Visibility;
             Button("SkipVoice").Visibility=Visibility.Collapsed;
             Button("StartVoice").Content=needsModel ? "Choose model" : !speech.Whisper.Ready ? "Speech settings" :
                 recordingOnly ? "Open recording" : dictateOnly ? "Dictate" : "Start listening";
@@ -214,30 +232,82 @@ namespace ArcaneDesktop
                 Get<TabControl>("ServiceTabs").SelectedIndex=1;
                 return;
             }
+            bool headset=!dictate && Check("InterruptVoice").IsChecked==true;
             ListeningControls(dictate);
             var current=voiceStop=new CancellationTokenSource();
             var token=current.Token;
             try {
-                while (!token.IsCancellationRequested) {
+                if (Guiding && !dictate) {
+                    guideFrame=null;
+                    _=Watch(token);
+                }
+                // Load only after the user chooses to listen. Keep model startup off the audio thread.
+                bool english=!dictate && services.EnglishVoice;
+                var recognizer=speech.Recognizer(english);
+                var warm=Task.Run(()=>{
+                    if (!recognizer.Loaded) recognizer.Run(Array.Empty<byte>(),_=>{},token);
+                },token);
+                Task speechReady=Task.CompletedTask;
+                if (!dictate && speech.Piper.Ready && !speech.Piper.Loaded &&
+                    (services.Voice==Speech.Neural || (services.Voice==Speech.Auto && string.IsNullOrEmpty(services.Native))))
+                    speechReady=WarmPiper(token);
+                async Task<string> Listen(bool duringReply)
+                {
+                    string hint=dictate ? "Pause to add your words to the draft." :
+                        "Pause to send"+(Guiding ? " your words and this view" : "")+(server==null ? "" : " to "+server.Address)+". Listening ends after 15 quiet seconds.";
+                    void Listening() {
+                        Label("VoiceWords").Text="";
+                        Label("VoiceTitle").Text=dictate ? "Dictating…" : "Listening…";
+                        Label("VoiceHint").Text=hint;
+                    }
+                    if (!duringReply) Listening();
                     var meter=Get<ProgressBar>("VoiceLevel");
                     meter.Value=0;
                     meter.Visibility=Visibility.Visible;
-                    Label("VoiceTitle").Text=dictate ? "Dictating…" : "Listening…";
-                    Label("VoiceHint").Text=dictate ? "Pause to add your words to the draft." :
-                        "Pause to send"+(server==null ? "" : " to "+server.Address)+". Listening ends after 15 quiet seconds.";
                     IProgress<double> level=new Progress<double>(value=>{ if (!token.IsCancellationRequested) meter.Value=value; });
-                    var audio=await Task.Run(()=>Microphone.Listen(token,level.Report,dictate),token);
+                    bool listening=true;
+                    var transcript=new LiveTranscript(data=>{
+                        warm.GetAwaiter().GetResult();
+                        return speech.LiveWords(data,english,token);
+                    },partial=>Window.Dispatcher.BeginInvoke(new Action(()=>{
+                        if (listening && !token.IsCancellationRequested) ShowVoiceText(partial);
+                    })),token);
+                    Action interrupt=null;
+                    if (duringReply) interrupt=()=>Window.Dispatcher.BeginInvoke(new Action(()=>{
+                        if (!listening || token.IsCancellationRequested) return;
+                        InterruptReply();
+                        Listening();
+                    }));
+                    var audio=await Task.Run(()=>Microphone.Listen(token,level.Report,dictate,transcript,interrupt),token);
+                    listening=false;
                     token.ThrowIfCancellationRequested();
                     meter.Visibility=Visibility.Collapsed;
                     if (audio==null) throw new IOException("Listening paused. Start again when you’re ready.");
                     Label("VoiceTitle").Text="Transcribing…";
                     Label("VoiceHint").Text="On this PC";
-                    string text=await Task.Run(()=>speech.Transcribe(audio,token),token);
+                    string text=await transcript.Finish(audio);
                     token.ThrowIfCancellationRequested();
                     if (string.IsNullOrWhiteSpace(text)) throw new IOException("I didn’t catch that. Try again closer to the microphone.");
+                    return text;
+                }
+                Task<string> next=null;
+                while (!token.IsCancellationRequested) {
+                    string text=await (next ?? Listen(false));
+                    next=null;
                     if (dictate) { InsertTranscript(text); return; }
-                    await VoiceTurn(text,token,SpeakNow);
-                    await Task.Delay(350,token);
+                    Action monitor=null;
+                    if (headset) monitor=()=>{ next=Listen(true); };
+                    await VoiceTurn(text,token,(part,voice,endpoint,ct)=>{
+                        speechReady.GetAwaiter().GetResult();
+                        ct.ThrowIfCancellationRequested();
+                        SpeakNow(part,voice,endpoint,ct);
+                    },monitor);
+                    if (next==null) await Task.Delay(160,token);
+                    else if (!next.IsCompleted) {
+                        Label("VoiceWords").Text="";
+                        Label("VoiceTitle").Text="Listening…";
+                        Label("VoiceHint").Text=Guiding ? "Pause to send your words and this view." : "Pause to send.";
+                    }
                 }
             } catch (Exception ex) {
                 if (!token.IsCancellationRequested) {
@@ -253,8 +323,15 @@ namespace ArcaneDesktop
         internal void ListeningControls(bool dictate)
         {
             Button("StartVoice").Visibility=Button("Dictate").Visibility=Visibility.Collapsed;
-            Button("EndVoice").Content=dictate ? "Cancel" : "Stop voice chat";
+            Check("InterruptVoice").Visibility=Visibility.Collapsed;
+            Button("EndVoice").Content=dictate ? "Cancel" : Guiding ? "Stop sharing" : "Stop voice chat";
             Button("EndVoice").Focus();
+        }
+
+        async Task WarmPiper(CancellationToken token)
+        {
+            try { await Task.Run(()=>speech.Piper.Run(Array.Empty<byte>(),_=>{},token),token); }
+            catch (Exception) { } // Playback handles pack errors and cancellation.
         }
 
         internal void InsertTranscript(string text)
@@ -274,35 +351,44 @@ namespace ArcaneDesktop
             Get<ScrollViewer>("VoiceScroll").ScrollToEnd();
         }
 
-        internal async Task VoiceTurn(string text,CancellationToken token,Action<string,string,string,CancellationToken> play)
+        internal async Task VoiceTurn(string text,CancellationToken token,Action<string,string,string,CancellationToken> play,Action monitor=null)
         {
             token.ThrowIfCancellationRequested();
             if (!CanTalk || string.IsNullOrWhiteSpace(text)) throw new IOException("Review your draft before continuing.");
             ShowVoiceText(text);
             Label("VoiceTitle").Text="Thinking…";
             Label("VoiceHint").Text="Microphone off";
-            Get<Image>("VoicePhoto").Source=null;
-            Label("VoiceIcon").Visibility=Visibility.Visible;
+            if (!Guiding) {
+                Get<Image>("VoicePhoto").Source=null;
+                Label("VoiceIcon").Visibility=Visibility.Visible;
+            }
             int before=History.Count;
-            // Spoken input is for chat only. Never dispatch computer actions or create files.
-            await Run(text,spoken:true);
-            token.ThrowIfCancellationRequested();
-            if (History.Count!=before+2) throw new IOException(Label("Notice").Text);
-            var reply=History[History.Count-1];
-            if (reply.Calls.Count!=0 || string.IsNullOrWhiteSpace(reply.Text) || reply.Notice!=null)
-                throw new IOException("Voice chat paused. Check the last response in chat.");
-            Label("VoiceTitle").Text="Speaking…";
-            ShowVoiceText(reply.Text);
-            Label("VoiceHint").Text="The microphone is off until the reply ends.";
             var opt=services;
             using (var audio=CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 replyAudio=audio;
-                Button("SkipVoice").Visibility=Visibility.Visible;
+                liveSpeech=new LiveSpeech(part=>play(part,opt.Voice,opt.Native,audio.Token),()=>{
+                    Label("VoiceTitle").Text="Speaking…";
+                    Label("VoiceHint").Text=monitor==null ? "The microphone is off until the reply ends." : "Microphone on. Speak to interrupt.";
+                    Button("SkipVoice").Visibility=Visibility.Visible;
+                    monitor?.Invoke();
+                },audio.Token);
                 try {
-                    await Task.Run(()=>play(reply.Text,opt.Voice,opt.Native,audio.Token),audio.Token);
+                    // Spoken app requests still need a visible approval. Never dispatch Windows shortcuts.
+                    if (Guiding && guideFrame==null) throw new IOException("The view isn’t ready. Please try again.");
+                    await Run(text,spoken:true,view:guideFrame);
+                    audio.Token.ThrowIfCancellationRequested();
+                    if (History.Count!=before+2) throw new IOException(Label("Notice").Text);
+                    var reply=History[History.Count-1];
+                    if (reply.Calls.Count!=0 || string.IsNullOrWhiteSpace(reply.Text) || reply.Notice!=null)
+                        throw new IOException("Voice chat paused. Check the last response in chat.");
+                    liveSpeech.Push(reply.Text,true);
+                    await liveSpeech.Complete;
                 } catch (Exception) when (audio.IsCancellationRequested) {
                     token.ThrowIfCancellationRequested();
                 } finally {
+                    audio.Cancel();
+                    try { await liveSpeech.Complete; } catch (Exception) { }
+                    liveSpeech=null;
                     replyAudio=null;
                     Button("SkipVoice").Visibility=Visibility.Collapsed;
                 }

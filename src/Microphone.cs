@@ -42,10 +42,14 @@ namespace ArcaneDesktop
 
         internal sealed class Utterance
         {
-            int frames,voiced,quiet;
-            internal bool HasSpeech => voiced>=2;
+            int frames,voiced,quiet,consecutive;
+            internal int LastWord => frames-quiet;
+            internal bool Interrupt => consecutive>=3;
+            internal bool Preview => HasSpeech && (quiet==2 || (quiet==0 && voiced%24==0));
+            internal bool WaitForInterrupt;
+            internal bool HasSpeech => !WaitForInterrupt && voiced>=2;
             internal double Level { get; private set; }
-            internal bool Complete => HasSpeech ? quiet>=11 || frames>=450 : frames>=150;
+            internal bool Complete => HasSpeech ? quiet>=(voiced>=12 ? 7 : 11) || frames>=450 : frames>=150;
             internal void Add(byte[] pcm)
             {
                 long energy=0;
@@ -55,8 +59,8 @@ namespace ArcaneDesktop
                 }
                 frames++;
                 Level=Math.Min(1,Math.Sqrt((double)energy/(pcm.Length/2))/4000);
-                if (energy>=350L*350*(pcm.Length/2)) { voiced++; quiet=0; }
-                else quiet++;
+                if (energy>=350L*350*(pcm.Length/2)) { voiced++; consecutive++; quiet=0; }
+                else { consecutive=0; quiet++; }
             }
         }
 
@@ -70,7 +74,7 @@ namespace ArcaneDesktop
             }
         }
 
-        internal static byte[] Listen(CancellationToken token,Action<double> level,bool dictate)
+        internal static byte[] Listen(CancellationToken token,Action<double> level,bool dictate,LiveTranscript transcript,Action interrupt=null)
         {
             token.ThrowIfCancellationRequested();
             if (!dictate && !HasOutput) throw new IOException("Connect speakers or headphones, or use Dictate.");
@@ -80,7 +84,7 @@ namespace ArcaneDesktop
             using (var signal=new AutoResetEvent(false))
             using (var audio=new MemoryStream()) {
                 var events=new WaitHandle[] {token.WaitHandle,signal};
-                var speech=new Utterance();
+                var speech=new Utterance {WaitForInterrupt=interrupt!=null};
                 Check(waveInOpen(out var input,-1,ref format,signal.SafeWaitHandle.DangerousGetHandle(),IntPtr.Zero,0x50000));
                 try {
                     for (int i=0;i<buffers.Length;i++) {
@@ -104,11 +108,15 @@ namespace ArcaneDesktop
                         if (info.Recorded!=Chunk) throw new IOException("The microphone disconnected.");
                         Marshal.Copy(info.Data,pcm,0,Chunk);
                         speech.Add(pcm);
+                        if (interrupt!=null && speech.Interrupt) { speech.WaitForInterrupt=false; interrupt(); interrupt=null; }
                         level(speech.Level);
                         audio.Write(pcm,0,Chunk);
                         Check(waveInAddBuffer(input,h,size));
+                        if (speech.Preview && transcript.Available)
+                            transcript.Start(Wave(audio.ToArray(),Rate),speech.LastWord);
                         next=(next+1)%buffers.Length;
                     }
+                    transcript.FinalWord=speech.LastWord;
                     return speech.HasSpeech ? Wave(audio.ToArray(),Rate) : null;
                 } finally {
                     waveInReset(input);

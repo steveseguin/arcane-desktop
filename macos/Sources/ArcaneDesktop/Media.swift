@@ -40,15 +40,24 @@ final class Voice: ObservableObject {
         listening = false
     }
 
-    func dictate(update: @escaping (String) -> Void) {
+    private func prepareDictation() -> UUID {
         stop()
-        let id = epoch
         error = ""
         listening = true
+        return epoch
+    }
+
+    func beginManualDictation(update: @escaping (String) -> Void) {
+        let id = prepareDictation()
         Task { [weak self] in
             guard let self, id == self.epoch else { return }
             await self.startDictation(id: id, update: update)
         }
+    }
+
+    func dictate(update: @escaping (String) -> Void) async {
+        let id = prepareDictation()
+        await startDictation(id: id, update: update)
     }
 
     private func startDictation(id: UUID, update: @escaping (String) -> Void) async {
@@ -73,6 +82,7 @@ final class Voice: ObservableObject {
             Task { @MainActor in
                 guard let self, id == self.epoch else { return }
                 if let result { update(result.bestTranscription.formattedString) }
+                if problem != nil { self.error="Dictation stopped. Review your draft before sending." }
                 if problem != nil || result?.isFinal == true { self.stop() }
             }
         }

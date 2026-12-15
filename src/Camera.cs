@@ -151,7 +151,7 @@ namespace ArcaneDesktop
             Marshal.FreeCoTaskMem(address);
         }
 
-        internal static void Preview(Device device, Action<BitmapSource> show, CancellationToken token)
+        internal static void Preview(Device device, Action<BitmapSource> show, CancellationToken token,int interval=100)
         {
             object graph=null, builder=null, camera=null, middle=null, sink=null;
             IntPtr buffer=IntPtr.Zero;
@@ -196,11 +196,11 @@ namespace ArcaneDesktop
                 token.ThrowIfCancellationRequested();
                 ((Control)graph).Run();
                 int timeout=0;
-                while (!token.WaitHandle.WaitOne(100)) {
+                while (!token.WaitHandle.WaitOne(interval)) {
                     int size=0;
                     if (samples.GetCurrentBuffer(ref size,IntPtr.Zero)<0 || size!=bytes ||
                         samples.GetCurrentBuffer(ref size,buffer)<0 || size!=bytes) {
-                        if (++timeout>=60) throw new IOException("No picture received. Check camera access or try another camera.");
+                        if (++timeout*interval>=6000) throw new IOException("No picture received. Check camera access or try another camera.");
                         continue;
                     }
                     timeout=0;

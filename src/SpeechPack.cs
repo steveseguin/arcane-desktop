@@ -21,7 +21,8 @@ namespace ArcaneDesktop
             this.name = name;
             root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "Arcane Desktop", "Speech", name);
-            python = Path.Combine(root, "env", "Scripts", "python.exe");
+            var runtime=name=="tiny" ? Path.Combine(Path.GetDirectoryName(root),"whisper") : root;
+            python = Path.Combine(runtime, "env", "Scripts", "python.exe");
         }
         internal bool Ready => File.Exists(python) && File.Exists(Path.Combine(root, "ready"));
         internal bool Loaded => process != null;

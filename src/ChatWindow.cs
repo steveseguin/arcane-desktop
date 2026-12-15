@@ -83,6 +83,7 @@ namespace ArcaneDesktop
             InitializeServices();
             InitializeCapture();
             InitializeApps();
+            InitializeCompanion();
             Button("Advanced").Click += (_,e) => {
                 advanced = !advanced;
                 if (!Busy) Redraw();
@@ -162,6 +163,7 @@ namespace ArcaneDesktop
 
         internal void Settings(bool open)
         {
+            if (open) FullWindow();
             Get<Grid>("Overlay").Visibility = open ? Visibility.Visible : Visibility.Collapsed;
             Get<Grid>("Workspace").IsEnabled = !open;
             if (!open) { pendingModel = null; if (!InLibrary) Prompt.Focus(); return; }
@@ -277,6 +279,8 @@ namespace ArcaneDesktop
             Button("Apps").Visibility = AppsAllowed ? Visibility.Visible : Visibility.Collapsed;
             Button("Apps").IsEnabled = !Busy;
             Button("Camera").IsEnabled = Button("Talk").IsEnabled = !Busy;
+            Button("ShowWindow").Visibility=!Options.Raw && Caps.Images ? Visibility.Visible : Visibility.Collapsed;
+            Button("ShowWindow").IsEnabled=!Busy;
             Button("Camera").Visibility = Options.Raw ? Visibility.Collapsed : Visibility.Visible;
             Button("Talk").Visibility = Options.Raw ? Visibility.Collapsed : Visibility.Visible;
             Button("Model").IsEnabled = !connected && !Busy;
@@ -315,6 +319,7 @@ namespace ArcaneDesktop
             Label("Runtime").ToolTip = connected ? server.Address : (ready ? Engine.Device + "\n" : "") + settings.Engine;
             Prompt.IsReadOnly = Busy;
             RefreshServices();
+            CompanionLayout();
             UpdateSend();
         }
 
@@ -437,6 +442,14 @@ namespace ArcaneDesktop
             }
             if (Options.Raw && pending.Count != 0) { Notice("Remove attachments or choose Chat mode."); return; }
             string text=Options.Raw ? Prompt.Text : string.IsNullOrWhiteSpace(Prompt.Text) ? "Describe the attached media." : Prompt.Text.Trim();
+            if (retry==null && AppsAllowed && pending.Count==0) {
+                foreach (string name in new List<string>(profiles.Keys)) {
+                    if (!AppGuide.Requests(text,name) || enabledApps.Exists(a=>a.Name==name)) continue;
+                    AppLibrary(name).ShowDialog();
+                    if (Busy || !enabledApps.Exists(a=>a.Name==name)) return;
+                    break;
+                }
+            }
             await Run(text,spoken:retry?.Spoken==true,allowApps:retry==null);
         }
 
@@ -455,7 +468,8 @@ namespace ArcaneDesktop
             foreach (var turn in History) AddMessage(turn);
         }
 
-        async Task Run(string prompt, bool test = false, bool continuation = false, bool spoken = false, bool allowApps = true)
+        async Task Run(string prompt, bool test = false, bool continuation = false, bool spoken = false, bool allowApps = true,
+            System.Windows.Media.Imaging.BitmapSource view=null)
         {
             cancel = new CancellationTokenSource();
             var token = cancel.Token;
@@ -488,6 +502,12 @@ namespace ArcaneDesktop
                 }
                 if (prompt == null && !continuation) return;
                 Options.Validate(Caps);
+                Turn guide=null;
+                if (view!=null) {
+                    var features=Caps;
+                    guide=await Task.Run(()=>GuideQuestion(prompt,view,features),token);
+                    token.ThrowIfCancellationRequested();
+                }
                 string appData=null;
                 if (!continuation && allowApps && AppsAllowed && pending.Count==0 && enabledApps.Count>0) {
                     var matches=enabledApps.FindAll(a=>AppGuide.Mentions(prompt,a.Name));
@@ -509,7 +529,13 @@ namespace ArcaneDesktop
                     Recents();
                 }
                 var turns = Options.Raw ? new[] {question} : History.FindAll(t => !t.Raw).ToArray();
-                if (appData!=null) turns[turns.Length-1]=new Turn("user",prompt+appData);
+                if (guide!=null) turns[turns.Length-1]=guide;
+                if (appData!=null) {
+                    // The picker sees only the person's words. Only the answer model gets a view.
+                    var request=guide ?? new Turn("user",prompt);
+                    request.Text+=appData;
+                    turns[turns.Length-1]=request;
+                }
                 string create = appData==null && !spoken && LocalChat && question != null && question.Files.Count == 0 ?
                     Creations.Intent(question.Text,CurrentFile(History)) : null;
                 if (create != null) turns[turns.Length-1] = new Turn("user",question.Text + Creations.Guide(create));
@@ -520,22 +546,26 @@ namespace ArcaneDesktop
                 Refresh("Generating…");
                 scroll.ScrollToEnd();
                 stream = new ReplyStream(reply, () => {
-                    if (spoken && PanelOpen("VoiceOverlay") && reply.Text.Length>0) ShowVoiceText(reply.Text);
+                    if (spoken && PanelOpen("VoiceOverlay") && reply.Text.Length>0) {
+                        ShowVoiceText(reply.Text);
+                        liveSpeech?.Push(reply.Text,false);
+                    }
                     bool follow = scroll.ScrollableHeight - scroll.VerticalOffset < 30;
                     update(false);
                     if (follow) scroll.ScrollToEnd();
                 });
                 var timer = System.Diagnostics.Stopwatch.StartNew();
+                var generation=spoken ? Options.ForVoice(Caps) : Options;
                 int count;
                 if (server != null) {
                     if (server.UsesKeeper || Options.Resume) server.Session = sessionIds.GetValue(History,_=>"desktop-"+Guid.NewGuid().ToString("N"));
-                    count = await server.Generate(turns,sessionLimit,Options,reply,stream.Push,token);
+                    count = await server.Generate(turns,sessionLimit,generation,reply,stream.Push,token);
                 } else {
                     void Push(string text) => Window.Dispatcher.Invoke(() => {
                         if (!token.IsCancellationRequested) stream.Push(text);
                     });
                     using (token.Register(Engine.Abort))
-                        count = await Task.Run(() => Engine.Generate(turns, sessionLimit, Push, Options, () => Push("<think>")), token);
+                        count = await Task.Run(() => Engine.Generate(turns, sessionLimit, Push, generation, () => Push("<think>")), token);
                 }
                 token.ThrowIfCancellationRequested();
                 reply.Metrics = Caps.Metrics(count, timer.Elapsed.TotalSeconds);
