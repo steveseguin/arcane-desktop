@@ -8,6 +8,8 @@ A desktop app for the [Arcane inference engine](https://github.com/steveseguin/b
 
 For everyday chat, see [projects and creations](docs/creations.md), [voice chat](docs/services.md#voice-chat) and [context switching](docs/context.md).
 
+**Use Arcane from Codex or another AI client** with the [built-in MCP server](docs/mcp.md). In a current source build, enable MCP and choose **Copy MCP Setup**. To let Arcane use SSNapp instead, open [Apps](docs/guide.md).
+
 **On main since the 0.7.0 preview** you can dictate drafts, stream spoken replies and keep a small conversation above other windows. On Windows, try [Apps and visual guidance](docs/guide.md) with SSNapp, a camera or one window. These changes require a [Windows source build](#build) or the [Mac build](macos/README.md). The linked installer still contains the 0.7.0 preview.
 
 ![Making a game in Arcane Desktop](docs/creation.png)

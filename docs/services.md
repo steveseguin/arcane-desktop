@@ -18,6 +18,8 @@ Choose a model and click **Voice** in regular chat. Install the optional Whisper
 
 ## Browser API
 
+The [MCP server](mcp.md) is a separate opt-in feature. Browser origins and CORS settings do not grant MCP access.
+
 Choose **Local services → Browser API → Start server** and then **Open demo**. By default the demo runs at [127.0.0.1:8123](http://127.0.0.1:8123/). No Python, GPU or GGUF is needed to try a Windows voice. Use **Desktop only** during setup for speech alone.
 
 ![Browser demo with live playback, WAV export and the downloadable SDK](studio.png)

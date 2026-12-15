@@ -28,3 +28,7 @@ If you already have a compatible server such as llama.cpp running on your Mac, o
 - When the model accepts images, use **Show** to choose a JPEG, PNG or one window. Review the image in the composer and remove it if needed. macOS may ask for screen recording permission.
 
 Microphone audio stays on the Mac. Sending a message shares the transcript, chat history and attached images with your chosen server. The server may retain them. The Windows app currently has the MCP library, live camera and window guide, browser API, and Creations workspace.
+
+## Use Arcane in another AI app
+
+Open **MCP → Enable MCP for this session**, choose permissions and click **Copy MCP Setup**. Keep Arcane open. Mac clients can check the selected server model, ask questions, read or prepare a draft, attach an image, work in the current conversation, use system speech and pin the window. [Setup, permissions and tool reference](../docs/mcp.md).

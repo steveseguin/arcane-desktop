@@ -1,5 +1,7 @@
 # Get help while using another app
 
+To give another AI client access to Arcane itself, see [Arcane’s MCP server](mcp.md).
+
 These features are in the Windows source build. Keep your Arcane conversation beside your work with the pin at the top right. Pinning keeps the same model, chat and draft. Click the pin again to return. Ctrl+Alt+Space works inside Desktop. To bring it forward from another app, enable the shortcut in **Advanced → Local services → Desktop** and save.
 
 ## Ask about SSNapp
