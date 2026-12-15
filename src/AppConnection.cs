@@ -86,7 +86,7 @@ namespace ArcaneDesktop
             });
         }
 
-        static string Quote(string value) => "\""+Regex.Replace(value,@"(\\*)(""|$)",m=>
+        internal static string Quote(string value) => "\""+Regex.Replace(value,@"(\\*)(""|$)",m=>
             new string('\\',m.Groups[1].Length*2)+(m.Groups[2].Length==0 ? "" : "\\\""))+"\"";
 
         internal async Task Discover(CancellationToken token)

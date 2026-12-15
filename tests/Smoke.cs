@@ -178,6 +178,7 @@ internal static partial class Smoke
 
     static async Task Run(string[] args)
     {
+        if (args.Length==5 && args[0]=="--work") { await WorkWindow(args[1],args[2],args[3],args[4]); return; }
         if (args.Length==5 && args[0]=="--agents") { await AgentWindow(args[1],args[2],args[3],args[4]); return; }
         if (args.Length>=1 && args[0]=="--mcp-host") { await McpHost(args);return; }
         if (args.Length==2 && args[0]=="--installed-mcp") {

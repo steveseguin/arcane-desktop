@@ -10,7 +10,7 @@
 4. Type a message of up to 4,000 characters and choose **Send**. Each recipient gets a separate copy. Your chat, unsent draft, notes, attachments and other recipients’ replies stay out of the message.
 5. Choose **Refresh** to check the replies. You can close Desktop and reconnect later using the same settings. Keep the sidecar running to deliver messages while Desktop is closed.
 
-A human or an active agent must read the message and answer it. Connecting a mailbox alone never starts a model turn. This preview sends text only. It has no remote command, automatic job execution or device pairing. See the [next stages](agent-roadmap.md).
+A human or an active agent must read the message and answer it. Connecting a mailbox alone never starts a model turn. For an exchange between two Arcane users, choose [**Paired work**](paired-work.md) after connecting. Both people verify a code and the recipient reviews each request. See the [next stages](agent-roadmap.md).
 
 ## First setup for Windows
 
@@ -51,7 +51,7 @@ Stop a test sidecar on its own machine with `ninja-p2p.cmd stop --id reviewer` o
 | Expired, unconfirmed or conflicting | Check Ninja before deciding what to do. Hover over a request heading to see its ID when available. |
 | Send uncertain | Desktop lost confirmation. A message may already have gone out. Check the sender’s outbox, history and the recipient before sending again. A batch stops at the first failed send. |
 
-**Forget** on the connection screen removes this PC’s saved paths and tracking references. Desktop protects the last 16 references across connections in `%LOCALAPPDATA%\Arcane Desktop\settings.agents` with Windows account encryption. It saves a room-specific fingerprint, peer ID, time and request ID when available. It reads replies from Ninja without consuming mail. Ninja manages its own message files. Forgetting or closing Desktop leaves those files and ongoing deliveries in place. Never move an existing sidecar folder into another room with pending work.
+**Forget** on the connection screen removes this PC’s saved paths, tracking references, pairing keys and saved jobs across profiles. Desktop protects the last 16 ordinary request references across connections in `%LOCALAPPDATA%\Arcane Desktop\settings.agents` with Windows account encryption. It saves a room-specific fingerprint, peer ID, time and request ID when available. It reads replies from Ninja without consuming mail. Ninja manages its own message files. Forgetting or closing Desktop leaves those files and ongoing deliveries in place. Never move an existing sidecar folder into another room with pending work.
 
 ## Reproduce the local test
 
@@ -63,4 +63,4 @@ npm.cmd install --prefix .\build\ninja-check --ignore-scripts --omit=optional --
 py -3 -B -X utf8 tests/peer_desktop.py
 ```
 
-The test drives the WPF controls, sends a Unicode message to two recipients, exits, receives one reply and one error, restarts and refreshes twice. It verifies both inboxes still contain one copy and switches rooms. In a second run, a test adapter drops the second queue confirmation. Desktop must stop before sending to a third recipient and remember the uncertain send after restart. Separate tests cover [direct WebRTC with scripted participants](agent-teams.md#reproduce-the-webrtc-test) and [offline model work](paired-computers.md#reproduce-the-disconnect-test). Cross-network pairing and unattended execution remain untested product goals.
+The test drives the WPF controls, sends a Unicode message to two recipients, exits, receives one reply and one error, restarts and refreshes twice. It verifies both inboxes still contain one copy and switches rooms. In a second run, a test adapter drops the second queue confirmation. Desktop must stop before sending to a third recipient and remember the uncertain send after restart. Separate tests cover [paired work](paired-work.md#reproduce-the-checks), [direct WebRTC with scripted participants](agent-teams.md#reproduce-the-webrtc-test) and [offline model work](paired-computers.md#reproduce-the-disconnect-test). Cross-network pairing and unattended execution remain untested product goals.

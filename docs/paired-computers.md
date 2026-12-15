@@ -1,6 +1,6 @@
 # Paired computers in Arcane
 
-**Design and integration test.** The 0.8.1 preview has local MCP and server connections. Pairing, a headless Arcane worker and model sharing are proposed features. The [disconnect test](#reproduce-the-disconnect-test) runs separately.
+**Design and integration test.** The 0.8.1 preview has local MCP and server connections. Windows builds from main now support [pairing for human-reviewed text requests](paired-work.md). A headless Arcane worker and model sharing are proposed features. The [disconnect test](#reproduce-the-disconnect-test) runs separately.
 
 **The controller needs no local model.** Windows builds from main can [send messages to existing Ninja agents](agents.md). See the [implementation plan](agent-roadmap.md) for the delivery order and [one project across several agents](agent-teams.md) for the three-peer WebRTC experiment and how Codex and Antigravity fit.
 

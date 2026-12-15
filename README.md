@@ -12,7 +12,7 @@ For everyday chat, see [projects and creations](docs/creations.md), [voice chat]
 
 **Use Arcane from Codex or another AI client** with the [built-in MCP server](docs/mcp.md). Enable MCP and choose **Copy MCP Setup**. To let Arcane use SSNapp instead, open [Apps](docs/guide.md).
 
-**Windows source preview** · [Ask several Ninja agents](docs/agents.md) from **Apps → Agents** without loading a model. This requires an existing Ninja sidecar and a build from main. See the [plan for multi-computer projects](docs/agent-roadmap.md).
+**Windows source preview** · [Ask several Ninja agents](docs/agents.md) or [pair two PCs and track a text request](docs/paired-work.md) from **Apps → Agents** without loading a model. Both use an existing Ninja sidecar and a build from main. See the [plan for multi-computer projects](docs/agent-roadmap.md).
 
 ![Making a game in Arcane Desktop](docs/creation.png)
 

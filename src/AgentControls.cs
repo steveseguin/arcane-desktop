@@ -73,6 +73,7 @@ namespace ArcaneDesktop
             message.MaxLength=AgentInbox.MaxText;
             var buttons=new StackPanel {Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,9,0,0)};
             page.Children.Add(buttons);
+            AppAction(buttons,"Paired work…",()=>WorkDialog(inbox,dialog).ShowDialog()).Foreground=Brush("Violet");
             var notice=AppHint(stack,"");
             notice.Margin=new Thickness(0,4,0,6);
             notice.Name="AgentNotice";
@@ -165,9 +166,13 @@ namespace ArcaneDesktop
             }
             if (File.Exists(file)) {
                 AppAction(actions,"Forget",()=>{
-                    if (MessageBox.Show(dialog,"Remove the connection and all recent references from Arcane? Messages and work in Ninja will remain.",
+                    if (MessageBox.Show(dialog,"Remove all local agent connections, pairing keys, jobs and recent requests? Messages and work on other computers will remain.",
                         "Forget agents",MessageBoxButton.OKCancel,MessageBoxImage.Question)!=MessageBoxResult.OK) return;
-                    try { File.Delete(file); dialog.Close(); }
+                    try {
+                        var jobs=Path.ChangeExtension(file,".jobs");
+                        using (AgentInbox.LockWork(jobs)) { File.Delete(jobs); File.Delete(file); }
+                        dialog.Close();
+                    }
                     catch (Exception) { notice.Text="Couldn’t remove the saved connection."; }
                 });
             }

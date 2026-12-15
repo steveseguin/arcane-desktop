@@ -29,7 +29,7 @@ $wpf = "$fw\WPF"
 $flags = @('/nologo','/langversion:7.3','/platform:x64','/optimize+','/utf8output','/codepage:65001',
     "/r:$wpf\WindowsBase.dll", "/r:$wpf\PresentationCore.dll", "/r:$wpf\PresentationFramework.dll",
     "/r:$wpf\System.Speech.dll", '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll',
-    '/resource:speech\worker.py,worker.py', '/resource:speech\install.py,install.py',
+    '/resource:speech\worker.py,worker.py', '/resource:speech\install.py,install.py', '/resource:agents\work.cjs,work.cjs',
     '/resource:web\index.html,index.html', '/resource:web\arcane.js,arcane.js', '/resource:web\demo.js,demo.js',
     '/resource:web\creations\game.html,game.html', '/resource:web\creations\calendar.html,calendar.html',
     '/resource:web\creations\tray.html,tray.html',
@@ -46,7 +46,7 @@ try {
     $version = ([version]$exe.VersionInfo.FileVersion).ToString(3)
     Write-Host "Built $exe"
     if ($Test) {
-        & $csc @flags /target:exe /out:build\Smoke.exe /main:Smoke src\*.cs tests\Smoke.cs tests\Parity.cs tests\Services.cs tests\Creations.cs tests\Apps.cs tests\Mcp.cs
+        & $csc @flags /target:exe /out:build\Smoke.exe /main:Smoke src\*.cs tests\Smoke.cs tests\Parity.cs tests\Services.cs tests\Creations.cs tests\Apps.cs tests\Mcp.cs tests\Work.cs
         if ($LASTEXITCODE) { throw 'Test build failed.' }
         & .\build\Smoke.exe @inputs
         if ($LASTEXITCODE) { throw 'Desktop tests failed.' }

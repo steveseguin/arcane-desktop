@@ -20,6 +20,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Test pairing and job recovery without a live network
+        run: node.exe tests/work.cjs
       - name: Build and exercise WPF and the isolated installer
         run: .\build.ps1 -Test -Setup
       - name: Test per-user setup on a clean runner without oneAPI

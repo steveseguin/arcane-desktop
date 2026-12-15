@@ -37,6 +37,8 @@ Use the existing Ninja packages first. Request a small, backwards compatible cha
 
 ### 2. Give each job an identity and each participant a scope
 
+**Windows source preview available.** [Paired work](paired-work.md) implements these steps for one manually reviewed text request and one reply. The protocol and offline restart tests run locally. Independent review and physical cross-network tests remain open.
+
 1. Define a versioned optional capability for Arcane jobs. A plain Ninja peer continues to receive text only. Pair two machines with a short-lived invitation and confirmation on both ends. Bind the permission to a verified device key and local profile. A room name or advertised peer ID alone cannot authorize a job. Support rename, expiry and revocation.
 2. Agree on the smallest job record. Include project ID, stable job ID, parent step, sender, named recipient, approved operation, input digests, deadline, budget and protocol version. Persist the outbound intent before delivery. Map transport request IDs separately. Reusing a job ID with different inputs is a conflict.
 3. At the recipient, validate the grant and commit the input and acceptance together before reporting **Accepted**. Index by originating device and job ID. Keep monotonic event numbers and a current snapshot. Record **Running**, **Needs you**, **Finished**, **Failed** or **Stopped** with result references. Distinguish sidecar storage from worker acceptance.

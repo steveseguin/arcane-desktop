@@ -113,9 +113,8 @@ namespace ArcaneDesktop
             return button;
         }
 
-        internal Window AppLibrary(string initial=null)
+        Button AppHeaderAction(StackPanel stack,string label,Action action)
         {
-            var dialog=AppDialog("Apps",out var stack);
             var heading=(TextBlock)stack.Children[0];
             stack.Children.Remove(heading);
             var header=new DockPanel();
@@ -124,8 +123,16 @@ namespace ArcaneDesktop
             header.Children.Add(links);
             header.Children.Add(heading);
             heading.VerticalAlignment=VerticalAlignment.Center;
-            stack.Children.Add(header);
-            AppAction(links,"Agents…",()=>{ dialog.Close(); AgentDialog().ShowDialog(); }).Foreground=Brush("Violet");
+            stack.Children.Insert(0,header);
+            var button=AppAction(links,label,action);
+            button.Foreground=Brush("Violet");
+            return button;
+        }
+
+        internal Window AppLibrary(string initial=null)
+        {
+            var dialog=AppDialog("Apps",out var stack);
+            AppHeaderAction(stack,"Agents…",()=>{ dialog.Close(); AgentDialog().ShowDialog(); });
             AppHint(stack,"Mention an app by name in chat or voice. Use “then” to ask for another action.");
             var found=AppDiscovery.Installed();
             var list=new ComboBox {Padding=new Thickness(7)};

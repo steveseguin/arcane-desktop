@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 namespace ArcaneDesktop
 {
     // This is a dedicated, user-operated Ninja mailbox. It never joins the model's list of apps.
-    internal sealed class AgentInbox
+    internal sealed partial class AgentInbox
     {
         internal const int MaxText=4000, MaxPeers=4;
         internal sealed class Ticket
@@ -22,7 +22,7 @@ namespace ArcaneDesktop
         readonly string file;
         readonly List<Ticket> tickets=new List<Ticket>();
         AppProfile profile;
-        string scope, stateDirectory;
+        string scope, stateDirectory, roomTag;
         internal string Node, Adapter, Folder, Sender;
         internal string[] Peers=Array.Empty<string>();
         internal IEnumerable<Ticket> Recent => tickets.Where(t=>t.Scope==scope);
@@ -83,16 +83,18 @@ namespace ArcaneDesktop
                 string sender=Json.Str(status,"streamId"),room=Json.Str(status,"room");
                 if (!Valid(sender) || string.IsNullOrWhiteSpace(room) || !client.Tools.ContainsKey("p2p_handoff") ||
                     !client.Tools.ContainsKey("p2p_receipt")) throw new IOException("Incompatible sidecar.");
-                string key;
-                using (var sha=SHA256.Create())
+                string key, tag;
+                using (var sha=SHA256.Create()) {
                     key=Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(Json.Write(new[]{stateDirectory.TrimEnd('\\'),sender,room}))));
+                    tag=BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(room))).Replace("-","").ToLowerInvariant();
+                }
                 if (scope!=null && scope!=key) throw new IOException("Changed sidecar.");
                 var directory=await client.Ninja("p2p_peers",new {},token);
                 Online=Equals(Json.Get(status,"connected"),true) && Equals(Json.Get(status,"stale"),false);
                 Peers=Available(status,directory);
                 Sender=sender;
                 token.ThrowIfCancellationRequested();
-                if (scope==null) { Save(); scope=key; }
+                if (scope==null) { Save(); scope=key; roomTag=tag; }
                 if (recipients.Length!=0) {
                     if (recipients.Length>MaxPeers || recipients.Distinct().Count()!=recipients.Length ||
                         recipients.Except(Peers).Any() || string.IsNullOrWhiteSpace(request) || request.Length>MaxText || request.Contains('\0'))
