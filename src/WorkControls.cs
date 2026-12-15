@@ -11,11 +11,11 @@ namespace ArcaneDesktop
 {
     internal sealed partial class ChatWindow
     {
-        static string WorkStatus(string state,bool incoming)
+        static string WorkStatus(string state,bool incoming,bool worker)
         {
             switch (state) {
-                case "waiting": return "Awaiting review";
-                case "review": return incoming ? "Needs your review" : "Awaiting acceptance";
+                case "waiting": return worker ? "Waiting for worker" : "Awaiting review";
+                case "review": return worker ? "Received by worker" : incoming ? "Needs your review" : "Awaiting acceptance";
                 case "accepted": return "Accepted";
                 case "running": return "In progress";
                 case "finished": return "Finished";
@@ -96,7 +96,8 @@ namespace ArcaneDesktop
                 Heading(panel,Name(item));
                 if (phase=="paired") {
                     unclaimed.Remove(pair);
-                    AppHint(panel,"Text requests until "+Date(item,"expires"));
+                    AppHint(panel,(Json.Flag(item,"online") ? "Ninja connected" : "Ninja offline")+
+                        "  ·  "+(S(item,"model") ?? "Human review")+"  ·  Until "+Date(item,"expires"));
                     var fields=new StackPanel();
                     var edit=new Expander {Header="Name on this PC",Content=fields,IsExpanded=drafts.ContainsKey(pair)};
                     panel.Children.Add(edit);
@@ -124,7 +125,9 @@ namespace ArcaneDesktop
                     panel.Children.Add(new Border {Background=Brush("Pale"),CornerRadius=new CornerRadius(10),Padding=new Thickness(8,13,8,13),
                         Child=new TextBlock {Text=code,FontSize=22,FontWeight=FontWeights.SemiBold,TextAlignment=TextAlignment.Center,
                             Foreground=Brush("Violet"),Name="WorkCode"}});
-                    AppHint(panel,"Pairing allows text requests for 30 days. You choose which to accept. Files and computer controls stay private.");
+                    AppHint(panel,S(item,"model") is string model ?
+                        "This worker can answer automatically with "+model+" for 30 days. Only text you send is shared." :
+                        "Pairing allows text requests for 30 days. You choose which to accept. Files and computer controls stay private.");
                 }
                 AppHint(panel,(phase=="pending" ? "Waiting for the other person. " :
                     phase=="confirming" ? "Waiting for their confirmation. " :
@@ -140,15 +143,18 @@ namespace ArcaneDesktop
                 var seq=Json.Get(j,"seq");
                 bool incoming=Json.Flag(j,"incoming"),ended=Json.Flag(j,"ended");
                 var other=paired.FirstOrDefault(p=>S(p,"id")==pair);
-                Heading(panel,(incoming ? "From " : "To ")+(other==null ? S(j,"peer") : Name(other))+"  ·  "+WorkStatus(status,incoming));
+                var model=other==null ? null : S(other,"model");
+                Heading(panel,(incoming ? "From " : "To ")+(other==null ? S(j,"peer") : Name(other))+"  ·  "+WorkStatus(status,incoming,model!=null));
                 var date=AppHint(panel,(ended ? "Saved until " : "Due ")+Date(j,ended ? "retainUntil" : "deadline"));
                 date.Margin=new Thickness(0,0,0,8);
                 date.FontSize=13;
                 panel.Children.Add(AppResult(S(j,"prompt")));
                 if (status=="finished") {
-                    AppHint(panel,"Reply");
+                    AppHint(panel,model==null ? "Reply" : "Reply from "+model);
                     panel.Children.Add(AppResult(S(j,"result")));
                 }
+                if (status=="failed" && model!=null)
+                    AppHint(panel,"No complete reply. Check the model on the other computer or try a shorter question.");
                 if (ended || status=="stopping") return;
                 TextBox response=null;
                 if (incoming && status!="review") {
@@ -198,16 +204,24 @@ namespace ArcaneDesktop
                     }
                     var to=new ComboBox {Name="WorkTo",Padding=new Thickness(7)};
                     AutomationProperties.SetName(to,"Paired computer");
-                    foreach (var p in paired) to.Items.Add(new ComboBoxItem {Content=Name(p),Tag=S(p,"id")});
+                    foreach (var p in paired) to.Items.Add(new ComboBoxItem {Content=Name(p)+(S(p,"model")==null ? "" : "  ·  AI worker"),Tag=S(p,"id")});
                     to.SelectedItem=to.Items.OfType<ComboBoxItem>().FirstOrDefault(i=>(string)i.Tag==selected);
                     if (paired.Length==1 && selected==null && !drafts.ContainsKey("send")) to.SelectedIndex=0;
                     compose.Children.Add(to);
-                    AppHint(compose,"Only this text is shared. Allow up to 24 hours for a reply. Both PCs keep a copy for seven more days.");
+                    var destination=AppHint(compose,"");
+                    destination.Name="WorkDestination";
                     var draft=Draft(compose,"send","WorkText","Text request");
                     var send=AppAction(Row(compose),"Send request",async ()=>await Run(new {type="send",pair=selected,text=draft.Text},"send"),true);
                     send.Name="WorkSend";
                     void Update() {
                         selected=(string)(to.SelectedItem as ComboBoxItem)?.Tag;
+                        var target=paired.FirstOrDefault(p=>S(p,"id")==selected);
+                        string model=target==null ? null : S(target,"model");
+                        destination.Text=target==null ? "Choose a computer to see who will answer." :
+                            (!Json.Flag(target,"online") ? "Ninja offline. Delivery may wait. " : "")+
+                            (model==null ? "A person reviews the request." : "Automatic reply from "+model+".")+
+                            " Only this text is shared. Requests last up to 24 hours. Copies stay for seven more days.";
+                        send.Content=model==null ? "Send request" : "Ask worker";
                         send.IsEnabled=selected!=null && !string.IsNullOrWhiteSpace(draft.Text);
                     }
                     to.SelectionChanged+=(_,e)=>Update();
@@ -221,7 +235,7 @@ namespace ArcaneDesktop
                 var available=(object[])Json.Get(view,"available");
                 if (available.Length>0) {
                     Heading(computers,"Pair a computer");
-                    AppHint(computers,"Choose another Arcane user in this room. Open Paired work on both devices.");
+                    AppHint(computers,"Choose a device in your room. Open Paired work there or use the worker’s pairing command.");
                     var pick=new ComboBox {Name="WorkPeer",ItemsSource=available,Padding=new Thickness(7)};
                     AutomationProperties.SetName(pick,"Computer to invite");
                     computers.Children.Add(pick);

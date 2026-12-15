@@ -26,9 +26,12 @@ internal static partial class Smoke
         Control<TextBox>("AgentFolder").Text=folder;
         Control<TextBox>("AgentNode").Text=node;
         Control<TextBox>("AgentAdapter").Text=adapter;
-        await Press("AgentConnect");
-        Control<TextBox>("AgentMessage").Text="Unsent ordinary message";
-        await Press("AgentWork");
+        if (mode.StartsWith("worker-") || mode=="invite") await Press("AgentPair");
+        else {
+            await Press("AgentConnect");
+            Control<TextBox>("AgentMessage").Text="Unsent ordinary message";
+            await Press("AgentWork");
+        }
         T Find<T>(string name) where T:FrameworkElement => (T)LogicalTreeHelper.FindLogicalNode(dialog,"Work"+name);
         bool Heading(string text) => Find<StackPanel>("Content").Children.OfType<TextBlock>().Any(t=>t.Text.Contains(text));
         bool Message(string text) => Find<StackPanel>("Content").Children.OfType<TextBox>().Any(t=>t.IsReadOnly && t.Text==text);
@@ -44,6 +47,7 @@ internal static partial class Smoke
         switch (mode) {
             case "invite":
                 var choices=Find<ComboBox>("Peer");
+                Check(choices?.Items.Contains("studio")==true,"studio is visible before inviting");
                 choices.SelectedItem="studio";
                 Snapshot(dialog,"work-invite",490,360);
                 await Click("Invite");
@@ -54,6 +58,22 @@ internal static partial class Smoke
                 goto case "code";
             case "code":
                 Console.WriteLine("MATCH "+Find<TextBlock>("Code").Text);
+                break;
+            case "worker-code":
+                Snapshot(dialog,"worker-code",490,476);
+                goto case "code";
+            case "worker-send":
+                Check(Find<TextBlock>("Destination").Text.Contains("Automatic reply") &&
+                    (string)Find<Button>("Send").Content=="Ask worker","model and action disclosed before sending");
+                Find<TextBox>("Text").Text="What is two plus two? Answer briefly.";
+                Snapshot(dialog,"worker-send",490,475);
+                await Click("Send");
+                break;
+            case "worker-result":
+                for (int i=0;i<8 && !Heading("Finished");i++) { await Task.Delay(200); await Click("Refresh"); }
+                Check(Heading("Finished") && Heading("Reply from ") && Find<StackPanel>("Content").Children.OfType<TextBox>()
+                    .Count(b=>b.IsReadOnly && b.Text.Length>0)==2,"one worker result after offline inference");
+                Snapshot(dialog,"worker-result",490,460);
                 break;
             case "confirm":
                 await Click("Confirm");

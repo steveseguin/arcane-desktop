@@ -1,11 +1,11 @@
-# Pair two Windows PCs and exchange a task
+# Pair computers and exchange a task
 
-**Source preview on main.** Two people can agree to exchange text requests, review a request, work on it offline and return one answer. Neither PC needs a model. In this version a person accepts the work and writes the reply. Automatic workers and file sharing are [later stages](agent-roadmap.md).
+**Windows 0.9.0 preview.** Pair two people for a manual exchange, or [pair with an optional text worker](../agents/README.md) on Windows or Linux. Only the worker needs a model. An ordinary pairing always asks a person to review the request. Files and computer controls stay private.
 
 ## Pair once
 
-1. Open a [Windows build from main](../README.md#build) on both computers. Follow [Ninja setup](agents.md#first-setup-for-windows) on each. Use a separate Ninja ID and state folder for each participant in the same private room. Both need Node.js 20+, Ninja P2P and the Ninja MCP adapter. Keep the room name private.
-2. On each PC, open **Apps → Agents → Connect → Paired work**. You only need to use the connection fields on the first visit. Use **Refresh** to get new messages. There is no background monitor.
+1. For two people, open Desktop 0.9.0 or later on both computers. Follow [Ninja setup](agents.md#first-setup-for-windows) on each. Use a separate Ninja ID and state folder for each participant in the same private room. Both need Node.js 20+, Ninja P2P and the Ninja MCP adapter. Keep the room name private.
+2. On each PC, open **Apps → Agents → Pair a computer**. You only need to use the connection fields on the first visit. Use **Refresh** to get new messages. There is no background monitor.
 3. On one PC, select the other person's ID and choose **Invite**. On the other PC, choose **Refresh** and **Compare codes**. Refresh the first PC. If a computer is already paired, look under **Manage computers** to invite another one.
 4. Compare **all four groups** on the screens in person or over a trusted call. Never rely on a code sent through the room itself. If the codes differ, cancel. When they match, choose **Codes match** on both computers and refresh. Invitations expire after ten minutes. Keep the PC clocks in sync.
 
@@ -27,6 +27,12 @@ Each request has one reply, up to 2,000 characters each way, and a deadline of 2
 
 Active requests appear first. Expand **Past requests** to read earlier replies. You can switch to **Messages** and back without losing an unsent reply. Refreshing also preserves the text. If the other person stops the request while you’re writing, your unsent reply stays on this PC at the top of **Paired work**. Copy what you want to keep before leaving the window.
 
+## Ask a worker
+
+[Start the separate worker](../agents/README.md) on the machine with the model and confirm the code on both ends. Check the computer and model in **New request**, then choose **Ask worker**. **Received by worker** means the prompt is saved. Wait for **Accepted** or **In progress** before closing the requesting laptop. Keep the other computer awake with the worker and its local model running. Use **Refresh** on return to collect its answer. If the generation fails, check the local model and try a shorter request.
+
+The worker can accept questions from multiple paired computers. It processes one at a time, with up to three more accepted. This is an asynchronous question and answer, with no live audio, streaming, project files or automatic delegation. The worker’s private journal is **unencrypted**. Use test data only.
+
 ## Manage a pairing
 
 - Use **Manage computers → Rename** for a nickname on this PC. The original Ninja ID stays visible.
@@ -40,9 +46,9 @@ Active requests appear first. Expand **Past requests** to read earlier replies. 
 
 Each invitation creates a fresh [X25519 key pair](https://www.rfc-editor.org/rfc/rfc7748.html#section-6.1) on each side. [HKDF-SHA-256](https://www.rfc-editor.org/rfc/rfc5869.html) derives separate comparison and directional keys bound to the protocol, room fingerprint, both IDs, both public keys, invitation ID, issue time and allowed operation. After both people compare the 64-bit code, encrypted confirmation messages exchange fresh grants. [AES-256-GCM](https://csrc.nist.gov/pubs/sp/800/38/d/final) protects job contents with random 96-bit nonces. The routing IDs, packet sizes, pairing identifiers and timing can remain visible. This protocol has no independent security audit, hardware identity attestation or key rotation within a grant. A compromised device or trusted local installation can expose its own stored data.
 
-A job binds the pairing, sender, recipient, unique project and job IDs, input hash, budget and deadline. The only operation is a human text review. Each new request starts its own project scope with no parent. The receiver checks the entire specification and the current revision before accepting a local action. Reusing an ID with different inputs is a conflict.
+A job binds the pairing, sender, recipient, unique project and job IDs, input hash, budget and deadline. A human pairing allows `review-text`. A worker’s response to the invitation includes a visible model ID. Its comparison code and keys bind `generate-text`, that ID and a 256-token budget. Only the requester can send jobs on this link. Changing a manual pairing into an automatic one requires a new invitation and confirmation. Each new request starts its own project scope with no parent. The receiver checks the entire specification and the current revision before accepting a local action. Reusing an ID with different inputs is a conflict.
 
-Every interaction opens the saved journal under an exclusive lock. The host atomically replaces the protected file before allowing publication. The sender records Ninja delivery IDs separately. An interruption can repeat a packet. The recipient reconciles the same logical job and preserves its single terminal result. A refresh after at least a minute requests missing updates for unfinished outgoing jobs, including the last known sequence. The last three changes are retained and the newest includes the complete state. A stale update cannot undo a later result.
+Desktop opens its protected journal under an exclusive lock and atomically replaces it before publication. The worker holds an exclusive SQLite journal for its lifetime and commits the same protocol state before publication. The sender records Ninja delivery IDs separately. An interruption can repeat a packet. The recipient reconciles the same logical job and preserves its single terminal result. A refresh after at least a minute requests missing updates for unfinished outgoing jobs, including the last known sequence. The last three changes are retained and the newest includes the complete state. A stale update cannot undo a later result.
 
 ## Reproduce the checks
 
@@ -59,4 +65,11 @@ For the Windows integration test, use the [local test prerequisites](agents.md#r
 py -3 -B -X utf8 tests/paired_work.py
 ```
 
-The test launches separate WPF test processes for the two profiles, compares their codes, sends a request and records acceptance on a loopback relay. It stops both real Ninja sidecars and the relay, saves an answer, restarts transport and checks the answer twice in fresh processes. This covers one Windows PC. Physical machines on different networks, unattended inference and a production security review are still outstanding.
+The test launches separate WPF test processes for the two profiles, compares their codes, sends a request and records acceptance on a loopback relay. It stops both real Ninja sidecars and the relay, saves an answer, restarts transport and checks the answer twice in fresh processes. For the optional worker, run these additional tests with Node 22.19+ and a local Qwen2.5 0.5B Instruct GGUF. Substitute the installed engine and model paths.
+
+```powershell
+node.exe tests/worker.cjs
+py -3 -B -X utf8 tests/worker_e2e.py "C:\path\arcane.exe" "C:\models\qwen2.5-0.5b-instruct-q8_0.gguf"
+```
+
+The second test uses a real local Desktop API and a controlled loopback connection. It terminates the worker at the first model readiness check, stops the controller, both Ninja processes and the relay, then restarts the worker. It checks for one inference request and retrieves the result twice after the model stops. These tests use one physical PC. Cross-network use and an independent security review remain open.

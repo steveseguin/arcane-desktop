@@ -11,6 +11,7 @@ const encode = value => Buffer.from(value).toString('base64url');
 const decode = value => Buffer.from(value, 'base64url');
 const id = value => typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
 const route = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
+const modelId = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._+:/-]{0,127}$/.test(value);
 const text = value => typeof value === 'string' && value.trim() && !value.includes('\0') &&
     value.length <= 2000 && Buffer.byteLength(JSON.stringify(value)) <= 8000;
 const done = status => ['finished', 'failed', 'stopped'].includes(status);
@@ -25,7 +26,8 @@ function derive(pair, room, purpose) {
         privateKey: crypto.createPrivateKey({ key: pair.local, format: 'jwk' }),
         publicKey: crypto.createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: pair.other }, format: 'jwk' })
     });
-    const transcript = [prefix, room, pair.id, pair.created, pair.a, pair.b, 'review-text',
+    const transcript = [prefix, room, pair.id, pair.created, pair.a, pair.b,
+        pair.model ? ['generate-text', pair.model, 256] : 'review-text',
         pair.incoming ? pair.other : pair.local.x, pair.incoming ? pair.local.x : pair.other];
     return Buffer.from(crypto.hkdfSync('sha256', shared, Buffer.from(hash(JSON.stringify(transcript)), 'hex'), purpose, 32));
 }
@@ -51,7 +53,7 @@ function open(pair, room, from, packet, content) {
 }
 
 function specification(pair, from, to, prompt, created, job = fresh(), project = fresh()) {
-    return { version: 1, operation: 'review-text', pair: pair.id, from, to, job, project, parent: null,
+    return { version: 1, operation: pair.model ? 'generate-text' : 'review-text', pair: pair.id, from, to, job, project, parent: null,
         created, deadline: Math.min(created + day, pair.created + lifetime), maxReplies: 1,
         maxCharacters: 2000, prompt, inputHash: hash(prompt) };
 }
@@ -130,8 +132,10 @@ class Work {
                 if (!p || this.peer(p) !== from || !p.local) return;
                 if (data?.type === 'answer' && !p.incoming && !p.other && key(data.publicKey)) {
                     const other = data.publicKey;
-                    code({ ...p, other }, this.room); // reject invalid public keys before pinning
+                    if (data.model !== undefined) requireValid(modelId(data.model));
+                    code({ ...p, other, model: data.model }, this.room); // reject invalid public keys before pinning
                     p.other = other;
+                    if (data.model) p.model = data.model;
                 } else {
                     if (!p.other || typeof data !== 'string') return;
                     const body = open(p, this.room, from, packet, data);
@@ -199,6 +203,7 @@ class Work {
         }
 
         requireValid((type === 'sync' || type === 'stop') && Number.isInteger(body.after) && body.after >= 0);
+        requireValid(!p.model || p.incoming);
         const s = body.spec;
         requireValid(text(s.prompt) && Number.isSafeInteger(s.created) && s.created >= p.created - minute &&
             s.created <= this.now + minute && this.now < s.deadline + 7 * day);
@@ -236,10 +241,16 @@ class Work {
         if (type === 'remove') return this.revoke(p, true);
         if (type === 'compare') {
             requireValid(p.incoming && !p.local);
+            if (action.model !== undefined) {
+                requireValid(modelId(action.model));
+                p.model = action.model;
+            }
             const local = newKey();
             code({ ...p, local }, this.room);
             p.local = local;
-            this.queue(p, { type: 'answer', publicKey: p.local.x }, true);
+            // The model is bound into the comparison code. An ordinary pairing
+            // cannot be upgraded by a job or a later change of settings.
+            this.queue(p, { type: 'answer', publicKey: p.local.x, model: p.model }, true);
             return;
         }
         if (type === 'confirm') {
@@ -255,7 +266,7 @@ class Work {
             return;
         }
         if (type === 'send') {
-            requireValid(text(action.text) && this.db.jobs.length < 64);
+            requireValid((!p.model || !p.incoming) && text(action.text) && this.db.jobs.length < 64);
             const spec = specification(p, this.self, this.peer(p), action.text, this.now);
             const j = { spec, digest: hash(JSON.stringify(spec)), seq: 0, status: 'waiting', incoming: false };
             this.db.jobs.push(j);
@@ -283,7 +294,8 @@ class Work {
         const pairs = this.db.pairs.map(p => {
             const active = !!this.ready(p);
             const phase = active ? 'paired' : !p.local ? 'invite' : !p.other ? 'pending' : !p.mine ? 'compare' : 'confirming';
-            return { id: p.id, peer: this.peer(p), label: p.label, phase,
+            return { id: p.id, peer: this.peer(p), label: p.label, phase, model: p.model,
+                online: available.includes(this.peer(p)),
                 expires: p.created + (active ? lifetime : invitation),
                 code: phase === 'compare' || phase === 'confirming' ? code(p, this.room) : undefined };
         });
@@ -363,5 +375,5 @@ async function main() {
     process.stdin.pause();
 }
 
-module.exports = { Work, prefix, hash, interact };
+module.exports = { Work, prefix, hash, interact, modelId, text };
 if (process.argv[1] === 'arcane-work-v1') main().catch(() => process.exit(1));

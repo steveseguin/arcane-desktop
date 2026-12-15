@@ -58,6 +58,10 @@ try {
         & $nsis /V2 "/DVERSION=$version" .\installer.nsi
         if ($LASTEXITCODE) { throw 'Installer build failed.' }
         Write-Host "Built $out\ArcaneDesktop-Setup-x64-$version.exe"
+        # Optional worker for the other computer. Keep it out of both installers.
+        Compress-Archive -LiteralPath @('.\agents\README.md','.\agents\worker.cjs','.\agents\work.cjs') `
+            -DestinationPath "$out\Arcane-Worker-$version.zip" -Force
+        Write-Host "Built $out\Arcane-Worker-$version.zip"
         if ($EngineInstallers) {
             & $csc /nologo /target:winexe /langversion:7.3 /codepage:65001 /platform:x64 /r:System.Management.dll /out:build\DetectGpu.exe src\Hardware.cs tools\DetectGpu.cs
             if ($LASTEXITCODE) { throw 'GPU probe build failed.' }

@@ -1,4 +1,5 @@
 /build/
+/agents/node_modules/
 bin/
 obj/
 .vs/

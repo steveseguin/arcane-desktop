@@ -1,0 +1,151 @@
+"""Pair Windows Desktop with a separate worker, then cut the entire relay before inference."""
+import asyncio
+import http.client
+import json
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event, Thread
+from urllib.parse import urlsplit
+
+from peer_handoff import NODE, ADAPTER, BUILD, ROOT, peers, process, until
+
+
+@contextmanager
+def model_gate(api, started, allow, requests):
+    # Block just the model check until the requester, both sidecars and the relay exit.
+    class Gate(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            assert self.path in ("/v1/models", "/v1/chat/completions")
+            first = not started.is_set()
+            if first:
+                assert self.path == "/v1/models" and self.command == "GET"
+                started.set()
+            assert allow.wait(30)
+            if first:
+                # This worker was killed at the readiness check. Only forward the retry.
+                return
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            if body:
+                data = json.loads(body)
+                assert set(data) == {"model", "stream", "max_tokens", "messages"}
+                assert len(data["messages"]) == 1 and data["messages"][0]["role"] == "user"
+                requests.append(data)
+            conn = http.client.HTTPConnection("127.0.0.1", api.port, timeout=30)
+            try:
+                conn.request(self.command, self.path, body or None, {"Content-Type": "application/json"})
+                reply = conn.getresponse()
+                self.send_response(reply.status)
+                self.end_headers()
+                self.wfile.write(reply.read())
+            finally:
+                conn.close()
+
+        do_POST = do_GET
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Gate) as gate:
+        thread = Thread(target=gate.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield gate.server_port
+        finally:
+            allow.set()
+            gate.shutdown()
+            thread.join()
+
+
+async def check(directory, engine, model):
+    async def desk(action):
+        result = await asyncio.to_thread(subprocess.run, [
+            BUILD / "Smoke.exe", "--work", action, NODE, ADAPTER, directory / "desk"
+        ], cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW, timeout=25,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        if result.returncode:
+            raise RuntimeError(result.stdout or f"Desktop test exited with {result.returncode}")
+        return next((s[6:] for s in result.stdout.splitlines() if s.startswith("MATCH ")), None)
+
+    async def read(child, prefix):
+        while True:
+            line = (await asyncio.wait_for(asyncio.to_thread(child.stdout.readline), 25)).decode().strip()
+            if not line:
+                raise RuntimeError("Worker closed before " + prefix)
+            if line.startswith(prefix) or line.endswith(" " + prefix):
+                return line
+
+    async def delivered(client, count):
+        # Terminal status precedes delivery. Wait for the inbox, even on a busy host.
+        await until(lambda: client("p2p_read", limit=50), lambda page: sum(
+            m["envelope"]["type"] == "handoff" for m in page["messages"]) >= count)
+
+    def command(child, line):
+        child.stdin.write((line + "\n").encode())
+        child.stdin.flush()
+
+    def worker(port):
+        return process(NODE, scripts / "worker.cjs", "--state-dir", directory / "studio",
+                       "--data-dir", directory / "private", "--model", Path(model).stem, "--port", str(port),
+                       graceful=True)
+
+    def close(child):
+        command(child, "quit")
+        assert child.wait(8) == 0
+
+    scripts = BUILD / "ninja-check" / "worker-test"
+    scripts.mkdir(exist_ok=True)
+    for file in ("work.cjs", "worker.cjs"):
+        shutil.copyfile(ROOT / "agents" / file, scripts / file)
+    room = secrets.token_hex(16)
+    started, allow, requests = Event(), Event(), []
+    with process(BUILD / "Smoke.exe", "--worker-api", engine, model, graceful=True) as host:
+        address = urlsplit((await read(host, "API "))[4:])
+        with model_gate(address, started, allow, requests) as port:
+            # Start the real worker in the same private profile as this sidecar.
+            async with peers(directory, room, None) as clients:
+                await desk("invite")
+                with worker(port) as child:
+                    await read(child, "desk invite")
+                    command(child, "pair desk")
+                    code = (await read(child, "desk compare ")).split(" ", 2)[2]
+                    await delivered(clients[0], 1)
+                    assert code == await desk("worker-code")
+                    await desk("confirm")
+                    command(child, "confirm desk " + code)
+                    await read(child, "desk paired")
+                    await delivered(clients[0], 2)
+                    await desk("worker-send")
+                    await read(child, "running")
+                    assert await asyncio.to_thread(started.wait, 8)
+                    assert not requests
+                    # Terminate during inference. No model POST has reached the local endpoint.
+                    child.kill()
+                    child.wait()
+            print("PASS separate worker granted text inference, interrupted after durable start")
+            with worker(port) as child:
+                allow.set()
+                await read(child, "finished")
+                close(child)
+            assert len(requests) == 1
+            print("PASS worker recovered and completed with controller, relay and both sidecars down")
+    async with peers(directory, room, None):
+        with worker(port) as child:
+            await read(child, "finished")
+            await desk("worker-result")
+            await desk("worker-result")
+            close(child)
+    assert len(requests) == 1
+    print("PASS one saved answer recovered twice with model closed")
+
+
+if __name__ == "__main__":
+    if not __debug__ or not NODE:
+        raise SystemExit("Run with assertions enabled and Node on PATH.")
+    with tempfile.TemporaryDirectory(prefix="arcane worker ") as folder:
+        asyncio.run(asyncio.wait_for(check(Path(folder), *sys.argv[1:]), 140))

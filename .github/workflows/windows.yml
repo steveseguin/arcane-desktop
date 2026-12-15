@@ -22,13 +22,15 @@ jobs:
           persist-credentials: false
       - name: Test pairing and job recovery without a live network
         run: node.exe tests/work.cjs
+      - name: Exercise the optional worker with a loopback model
+        run: node.exe tests/worker.cjs
       - name: Build and exercise WPF and the isolated installer
         run: .\build.ps1 -Test -Setup
       - name: Test per-user setup on a clean runner without oneAPI
         run: .\tests\clean-windows.ps1
       - name: Record checksums
         run: |
-          Get-ChildItem build\ArcaneDesktop*.exe | ForEach-Object {
+          Get-ChildItem build\ArcaneDesktop*.exe,build\Arcane-Worker*.zip | ForEach-Object {
             '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant(), $_.Name
           } | Set-Content -LiteralPath build\SHA256SUMS.txt -Encoding ascii
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -37,6 +39,7 @@ jobs:
           path: |
             build/ArcaneDesktop.exe
             build/ArcaneDesktop-Setup-x64-*.exe
+            build/Arcane-Worker-*.zip
             build/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14

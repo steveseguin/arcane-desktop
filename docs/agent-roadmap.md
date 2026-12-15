@@ -37,7 +37,7 @@ Use the existing Ninja packages first. Request a small, backwards compatible cha
 
 ### 2. Give each job an identity and each participant a scope
 
-**Windows source preview available.** [Paired work](paired-work.md) implements these steps for one manually reviewed text request and one reply. The protocol and offline restart tests run locally. Independent review and physical cross-network tests remain open.
+**Windows preview available.** [Paired work](paired-work.md) implements these steps for one manually reviewed text request and one reply. The protocol and offline restart tests run locally. Independent review and physical cross-network tests remain open.
 
 1. Define a versioned optional capability for Arcane jobs. A plain Ninja peer continues to receive text only. Pair two machines with a short-lived invitation and confirmation on both ends. Bind the permission to a verified device key and local profile. A room name or advertised peer ID alone cannot authorize a job. Support rename, expiry and revocation.
 2. Agree on the smallest job record. Include project ID, stable job ID, parent step, sender, named recipient, approved operation, input digests, deadline, budget and protocol version. Persist the outbound intent before delivery. Map transport request IDs separately. Reusing a job ID with different inputs is a conflict.
@@ -47,6 +47,8 @@ Use the existing Ninja packages first. Request a small, backwards compatible cha
 **Exit test** — Drop the connection before and after each write, restart both processes and replay messages out of order. Verify one accepted job, one result, no repeated side effect and no visibility from another project. Reject expired grants, changed identities, scope escalation and stale approvals.
 
 ### 3. Finish one real task on a headless Windows or Linux computer
+
+**Foreground text worker available.** [Set up the worker](../agents/README.md) and [reproduce the local disconnect test](paired-work.md#reproduce-the-checks). Desktop 0.9.0 supports automatic answers for one selected model per worker. Project transfer, service installation and the physical two-machine test below remain open.
 
 - Start with a foreground worker under the owner's account, a dedicated inbox, a local transactional journal and one allowed operation, generating text through a configured local Arcane endpoint. Accept no command strings, remote paths or inbound tool settings. Bind the model choice locally. Default to one active job with explicit time, output and queue limits.
 - Save the prompt before acceptance and the result before notification. Resume from the last safe step after restart. Allow status, pause, stop and removal locally. A remote stop stays **Stop requested** until acknowledged. Local deadlines still apply offline.
@@ -78,7 +80,7 @@ Add speech and camera only with per-session consent, an always-visible destinati
 | Queue reply missing | Delivery is uncertain. Check the outbox and receipts before deciding to send again. |
 | Queued locally | The sender's sidecar must run to deliver. Closing Desktop alone leaves an independently running sidecar alone. |
 | Stored at peer | The message reached its inbox. A person or worker still needs to act. |
-| Accepted by a future worker | It can continue with saved inputs and locally available dependencies. Missing approval, remote inference or a disconnected reviewer pauses the affected step. |
+| Accepted by a text worker | It can continue with saved inputs and locally available dependencies. Missing approval, remote inference or a disconnected reviewer pauses the affected step. |
 | Result saved on worker | The owner can retrieve it within the agreed retention period. Reconnection can restore status even if live updates were lost. |
 
 Before unattended release, specify retention and deletion on both devices, test recovery after expiry and make it clear which copies remain. Test with two physical computers before claiming cross-network support. The current local fixtures cover only their documented cases.

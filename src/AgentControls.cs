@@ -49,14 +49,26 @@ namespace ArcaneDesktop
                 AutomationProperties.SetName(browse,"Find "+filename);
                 return field;
             }
-            AppHint(setup,"Start Ninja P2P in a private room. No model is needed.");
+            AppHint(setup,"Start Ninja in a private room. No local model is needed.");
             var folder=PathField(setup,"Your Ninja ID or session folder",inbox?.Folder,"AgentFolder","session.json");
+            if (!File.Exists(file)) {
+                var ids=AgentInbox.LocalIds(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".ninja-p2p"));
+                if (ids.Length==1) folder.Text=ids[0];
+                else if (ids.Length>1) {
+                    var choose=AppAction(setup,"Choose a saved Ninja ID…");
+                    var menu=new ContextMenu {PlacementTarget=choose,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
+                    foreach (string id in ids) Choice(menu,id,()=>folder.Text=id);
+                    choose.Click+=(_,e)=>menu.IsOpen=true;
+                }
+            }
             var paths=new StackPanel();
-            var details=new Expander {Header="Connection settings",Content=paths,IsExpanded=!File.Exists(file),Margin=new Thickness(0,12,0,0)};
+            var details=new Expander {Name="AgentPaths",Header="Connection settings",Content=paths,Margin=new Thickness(0,12,0,0)};
             setup.Children.Add(details);
             var node=PathField(paths,"Node.js 20 or later",inbox?.Node,"AgentNode","node.exe");
             var adapter=PathField(paths,"Ninja MCP adapter",inbox?.Adapter,"AgentAdapter","vdo-mcp-p2p.js");
-            AppHint(setup,"Connect runs the adapter with your Windows permissions. Use a trusted installation. Arcane saves these paths and the last 16 request references on this PC.");
+            details.IsExpanded=!File.Exists(file) && (!File.Exists(node.Text) || !File.Exists(adapter.Text));
+            AppHint(setup,"Use a trusted adapter. It runs with your Windows permissions.");
+            AppHint(paths,"Paths and the last 16 request references stay on this PC.");
             var actions=new StackPanel {Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
             setup.Children.Add(actions);
             AppAction(ui.Actions,"Setup guide ↗",()=>Browse("https://github.com/steveseguin/arcane-desktop/blob/main/docs/agents.md")).Foreground=Brush("Violet");
@@ -166,7 +178,7 @@ namespace ArcaneDesktop
                 }
             }
 
-            async Task RunAgents(bool submit) {
+            async Task RunAgents(bool submit,bool openWork=false) {
                 if (ui.Busy) return;
                 string[] recipients=submit ? Selection() : Array.Empty<string>();
                 string request=message.Text;
@@ -187,7 +199,7 @@ namespace ArcaneDesktop
                         await Task.Run(()=>inbox.Sync(recipients,request,stop.Token));
                     }
                     if (ui.Closed.IsCancellationRequested) return;
-                    if (first) { connected=true; OpenTab(); }
+                    if (first) { connected=true; paired=openWork; OpenTab(); }
                     ShowInbox(!submit);
                     if (submit) message.Clear();
                     notice.Text=submit ? "Queued. Refresh to check for replies." : "";
@@ -208,6 +220,9 @@ namespace ArcaneDesktop
                             "Can’t check Ninja. Showing previous information. Refresh or reopen Agents.";
                     }
                 } finally { ui.Busy=ui.Sending=false; }
+                // Start the read in this UI turn. Do not expose a usable Messages
+                // tab between connecting and populating Paired work.
+                if (openWork && connected && !ui.Closed.IsCancellationRequested) await readWork();
             }
             if (File.Exists(file)) {
                 AppAction(actions,"Forget",()=>{
@@ -223,6 +238,9 @@ namespace ArcaneDesktop
             }
             messages.Click+=(_,e)=>Switch(false);
             work.Click+=(_,e)=>Switch(true);
+            var pair=AppAction(actions,"Pair a computer",async ()=>await RunAgents(false,openWork:true));
+            pair.Name="AgentPair";
+            pair.IsEnabled=inbox!=null;
             var connect=AppAction(actions,"Connect",async ()=>await RunAgents(false),true);
             connect.Name="AgentConnect";
             connect.IsEnabled=inbox!=null;

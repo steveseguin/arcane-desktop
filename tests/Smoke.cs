@@ -223,6 +223,18 @@ internal static partial class Smoke
     static async Task Run(string[] args)
     {
         if (args.Length==5 && args[0]=="--work") { await WorkWindow(args[1],args[2],args[3],args[4]); return; }
+        if (args.Length==3 && args[0]=="--worker-api") {
+            var prefs=new Preferences(Path.GetFullPath(Path.Combine("build",Guid.NewGuid()+".txt")),@"Software\ArcaneNoInstallTest") {Engine=args[1]};
+            var host=new ChatWindow(prefs);
+            try {
+                await host.OpenModel(args[2]);
+                if (host.Engine?.Alive!=true) throw new Exception("Worker model load failed");
+                host.StartApi(new ServiceOptions {Port=FreePort()});
+                Console.WriteLine("API "+host.api.Address);
+                await Task.Run(()=>Console.ReadLine());
+            } finally { host.Window.Close(); }
+            return;
+        }
         if (args.Length==5 && args[0]=="--agents") { await AgentWindow(args[1],args[2],args[3],args[4]); return; }
         if (args.Length>=1 && args[0]=="--mcp-host") { await McpHost(args);return; }
         if (args.Length==2 && args[0]=="--installed-mcp") {

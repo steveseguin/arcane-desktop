@@ -126,7 +126,7 @@ async function run() {
     console.log('PASS before and after save, lost queue reply, repeated acceptance, tamper and key change');
 
     const spec = immutable.spec;
-    for (const modification of [{ operation: 'other' }, { prompt: 'different', inputHash: hash('different') },
+    for (const modification of [{ operation: 'generate-text' }, { prompt: 'different', inputHash: hash('different') },
         { maxReplies: 10 }, { project: 'a'.repeat(32) }, { deadline: spec.deadline + day }]) {
         const forged = { ...spec, ...modification };
         if (modification.operation || modification.maxReplies || modification.deadline) forged.job = 'b'.repeat(32);

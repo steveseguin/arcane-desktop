@@ -1,8 +1,8 @@
 # One project across several agents
 
-**Proposal for Arcane Desktop, reviewed December 14, 2026.** [Paired computers](paired-computers.md) covers device setup and recovery. The [WebRTC test](#reproduce-the-webrtc-test) below is an experiment. Desktop 0.8.1 does not include the team interface.
+**Proposal for Arcane Desktop, reviewed December 14, 2026.** [Paired computers](paired-computers.md) covers device setup and recovery. The [WebRTC test](#reproduce-the-webrtc-test) below is an experiment. Desktop 0.9.0 supports individual requests. The team interface remains a proposal.
 
-Windows builds from main have a [first manual send and reply screen](agents.md). The [implementation plan](agent-roadmap.md) separates this step from pairing, unattended work, collaboration and shared inference.
+In **Apps → Agents** you can [send messages](agents.md) or [ask a paired text worker](../agents/README.md). The [implementation plan](agent-roadmap.md) separates this step from pairing, unattended work, collaboration and shared inference.
 
 ## Start with the project
 

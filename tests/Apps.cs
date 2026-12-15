@@ -173,6 +173,7 @@ internal static partial class Smoke
         Button Find(string name) => (Button)LogicalTreeHelper.FindLogicalNode(dialog,name);
         void Click(string name) => Find(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Click("OpenAgents");
+        ((Expander)LogicalTreeHelper.FindLogicalNode(dialog,"AgentPaths")).IsExpanded=true;
         await Task.Delay(40);
         viewport.ScrollToEnd();
         dialog.UpdateLayout();
@@ -225,6 +226,8 @@ internal static partial class Smoke
             File.WriteAllText(Path.Combine(root,"Demo.json"),"{\"mcpServers\":{\"a\":{\"url\":\"https://example.test/mcp\"}}}");
             File.WriteAllText(Path.Combine(root,"Bad.json"),"broken");
             Directory.CreateDirectory(Path.Combine(root,"Sound"));
+            File.WriteAllText(Path.Combine(root,"Sound","session.json"),"unreadable session");
+            Check(AgentInbox.LocalIds(root).SequenceEqual(new[]{"Sound"}),"only named Ninja profiles with session files appear");
             File.Copy(Path.Combine(root,"Demo.json"),Path.Combine(root,"Sound","arcane-mcp.json"));
             var items=AppDiscovery.Find(new[]{root},root);
             var social=AppProfile.Parse(AppGuide.Social,items[AppGuide.Social]);

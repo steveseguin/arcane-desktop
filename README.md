@@ -2,9 +2,9 @@
 
 A desktop app for the [Arcane inference engine](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane). The Windows app can run local GGUF models offline on Intel graphics. The native [Mac client](macos/README.md) uses a server for inference and macOS for speech. Both connect directly to Arcane Server. The optional Windows browser API is off by default.
 
-**[Download the experimental Windows preview](https://github.com/steveseguin/arcane-desktop/releases/download/v0.8.1-preview.1/Arcane-Setup-x64-0.8.1.exe)** · [Windows guide](https://neural.download/windows/) · [Report GPU compatibility](https://github.com/steveseguin/arcane-desktop/issues/new?template=windows-compatibility.yml)
+**[Download the experimental Windows preview](https://github.com/steveseguin/arcane-desktop/releases/download/v0.9.0-preview.1/Arcane-Setup-x64-0.9.0.exe)** · [Windows guide](https://neural.download/windows/) · [Report GPU compatibility](https://github.com/steveseguin/arcane-desktop/issues/new?template=windows-compatibility.yml)
 
-**[Desktop 0.8.1 preview 1](https://github.com/steveseguin/arcane-desktop/releases/tag/v0.8.1-preview.1)** keeps Camera, Voice and Apps beside your message. Open **…** for voice settings, recordings and Windows shortcuts. [Resume a project](docs/creations.md) or ask “Remember that I prefer metric units.” You can [review or forget notes](docs/context.md#memory) on this PC.
+**[Desktop 0.9.0 preview 1](https://github.com/steveseguin/arcane-desktop/releases/tag/v0.9.0-preview.1)** adds **Apps → Agents**. [Ask several Ninja agents](docs/agents.md) or [pair two computers](docs/paired-work.md) to exchange a request and a reply. The requesting PC needs no model. Open **…** for voice settings, recordings and Windows shortcuts. [Resume a project](docs/creations.md) or ask “Remember that I prefer metric units.” You can [review or forget notes](docs/context.md#memory) on this PC.
 
 Try [visual guidance and Apps](docs/guide.md). Share one window or a camera view with each spoken question, request a tip when the view changes or ask “Tell me whenever someone asks a question” with local SSNapp enabled.
 
@@ -12,7 +12,7 @@ For everyday chat, see [projects and creations](docs/creations.md), [voice chat]
 
 **Use Arcane from Codex or another AI client** with the [built-in MCP server](docs/mcp.md). Enable MCP and choose **Copy MCP Setup**. To let Arcane use SSNapp instead, open [Apps](docs/guide.md).
 
-**Windows source preview** · [Ask several Ninja agents](docs/agents.md) or [pair two PCs and track a text request](docs/paired-work.md) from **Apps → Agents** without loading a model. Both use an existing Ninja sidecar and a build from main. See the [plan for multi-computer projects](docs/agent-roadmap.md).
+**Optional [text worker](agents/README.md)** · Ask a local Arcane model on another Windows or Linux computer. Once accepted, a question can finish while your laptop is offline. Return to **Paired work → Refresh** for the answer. The [worker ZIP](https://github.com/steveseguin/arcane-desktop/releases/download/v0.9.0-preview.1/Arcane-Worker-0.9.0.zip) is separate. Pairing requires Ninja and verification on both devices. Use non-sensitive test data. The worker stores its journal unencrypted.
 
 ![Making a game in Arcane Desktop](docs/creation.png)
 
@@ -25,7 +25,7 @@ The three offline starters work with Desktop alone. Click **Make a game**, **Pla
 For local AI chat on Intel graphics, follow these steps.
 
 1. Use x64 Windows with .NET Framework 4.8, the x64 Visual C++ runtime and an Intel graphics driver with Level Zero. See [Windows releases](https://github.com/steveseguin/arcane-desktop/releases) for available preview packages, or build from source below. The installers are unsigned.
-2. Run `Arcane-Setup-x64-0.8.1.exe`. Choose **Desktop + Xe-LPG** for the tested iGPU or **Desktop + B70** for an Arc Pro B70. With an existing installation, an unknown GPU, several Intel adapters or no Intel adapter, the default is **Desktop only**. Select an engine manually if needed. Uninstall an existing engine before switching editions.
+2. Run `Arcane-Setup-x64-0.9.0.exe`. Choose **Desktop + Xe-LPG** for the tested iGPU or **Desktop + B70** for an Arc Pro B70. With an existing installation, an unknown GPU, several Intel adapters or no Intel adapter, the default is **Desktop only**. Select an engine manually if needed. Uninstall an existing engine before switching editions.
 3. Engine setup opens first if selected. User PATH and GitHub update checks at sign-in default to on for new installs. Upgrades keep your choices. Finish that wizard to continue with Desktop. Open **Arcane Desktop** from Start. **Model library** shows the Intel adapters, PCI IDs and drivers. If you install an engine later, click **Refresh**. Desktop reads the current user's `ArcaneEngine` registration. For a portable build, choose a trusted `arcane.exe` in **Engine settings**. Keep its staged DLLs next to it. The legacy `b70_engine.exe` name also works.
 4. Click **Load** beside a local model or **Choose model** to browse. If Desktop recognizes a single tested iGPU or B70, **Try first** highlights a catalog model, preferring one already on disk. For a small first download, use SmolLM2 135M Instruct. Qwen2.5 0.5B Instruct was more reliable on follow-up questions here. Click **Advanced → Test GPU** when ready. It sends one short request outside the chat and checks for one generated token. The driver may take a while to compile kernels for the first prompt.
 5. Type a message. Use **Model library** to switch models. The runtime label shows the device reported by the active worker.
@@ -58,7 +58,7 @@ Press **Enter** to send, **Shift+Enter** for a new line and **Ctrl+N** for a new
 
 Switching chats keeps drafts, cursor position and unsent attachments in memory until you quit or delete the chat. [How switching, prompt reuse and ctxkeeper work](docs/context.md) explains what survives a model unload.
 
-On Windows builds from main, **Retry** keeps the previous exchange if you stop it or the connection drops. If an answer hits the reply limit, choose **Change limit**, increase **Reply limit (tokens)** and apply the change before retrying.
+On Windows, **Retry** keeps the previous exchange if you stop it or the connection drops. If an answer hits the reply limit, choose **Change limit**, increase **Reply limit (tokens)** and apply the change before retrying.
 
 If a new message fails before the first response arrives, Desktop restores your original draft, selection and files. Use the **×** on a file to remove just that attachment.
 
@@ -117,7 +117,7 @@ Optionally pass an engine, a model, or both for this launch.
 .\build\ArcaneDesktop.exe --engine 'C:\Arcane\arcane.exe' --model 'C:\Models\chat.gguf'
 ```
 
-For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.8.1.exe`. It contains the app and uninstaller. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
+For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.9.0.exe`. It contains the app and uninstaller. The optional `build\Arcane-Worker-0.9.0.zip` contains only the two scripts and their setup guide. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
 
 ```powershell
 .\build.ps1 -Test -EngineInstallers '..\b70-optimization-lab\arcane\build\installers'

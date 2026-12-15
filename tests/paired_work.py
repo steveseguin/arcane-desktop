@@ -13,7 +13,9 @@ async def check(directory):
         result = await asyncio.to_thread(subprocess.run, [
             BUILD / "Smoke.exe", "--work", mode, NODE, ADAPTER, directory / who
         ], cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW, timeout=24,
-            stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", check=True)
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        if result.returncode:
+            raise RuntimeError(result.stdout or f"Desktop test exited with {result.returncode}")
         return next((s for s in result.stdout.splitlines() if s.startswith("MATCH ")), None)
 
     def handoffs(page):

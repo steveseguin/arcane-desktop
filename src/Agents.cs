@@ -47,6 +47,17 @@ namespace ArcaneDesktop
         static object[] Items(object data,string key) => Json.Get(data,key) as object[] ?? Array.Empty<object>();
         static bool Valid(string id) => id!=null && Regex.IsMatch(id,@"\A[A-Za-z0-9_-]{1,128}\z");
 
+        // Names only. Never read a room or launch an adapter during discovery.
+        internal static string[] LocalIds(string root)
+        {
+            try {
+                return Directory.EnumerateDirectories(root).Where(dir=>Valid(Path.GetFileName(dir)) &&
+                    (File.GetAttributes(dir)&FileAttributes.ReparsePoint)==0 && File.Exists(Path.Combine(dir,"session.json")))
+                    .Select(dir=>Path.GetFileName(dir)).OrderBy(id=>id).Take(32).ToArray();
+            } catch (IOException) { return Array.Empty<string>(); }
+            catch (UnauthorizedAccessException) { return Array.Empty<string>(); }
+        }
+
         static string LocalFile(string value,string name)
         {
             if (!Regex.IsMatch(value,@"\A[A-Za-z]:[\\/]") || !string.Equals(Path.GetFileName(value),name,StringComparison.OrdinalIgnoreCase)
