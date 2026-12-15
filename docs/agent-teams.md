@@ -2,6 +2,8 @@
 
 **Proposal for Arcane Desktop, reviewed December 14, 2026.** [Paired computers](paired-computers.md) covers device setup and recovery. The [WebRTC test](#reproduce-the-webrtc-test) below is an experiment. Desktop 0.8.1 does not include the team interface.
 
+Windows builds from main have a [first manual send and reply screen](agents.md). The [implementation plan](agent-roadmap.md) separates this step from pairing, unattended work, collaboration and shared inference.
+
 ## Start with the project
 
 A parent wants a printable game night invitation. In the existing chat they choose **Ask another agent**, pick **Writer on Studio PC** and add **Reviewer on Office PC**. They select **Review the draft** and share just the event details. The laptop running Desktop has no model loaded.

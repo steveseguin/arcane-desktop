@@ -66,7 +66,7 @@ namespace ArcaneDesktop
         }
     }
 
-    // One client per question. Nothing runs during ordinary chat, including discovery.
+    // One client per interaction. Nothing runs during ordinary chat, including discovery.
     internal sealed class AppConnection : IDisposable
     {
         const string Version="2025-06-18";
@@ -127,6 +127,16 @@ namespace ArcaneDesktop
             if (!Tools.ContainsKey(name)) throw new ArgumentException("Choose a listed tool.");
             var result=await Send("tools/call",new {name,arguments=Json.Map(arguments)},token);
             return TextResult(result);
+        }
+
+        // Receipts need the full structured result, never the shortened text intended for a model.
+        internal async Task<object> Ninja(string name,object arguments,CancellationToken token)
+        {
+            if (http!=null || !Tools.ContainsKey(name) || (name!="p2p_status" && name!="p2p_peers" &&
+                name!="p2p_handoff" && name!="p2p_receipt")) throw new IOException("Unsupported Ninja operation.");
+            var result=await Send("tools/call",new {name,arguments},token);
+            if (Json.Flag(result,"isError")) throw new IOException("Ninja could not complete this request.");
+            return Json.Map(Json.Get(result,"structuredContent"));
         }
 
         internal async Task<EventPage> Events(long afterId,int limit,bool wait,CancellationToken token)

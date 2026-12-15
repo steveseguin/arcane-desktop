@@ -2,7 +2,7 @@
 
 **Design and integration test.** The 0.8.1 preview has local MCP and server connections. Pairing, a headless Arcane worker and model sharing are proposed features. The [disconnect test](#reproduce-the-disconnect-test) runs separately.
 
-**The proposed controller needs no local model.** See [one project across several agents](agent-teams.md) for the workflow, how existing Codex and Antigravity sessions fit, and the three-peer WebRTC test.
+**The controller needs no local model.** Windows builds from main can [send messages to existing Ninja agents](agents.md). See the [implementation plan](agent-roadmap.md) for the delivery order and [one project across several agents](agent-teams.md) for the three-peer WebRTC experiment and how Codex and Antigravity fit.
 
 ## What the person sees
 

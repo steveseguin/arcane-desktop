@@ -9,7 +9,7 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
-from contextlib import asynccontextmanager, closing, contextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, closing, contextmanager
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -95,11 +95,11 @@ async def online(state, pid):
 
 
 @asynccontextmanager
-async def peers(directory, room, wsl):
+async def peers(directory, room, wsl, workers=("studio",)):
     # No external signaling, existing peer profiles, shares or wake hooks.
     env = {k: os.environ[k] for k in ("SystemRoot", "TEMP", "TMP", "PATH") if k in os.environ}
     opts = dict(room=room, token=secrets.token_hex(32), key=secrets.token_hex(32))
-    desk_dir, studio_dir = directory / "desk", directory / "studio"
+    desk_dir = directory / "desk"
     desk_command = controller(wsl, ADAPTER, "--state-dir", desk_dir)
     with process(*controller(wsl, ROOT / "tests/peer_fixture.cjs"), graceful=True) as relay:
         relay.stdin.write((json.dumps(dict(opts, state=str(desk_command[-1]))) + "\n").encode())
@@ -120,13 +120,18 @@ async def peers(directory, room, wsl):
             await until(reachable, bool)  # WSL localhost forwarding can start late.
         env.update(NINJA_RELAY_URL=f"http://127.0.0.1:{port}", NINJA_RELAY_TOKEN=opts["token"],
                    NINJA_RELAY_KEY=opts["key"])
-        with process(NODE, NINJA / "dist/cli.js", "agent", "--id", "studio", "--state-dir", studio_dir,
-                     "--transport", "http", "--room", room, env=env, cwd=directory) as sidecar:
-            await online(studio_dir, sidecar.pid)
-            async with mcp(*desk_command) as desk, mcp(NODE, ADAPTER, "--state-dir", studio_dir) as studio:
-                for peer in (desk, studio):
-                    await until(lambda: peer("p2p_status"), lambda status: status["peersConnected"] == 1)
-                yield desk, studio
+        async with AsyncExitStack() as stack:
+            clients = [await stack.enter_async_context(mcp(*desk_command))]
+            for worker in workers:
+                state = directory / worker
+                sidecar = stack.enter_context(process(
+                    NODE, NINJA / "dist/cli.js", "agent", "--id", worker, "--state-dir", state,
+                    "--transport", "http", "--room", room, env=env, cwd=directory))
+                await online(state, sidecar.pid)
+                clients.append(await stack.enter_async_context(mcp(NODE, ADAPTER, "--state-dir", state)))
+            for peer in clients:
+                await until(lambda: peer("p2p_status"), lambda status: status["peersConnected"] == len(workers))
+            yield tuple(clients)
 
 
 async def handoff(desk, studio, task, db):

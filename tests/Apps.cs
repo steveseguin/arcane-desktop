@@ -39,10 +39,105 @@ internal static partial class Smoke
         }
     }
 
+    static void AgentTests(ChatWindow chat)
+    {
+        object Decode(object value) => Json.Read(Json.Write(value));
+        object Status(bool stale) => Decode(new {connected=true,streamId="desk",stale});
+        object Peer(string streamId,bool connected=true,string skill="handoff-v1") => new {streamId,connected,skills=new[]{skill}};
+        var directory=Decode(new {peers=new[]{Peer("desk"),Peer("studio"),Peer("studio"),Peer("unavailable",false),
+            Peer("other",true,"chat"),Peer("untrusted\nlabel"),Peer("two words")}});
+        Check(AgentInbox.Available(Status(false),directory).SequenceEqual(new[]{"studio"}) &&
+            !AgentInbox.Available(Status(true),directory).Any(),"agent selection rejects stale, invalid, offline and unsupported peers");
+        var ticket=new AgentInbox.Ticket {Peer="studio",Id="a"};
+        object Reply(string result,string from="studio",string to="desk",string id="a") =>
+            new {type="command_response",from=new {streamId=from},to,payload=new {ok=true,requestId=id,result}};
+        void Inspect(string status,params object[] receipts) =>
+            AgentInbox.Receipt(ticket,Decode(new {status,requestId="a",peer="studio",receipts}),"desk");
+        Inspect("stored");
+        Check(ticket.Status.Contains("inbox") && ticket.Reply==null,"a stored agent message is still awaiting a reply");
+        Inspect("responded",Reply("wrong","office"),Reply("wrong",to:"elsewhere"),Reply("wrong",id:"b"));
+        Check(ticket.Status=="Unconfirmed" && ticket.Reply==null,"agent replies must match both participants and the request");
+        Inspect("responded",Reply("one"),Reply("one"));
+        Check(ticket.Reply=="one","duplicate identical agent replies collapse");
+        Inspect("responded",Reply("one"),Reply("two"));
+        Check(ticket.Status.Contains("Conflicting") && ticket.Reply==null,"contradictory agent replies require review");
+        Inspect("expired");
+        Check(ticket.Status.Contains("expired"),"expired handoffs do not imply delivery");
+        var setup=chat.AgentDialog();
+        Snapshot(setup,"agents-setup",490,525);
+        setup.Close();
+    }
+
+    static async Task AgentWindow(string mode,string node,string adapter,string folder)
+    {
+        var prefs=new Preferences(Path.Combine(folder,"test.txt"),@"Software\ArcaneNoInstallTest");
+        var chat=new ChatWindow(prefs);
+        chat.Prompt.Text="Private draft";
+        var dialog=chat.AgentDialog();
+        var stack=(StackPanel)((ScrollViewer)dialog.Content).Content;
+        T Find<T>(string name) where T:FrameworkElement => (T)LogicalTreeHelper.FindLogicalNode(dialog,"Agent"+name);
+        async Task Click(string name) {
+            var button=Find<Button>(name);
+            if (!button.IsEnabled) throw new Exception("Disabled "+name);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for (int i=0;!stack.IsEnabled && i<800;i++) await Task.Delay(25);
+            if (!stack.IsEnabled) throw new Exception("Timed out "+name);
+        }
+        var recent=Find<StackPanel>("Recent");
+        string[] Headings() => recent.Children.OfType<DockPanel>().Select(r=>((TextBlock)r.Children[1]).Text).ToArray();
+        var file=Path.ChangeExtension(prefs.ServicePath,".agents");
+        bool sending=mode=="send" || mode=="partial";
+        if (sending) {
+            Find<TextBox>("Folder").Text=folder;
+            Find<TextBox>("Node").Text=node;
+            Find<TextBox>("Adapter").Text=adapter;
+            Check(!File.Exists(file) && chat.Engine==null,"no model or Ninja profile created when opening Agents");
+        } else Check(Find<TextBox>("Folder").Text==folder,"reopened Agents restores the saved connection");
+        await Click("Connect");
+        var choices=Find<StackPanel>("Peers").Children.OfType<CheckBox>().ToArray();
+        int expected=mode=="new-room" ? 1 : (mode=="partial" || mode=="uncertain") ? 3 : 2;
+        Check(choices.Length==expected && choices.All(c=>c.IsChecked!=true) &&
+            !Find<Button>("Send").IsEnabled,"connected with no preselected agents · "+Find<TextBlock>("Notice").Text);
+        if (sending) {
+            Find<TextBox>("Message").Text="Check Friday’s game night invitation 🎲";
+            foreach (var choice in choices) {
+                choice.IsChecked=true;
+                choice.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            }
+            if (mode=="send") Snapshot(dialog,"agents-send",490,382);
+            await Click("Send");
+            if (mode=="partial") Check(Headings().Contains("office  ·  Queued") &&
+                Headings().Any(t=>t.StartsWith("studio  ·  Send uncertain")) && !Find<Button>("Send").IsEnabled &&
+                Find<TextBox>("Message").Text.Length>0,"lost queue reply stops the batch, preserves text and flags the recipient");
+            else Check(Headings().Count(t=>t.EndsWith("Queued"))==2 &&
+                Find<TextBox>("Message").Text=="" && !Find<Button>("Send").IsEnabled,"two recipients queued by one explicit send");
+        } else if (mode=="uncertain") {
+            await Click("Refresh");
+            Check(Headings().Length==2 && Headings().Any(t=>t.StartsWith("studio  ·  Send uncertain")),
+                "uncertain queue acknowledgement survives restart");
+        } else if (mode=="read") {
+            await Click("Refresh");
+            await Click("Refresh");
+            var headings=Headings();
+            Check(headings.Contains("studio  ·  Replied") && headings.Contains("office  ·  Reported an error") &&
+                recent.Children.OfType<TextBox>().Select(t=>t.Text).SequenceEqual(new[]{"Friday works. 🎲","Calendar unavailable"}),
+                "reopened Desktop matches both success and error after repeated refresh");
+            Snapshot(dialog,"agents",490,565);
+        } else Check(recent.Children.Count==0,"same sender and folder in a different room have no inherited requests");
+        var data=Json.Write(PrivateFile.Read(file));
+        Check(!File.ReadAllText(file).Contains("studio") && !data.Contains("Friday") && !data.Contains("Calendar") &&
+            !data.Contains("Private draft") && !data.Contains("\"room\"") && !data.Contains("Reply") && !data.Contains("Status") &&
+            chat.Prompt.Text=="Private draft" && chat.Engine==null && chat.EnabledApp("Ninja")==null,
+            "encrypted local references only, no model, ordinary app registration or chat changes");
+        dialog.Close();
+        chat.Window.Close();
+    }
+
     static async Task AppTests(ChatWindow chat)
     {
+        AgentTests(chat);
         var dialog=chat.AppLibrary();
-        Snapshot(dialog,"apps",490,390);
+        Snapshot(dialog,"apps",490,402);
         dialog.Close();
         var app=AppProfile.Parse("Demo","https://example.test/mcp");
         var mock=new RemoteApp();

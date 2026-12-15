@@ -116,6 +116,16 @@ namespace ArcaneDesktop
         internal Window AppLibrary(string initial=null)
         {
             var dialog=AppDialog("Apps",out var stack);
+            var heading=(TextBlock)stack.Children[0];
+            stack.Children.Remove(heading);
+            var header=new DockPanel();
+            var links=new StackPanel();
+            DockPanel.SetDock(links,Dock.Right);
+            header.Children.Add(links);
+            header.Children.Add(heading);
+            heading.VerticalAlignment=VerticalAlignment.Center;
+            stack.Children.Add(header);
+            AppAction(links,"Agents…",()=>{ dialog.Close(); AgentDialog().ShowDialog(); }).Foreground=Brush("Violet");
             AppHint(stack,"Mention an app by name in chat or voice. Use “then” to ask for another action.");
             var found=AppDiscovery.Installed();
             var list=new ComboBox {Padding=new Thickness(7)};
