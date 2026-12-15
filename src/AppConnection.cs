@@ -15,6 +15,7 @@ namespace ArcaneDesktop
     {
         public string Name {get;set;}
         public string Setup {get;set;}
+        internal bool Remember, TrustedReads;
         internal string Program, Control;
         internal string[] Arguments;
         internal Uri Url;
@@ -124,6 +125,40 @@ namespace ArcaneDesktop
         {
             if (!Tools.ContainsKey(name)) throw new ArgumentException("Choose a listed tool.");
             var result=await Send("tools/call",new {name,arguments=Json.Map(arguments)},token);
+            return TextResult(result);
+        }
+
+        // SSNapp pages oldest first. Read the tail cursor and at most one
+        // recent page. No model or returned text controls the tool or filter.
+        internal async Task<string> RecentChat(CancellationToken token)
+        {
+            const string name="ssapp_get_recent_source_events";
+            if (profile.Name!=AppGuide.Social || !Tools.ContainsKey(name)) throw new ArgumentException("No SSNapp events tool.");
+            async Task<object> Page(long afterId,int limit) {
+                var result=await Send("tools/call",new {name,arguments=new {afterId,limit}},token);
+                if (Json.Flag(result,"isError")) TextResult(result);
+                return Json.Get(Json.Get(Json.Get(result,"structuredContent"),"result"),"payload");
+            }
+            var page=await Page(0,1);
+            if (Json.Flag(page,"hasMore")) {
+                if (!long.TryParse(Convert.ToString(Json.Get(page,"latestCursor")),out long cursor) || cursor<1)
+                    throw new IOException("Update SSNapp to read the latest chat, or choose a specific event range.");
+                page=await Page(Math.Max(0,cursor-12),12);
+            }
+            return RecentMessages(page);
+        }
+
+        internal static string RecentMessages(object page)
+        {
+            if (!(Json.Get(page,"events") is object[] events)) throw new IOException("SSNapp did not return recent events.");
+            var messages=events.Reverse().Select(e=>Json.Get(e,"data")).Select(d=>new {
+                author=Json.Str(d,"chatname"),message=Json.Str(d,"chatmessage") ?? Json.Str(d,"summary")
+            }).Where(m=>!string.IsNullOrWhiteSpace(m.message)).Take(12).ToArray();
+            return messages.Length==0 ? "No chat messages in the latest captured events." : Json.Write(messages);
+        }
+
+        static string TextResult(object result)
+        {
             var parts=Json.Get(result,"content") as object[] ?? Array.Empty<object>();
             string value=string.Join("\n",parts.Where(p=>Json.Str(p,"type")=="text").Select(p=>Json.Str(p,"text")));
             if (value.Length==0 && Json.Get(result,"structuredContent") is object data) value=Json.Write(data);

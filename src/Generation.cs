@@ -11,7 +11,7 @@ namespace ArcaneDesktop
     {
         internal readonly string Role;
         internal string Text, Reasoning = "", Notice, ToolId, Metrics, Creation;
-        internal bool Raw, Building, Spoken;
+        internal bool Raw, Building, Spoken, ReadOnce;
         internal readonly List<Attachment> Files = new List<Attachment>();
         internal readonly List<ToolCall> Calls = new List<ToolCall>();
         internal Turn(string role, string text) { Role = role; Text = text; }

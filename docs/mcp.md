@@ -2,7 +2,7 @@
 
 Use this when an AI client such as Codex should be able to ask your Arcane model a question or help with a project. For the opposite direction, where Arcane calls tools in SSNapp or another app, see [Use Apps in Arcane](guide.md).
 
-MCP is included in the [Windows source build](../README.md#build) and [Mac client](../macos/README.md). The 0.7.0 preview installer predates this feature.
+MCP is included in [Windows preview 0.8.0](../README.md#get-started) and the [Mac client](../macos/README.md).
 
 ## Connect
 

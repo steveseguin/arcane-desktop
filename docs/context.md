@@ -18,7 +18,7 @@ Desktop formats the full conversation on each turn. A worker can match a previou
 
 ## Optional server checkpoints
 
-On main after the 0.7.0 preview, connect to a trusted Arcane server and open **Advanced → Chat options**. **Speed up returning to text chats** appears only when the selected single-slot worker reports [checkpoint support](https://github.com/steveseguin/b70-optimization-lab/issues/416) and a configured cache directory. It starts off. When enabled, each chat gets a separate random `X-Arcane-Session` ID. The server can reuse matching prompt tokens after unloading and reloading a model. Advanced view shows reuse when the server confirms the session and token count.
+In Windows preview 0.8.0, connect to a trusted Arcane server and open **Advanced → Chat options**. **Speed up returning to text chats** appears only when the selected single-slot worker reports [checkpoint support](https://github.com/steveseguin/b70-optimization-lab/issues/416) and a configured cache directory. It starts off. When enabled, each chat gets a separate random `X-Arcane-Session` ID. The server can reuse matching prompt tokens after unloading and reloading a model. Advanced view shows reuse when the server confirms the session and token count.
 
 This setting applies to ordinary text chats for this connection. Media, raw completions, structured output, tools and ctxkeeper skip it. The server may keep model state on disk after you turn it off, delete a chat or disconnect. Desktop discards the IDs on disconnect. Manage stored state on the server.
 

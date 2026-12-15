@@ -448,7 +448,6 @@ namespace ArcaneDesktop
                     if (!AppGuide.Requests(text,name) || enabledApps.Exists(a=>a.Name==name)) continue;
                     AppLibrary(name).ShowDialog();
                     if (Busy || !enabledApps.Exists(a=>a.Name==name)) return;
-                    break;
                 }
             }
             await Run(text,spoken:retry?.Spoken==true,allowApps:retry==null);
@@ -511,11 +510,10 @@ namespace ArcaneDesktop
                 }
                 string appData=null;
                 if (!continuation && allowApps && AppsAllowed && pending.Count==0 && enabledApps.Count>0) {
-                    var matches=enabledApps.FindAll(a=>AppGuide.Mentions(prompt,a.Name));
-                    if (matches.Count>1) throw new ArgumentException("Ask about one connected app at a time.");
-                    if (matches.Count==1) {
-                        appData=await UseApp(matches[0],prompt,token);
-                        if (appData==null) { Notice("Action cancelled.",true); return; }
+                    var steps=AppStep.Parse(prompt,enabledApps);
+                    if (steps.Count>0) {
+                        appData=await UseApps(steps,token);
+                        if (appData==null) return;
                     }
                 }
                 if (!continuation) {
@@ -542,6 +540,7 @@ namespace ArcaneDesktop
                 if (create != null) turns[turns.Length-1] = new Turn("user",question.Text + Creations.Guide(create));
                 Redraw();
                 reply = new Turn("assistant", "") { Raw = Options.Raw, Spoken=spoken, Building=create==".html" || create==".scad" };
+                reply.ReadOnce=appData!=null && !spoken && AppStep.ReadAloud(prompt);
                 History.Add(reply);
                 update = AddMessage(reply, true);
                 Refresh("Generating…");

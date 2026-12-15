@@ -2,23 +2,29 @@
 
 To give another AI client access to Arcane itself, see [Arcane’s MCP server](mcp.md).
 
-These features are in the Windows source build. Keep your Arcane conversation beside your work with the pin at the top right. Pinning keeps the same model, chat and draft. Click the pin again to return. Ctrl+Alt+Space works inside Desktop. To bring it forward from another app, enable the shortcut in **Advanced → Local services → Desktop** and save.
+In Windows preview 0.8.0, keep your Arcane conversation beside your work with the pin at the top right. Pinning keeps the same model, chat and draft. Click the pin again to return. Ctrl+Alt+Space works inside Desktop. To bring it forward from another app, enable the shortcut in **Advanced → Local services → Desktop** and save.
 
 ## Ask about SSNapp
 
 1. In SSNapp choose **File → Local AI / Automation**, enable the local API and restart SSNapp. In the same menu choose **Copy MCP Setup**.
-2. Open **Apps** beside Voice in Arcane. Choose **SSNapp**, paste the setup and click **Enable**. Check the program, arguments and local control address. A local adapter runs with your account’s permissions.
+2. Open **Apps** beside Voice in Arcane. Choose **SSNapp**, check the detected setup or paste yours and click **Enable**. Check the program, arguments and local control address. A local adapter runs with your account’s permissions.
 3. With your model loaded, type or say “Check SSNapp status” or “List my SSNapp sources.” Review the proposed action. Click **Run once** to use it, or **Cancel**. When a model guesses wrong, choose a different tool. **Tool details** shows its input format.
 
-Arcane runs one approved action per question. It sends the listed arguments to the app. The selected answer model receives the question and a text excerpt of the result. On a connected server that can include private information. A reply can quote it. If a call is interrupted, check the app before trying again.
+Choose **Keep enabled when I reopen Arcane** to remember this app. Leave it unchecked for a single session. For a trusted local SSNapp adapter you can also choose **Skip review for local SSNapp reads**. This applies only to status, sources and recent events on a local model when SSNapp marks the tool read-only. A connected inference server, changes and model-selected actions always require review. Choose **Update** to change these permissions or **Turn off** to revoke them.
+
+Try “Check SSNapp status, then list its sources” or “Check my SSNapp chat, summarize the questions I missed, and read them aloud.” Chat uses up to 12 recent captured events, newest first. Desktop can’t tell which messages you have already seen. A request to read the answer aloud applies to just this reply, even if automatic speech is off.
+
+Use “then” between up to three actions, for example “Check SSNapp status, then ask Microsoft Learn about microphone permissions.” Name each app explicitly. The picker gets each request separately. No result goes to another tool. Your answer model receives the question and short text results. A connected server can see private information and a saved answer may quote it. If interrupted, check the apps before trying again. Earlier actions may already have completed.
 
 ## Add another app
 
 The library also includes [Microsoft Learn](https://learn.microsoft.com/en-us/training/support/mcp-developer-reference) and [OpenAI Docs](https://developers.openai.com/mcp). Choose **Add an app** to name your own. Paste an HTTPS or local HTTP MCP endpoint, or a setup with one `mcpServers` entry. For a local program use a full path to an installed Windows executable and an array of arguments. Only SSNapp’s loopback `SSAPP_CONTROL_URL` environment setting is supported. Leave out credentials, environment secrets and keys. OAuth and authenticated MCP servers are outside this version.
 
-Connection settings are encrypted for your Windows account in `%LOCALAPPDATA%\Arcane Desktop\settings.apps`. Choose **Turn off** to disable an app or **Forget** to remove a custom entry. Apps start off each time you launch Desktop. An explicit typed request such as “Use Microsoft Learn to find the Windows audio guide” offers to open the setup card. Voice can use apps you already enabled.
+Opening **Apps** looks for SSNapp in standard Windows installation folders. You can also put a single-server JSON file such as `My Music.json` in `Documents\Arcane Apps`. The filename provides its name. Suggestions stay off until you review and enable them. Saved setups take precedence. Discovery never runs an adapter or scans the network.
 
-Ordinary chat skips discovery. On a name match Desktop opens one [MCP connection](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) over stdio or Streamable HTTP. Common SSNapp reads skip a model round trip. For other tools the selected model sees your request and up to five matching tool summaries. The review lists the discovered tools. Desktop sends up to 3,200 characters of returned text to the answer model. Tool output cannot trigger another tool. Raw input, structured output, manual tools, attached files, retries and the browser API bypass Apps.
+Connection settings are encrypted for your Windows account in `%LOCALAPPDATA%\Arcane Desktop\settings.apps`. Choose **Turn off** to disable an app or **Forget** to remove a custom entry. An explicit typed request such as “Use Microsoft Learn to find the Windows audio guide” offers to open the setup card. Voice can use apps you already enabled.
+
+Ordinary chat skips discovery. When named, each enabled app uses one [MCP connection](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) over stdio or Streamable HTTP. Common SSNapp reads skip a model round trip. For other tools the selected model sees your request and up to five matching tool summaries. The review lists the discovered tools. Desktop sends up to 3,200 characters per result (4,800 total) to the answer model. Tool output cannot trigger another tool. Raw input, structured output, manual tools, attached files, retries and the browser API bypass Apps.
 
 ## Show Arcane what you see
 
@@ -36,5 +42,6 @@ Run `.\build.ps1 -Test` first. These optional checks use the test executable fro
 
 - `Smoke.exe --docs-mcp` lists tools at both public documentation endpoints without calling them.
 - `Smoke.exe --ssapp <node.exe> <ssapp-mcp.js> [<arcane.exe> <model.gguf>]` uses the SSNapp adapter with a simulated loopback control API. The extended form reviews only the fixture status call and generates an answer on Arcane. Use full paths.
+- `Smoke.exe --live-ssapp <node.exe> <ssapp-mcp.js> <loopback-url> <arcane.exe> <model.gguf>` tests real status, sources and recent events against an isolated SSNapp instance. It runs a second Arcane MCP host on a test pipe for the cross-app check. Use a fresh SSNapp profile with no personal chat.
 - `Smoke.exe --voice-timing <arcane.exe> <model.gguf>` uses Piper to make six recorded questions and measures English recognition, first visible text, generation completion and first PCM. It runs without microphone capture or speaker playback. Install Whisper and Piper first. Installing Tiny selects it for this benchmark.
 - `Smoke.exe --voice-check` tests a generated red window, OBS Virtual Camera when it is the only camera, and a synthetic spoken question about a red image with a local vision model on port 11434. Camera frames are discarded locally.

@@ -2,15 +2,13 @@
 
 A desktop app for the [Arcane inference engine](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane). The Windows app can run local GGUF models offline on Intel graphics. The native [Mac client](macos/README.md) uses a server for inference and macOS for speech. Both connect directly to Arcane Server. The optional Windows browser API is off by default.
 
-**[Download the experimental Windows preview](https://github.com/steveseguin/arcane-desktop/releases/download/v0.7.0-preview.1/Arcane-Setup-x64-0.7.0.exe)** · [Windows guide](https://neural.download/windows/) · [Report GPU compatibility](https://github.com/steveseguin/arcane-desktop/issues/new?template=windows-compatibility.yml)
+**[Download the experimental Windows preview](https://github.com/steveseguin/arcane-desktop/releases/download/v0.8.0-preview.1/Arcane-Setup-x64-0.8.0.exe)** · [Windows guide](https://neural.download/windows/) · [Report GPU compatibility](https://github.com/steveseguin/arcane-desktop/issues/new?template=windows-compatibility.yml)
 
-**[Desktop 0.7.0 preview 1](https://github.com/steveseguin/arcane-desktop/releases/tag/v0.7.0-preview.1)** lets browser apps discover the selected model’s controls, send text parts and interrupt a streamed answer. It also connects to the optional Arcane v2.0 speech service. Open **Advanced → Local services** to [try the browser demo](docs/services.md).
+**[Desktop 0.8.0 preview 1](https://github.com/steveseguin/arcane-desktop/releases/tag/v0.8.0-preview.1)** adds a pinned companion, dictation and interruptible spoken replies. Use [Apps and visual guidance](docs/guide.md) to check SSNapp, ask about a window or share a camera view with each spoken question. Try “Check my SSNapp chat, summarize the questions I missed, and read them aloud.”
 
 For everyday chat, see [projects and creations](docs/creations.md), [voice chat](docs/services.md#voice-chat) and [context switching](docs/context.md).
 
-**Use Arcane from Codex or another AI client** with the [built-in MCP server](docs/mcp.md). In a current source build, enable MCP and choose **Copy MCP Setup**. To let Arcane use SSNapp instead, open [Apps](docs/guide.md).
-
-**On main since the 0.7.0 preview** you can dictate drafts, stream spoken replies and keep a small conversation above other windows. On Windows, try [Apps and visual guidance](docs/guide.md) with SSNapp, a camera or one window. These changes require a [Windows source build](#build) or the [Mac build](macos/README.md). The linked installer still contains the 0.7.0 preview.
+**Use Arcane from Codex or another AI client** with the [built-in MCP server](docs/mcp.md). Enable MCP and choose **Copy MCP Setup**. To let Arcane use SSNapp instead, open [Apps](docs/guide.md).
 
 ![Making a game in Arcane Desktop](docs/creation.png)
 
@@ -18,12 +16,12 @@ For everyday chat, see [projects and creations](docs/creations.md), [voice chat]
 
 The three offline starters work with Desktop alone. Click **Make a game**, **Plan a month** or **Design in 3D**, edit the message and press Enter. Open the result in your browser. Look in **Creations** or `Documents\Arcane Creations` to find it later.
 
-**Upgrading from 0.6.0?** Exit Desktop, including the tray icon. Run the new installer and choose **Desktop only** to keep your existing engine and preferences. The engine packages are unchanged. Save any drafts before exiting.
+**Upgrading from an earlier preview?** Exit Desktop, including the tray icon. Run the new installer and choose **Desktop only** to keep your existing engine and preferences. The engine packages are unchanged. Save any drafts before exiting.
 
 For local AI chat on Intel graphics, follow these steps.
 
 1. Use x64 Windows with .NET Framework 4.8, the x64 Visual C++ runtime and an Intel graphics driver with Level Zero. See [Windows releases](https://github.com/steveseguin/arcane-desktop/releases) for available preview packages, or build from source below. The installers are unsigned.
-2. Run `Arcane-Setup-x64-0.7.0.exe`. Choose **Desktop + Xe-LPG** for the tested iGPU or **Desktop + B70** for an Arc Pro B70. With an existing installation, an unknown GPU, several Intel adapters or no Intel adapter, the default is **Desktop only**. Select an engine manually if needed. Uninstall an existing engine before switching editions.
+2. Run `Arcane-Setup-x64-0.8.0.exe`. Choose **Desktop + Xe-LPG** for the tested iGPU or **Desktop + B70** for an Arc Pro B70. With an existing installation, an unknown GPU, several Intel adapters or no Intel adapter, the default is **Desktop only**. Select an engine manually if needed. Uninstall an existing engine before switching editions.
 3. Engine setup opens first if selected. User PATH and GitHub update checks at sign-in default to on for new installs. Upgrades keep your choices. Finish that wizard to continue with Desktop. Open **Arcane Desktop** from Start. **Model library** shows the Intel adapters, PCI IDs and drivers. If you install an engine later, click **Refresh**. Desktop reads the current user's `ArcaneEngine` registration. For a portable build, choose a trusted `arcane.exe` in **Engine settings**. Keep its staged DLLs next to it. The legacy `b70_engine.exe` name also works.
 4. Click **Load** beside a local model or **Choose model** to browse. For a small first download, use SmolLM2 135M Instruct. Qwen2.5 0.5B Instruct was more reliable on follow-up questions here. Click **Advanced → Test GPU** when ready. It sends one short request outside the chat and checks for one generated token. The driver may take a while to compile kernels for the first prompt.
 5. Type a message. Use **Model library** to switch models. The runtime label shows the device reported by the active worker.
@@ -111,7 +109,7 @@ Optionally pass an engine, a model, or both for this launch.
 .\build\ArcaneDesktop.exe --engine 'C:\Arcane\arcane.exe' --model 'C:\Models\chat.gguf'
 ```
 
-For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.7.0.exe`. It contains the app and uninstaller. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
+For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.8.0.exe`. It contains the app and uninstaller. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
 
 ```powershell
 .\build.ps1 -Test -EngineInstallers '..\b70-optimization-lab\arcane\build\installers'

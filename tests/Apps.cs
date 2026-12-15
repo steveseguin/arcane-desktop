@@ -63,6 +63,101 @@ internal static partial class Smoke
         Check(AppGuide.Requests("Check SSNapp status",AppGuide.Social) && !AppGuide.Requests("What is SSNapp?",AppGuide.Social) &&
             AppGuide.Mentions("Show Social Stream Ninja status",AppGuide.Social) && !AppGuide.Mentions("xssapp",AppGuide.Social) &&
             AppGuide.Quick("Check SSNapp status")=="ssapp_get_status" && AppGuide.Quick("Stop all sources")==null,"app mention routing and SSNapp read shortcuts");
+        string root=Path.GetFullPath("build/apps-"+Guid.NewGuid());
+        Directory.CreateDirectory(Path.Combine(root,"socialstream"));
+        try {
+            string exe=Path.Combine(root,"socialstream","socialstream.exe");
+            File.WriteAllText(exe,"never launched");
+            File.WriteAllText(Path.Combine(root,"Demo.json"),"{\"mcpServers\":{\"a\":{\"url\":\"https://example.test/mcp\"}}}");
+            File.WriteAllText(Path.Combine(root,"Bad.json"),"broken");
+            var items=AppDiscovery.Find(new[]{root},root);
+            var social=AppProfile.Parse(AppGuide.Social,items[AppGuide.Social]);
+            Check(items.Count==2 && items.ContainsKey("Demo") && social.Program==exe && social.Arguments.Single()=="--ssapp-mcp",
+                "app discovery suggests installed SSNapp and valid local manifests without launching them");
+            string query="Check my SSNapp chat, summarize the questions I missed, and read them aloud.";
+            var apps=new[]{social,app};
+            var events=Enumerable.Range(1,18).Select(n=>new {data=new {chatmessage="Question "+n+"?",privateField="omit"}}).ToArray();
+            var excerpt=AppConnection.RecentMessages(Json.Read(Json.Write(new {events})));
+            Check(excerpt.Contains("Question 18?") && !excerpt.Contains("Question 1?") && !excerpt.Contains("omit"),
+                "recent chat selects the newest 12 messages and excludes unrelated fields");
+            var plan=AppStep.Parse("Check SSNapp status, then list its sources, then ask Demo about sound",apps);
+            Check(plan.Count==3 && plan[1].App==social && plan[2].App==app && !plan[2].Request.Contains("SSNapp") &&
+                AppGuide.Quick(query)=="ssapp_get_recent_source_events" && AppStep.ReadAloud(query) &&
+                !AppStep.ReadAloud("Do not read it aloud"),"ordered app steps, isolated requests and one-answer speech");
+            try { AppStep.Parse("Check SSNapp status then list sources then show chat then ask Demo",apps); throw new Exception(); }
+            catch (ArgumentException) { Check(true,"app actions capped before execution"); }
+            var read=Json.Read("{\"annotations\":{\"readOnlyHint\":true}}");
+            const string status="ssapp_get_status";
+            Check(!plan[0].Trusted(status,read,true),"reading without review is opt-in");
+            social.TrustedReads=true;
+            Check(plan[0].Trusted(status,read,true) && !plan[0].Trusted(status,read,false) &&
+                !plan[0].Trusted("ssapp_start_source",read,true) && !plan[0].Trusted(status,Json.Read("{}"),true) &&
+                !plan[0].Trusted(status,Json.Read("{\"annotations\":{\"readOnlyHint\":true,\"destructiveHint\":true}}"),true),
+                "trusted reads exclude remote models, edits and contradictory tool hints");
+            var prefs=new Preferences(Path.Combine(root,"private.txt"),@"Software\ArcaneNoInstallTest");
+            var first=new ChatWindow(prefs);
+            social.Remember=true;
+            first.SaveApp(social.Name,social);
+            first.SaveApp(app.Name,app);
+            first.Window.Close();
+            var second=new ChatWindow(prefs);
+            Check(second.EnabledApp(social.Name)?.TrustedReads==true && second.EnabledApp(app.Name)==null &&
+                !File.ReadAllText(Path.Combine(root,"private.apps")).Contains("example.test"),"encrypted app choices survive restart only when requested");
+            second.SaveApp(social.Name,null);
+            second.Window.Close();
+            var third=new ChatWindow(prefs);
+            Check(third.EnabledApp(social.Name)==null,"turning off a remembered app revokes access across restart");
+            third.Window.Close();
+        } finally { Directory.Delete(root,true); }
+    }
+
+    static async Task LiveSocial(string node,string script,string endpoint,string engine,string model)
+    {
+        string setup=Json.Write(new {mcpServers=new {social=new {command=node,args=new[]{script},env=new {SSAPP_CONTROL_URL=endpoint}}}});
+        var app=AppProfile.Parse(AppGuide.Social,setup);
+        app.TrustedReads=true;
+        string file=Path.GetFullPath("build/live-"+Guid.NewGuid()+".txt");
+        var chat=new ChatWindow(new Preferences(file,@"Software\ArcaneNoInstallTest"){Engine=engine});
+        var other=new Preferences(Path.ChangeExtension(file,"other"),@"Software\ArcaneNoInstallTest");
+        new ServiceOptions {Mcp=true}.Save(other.ServicePath);
+        string pipe="Arcane.Pair."+Guid.NewGuid().ToString("N");
+        var host=new ChatWindow(other){AutomationPipe=pipe};
+        var desktop=AppProfile.Parse("Desktop",Json.Write(new {mcpServers=new {test=new {
+            command=typeof(Smoke).Assembly.Location,args=new[]{"--mcp-test-adapter",pipe}
+        }}}));
+        var timer=new System.Windows.Threading.DispatcherTimer {Interval=TimeSpan.FromMilliseconds(100)};
+        timer.Tick+=(_,e)=>{
+            foreach (var window in Application.Current.Windows.OfType<Window>().Where(w=>w.Title=="Use SSNapp?").ToArray()) window.Close();
+            var dialog=Application.Current.Windows.OfType<Window>().FirstOrDefault(w=>w.Title=="Use Desktop?" && w.IsVisible);
+            if (dialog==null) return;
+            var body=(StackPanel)((ScrollViewer)dialog.Content).Content;
+            body.Children.OfType<ComboBox>().Single().SelectedItem="arcane_get_status";
+            body.Children.OfType<TextBox>().Single().Text="{}";
+            body.Children.OfType<StackPanel>().Last().Children.OfType<Button>().Single(b=>(string)b.Content=="Run once")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        };
+        try {
+            host.StartServices(false);
+            timer.Start();
+            chat.EnableApp(app);
+            var clock=Stopwatch.StartNew();
+            string results=await chat.UseApps(AppStep.Parse("Check SSNapp status then list sources then show chat",new[]{app}),CancellationToken.None);
+            Check(results!=null && results.Contains("ssapp_get_status") && results.Contains("ssapp_list_sources") &&
+                results.Contains("ssapp_get_recent_source_events"),"live SSNapp status, sources and recent events in "+clock.ElapsedMilliseconds+"ms");
+            await chat.OpenModel(model);
+            string prompt="Check my SSNapp chat, summarize the questions I missed, and read them aloud.";
+            chat.Prompt.Text=prompt;
+            await chat.Send();
+            Check(chat.History.Count==2 && chat.History[0].Text==prompt && chat.History[1].ReadOnce && chat.History[1].Text.Length>0,
+                "live SSNapp events to local Arcane answer with one-shot speech requested");
+            var pair=AppStep.Parse("List SSNapp sources then check Desktop status",new[]{app,desktop});
+            results=await chat.UseApps(pair,CancellationToken.None);
+            Check(results.Contains("ssapp_list_sources") && results.Contains("arcane_get_status"),
+                "live SSNapp plus a separate Arcane MCP host, with review for the second step");
+        } finally {
+            timer.Stop(); chat.Window.Close(); host.Window.Close();
+            File.Delete(file); File.Delete(other.ServicePath);
+        }
     }
 
     static async Task SocialApp(string node,string script,string engine=null,string model=null)
