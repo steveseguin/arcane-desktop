@@ -87,7 +87,7 @@ struct Conversation: View {
                         Button("Remove photo") { photo=nil }
                     }
                 }
-                TextField("Message Arcane…",text:$draft,axis:.vertical).lineLimit(1...6).textFieldStyle(.roundedBorder)
+                TextField("Message Arcane…",text:editableDraft,axis:.vertical).lineLimit(1...6).textFieldStyle(.roundedBorder)
                     .onSubmit { send() }.disabled(busy)
                 HStack {
                     Button { microphone() } label: { Image(systemName:voice.listening ? "mic.fill":"mic") }
@@ -205,10 +205,19 @@ struct Conversation: View {
             } catch { host.close(); throw error }
         }
     }
+    private var editableDraft: Binding<String> {
+        Binding(get: { draft }, set: { text in
+            // Voice chat intentionally controls its own auto-send draft.
+            guard !talking, text != draft else { return }
+            if voice.listening { voice.stop() }
+            draft = text
+        })
+    }
+
     private func microphone() {
         if voice.listening { voice.stop(); return }
         let prefix=draft.isEmpty ? "" : draft+" "
-        Task { await voice.dictate { draft=prefix+$0 } }
+        voice.beginManualDictation { draft=prefix+$0 }
     }
     private func pickPhoto() {
         let dialog=NSOpenPanel()
@@ -259,6 +268,7 @@ struct Conversation: View {
     }
     private func send() {
         guard let model, let server, job==nil, !draft.isEmpty || photo != nil else { return }
+        if voice.listening { voice.stop() }
         run { try await answer(server,model,speak:read) }
     }
     private func answer(_ server:Server,_ model:Model,speak:Bool) async throws {
