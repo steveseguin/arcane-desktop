@@ -305,6 +305,14 @@ internal static partial class Smoke
         live.Push(turn.Text,true);
         await live.Complete;
         Check(words=="First. Second answer. ","spoken answer drains once in order");
+        words="";
+        var early=new LiveSpeech(part=>words+=part+" ",()=>{},token);
+        early.Push("On the left side, choose the blue button",false);
+        await early.Complete;
+        Check(words=="On the left side, ","voice begins at a natural opening clause");
+        early.Push("On the left side, choose the blue button.",true);
+        await early.Complete;
+        Check(words=="On the left side, choose the blue button. ","early speech preserves the full reply");
     }
 
     static async Task VoiceTiming(string engine,string model)
@@ -387,6 +395,11 @@ internal static partial class Smoke
                         Check(chat.server==null && picker.Items.Count==2,"choose a model before connecting");
                         picker.SelectedIndex=1;
                         Snapshot(win,"server-models",844,580);
+                    ((Expander)win.FindName("ConnectionDetails")).IsExpanded=true;
+                    Snapshot(win,"server-expanded",844,580);
+                    var connect=(Button)win.FindName("Connect");
+                    Check(connect.TranslatePoint(new Point(0,connect.ActualHeight),(UIElement)win.Content).Y<=580,
+                        "server actions remain visible with sign-in expanded");
                     }
                 }
                 Check(chat.server?.Model=="vision+ctx" && chat.server.Caps.Images &&

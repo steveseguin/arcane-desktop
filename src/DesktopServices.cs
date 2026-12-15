@@ -61,7 +61,7 @@ namespace ArcaneDesktop
             Button("InstallPiper").Click += async (_,e) => await InstallPack(speech.Piper,"Piper","64 MB");
             Button("InstallWhisper").Click += async (_,e) => await InstallPack(speech.Whisper,"Whisper Small","486 MB");
             Button("InstallTiny").Click += async (_,e) => await InstallPack(speech.Tiny,"Whisper Tiny English","78 MB");
-            Button("LocalTranscript").Click += async (_,e) => await LocalTranscript();
+            Button("VoiceSetup").Click+=async (_,e)=>await SetupVoice();
             Button("PreviewVoice").Click += async (_,e) => {
                 try {
                     var opt = FormOptions();
@@ -135,8 +135,6 @@ namespace ArcaneDesktop
             bool running = api != null;
             if (running) api.Selected = server == null && model != null ? browserModel : null;
             Label("ServicesLabel").Text = running || mcp!=null ? "Local services  ·  On" : "Local services";
-            Button("LocalTranscript").Visibility = !companion && server == null && speech.Whisper.Ready ? Visibility.Visible : Visibility.Collapsed;
-            Button("LocalTranscript").IsEnabled = !Busy;
             Button("ServerToggle").Content = running ? "Stop server" : "Start server";
             Button("OpenDemo").IsEnabled = running;
             Label("ListenerStatus").Text = running ? "Browser API · " + api.Address : "Browser API off";
@@ -268,6 +266,14 @@ namespace ArcaneDesktop
             Pack("InstallWhisper",speech.Whisper);
             Pack("InstallTiny",speech.Tiny);
             Button("InstallTiny").IsEnabled &= speech.Whisper.Ready;
+            var setup=Button("VoiceSetup");
+            setup.Visibility=speech.Whisper.Ready && speech.Piper.Ready && speech.Tiny.Ready ? Visibility.Collapsed : Visibility.Visible;
+            setup.IsEnabled=!installing;
+            setup.Content=speech.Whisper.Ready ? "Finish setup" : "Set up voice";
+            Label("VoiceSetupHint").Text=setup.Visibility==Visibility.Visible ?
+                "Get local recognition and an English voice. Requires Python 3.11+." :
+                "Voice packs installed." + (!Microphone.HasInput ? " Connect a microphone to talk." :
+                    !Microphone.HasOutput ? " Connect speakers to hear replies." : " Choose Voice in chat to start.");
         }
 
         ServiceOptions FormOptions()

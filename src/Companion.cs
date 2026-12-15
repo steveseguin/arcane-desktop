@@ -109,9 +109,9 @@ namespace ArcaneDesktop
             Button("Companion").Visibility=InLibrary || InGallery ? Visibility.Collapsed : Visibility.Visible;
             if (!companion) return;
             Get<UniformGrid>("Starters").Visibility=Get<StackPanel>("Details").Visibility=Visibility.Collapsed;
-            Button("Quick").Visibility=Button("LocalTranscript").Visibility=Visibility.Collapsed;
+            Button("Unload").Visibility=Visibility.Collapsed;
             Label("Usage").Visibility=Label("Inputs").Visibility=Visibility.Collapsed;
-            Label("Intro").Text="Type a message or use Voice.";
+            Label("Intro").Text=model==null && server==null ? "Choose a model, or dictate a draft." : "Type a message or use Voice.";
             Label("Privacy").MaxWidth=368;
         }
     }

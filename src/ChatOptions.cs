@@ -47,8 +47,10 @@ namespace ArcaneDesktop
                 Get<Grid>("Workspace").IsEnabled = false;
                 Get<Grid>("ServerOverlay").Visibility = Visibility.Visible;
                 ResetServerModels();
+                Get<Expander>("ConnectionDetails").IsExpanded=Check("Compatible").IsChecked==true || Check("Keeper").IsChecked==true;
                 Label("ConnectError").Text = "";
                 Get<TextBox>("Address").Focus();
+                Field("Address").SelectAll();
             };
             Button("CancelServer").Click += (_,e) => CloseOptions();
             Field("Address").TextChanged += (_,e) => { Get<PasswordBox>("ServerKey").Clear(); ResetServerModels(); };
@@ -82,6 +84,7 @@ namespace ArcaneDesktop
         {
             var picker=Get<ComboBox>("ServerModel");
             picker.ItemsSource=null;
+            Button("Connect").Content="Connect";
             Get<StackPanel>("ModelChoice").Visibility=Visibility.Collapsed;
             Get<StackPanel>("ProxyChoice").Visibility=Check("Compatible").IsChecked==true ? Visibility.Collapsed : Visibility.Visible;
             Label("ConnectError").Text="";
@@ -126,6 +129,9 @@ namespace ArcaneDesktop
                     picker.ItemsSource=next.Models;
                     picker.SelectedIndex=0;
                     Get<StackPanel>("ModelChoice").Visibility=Visibility.Visible;
+                    Button("Connect").Content="Use model";
+                    picker.Focus();
+                    picker.BringIntoView();
                     Get<StackPanel>("ProxyChoice").Visibility=Visibility.Collapsed;
                     Label("ConnectError").Text="";
                     return;
@@ -146,6 +152,7 @@ namespace ArcaneDesktop
         internal void SwitchServer(ArcaneServer next)
         {
             if (next != null) {
+                StopQuestions();
                 ParkDraft();
                 localHistory = History;
                 localOptions = Options;

@@ -103,16 +103,22 @@ namespace ArcaneDesktop
                 if (local.Length == 0)
                     rows.Children.Add(new TextBlock { Text = "Choose a GGUF file above or download a small model below.",
                         TextWrapping = TextWrapping.Wrap, Foreground = Brush("Muted") });
-                foreach (var item in local) {
+                var suggestion=Hardware.Recommendation(adapters);
+                var pick=suggestion==1 || suggestion==2 ? Catalog.Choices.FirstOrDefault(c=>local.Any(m=>
+                    !m.Warning && m.Length==c.Size && c.FileName.Equals(Path.GetFileName(m.Path),StringComparison.OrdinalIgnoreCase))) : null;
+                bool First(Local m)=>pick!=null && !m.Warning && pick.Size==m.Length &&
+                    pick.FileName.Equals(Path.GetFileName(m.Path),StringComparison.OrdinalIgnoreCase);
+                foreach (var item in local.OrderByDescending(First)) {
                     var action = Row(rows, Path.GetFileNameWithoutExtension(item.Path), Size(item.Length) + "  ·  " + item.Detail,
-                        item.Warning ? "Review" : "Load", item.Path, item.Warning);
+                        item.Warning ? "Review" : "Load", item.Path, item.Warning,First(item));
                     action.Click += async (_, e) => await OpenModel(item.Path);
                 }
                 foreach (var option in Catalog.Choices) {
                     var match = local.FirstOrDefault(m => m.Length == option.Size &&
                         option.FileName.Equals(Path.GetFileName(m.Path), StringComparison.OrdinalIgnoreCase));
                     var action = Row(choices, option.Name, Size(option.Size) + "  ·  " + option.Source.Split('/')[0],
-                        match == null ? "Download" : "Found locally", option.FileName, false);
+                        match == null ? "Download" : "Found locally", option.FileName, false,
+                        pick==null && (suggestion==1 || suggestion==2) && option==Catalog.Choices[0]);
                     AutomationProperties.SetAutomationId(action, "Fetch-" + option.FileName);
                     if (match != null) action.IsEnabled = false;
                     else action.Click += async (_, e) => await Download(option, action);
@@ -127,7 +133,7 @@ namespace ArcaneDesktop
         static string Size(long bytes) => bytes >= 1073741824 ? (bytes / 1073741824.0).ToString("0.0") + " GiB"
             : Math.Round(bytes / 1048576.0) + " MiB";
 
-        Button Row(StackPanel panel, string name, string subtitle, string action, string tip, bool warn)
+        Button Row(StackPanel panel, string name, string subtitle, string action, string tip, bool warn,bool first=false)
         {
             var row = new DockPanel();
             var button = new Button { Content = action, Padding = new Thickness(14,6,14,6),
@@ -138,8 +144,8 @@ namespace ArcaneDesktop
             row.Children.Add(button);
             var details = new StackPanel();
             details.Children.Add(new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeights.SemiBold });
-            details.Children.Add(new TextBlock { Text = subtitle, FontSize = 12, Margin = new Thickness(0,3,0,0),
-                TextWrapping = TextWrapping.Wrap, Foreground = warn ? Brushes.SaddleBrown : Brush("Muted") });
+            details.Children.Add(new TextBlock { Text = (first ? "Try first  ·  " : "")+subtitle, FontSize = 12, Margin = new Thickness(0,3,0,0),
+                TextWrapping = TextWrapping.Wrap, Foreground = warn ? Brushes.SaddleBrown : Brush(first ? "Violet" : "Muted") });
             row.Children.Add(details);
             panel.Children.Add(new Border { Child = row, Background = Brushes.White, BorderBrush = Brush("Line"),
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(11), Padding = new Thickness(15,10,13,10),

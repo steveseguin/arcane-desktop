@@ -10,27 +10,39 @@ namespace ArcaneDesktop
     // permissions when looking for apps. A saved setup always takes precedence.
     internal static class AppDiscovery
     {
+        static void AddManifest(Dictionary<string,string> found,string name,FileInfo file)
+        {
+            try {
+                if (!file.Exists || file.Length>16384 || (file.Attributes&FileAttributes.ReparsePoint)!=0 ||
+                    found.ContainsKey(name) || AppGuide.Mentions(name,AppGuide.Social) ||
+                    name.Equals("Microsoft Learn",StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("OpenAI Docs",StringComparison.OrdinalIgnoreCase)) return;
+                var app=AppProfile.Parse(name,File.ReadAllText(file.FullName));
+                if (app.Setup.StartsWith("{")) found.Add(app.Name,app.Setup);
+            } catch (Exception) { } // Ignore invalid or unavailable suggestions.
+        }
+
         internal static Dictionary<string,string> Find(IEnumerable<string> roots,string folder)
         {
             var found=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
             foreach (string root in roots) {
                 if (string.IsNullOrEmpty(root)) continue;
                 string exe=Path.Combine(root,"socialstream","socialstream.exe");
-                if (!File.Exists(exe)) continue;
-                found[AppGuide.Social]=Json.Write(new {mcpServers=new {social=new {
-                    command=exe,args=new[]{"--ssapp-mcp"},env=new {SSAPP_CONTROL_URL="http://127.0.0.1:17777"}
-                }}});
-                break;
+                if (File.Exists(exe) && !found.ContainsKey(AppGuide.Social))
+                    found[AppGuide.Social]=Json.Write(new {mcpServers=new {social=new {
+                        command=exe,args=new[]{"--ssapp-mcp"},env=new {SSAPP_CONTROL_URL="http://127.0.0.1:17777"}
+                    }}});
+                if (!Directory.Exists(root)) continue;
+                try {
+                    foreach (var dir in new DirectoryInfo(root).EnumerateDirectories().Take(256))
+                        if ((dir.Attributes&FileAttributes.ReparsePoint)==0)
+                            AddManifest(found,dir.Name,new FileInfo(Path.Combine(dir.FullName,"arcane-mcp.json")));
+                } catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
             if (!Directory.Exists(folder)) return found;
             try {
                 foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*.json").Take(40)) {
-                    try {
-                        if (file.Length>16384 || (file.Attributes&FileAttributes.ReparsePoint)!=0) continue;
-                        string name=Path.GetFileNameWithoutExtension(file.Name);
-                        var app=AppProfile.Parse(name,File.ReadAllText(file.FullName));
-                        if (app.Setup.StartsWith("{") && !found.ContainsKey(name)) found.Add(name,app.Setup);
-                    } catch (Exception) { } // An invalid or unavailable suggestion should not block setup.
+                    AddManifest(found,Path.GetFileNameWithoutExtension(file.Name),file);
                 }
             } catch (IOException) { } catch (UnauthorizedAccessException) { }
             return found;
@@ -71,14 +83,37 @@ namespace ArcaneDesktop
         internal static bool ReadAloud(string text) =>
             Regex.IsMatch(text,@"(?i)(?:^|[,;.]\s*|\b(?:and|then)\s+)(?:please\s+)?read\s+(?:(?:it|them|this|that|the (?:answer|reply|summary|questions|results))\s+)?(?:aloud|out loud)[.!?]?\s*$");
 
+        internal static string SearchTool(AppProfile app)
+        {
+            if (app.Name=="Microsoft Learn" && app.Url?.AbsoluteUri=="https://learn.microsoft.com/api/mcp") return "microsoft_docs_search";
+            if (app.Name=="OpenAI Docs" && app.Url?.AbsoluteUri=="https://developers.openai.com/mcp") return "search_openai_docs";
+            return null;
+        }
+
+        internal string SearchQuery()
+        {
+            if (SearchTool(App)==null) return null;
+            var match=Regex.Match(Request,@"(?i)^(?:please\s+)?(?:ask|search|check|use)\s+"+Regex.Escape(App.Name)+
+                @"\s+(?:(?:about|for|to find)\s+)?([^\r\n]{1,240})$");
+            return match.Success && match.Groups[1].Value.Trim().Length>0 ? match.Groups[1].Value.Trim() : null;
+        }
+
         internal bool Trusted(string quick,object tool,bool local)
         {
             // No model-proposed action or argument can take this path.
-            if (!local || !App.TrustedReads || App.Name!=AppGuide.Social || App.Program==null ||
-                quick==null || quick!=AppGuide.Quick(Request)) return false;
+            if (!local || !App.TrustedReads || quick==null) return false;
+            if (quick==SearchTool(App) && SearchQuery()!=null) return ReadOnly(tool,true);
+            return App.Name==AppGuide.Social && App.Program!=null && quick==AppGuide.Quick(Request) && ReadOnly(tool);
+        }
+
+        internal static bool ReadOnly(object tool,bool search=false)
+        {
             var hints=Json.Get(tool,"annotations");
-            return Json.Flag(hints,"readOnlyHint") && !Json.Flag(hints,"destructiveHint") &&
-                !Json.Flag(hints,"openWorldHint") && !(Json.Get(Json.Get(tool,"inputSchema"),"required") is object[] required && required.Length>0);
+            var schema=Json.Get(tool,"inputSchema");
+            if (search && Json.Get(Json.Get(schema,"properties"),"query")==null) return false;
+            return Equals(Json.Get(hints,"readOnlyHint"),true) && !Json.Flag(hints,"destructiveHint") &&
+                !Json.Flag(hints,"openWorldHint") && !(Json.Get(schema,"required") is object[] required &&
+                required.Any(r=>!search || !Equals(r,"query")));
         }
     }
 
@@ -115,6 +150,7 @@ namespace ArcaneDesktop
                 return new {setup=p.Value,remember,reads=remember && active.TrustedReads};
             });
             PrivateFile.Write(AppPath,records);
+            if (name==AppGuide.Social) StopQuestions();
             enabledApps.RemoveAll(a=>a.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
             if (forget) profiles.Remove(name);
             else if (app!=null) {

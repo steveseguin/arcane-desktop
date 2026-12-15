@@ -137,6 +137,7 @@ namespace ArcaneDesktop
                 }
             };
             Window.Closing += (_, e) => {
+                StopQuestions();
                 CloseCapture();
                 if (installing && !exiting) {
                     e.Cancel = true;
@@ -285,6 +286,7 @@ namespace ArcaneDesktop
             Button("ShowWindow").IsEnabled=!Busy;
             Button("Camera").Visibility = Options.Raw ? Visibility.Collapsed : Visibility.Visible;
             Button("Talk").Visibility = Options.Raw ? Visibility.Collapsed : Visibility.Visible;
+            Button("Talk").ToolTip=CanTalk ? "Talk to Arcane or dictate a draft" : "Dictate into this draft";
             Button("Model").IsEnabled = !connected && !Busy;
             Button("Settings").Visibility = Button("LibraryButton").Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
             Label("ServerLabel").Text = connected ? "Disconnect" : "Connect to server";
@@ -309,7 +311,7 @@ namespace ArcaneDesktop
             Get<System.Windows.Controls.Primitives.UniformGrid>("Starters").Visibility = LocalChat ? Visibility.Visible : Visibility.Collapsed;
             Button("Explore").Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
             Label("Intro").Text = !LocalChat ? "Send a message to get started." :
-                ready ? "Ask a question or start with something you can keep." : "Try a starter below. It works offline, even without a model.";
+                ready ? "Ask a question or start a project." : "These projects work offline, even without a model.";
             Label("ModelName").Text = connected ? server.Model : model == null ? "Choose model" : Path.GetFileNameWithoutExtension(model);
             if (!advanced && (connected || model != null))
                 Label("ModelName").Text = System.Text.RegularExpressions.Regex.Replace(Label("ModelName").Text,
@@ -347,10 +349,7 @@ namespace ArcaneDesktop
                     Foreground = chat == History ? Brush("Violet") : Brush("Ink"),
                     Margin = new Thickness(0,1,0,1)
                 };
-                item.Click += (_, e) => {
-                    if (chat == History) { ShowLibrary(false); Prompt.Focus(); }
-                    else SelectChat(chat);
-                };
+                item.Click += (_, e) => OpenChat(chat);
                 items.Add(RecentRow(chat,item));
             }
         }
@@ -361,6 +360,12 @@ namespace ArcaneDesktop
                 drafts[History] = new ChatDraft { Text=Prompt.Text, Caret=Prompt.CaretIndex, Files=pending.ToArray() };
                 if (!chats.Contains(History)) chats.Insert(0,History);
             } else if (History.Count == 0) chats.Remove(History);
+        }
+
+        void OpenChat(List<Turn> chat)
+        {
+            if (chat == History) { ShowLibrary(false); Prompt.Focus(); return; }
+            SelectChat(chat);
         }
 
         internal void SelectChat(List<Turn> chat)
@@ -435,7 +440,8 @@ namespace ArcaneDesktop
                 Notice("Submit the requested tool results first or start a new chat.");
                 return;
             }
-            if (retry==null && LocalChat && pending.Count == 0 && HandleLocal(Prompt.Text.Trim())) return;
+            if (retry==null && LocalChat && pending.Count == 0 &&
+                (ReviewMemory(Prompt.Text.Trim()) || QuestionRequest(Prompt.Text.Trim()) || HandleLocal(Prompt.Text.Trim()))) return;
             if (server == null) {
                 if (model == null) {
                     ShowLibrary(true);

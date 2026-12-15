@@ -42,6 +42,13 @@ internal static partial class Smoke
 
     static async Task CreationChecks()
     {
+        Check(ChatWindow.MemoryRequest("Please remember that I prefer tea.",out bool project,out string note)=="add" &&
+            !project && note=="I prefer tea." &&
+            ChatWindow.MemoryRequest("Remember to use green for this project.",out project,out note)=="add" && project &&
+            note=="to use green" && ChatWindow.MemoryRequest("What do you remember about me?",out project,out note)=="show" && !project &&
+            ChatWindow.MemoryRequest("Forget everything about this project",out project,out note)=="forget" && project &&
+            ChatWindow.MemoryRequest("Remember when it rained?",out project,out note)==null,
+            "explicit memory requests distinguish personal notes, project notes and ordinary chat");
         var dir = Directory.CreateDirectory(Path.GetFullPath("build/creations-" + Guid.NewGuid())).FullName;
         var prefs = new Preferences(Path.Combine(dir,"settings.txt"),@"Software\ArcaneNoInstallTest") {
             CreationsRoot=Path.Combine(dir,"Arcane Creations")
@@ -87,7 +94,8 @@ internal static partial class Smoke
             Snapshot(memory,"memory",490,406);
             memory.Close();
             var reopened=new ChatWindow(prefs);
-            reopened.SelectChat(original);
+            reopened.ResumeProject(faster);
+            Check(reopened.History.Last().Creation==faster,"resume a project in its original folder when chat saving is off");
             Check(reopened.ForPersonalChat(plain,true).SystemPrompt==personal.SystemPrompt &&
                 !File.ReadAllText(Path.Combine(dir,"settings.memory")).Contains("arrow keys"),"encrypted memory persists without saved chats");
             reopened.Window.Close();
@@ -109,7 +117,10 @@ internal static partial class Smoke
             ((Button)win.FindName("ConfirmDelete")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(File.Exists(files.Resolve(game)) && Directory.EnumerateDirectories(Path.Combine(files.Root,Creations.Removed)).Count()==1,
                 "reversible removal leaves original intact");
-            chat.SelectChat(original);
+            chat.ResumeProject(faster);
+            Check(chat.History==original,"resume returns to the existing chat when available");
+            chat.ResumeProject(faster);
+            Check(chat.Prompt.Text=="An idea for later" && chat.Prompt.CaretIndex==5,"resuming the active project preserves the draft and cursor");
             chat.SaveNote(chat.ProjectKey(),"");
             chat.SaveNote("*","");
             Check(!File.Exists(Path.Combine(dir,"settings.memory")) && chat.ForPersonalChat(plain,true)==plain,

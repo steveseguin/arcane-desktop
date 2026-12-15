@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -102,10 +103,54 @@ namespace ArcaneDesktop
             return result;
         }
 
-        internal Window MemoryDialog()
+        internal static string MemoryRequest(string prompt,out bool project,out string note)
+        {
+            project=false;
+            note="";
+            var request=Regex.Replace(prompt.Trim(),@"(?i)^(?:please\s+|(?:can|could) you\s+)","");
+            if (Regex.IsMatch(request,@"(?i)^what do you remember (?:about (?:me|this project)|for this project)[.?!]?$")) {
+                project=Regex.IsMatch(request,@"(?i)this project");
+                return "show";
+            }
+            if (Regex.IsMatch(request,@"(?i)^forget (?:everything about this project|(?:the |my )?(?:notes? for this project|project notes?))[.?!]?$")) {
+                project=true;
+                return "forget";
+            }
+            var match=Regex.Match(request,@"(?i)^remember\s+(?:(for this project)[,:]?\s+)?(?:that\s+)?(.+?)(?:\s+(for this project)[.!]?)?$");
+            if (!match.Success) return null;
+            note=match.Groups[2].Value.Trim();
+            project=match.Groups[1].Success || match.Groups[3].Success;
+            if (note.Length==0 || note.EndsWith("?") || (!project && !Regex.IsMatch(request,@"(?i)^remember (?:that |my |I )"))) return null;
+            return "add";
+        }
+
+        bool ReviewMemory(string prompt,bool spoken=false)
+        {
+            if (!LocalChat || pending.Count!=0) return false;
+            string intent=MemoryRequest(prompt,out bool project,out string note);
+            if (intent==null) return false;
+            if (spoken) CloseCapture();
+            var key=project ? ProjectKey() : Everywhere;
+            if (key==null) {Notice("Open a project in Creations first. Your general preferences are unchanged.");return true;}
+            if (intent=="forget" && !notes.ContainsKey(key)) {Notice("This project has no saved note.",true);return true;}
+            string old=notes.TryGetValue(key,out var value) ? value : "";
+            string candidate=old.Length==0 ? note : old+"\n"+note;
+            if (intent=="add" && candidate.Length>NoteLength) {
+                Notice("That would exceed the 500-character note limit. Open Memory to shorten it first.");
+                return true;
+            }
+            bool accepted=false;
+            var dialog=MemoryDialog(key,intent,intent=="add" ? candidate : null,()=>accepted=true);
+            dialog.ShowDialog();
+            if (!spoken && accepted && Prompt.Text.Trim()==prompt) Prompt.Clear();
+            return true;
+        }
+
+        internal Window MemoryDialog(string initial=null,string intent=null,string proposal=null,Action accepted=null)
         {
             var dialog=AppDialog("Memory",out var panel);
-            AppHint(panel,"Only what you write here is remembered. These notes stay on this PC and help with local chats and voice. Answers may repeat them.");
+            AppHint(panel,intent=="forget" ? "Forget this project’s note? Your files and existing chats will stay as they are." :
+                "Only notes you save here are remembered. They stay on this PC and help with local chats and voice. Answers may repeat them.");
             var current=ProjectKey();
             var keys=new List<string>{Everywhere};
             if (current!=null) keys.Add(current);
@@ -124,16 +169,17 @@ namespace ArcaneDesktop
             void Save(string value) {
                 try {
                     SaveNote(keys[scope.SelectedIndex],value);
+                    accepted?.Invoke();
                     dialog.Close();
                     Notice(value.Length==0 ? "Note forgotten. Existing chats are unchanged." : "Memory saved on this PC.",true);
                 } catch (Exception ex) {status.Text=ex.Message;}
             }
             var forget=AppAction(actions,memoryError ? "Reset memory" : "Forget",()=>Save(""));
-            AppAction(actions,"Cancel",dialog.Close);
+            AppAction(actions,intent=="show" ? "Done" : "Cancel",()=>{if (intent=="show") accepted?.Invoke();dialog.Close();});
             var save=AppAction(actions,"Save",()=>Save(field.Text.Trim()),true);
             string original="";
             field.TextChanged+=(_,e)=>{
-                scope.IsEnabled=field.Text==original;
+                scope.IsEnabled=intent!="forget" && field.Text==original;
                 save.IsEnabled=!memoryError && field.Text!=original;
                 status.Text=field.Text.Length+" / "+NoteLength;
             };
@@ -146,10 +192,21 @@ namespace ArcaneDesktop
                 field.Text=original;
                 status.Text=memoryError ? "Saved memory can’t be read. Reset removes all notes." : field.Text.Length+" / "+NoteLength;
                 field.IsEnabled=!memoryError;
-                forget.Visibility=exists || memoryError ? Visibility.Visible : Visibility.Collapsed;
+                forget.Visibility=intent!="show" && (exists || memoryError) ? Visibility.Visible : Visibility.Collapsed;
                 save.IsEnabled=false;
             };
-            scope.SelectedIndex=current==null ? 0 : 1;
+            scope.SelectedIndex=initial==null ? (current==null ? 0 : 1) : keys.IndexOf(initial);
+            if (intent=="forget" || intent=="show") {
+                field.IsReadOnly=true;
+                scope.IsEnabled=intent=="show";
+                save.Visibility=Visibility.Collapsed;
+            }
+            if (proposal!=null && !memoryError) {
+                field.Text=proposal;
+                field.CaretIndex=field.Text.Length;
+                field.ScrollToEnd();
+                hint.Text="Review your updated note before saving.";
+            }
             return dialog;
         }
     }

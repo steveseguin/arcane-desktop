@@ -72,7 +72,7 @@ namespace ArcaneDesktop
         {
             var opt=(Generation)MemberwiseClone();
             if (caps.Thinking && Thinking=="Auto") opt.Thinking="Off";
-            if (SystemPrompt.Length==0) opt.SystemPrompt="Speak naturally. Keep answers short unless asked for detail.";
+            if (SystemPrompt.Length==0) opt.SystemPrompt="Speak naturally. Start with a short direct answer. Keep it brief unless asked for detail.";
             return opt;
         }
         internal void Validate(Features caps)

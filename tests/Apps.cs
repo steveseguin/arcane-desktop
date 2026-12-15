@@ -70,9 +70,11 @@ internal static partial class Smoke
             File.WriteAllText(exe,"never launched");
             File.WriteAllText(Path.Combine(root,"Demo.json"),"{\"mcpServers\":{\"a\":{\"url\":\"https://example.test/mcp\"}}}");
             File.WriteAllText(Path.Combine(root,"Bad.json"),"broken");
+            Directory.CreateDirectory(Path.Combine(root,"Sound"));
+            File.Copy(Path.Combine(root,"Demo.json"),Path.Combine(root,"Sound","arcane-mcp.json"));
             var items=AppDiscovery.Find(new[]{root},root);
             var social=AppProfile.Parse(AppGuide.Social,items[AppGuide.Social]);
-            Check(items.Count==2 && items.ContainsKey("Demo") && social.Program==exe && social.Arguments.Single()=="--ssapp-mcp",
+            Check(items.Count==3 && items.ContainsKey("Sound") && items.ContainsKey("Demo") && social.Program==exe && social.Arguments.Single()=="--ssapp-mcp",
                 "app discovery suggests installed SSNapp and valid local manifests without launching them");
             string query="Check my SSNapp chat, summarize the questions I missed, and read them aloud.";
             var apps=new[]{social,app};
@@ -87,6 +89,15 @@ internal static partial class Smoke
             try { AppStep.Parse("Check SSNapp status then list sources then show chat then ask Demo",apps); throw new Exception(); }
             catch (ArgumentException) { Check(true,"app actions capped before execution"); }
             var read=Json.Read("{\"annotations\":{\"readOnlyHint\":true}}");
+            var docs=AppProfile.Parse("Microsoft Learn","https://learn.microsoft.com/api/mcp");
+            docs.TrustedReads=true;
+            var search=new AppStep {App=docs,Request="Ask Microsoft Learn about screen capture"};
+            var spec=Json.Read("{\"annotations\":{\"readOnlyHint\":true},\"inputSchema\":{\"properties\":{\"query\":{}},\"required\":[\"query\"]}}");
+            Check(search.SearchQuery()=="screen capture" && search.Trusted("microsoft_docs_search",spec,true) &&
+                !search.Trusted("microsoft_docs_fetch",spec,true) && !search.Trusted("microsoft_docs_search",spec,false),
+                "trusted docs searches accept only direct search words for a known tool");
+            search.App=AppProfile.Parse("Microsoft Learn","https://example.test/mcp");
+            Check(search.SearchQuery()==null,"custom endpoints do not inherit built-in search routing");
             const string status="ssapp_get_status";
             Check(!plan[0].Trusted(status,read,true),"reading without review is opt-in");
             social.TrustedReads=true;
@@ -120,6 +131,35 @@ internal static partial class Smoke
         } finally { Directory.Delete(root,true); }
     }
 
+    static async Task PopulatedFeed(string node,string script,string endpoint)
+    {
+        string setup=Json.Write(new {mcpServers=new {social=new {command=node,args=new[]{script},env=new {SSAPP_CONTROL_URL=endpoint}}}});
+        var app=AppProfile.Parse(AppGuide.Social,setup);
+        var file=Path.GetFullPath("build/feed-"+Guid.NewGuid()+".txt");
+        var chat=new ChatWindow(new Preferences(file,@"Software\ArcaneNoInstallTest"));
+        chat.EnableApp(app);
+        var token=CancellationToken.None;
+        var label=(TextBlock)chat.Window.FindName("QuestionStatus");
+        try {
+            using (var client=new AppConnection(app)) {
+                await client.Discover(token);
+                string first=await client.RecentChat(true,token);
+                Check(first.Contains("download the app?") && !first.Contains("Earlier message 15"),"recent feed starts at the newest twelve events");
+                Check((await client.RecentChat(true,token)).Contains("No new"),"repeated checks exclude previously read messages");
+                var monitor=chat.WatchQuestions(app);
+                for (int i=0;i<100 && !label.Text.Contains("2 new");i++) await Task.Delay(60);
+                Check(label.Text.Contains("2 new") && chat.History.Count==0,"two new SSNapp questions, no inference or chat history");
+                Snapshot(chat.Window,"question-watch",844,580);
+                string delta=await client.RecentChat(true,token);
+                Check(delta.Contains("camera again?") && !delta.Contains("download the app?"),"watching preserves the manual check position");
+                chat.StopQuestions();
+                await monitor;
+                Check(label.Text=="" && ((DockPanel)chat.Window.FindName("QuestionBar")).Visibility==Visibility.Collapsed,
+                    "stop cancels a live read and clears the alert");
+            }
+        } finally { chat.StopQuestions();chat.Window.Close();File.Delete(file); }
+    }
+
     static async Task LiveSocial(string node,string script,string endpoint,string engine,string model)
     {
         string setup=Json.Write(new {mcpServers=new {social=new {command=node,args=new[]{script},env=new {SSAPP_CONTROL_URL=endpoint}}}});
@@ -140,7 +180,7 @@ internal static partial class Smoke
             var dialog=Application.Current.Windows.OfType<Window>().FirstOrDefault(w=>w.Title=="Use Desktop?" && w.IsVisible);
             if (dialog==null) return;
             var body=(StackPanel)((ScrollViewer)dialog.Content).Content;
-            body.Children.OfType<ComboBox>().Single().SelectedItem="arcane_get_status";
+            ((StackPanel)body.Children.OfType<Expander>().Single().Content).Children.OfType<ComboBox>().Single().SelectedItem="arcane_get_status";
             body.Children.OfType<TextBox>().Single().Text="{}";
             body.Children.OfType<StackPanel>().Last().Children.OfType<Button>().Single(b=>(string)b.Content=="Run once")
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -209,8 +249,8 @@ internal static partial class Smoke
                         if (review==null) return;
                         timer.Stop();
                         var body=(StackPanel)((ScrollViewer)review.Content).Content;
-                        Snapshot(review,"ssnapp",490,390);
-                        if ((string)body.Children.OfType<ComboBox>().Single().SelectedItem!="ssapp_get_status") {review.Close();return;}
+                        Snapshot(review,"ssnapp",490,270);
+                        if ((string)((StackPanel)body.Children.OfType<Expander>().Single().Content).Children.OfType<ComboBox>().Single().SelectedItem!="ssapp_get_status") {review.Close();return;}
                         approved=true;
                         body.Children.OfType<StackPanel>().Last().Children.OfType<Button>().Single(b=>(string)b.Content=="Run once")
                             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

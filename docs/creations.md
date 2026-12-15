@@ -21,8 +21,9 @@ For a calendar, try “Add a dentist appointment for February 20 at 3pm” in th
 ![Creations with a tray, a calendar and a game](gallery.png)
 
 - **Try a new version** under a result makes a separate copy of the conversation through that point, including files kept in those messages. On an ordinary answer, use **••• → Start a new chat from here**. Files added outside Arcane stay in their original folder.
-- **Start with a copy** in Creations starts a fresh local chat from the latest supported page, text document or design. This also works when chat history is off. With a model-generated file, its contents become part of the new local chat. The built-in projects use their own editing commands.
-- **Shortcuts → Keep a file in Creations** copies a photo, text file or other supported media into your chat’s folder. It leaves the original alone and keeps file contents out of the model prompt. The maximum size is 32 MiB. Use the paperclip to send media to a compatible model.
+- In **Creations**, choose **Resume** to open the existing conversation and its current draft. Without a saved chat, Arcane opens a fresh chat using the latest supported file in the same project folder. Drafts last until Desktop closes.
+- **… → Make a copy** in Creations starts a fresh local chat from the latest supported page, text document or design. This also works when chat history is off. With a model-generated file, its contents become part of the new local chat. The built-in projects use their own editing commands.
+- **… → Keep a file in Creations** copies a photo, text file or other supported media into your chat’s folder. It leaves the original alone and keeps file contents out of the model prompt. The maximum size is 32 MiB. Use the paperclip to send media to a compatible model.
 - **••• → Delete chat** beside a recent chat keeps its files by default. To put the whole folder aside, check the box before deleting. Recover it from `Arcane Creations\Removed creations` in Explorer. Clearing the chat list, turning off history and uninstalling Desktop all leave creations in place.
 
 Creations are ordinary Windows files. Anyone with access to your Documents folder can read them. Your usual Windows backup or sync settings apply. Moving or renaming files in Explorer can break links in old chats. Optional saved local chats remain protected by your Windows account. Desktop reads 0.4.0 history. Once the saved history includes file links it needs 0.5.0 or newer.
@@ -37,7 +38,7 @@ Model-generated pages open on request in a restricted browser frame with inline 
 
 ## Control this PC
 
-In regular local chat, **Shortcuts** puts an example in the message box. Type your own command or edit the example. Check the action under the box, then press **Enter**. You can do this before loading a model.
+In regular local chat, **… → Windows shortcuts** puts an example in the message box. Type your own command or edit the example. Check the action under the box, then press **Enter**. You can do this before loading a model.
 
 | Say | What happens |
 | --- | --- |

@@ -45,11 +45,15 @@ namespace ArcaneDesktop
             Button("Quick").Click += (_,e) => {
                 var menu = new ContextMenu { PlacementTarget=Button("Quick"), Placement=PlacementMode.Top };
                 Choice(menu,"Keep a file in Creations…",ImportFile);
-                menu.Items.Add(new Separator());
+                if (speech.Whisper.Ready) Choice(menu,"Transcribe a recording…",async ()=>await LocalTranscript());
+                Choice(menu,"Voice settings…",()=>{ServicesPanel(true);Get<TabControl>("ServiceTabs").SelectedIndex=1;});
+                if (companion) Choice(menu,"Memory…",()=>MemoryDialog().ShowDialog());
+                var shortcuts=new MenuItem { Header="Windows shortcuts" };
+                menu.Items.Add(shortcuts);
                 foreach (var command in new[]{"Mute speakers","Unmute speakers","Set volume to 30%","Volume up","Volume down",
                     "Play music","Pause music","Next song","Previous song","Stop music","Open neural.download"}) {
-                    if (command == "Play music" || command == "Open neural.download") menu.Items.Add(new Separator());
-                    Choice(menu,command,()=>StarterDraft(command));
+                    if (command == "Play music" || command == "Open neural.download") shortcuts.Items.Add(new Separator());
+                    Choice(shortcuts,command,()=>StarterDraft(command));
                 }
                 menu.IsOpen=true;
             };
@@ -235,7 +239,7 @@ namespace ArcaneDesktop
             return more;
         }
 
-        static void Choice(ContextMenu menu,string label,Action click)
+        static void Choice(ItemsControl menu,string label,Action click)
         {
             var item = new MenuItem { Header=label };
             item.Click += (_,e) => click();
@@ -346,7 +350,15 @@ namespace ArcaneDesktop
             Refresh();
         }
 
-        internal void ContinueFile(string file)
+        internal void ResumeProject(string file)
+        {
+            if (Busy || server!=null) return;
+            var existing=chats.FirstOrDefault(c=>CurrentFile(c)==file);
+            if (existing!=null) {OpenChat(existing);return;}
+            ContinueFile(file,false);
+        }
+
+        internal void ContinueFile(string file,bool copy=true)
         {
             if (Busy || server!=null) return;
             Attempt(()=>{
@@ -357,8 +369,8 @@ namespace ArcaneDesktop
                     if (Path.GetExtension(file) == ".html") content = Creations.Original(content);
                 }
                 var title = Path.GetFileNameWithoutExtension(file);
-                KeepChat(new List<Turn> { new Turn("user","Start with a copy of " + title + "."),
-                    new Turn("assistant",content){ Creation=creations.Copy(file) } });
+                KeepChat(new List<Turn> { new Turn("user",(copy ? "Start with a copy of " : "Continue ") + title + "."),
+                    new Turn("assistant",content){ Creation=copy ? creations.Copy(file) : file } });
             });
         }
 
@@ -382,18 +394,22 @@ namespace ArcaneDesktop
                 foreach (var group in creations.Recent().GroupBy(f=>Path.GetDirectoryName(f))) {
                     var file=group.First();
                     var bar = new DockPanel { Margin=new Thickness(0,12,0,0) };
-                    var folder = ActionButton("Open folder",()=>Reveal(file));
-                    DockPanel.SetDock(folder,Dock.Right);
-                    bar.Children.Add(folder);
-                    if (new[]{".txt",".scad",".html"}.Contains(Path.GetExtension(file))) {
-                        var copy = ActionButton("Start with a copy",()=>ContinueFile(file));
-                        DockPanel.SetDock(copy,Dock.Right);
-                        bar.Children.Add(copy);
-                    }
+                    bool canResume=new[]{".txt",".scad",".html"}.Contains(Path.GetExtension(file));
+                    var extra=More("Options for "+group.Key,menu=>{
+                        if (canResume) Choice(menu,"Make a copy",()=>ContinueFile(file));
+                        Choice(menu,"Open folder",()=>Reveal(file));
+                    });
+                    DockPanel.SetDock(extra,Dock.Right);
+                    bar.Children.Add(extra);
                     if (Design(file)!=null || Path.GetExtension(file)==".txt") {
                         var edit=ActionButton("Edit",()=>EditProject(file));
                         DockPanel.SetDock(edit,Dock.Right);
                         bar.Children.Add(edit);
+                    }
+                    if (canResume) {
+                        var resume=ActionButton("Resume",()=>ResumeProject(file));
+                        DockPanel.SetDock(resume,Dock.Right);
+                        bar.Children.Add(resume);
                     }
                     bar.Children.Add(new TextBlock { Text=group.Key, TextTrimming=TextTrimming.CharacterEllipsis,
                         FontWeight=FontWeights.SemiBold, VerticalAlignment=VerticalAlignment.Center });

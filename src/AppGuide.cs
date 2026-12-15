@@ -72,6 +72,8 @@ namespace ArcaneDesktop
         void InitializeApps()
         {
             Button("Apps").Click+=(_,e)=>AppLibrary().ShowDialog();
+            Button("StopQuestions").Click+=(_,e)=>StopQuestions();
+            Button("ShowQuestions").Click+=(_,e)=>ShowQuestions();
             LoadApps();
             AppCount();
         }
@@ -79,7 +81,7 @@ namespace ArcaneDesktop
         Window AppDialog(string title,out StackPanel stack)
         {
             stack=new StackPanel {Margin=new Thickness(24)};
-            var dialog=new Window {Owner=Window.IsLoaded ? Window : null,Title=title,Icon=Window.Icon,Width=500,MaxHeight=620,
+            var dialog=new Window {Owner=Window.IsLoaded ? Window : null,Title=title,Icon=Window.Icon,Width=500,MaxHeight=Math.Min(620,SystemParameters.WorkArea.Height-20),
                 SizeToContent=SizeToContent.Height,ResizeMode=ResizeMode.NoResize,Background=Window.Background,
                 WindowStartupLocation=WindowStartupLocation.CenterOwner,ShowInTaskbar=false,FontSize=14,
                 Content=new ScrollViewer {Content=stack,Background=Window.Background,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
@@ -120,8 +122,15 @@ namespace ArcaneDesktop
             stack.Children.Add(list);
             var name=AppField(stack);
             var hint=AppHint(stack,"");
-            var config=AppField(stack,92);
+            var fields=new StackPanel();
+            var config=AppField(fields,76);
+            var connection=new Expander {Header="Connection settings",Content=fields};
+            stack.Children.Add(connection);
             var status=AppHint(stack,"");
+            var watch=AppAction(stack,"Watch for questions…",()=>{
+                dialog.Close();
+                OfferQuestions();
+            });
             var buttons=new StackPanel {Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
             stack.Children.Add(buttons);
             void Reload(string select) {
@@ -160,6 +169,10 @@ namespace ArcaneDesktop
                     if (app.Name==AppGuide.Social && app.Program!=null) {
                         panel.Children.Add(trust);
                         AppHint(panel,"Only status, sources and recent chat events with an on-device model. Changes always ask first.");
+                    } else if (AppStep.SearchTool(app)!=null) {
+                        trust.Content="Skip review for direct documentation searches";
+                        panel.Children.Add(trust);
+                        AppHint(panel,"With a local model, “Ask "+app.Name+" about …” sends the search words to this site. Never include private information.");
                     }
                     var actions=new StackPanel {Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,14,0,0)};
                     panel.Children.Add(actions);
@@ -181,13 +194,22 @@ namespace ArcaneDesktop
                 name.Visibility=add ? Visibility.Visible : Visibility.Collapsed;
                 name.Text=add ? "" : key;
                 name.ToolTip="App name";
-                hint.Text=key==AppGuide.Social ? "In SSNapp, turn on File → Local AI / Automation and restart. If this box is empty, choose Copy MCP Setup there and paste here." :
-                    (add ? "Give the app a name above. " : "")+"Enter an MCP URL or paste one mcpServers entry. Leave out passwords and keys.";
                 config.Text=setup ?? "";
                 var current=EnabledApp(key);
                 bool active=current!=null;
+                watch.Visibility=key==AppGuide.Social && current?.Program!=null && server==null && watching==null ?
+                    Visibility.Visible : Visibility.Collapsed;
+                connection.IsExpanded=string.IsNullOrEmpty(setup);
+                connection.Header=connection.IsExpanded ? "Paste MCP setup or address" : "Connection settings";
+                hint.Text=key==AppGuide.Social ? (connection.IsExpanded ?
+                    "In SSNapp, turn on File → Local AI / Automation and restart. Choose Copy MCP Setup there, then paste it below." :
+                    "Try “Check SSNapp status, then list my sources.”") :
+                    add ? "Give the app a name. Paste one MCP server below without keys or passwords." :
+                    "Try “Ask "+key+" about microphone settings.”";
+                if (!add && key!="Microsoft Learn" && key!="OpenAI Docs" && key!=AppGuide.Social)
+                    hint.Text="Mention "+key+" by name in your request.";
                 status.Text=active ? (current.Remember ? "On · Remembered" : "On · This session")+
-                    (current.TrustedReads ? " · Trusted local reads" : " · Ask every time") :
+                    (current.TrustedReads ? " · Trusted reads" : " · Ask every time") :
                     detected ? "Found on this PC · Off until you enable it" : "Off · Only add apps you trust.";
                 enable.Content=active ? "Update" : "Enable";
                 off.Visibility=active ? Visibility.Visible : Visibility.Collapsed;
@@ -229,17 +251,21 @@ namespace ArcaneDesktop
             AppHint(stack,"Run one action in "+app.Name+". Its text result"+(Guiding ? " and your current view" : "")+" will go to "+(server?.Address ?? "the model on this PC")+".");
             var tools=new ComboBox {ItemsSource=ranked,Padding=new Thickness(6),MaxDropDownHeight=220};
             var title=AppHint(stack,"");
-            stack.Children.Add(tools);
+            title.FontWeight=FontWeights.SemiBold;
+            title.Foreground=Brush("Ink");
+            title.FontSize=16;
             var desc=AppHint(stack,"");
             desc.MaxHeight=64;
             var details=new StackPanel();
+            details.Children.Add(tools);
             var schema=AppField(details,72);
             schema.IsReadOnly=true;
-            stack.Children.Add(new Expander {Header="Tool details",Content=details});
+            var choose=new Expander {Header="Action and tool details",Content=details,IsExpanded=selected==null};
+            stack.Children.Add(choose);
             var caption=AppHint(stack,"");
             var values=AppField(stack,74);
             values.Visibility=Visibility.Collapsed;
-            var status=AppHint(stack,selected==null ? "Choose an action or cancel to keep your draft." : "Check the details before running.");
+            var status=AppHint(stack,selected==null ? "Choose an action or cancel to keep your draft." : "");
             tools.SelectionChanged+=(_,e)=>{
                 if (!(tools.SelectedItem is string key)) return;
                 var tool=connection.Tools[key];
@@ -248,13 +274,32 @@ namespace ArcaneDesktop
                 var input=Json.Get(tool,"inputSchema");
                 schema.Text=Json.Write(input);
                 values.Text=key==selected ? args : "{}";
+                bool simple=app.Name==AppGuide.Social && key==selected && values.Text=="{}" && AppStep.ReadOnly(tool) &&
+                    (key=="ssapp_get_status" || key=="ssapp_list_sources" || key=="ssapp_get_recent_source_events");
+                if (simple) {
+                    title.Text=key=="ssapp_get_status" ? "Check SSNapp status" : key=="ssapp_list_sources" ? "List your sources" :
+                        chat ? "Read recent chat messages" : "Read recent events";
+                    desc.Text=chat ? "Checks the latest captured events." : "SSNapp marks this action as read-only.";
+                }
+                choose.IsExpanded=!simple;
                 bool empty=values.Text=="{}" && (Json.Get(input,"properties") as IDictionary<string,object>)?.Count==0;
                 values.Visibility=empty ? Visibility.Collapsed : Visibility.Visible;
+                caption.Visibility=empty ? Visibility.Collapsed : Visibility.Visible;
                 caption.Text=empty ? "No additional information will be sent." : "Arguments sent to "+app.Name;
-                if (chat && key==selected) caption.Text="Leave {} to check the latest 12 events in up to two reads. Or enter a specific range.";
-                status.Text="Check the details before running.";
+                if (chat && key==selected) caption.Text="Leave {} for recent messages or enter a specific range.";
+                status.Text="";
             };
+            void Extra() {
+                if (tools.SelectedItem==null || choose.IsExpanded || values.Text!="{}") return;
+                values.Visibility=caption.Visibility=Visibility.Collapsed;
+            }
+            choose.Expanded+=(_,e)=>{
+                if (tools.SelectedItem is string key && (Json.Get(Json.Get(connection.Tools[key],"inputSchema"),"properties") as IDictionary<string,object>)?.Count!=0)
+                    values.Visibility=caption.Visibility=Visibility.Visible;
+            };
+            choose.Collapsed+=(_,e)=>Extra();
             tools.SelectedItem=selected;
+            Extra();
             var buttons=new StackPanel {Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
             stack.Children.Add(buttons);
             AppAction(buttons,"Cancel",dialog.Close);
@@ -285,8 +330,9 @@ namespace ArcaneDesktop
                         await Task.Run(()=>connection.Discover(token),token);
                     }
                     var ranked=AppGuide.Ranked(connection.Tools,prompt);
-                    string tool=app.Name==AppGuide.Social ? AppGuide.Quick(prompt) : null;
-                    string args="{}";
+                    var query=step.SearchQuery();
+                    string tool=query!=null ? AppStep.SearchTool(app) : app.Name==AppGuide.Social ? AppGuide.Quick(prompt) : null;
+                    string args=query==null ? "{}" : Json.Write(new {query});
                     bool trusted=tool!=null && connection.Tools.TryGetValue(tool,out var info) && step.Trusted(tool,info,server==null);
                     bool chat=tool=="ssapp_get_recent_source_events" && connection.Tools.ContainsKey(tool) &&
                         Regex.IsMatch(prompt,@"(?i)\b(chat|messages?|questions?)\b");
@@ -307,7 +353,7 @@ namespace ArcaneDesktop
                     }
                     token.ThrowIfCancellationRequested();
                     object values=null;
-                    if (trusted) values=Json.Read("{}");
+                    if (trusted) values=Json.Read(args);
                     else if (ReviewApp(app,connection,ranked,tool,args,(k,a)=>{tool=k;values=a;},chat).ShowDialog()!=true) {
                         Notice(results.Count==0 ? "Action cancelled." : "Stopped after "+results.Count+" completed action(s). Check the apps before repeating.",true);
                         return null;
@@ -316,7 +362,8 @@ namespace ArcaneDesktop
                     Refresh(progress+"Using "+app.Name+"…");
                     string result;
                     bool latest=chat && tool=="ssapp_get_recent_source_events" && Json.Map(values).Count==0;
-                    try { result=await Task.Run(()=>latest ? connection.RecentChat(token) : connection.Call(tool,values,token),token); }
+                    bool since=Regex.IsMatch(prompt,@"(?i)\b(missed|new|since|unread)\b");
+                    try { result=await Task.Run(()=>latest ? connection.RecentChat(since,token) : connection.Call(tool,values,token),token); }
                     catch (Exception ex) { throw new ArgumentException("Check "+app.Name+" before repeating the action. "+ex.Message); }
                     int limit=4800/steps.Count;
                     results.Add(new {app=app.Name,tool,result=result.Length>limit ? result.Substring(0,limit)+" [truncated]" : result});

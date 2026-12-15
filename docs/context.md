@@ -6,13 +6,15 @@ For everyday use, stay in local chat. You can switch chats without starting a se
 | --- | --- | --- |
 | Return to an unfinished message | Open another chat or press Ctrl+N | Draft text, caret and pending files stay with the original chat in this Desktop session, even before the first send. |
 | Get a faster follow-up | Keep the same worker loaded | Arcane can reuse matching tokens in memory across chats. Unloading, stopping generation or changing models releases that worker. |
-| Reopen a conversation after quitting | Enable **Save chats** (**Save local text chats** in 0.8.0) | Eligible completed local text chats are protected by your Windows account. The model reads the conversation again on the next turn. |
+| Reopen a conversation after quitting | Enable **Save chats** | Eligible completed local text chats are protected by your Windows account. The model reads the conversation again on the next turn. |
 | Keep a project | Open **Creations** | The files remain in Documents independently of the chat and worker. |
 | Work beyond a server model’s context | Connect through an existing ctxkeeper proxy | The proxy can maintain notes and search older turns. Its files and retention settings are separate from Desktop. |
 
 ## Memory
 
-The Windows source build after 0.8.0 adds **Memory** beside **Save chats**. Choose **All local chats** for a preference like “Use metric units.” Open a creation and choose its project for a note like “The tray has to fit a 180 mm print bed.” Each note has room for 500 characters. Only notes you explicitly save become memory. The model cannot write notes.
+In local chat, type or say “Remember that I prefer metric units” or “Remember for this project that the tray needs a lid.” Check the proposed note and click **Save**. Ask “What do you remember about me?” to review it. “Forget everything about this project” opens a confirmation for the project note. Forgetting leaves your files and existing chats in place.
+
+You can also open **Memory** beside **Save chats**. Choose **All local chats** for a preference like “Use metric units.” Open a creation and choose its project for a note like “The tray has to fit a 180 mm print bed.” Each note has room for 500 characters. Only notes you explicitly save become memory. The model cannot write notes.
 
 Open **Memory** to inspect, edit or **Forget** a note. The Windows account protects `%LOCALAPPDATA%\Arcane Desktop\settings.memory` with DPAPI. You can keep notes with chat saving turned off. Clearing chats keeps notes. A new project copy starts without the original project note. Moving the last chat’s project folder to Removed through Desktop forgets that project’s note.
 
@@ -30,7 +32,7 @@ Desktop formats the full conversation on each turn. A worker can match a previou
 
 ## Optional server checkpoints
 
-In Windows preview 0.8.0, connect to a trusted Arcane server and open **Advanced → Chat options**. **Speed up returning to text chats** appears only when the selected single-slot worker reports [checkpoint support](https://github.com/steveseguin/b70-optimization-lab/issues/416) and a configured cache directory. It starts off. When enabled, each chat gets a separate random `X-Arcane-Session` ID. The server can reuse matching prompt tokens after unloading and reloading a model. Advanced view shows reuse when the server confirms the session and token count.
+In Windows preview 0.8.1, connect to a trusted Arcane server and open **Advanced → Chat options**. **Speed up returning to text chats** appears only when the selected single-slot worker reports [checkpoint support](https://github.com/steveseguin/b70-optimization-lab/issues/416) and a configured cache directory. It starts off. When enabled, each chat gets a separate random `X-Arcane-Session` ID. The server can reuse matching prompt tokens after unloading and reloading a model. Advanced view shows reuse when the server confirms the session and token count.
 
 This setting applies to ordinary text chats for this connection. Media, raw completions, structured output, tools and ctxkeeper skip it. The server may keep model state on disk after you turn it off, delete a chat or disconnect. Desktop discards the IDs on disconnect. Manage stored state on the server.
 

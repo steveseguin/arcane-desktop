@@ -16,6 +16,7 @@ namespace ArcaneDesktop
         public string Name {get;set;}
         public string Setup {get;set;}
         internal bool Remember, TrustedReads;
+        internal EventPosition ReadPosition;
         internal string Program, Control;
         internal string[] Arguments;
         internal Uri Url;
@@ -128,31 +129,37 @@ namespace ArcaneDesktop
             return TextResult(result);
         }
 
-        // SSNapp pages oldest first. Read the tail cursor and at most one
-        // recent page. No model or returned text controls the tool or filter.
-        internal async Task<string> RecentChat(CancellationToken token)
+        internal async Task<EventPage> Events(long afterId,int limit,bool wait,CancellationToken token)
         {
-            const string name="ssapp_get_recent_source_events";
-            if (profile.Name!=AppGuide.Social || !Tools.ContainsKey(name)) throw new ArgumentException("No SSNapp events tool.");
-            async Task<object> Page(long afterId,int limit) {
-                var result=await Send("tools/call",new {name,arguments=new {afterId,limit}},token);
-                if (Json.Flag(result,"isError")) TextResult(result);
-                return Json.Get(Json.Get(Json.Get(result,"structuredContent"),"result"),"payload");
+            string name=wait ? "ssapp_wait_for_source_events" : "ssapp_get_recent_source_events";
+            if (profile.Name!=AppGuide.Social || !Tools.TryGetValue(name,out var tool) || !AppStep.ReadOnly(tool))
+                throw new ArgumentException("This version of SSNapp needs read-only event support.");
+            object arguments=wait ? (object)new {afterId,limit,timeoutMs=15000} : new {afterId,limit};
+            var result=await Send("tools/call",new {name,arguments},token);
+            if (Json.Flag(result,"isError")) TextResult(result);
+            return new EventPage(Json.Get(Json.Get(result,"structuredContent"),"result"));
+        }
+
+        internal async Task<string> RecentChat(bool since,CancellationToken token)
+        {
+            var head=await Events(0,1,false,token);
+            long after=head.Start(profile.ReadPosition,since);
+            if (head.Latest==after) {
+                profile.ReadPosition=new EventPosition(head.Instance,head.Latest);
+                return "No new messages were captured.";
             }
-            var page=await Page(0,1);
-            if (Json.Flag(page,"hasMore")) {
-                if (!long.TryParse(Convert.ToString(Json.Get(page,"latestCursor")),out long cursor) || cursor<1)
-                    throw new IOException("Update SSNapp to read the latest chat, or choose a specific event range.");
-                page=await Page(Math.Max(0,cursor-12),12);
-            }
-            return RecentMessages(page);
+            var page=await Events(after,12,false,token);
+            if (head.Instance!=page.Instance || page.Latest<head.Latest) throw new IOException("SSNapp restarted. Check chat again.");
+            var messages=RecentMessages(page.Data);
+            profile.ReadPosition=new EventPosition(page.Instance,page.Cursor);
+            return (page.Lost ? "Older messages expired. " : "")+messages+(page.More ? " More events are available." : "");
         }
 
         internal static string RecentMessages(object page)
         {
             if (!(Json.Get(page,"events") is object[] events)) throw new IOException("SSNapp did not return recent events.");
             var messages=events.Reverse().Select(e=>Json.Get(e,"data")).Select(d=>new {
-                author=Json.Str(d,"chatname"),message=Json.Str(d,"chatmessage") ?? Json.Str(d,"summary")
+                author=EventPage.Clean(Json.Str(d,"chatname"),36),message=EventPage.Message(d)
             }).Where(m=>!string.IsNullOrWhiteSpace(m.message)).Take(12).ToArray();
             return messages.Length==0 ? "No chat messages in the latest captured events." : Json.Write(messages);
         }

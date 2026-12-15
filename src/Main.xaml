@@ -174,7 +174,7 @@
 
               <Button x:Name="Unload" Content="Unload" Padding="9,5" Margin="0,0,10,0" FontSize="13" Foreground="#605886" Visibility="Collapsed"/>
               <Ellipse x:Name="Dot" Width="7" Height="7" Fill="#898CA0" Margin="0,0,8,0"/>
-              <TextBlock x:Name="Status" Text="Idle" FontSize="13" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+              <TextBlock x:Name="Status" Text="Idle" FontSize="13" Foreground="{StaticResource Muted}" VerticalAlignment="Center" MaxWidth="158" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
               <Button x:Name="Companion" Padding="7,5" Margin="9,0,0,0" ToolTip="Keep a small chat above other apps (Ctrl+Alt+Space)" AutomationProperties.Name="Toggle companion window">
                 <TextBlock x:Name="PinIcon" Style="{StaticResource Glyph}" Text="&#xE718;"/>
               </Button>
@@ -189,8 +189,18 @@
             </Button>
           </DockPanel>
           <StackPanel x:Name="Details" Visibility="Collapsed">
+          <DockPanel Margin="10,2,0,0">
+            <TextBlock x:Name="Usage" DockPanel.Dock="Right" FontSize="12" Foreground="{StaticResource Muted}" MaxWidth="236" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="Inputs" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}"/>
+          </DockPanel>
           <WrapPanel x:Name="Features" Margin="10,2,0,0" Visibility="Collapsed"/>
           </StackPanel>
+          <DockPanel x:Name="QuestionBar" Visibility="Collapsed" Background="#F1EEFF" Margin="0,5,0,0">
+            <Button x:Name="StopQuestions" DockPanel.Dock="Right" Content="Stop" FontSize="13" Padding="12,6" ToolTip="Stop watching SSNapp and clear the questions"/>
+            <Button x:Name="ShowQuestions" Padding="10,6" HorizontalContentAlignment="Left" Foreground="{StaticResource Violet}" ToolTip="Review recent questions">
+              <TextBlock x:Name="QuestionStatus" TextTrimming="CharacterEllipsis" FontSize="13" AutomationProperties.LiveSetting="Polite"/>
+            </Button>
+          </DockPanel>
           </StackPanel>
         </Border>
         <Border x:Name="Banner" Visibility="Collapsed" Grid.Row="1" Background="#FFF1E5" Padding="14,9" Margin="24,12,24,0" CornerRadius="8">
@@ -258,7 +268,6 @@
                 <Button x:Name="Send" Style="{StaticResource Primary}" DockPanel.Dock="Right" Width="38" Height="38" Padding="0" ToolTip="Send (Enter)">
                   <TextBlock x:Name="SendGlyph" Style="{StaticResource Glyph}" Text="&#xE74A;" FontSize="17"/>
                 </Button>
-                <TextBlock x:Name="Usage" DockPanel.Dock="Right" FontSize="12" VerticalAlignment="Center" Margin="0,0,13,0" Foreground="{StaticResource Muted}"/>
                 <Button x:Name="Attach" DockPanel.Dock="Left" Padding="7,5" AutomationProperties.Name="Attach media" ToolTip="Choose media, drop files here or paste an image">
                   <TextBlock Style="{StaticResource Glyph}" Text="&#xE723;"/>
                 </Button>
@@ -269,13 +278,14 @@
                 <Button x:Name="ShowWindow" DockPanel.Dock="Left" Padding="7,5" ToolTip="Show one window or get voice guidance" AutomationProperties.Name="Show a window">
                   <TextBlock Style="{StaticResource Glyph}" Text="&#xE7F4;"/>
                 </Button>
-                <Button x:Name="Talk" DockPanel.Dock="Left" Padding="7,5" Foreground="{StaticResource Violet}" ToolTip="Start a voice conversation">
+                <Button x:Name="Talk" DockPanel.Dock="Left" Padding="10,7" Foreground="{StaticResource Violet}" Background="#F2EFFF" Margin="4,0" ToolTip="Start a voice conversation">
                   <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE720;"/><TextBlock Text="Voice" FontSize="13" Margin="6,0,0,0"/></StackPanel>
                 </Button>
-                <Button x:Name="Apps" DockPanel.Dock="Left" Padding="7,5" Foreground="{StaticResource Violet}" FontSize="13" Content="Apps" ToolTip="Connect an app using MCP"/>
-                <Button x:Name="Quick" DockPanel.Dock="Left" Padding="7,5" Foreground="{StaticResource Violet}" FontSize="13" Content="Shortcuts" ToolTip="Try a Windows control without a model"/>
-                <Button x:Name="LocalTranscript" DockPanel.Dock="Left" Content="Transcribe" Visibility="Collapsed" Foreground="{StaticResource Violet}" Padding="6,5" FontSize="13" ToolTip="Transcribe a recording with local Whisper"/>
-                <TextBlock x:Name="Inputs" VerticalAlignment="Center" FontSize="12" Margin="6,0" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}"/>
+                <Button x:Name="Apps" DockPanel.Dock="Left" Padding="9,7" FontSize="13" Content="Apps" ToolTip="Connect an app"/>
+                <Button x:Name="Quick" DockPanel.Dock="Left" Padding="9,7" AutomationProperties.Name="More actions" ToolTip="More actions and shortcuts">
+                  <TextBlock Style="{StaticResource Glyph}" Text="&#xE712;"/>
+                </Button>
+                <Border/>
               </DockPanel>
             </StackPanel>
           </Border>
@@ -357,8 +367,15 @@
       </Border>
     </Grid>
     <Grid x:Name="VoiceOverlay" Visibility="Collapsed" Background="#550E1026">
-      <Border Width="470" VerticalAlignment="Center" Padding="24" Background="White" CornerRadius="18">
-        <StackPanel>
+      <Border MaxWidth="470" Margin="10" VerticalAlignment="Center" Padding="20" Background="White" CornerRadius="18">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
+            <Button x:Name="EndVoice" Content="Cancel" Margin="0,0,6,0"/>
+            <Button x:Name="Dictate" Content="Dictate" Margin="0,0,6,0" ToolTip="Add your words to the draft without sending"/>
+            <Button x:Name="SkipVoice" Visibility="Collapsed" Style="{StaticResource Primary}" Content="Skip to listening"/>
+            <Button x:Name="StartVoice" Style="{StaticResource Primary}" Content="Start listening"/>
+          </StackPanel>
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
           <Image x:Name="VoicePhoto" MaxHeight="84" MaxWidth="154" Stretch="Uniform" AutomationProperties.Name="Photo for your first question"/>
           <TextBlock x:Name="VoiceIcon" Style="{StaticResource Glyph}" Foreground="{StaticResource Violet}" Text="&#xE720;" FontSize="30" HorizontalAlignment="Center"/>
           <TextBlock x:Name="VoiceTitle" Text="Voice chat" TextAlignment="Center" FontSize="22" FontWeight="SemiBold" Margin="0,10,0,6" AutomationProperties.LiveSetting="Polite"/>
@@ -369,13 +386,8 @@
           <ScrollViewer x:Name="VoiceScroll" MaxHeight="134" VerticalScrollBarVisibility="Auto">
             <TextBlock x:Name="VoiceWords" TextWrapping="Wrap" TextAlignment="Center" FontSize="16"/>
           </ScrollViewer>
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,17,0,0">
-            <Button x:Name="EndVoice" Content="Cancel" Margin="0,0,6,0"/>
-            <Button x:Name="Dictate" Content="Dictate" Margin="0,0,6,0" ToolTip="Add your words to the draft without sending"/>
-            <Button x:Name="SkipVoice" Visibility="Collapsed" Style="{StaticResource Primary}" Content="Skip to listening"/>
-            <Button x:Name="StartVoice" Style="{StaticResource Primary}" Content="Start listening"/>
-          </StackPanel>
-        </StackPanel>
+          </StackPanel></ScrollViewer>
+        </DockPanel>
       </Border>
     </Grid>
     <Grid x:Name="ProjectOverlay" Visibility="Collapsed" Background="#550E1026">
@@ -507,13 +519,20 @@
             </TabItem>
             <TabItem Header="Speech">
               <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
-                <TextBlock Text="Read aloud" FontSize="17" FontWeight="SemiBold"/>
+                <TextBlock Text="Voice and dictation" FontSize="17" FontWeight="SemiBold"/>
                 <DockPanel Margin="0,7,0,6">
                   <Button x:Name="PreviewVoice" DockPanel.Dock="Right" Content="Preview" Style="{StaticResource Tile}" Margin="9,0,0,0"/>
                   <ComboBox x:Name="Voice" AutomationProperties.Name="Speech voice" Padding="8,6"/>
                 </DockPanel>
                 <CheckBox x:Name="ReadReplies" Content="Read new chat replies aloud" Margin="0,2,0,5"/>
-                <TextBlock Text="Automatic tries Arcane, then Piper, then a Windows voice. Reasoning stays silent." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13"/>
+                <TextBlock Text="Automatic uses Arcane speech when available, then Piper or a Windows voice." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13"/>
+                <DockPanel Margin="0,14,0,8">
+                  <Button x:Name="VoiceSetup" DockPanel.Dock="Right" Content="Set up voice" Style="{StaticResource Primary}" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                  <TextBlock x:Name="VoiceSetupHint" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                </DockPanel>
+                <CheckBox x:Name="EnglishVoice" Content="Faster English voice chat" Margin="0,3,0,4"/>
+                <TextBlock Text="Uses Tiny when installed. May miss more words. Leave off for other languages." TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Muted}"/>
+                <Expander x:Name="SpeechDetails" Header="Voice packs and Arcane speech server" Margin="0,12,0,0"><StackPanel Margin="6,0,8,0">
                 <TextBlock Text="Native speech server · optional loopback URL" Style="{StaticResource Label}" Margin="0,10,0,4"/>
                 <TextBox x:Name="NativeSpeech" AutomationProperties.Name="Native speech server" Style="{StaticResource Input}" MaxLength="120"/>
                 <DockPanel Margin="0,11,0,0">
@@ -528,8 +547,8 @@
                   <Button x:Name="InstallTiny" DockPanel.Dock="Right" Content="Install" Padding="12,6" Style="{StaticResource Tile}"/>
                   <TextBlock Text="Tiny English · Optional Whisper add-on" VerticalAlignment="Center"/>
                 </DockPanel>
-                <CheckBox x:Name="EnglishVoice" Content="Faster English voice chat (uses Tiny if installed)" Margin="0,7,0,4"/>
-                <TextBlock Text="Voice chat defaults to automatic language detection. Tiny can miss more words. Dictation and recordings always use Whisper Small. Packs need Python 3.11+." TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Muted}"/>
+                <TextBlock Text="Dictation and recordings use Whisper Small. Packs need Python 3.11+." Margin="0,6,0,0" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Muted}"/>
+                </StackPanel></Expander>
               </StackPanel></ScrollViewer>
             </TabItem>
             <TabItem Header="Desktop">
@@ -590,13 +609,20 @@
       </Border>
     </Grid>
     <Grid x:Name="ServerOverlay" Visibility="Collapsed" Background="#550E1026">
-      <Border Width="500" VerticalAlignment="Center" Background="White" CornerRadius="20" Padding="26">
-        <StackPanel>
-          <TextBlock Text="Connect to a server" FontSize="23" FontWeight="SemiBold"/>
-          <TextBlock Text="Arcane detects loaded models, vision, audio and context support automatically." Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,10,0,17"/>
+      <Border Width="500" Margin="0,16" VerticalAlignment="Center" Background="White" CornerRadius="20" Padding="24">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Text="Connect to Arcane Server" FontSize="23" FontWeight="SemiBold" Margin="0,0,0,14"/>
+          <StackPanel DockPanel.Dock="Bottom">
+            <TextBlock x:Name="ConnectError" TextWrapping="Wrap" Foreground="#A43438" Margin="0,8,0,0" MaxHeight="64"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+              <Button x:Name="CancelServer" Content="Cancel" Margin="0,0,8,0"/>
+              <Button x:Name="Connect" Style="{StaticResource Primary}" Content="Connect"/>
+            </StackPanel>
+          </StackPanel>
+          <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
           <TextBlock Text="Server address" Style="{StaticResource Label}"/>
           <TextBox x:Name="Address" AutomationProperties.Name="Arcane server address" Style="{StaticResource Input}" Margin="0,6,0,14" Text="http://127.0.0.1:8001"/>
-          <Expander Header="Other servers and sign-in" x:Name="ConnectionDetails" Margin="0,0,0,10">
+          <Expander Header="Sign-in, other servers and long chats" x:Name="ConnectionDetails" Margin="0,0,0,10">
             <StackPanel Margin="0,6,0,0">
               <CheckBox x:Name="Compatible" Content="Use an OpenAI-compatible endpoint (/v1)"/>
               <CheckBox x:Name="CompatibleVision" Content="This model accepts images" Visibility="Collapsed"/>
@@ -604,6 +630,10 @@
                 <TextBlock Text="API key · optional" VerticalAlignment="Center" Margin="0,0,12,0"/>
                 <PasswordBox x:Name="ServerKey" PasswordChar="●" Padding="6" MaxLength="2048" ToolTip="For this connection only. Remote keys require HTTPS." AutomationProperties.Name="Session API key"/>
               </DockPanel>
+              <StackPanel x:Name="ProxyChoice" Margin="0,6,0,0">
+                <CheckBox x:Name="Keeper" Content="Use an existing ctxkeeper proxy for long chats" Margin="0,0,0,5"/>
+                <TextBlock Text="The proxy may keep messages and notes on disk after disconnecting." Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="13"/>
+              </StackPanel>
             </StackPanel>
           </Expander>
           <StackPanel x:Name="ModelChoice" Visibility="Collapsed" Margin="0,0,0,12">
@@ -611,17 +641,9 @@
             <ComboBox x:Name="ServerModel" AutomationProperties.Name="Server model" Margin="0,5,0,0" Padding="8,6"/>
             <TextBlock x:Name="KeeperHint" Text="This +ctx model can store messages and notes on the server." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,4,0,0"/>
           </StackPanel>
-          <StackPanel x:Name="ProxyChoice">
-            <CheckBox x:Name="Keeper" Content="Use an existing ctxkeeper proxy for long chats" Margin="0,0,0,5"/>
-            <TextBlock Text="ctxkeeper gives each chat its own session. The proxy may store messages and notes on disk after disconnecting." Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="13" Margin="0,0,0,12"/>
-          </StackPanel>
-          <TextBlock Text="New messages and attachments go to this server. Use a trusted server and HTTPS on shared networks. Your local chats stay on this PC. Disconnecting clears the server chat list." TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource Muted}"/>
-          <TextBlock x:Name="ConnectError" TextWrapping="Wrap" Foreground="#A43438" Margin="0,9,0,0" MaxHeight="64"/>
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-            <Button x:Name="CancelServer" Content="Cancel" Margin="0,0,8,0"/>
-            <Button x:Name="Connect" Style="{StaticResource Primary}" Content="Connect"/>
-          </StackPanel>
-        </StackPanel>
+          <TextBlock Text="Only new messages and attachments go to this server. Use a trusted HTTPS address on shared networks. Disconnecting clears server chats from Desktop." TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource Muted}"/>
+          </StackPanel></ScrollViewer>
+        </DockPanel>
       </Border>
     </Grid>
     <Grid x:Name="Overlay" Visibility="Collapsed" Background="#550E1026">

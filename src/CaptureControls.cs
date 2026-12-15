@@ -305,6 +305,7 @@ namespace ArcaneDesktop
                     string text=await (next ?? Listen(false));
                     next=null;
                     if (dictate) { InsertTranscript(text); return; }
+                    if (text!=null && (ReviewMemory(text,true) || QuestionRequest(text,true))) return;
                     bool automatic=text==null;
                     tip=null;
                     if (automatic) {
@@ -313,11 +314,17 @@ namespace ArcaneDesktop
                     }
                     Action monitor=null;
                     if (headset) monitor=()=>{ next=Listen(true); };
-                    await VoiceTurn(text,token,(part,voice,endpoint,ct)=>{
-                        speechReady.GetAwaiter().GetResult();
-                        ct.ThrowIfCancellationRequested();
-                        SpeakNow(part,voice,endpoint,ct);
-                    },monitor,automatic);
+                    // Hold one playback queue for the turn. The next phrase can be
+                    // synthesized while the previous buffers are still playing.
+                    Speaker player=null;
+                    try {
+                        await VoiceTurn(text,token,(part,voice,endpoint,ct)=>{
+                            speechReady.GetAwaiter().GetResult();
+                            ct.ThrowIfCancellationRequested();
+                            if (player==null) player=new Speaker(ct);
+                            speech.Speak(part,voice,endpoint,player.Write,ct);
+                        },monitor,automatic,()=>player?.Finish());
+                    } finally {player?.Dispose();}
                     if (offer && Guiding && !token.IsCancellationRequested) tip=new GuideChange();
                     if (next==null) await Task.Delay(160,token);
                     else if (!next.IsCompleted) {
@@ -369,7 +376,7 @@ namespace ArcaneDesktop
             Get<ScrollViewer>("VoiceScroll").ScrollToEnd();
         }
 
-        internal async Task VoiceTurn(string text,CancellationToken token,Action<string,string,string,CancellationToken> play,Action monitor=null,bool automatic=false)
+        internal async Task VoiceTurn(string text,CancellationToken token,Action<string,string,string,CancellationToken> play,Action monitor=null,bool automatic=false,Action drain=null)
         {
             token.ThrowIfCancellationRequested();
             if (!CanTalk || string.IsNullOrWhiteSpace(text)) throw new IOException("Review your draft before continuing.");
@@ -405,6 +412,7 @@ namespace ArcaneDesktop
                         throw new IOException("Voice chat paused. Check the last response in chat.");
                     liveSpeech.Push(reply.Text,true);
                     await liveSpeech.Complete;
+                    if (drain!=null) await Task.Run(drain,audio.Token);
                 } catch (Exception) when (audio.IsCancellationRequested) {
                     token.ThrowIfCancellationRequested();
                 } finally {

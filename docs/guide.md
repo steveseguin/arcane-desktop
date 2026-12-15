@@ -2,17 +2,19 @@
 
 To give another AI client access to Arcane itself, see [Arcane’s MCP server](mcp.md).
 
-In Windows preview 0.8.0, keep your Arcane conversation beside your work with the pin at the top right. Pinning keeps the same model, chat and draft. Click the pin again to return. Ctrl+Alt+Space works inside Desktop. To bring it forward from another app, enable the shortcut in **Advanced → Local services → Desktop** and save.
+In Windows preview 0.8.1, keep your Arcane conversation beside your work with the pin at the top right. Pinning keeps the same model, chat and draft. Click the pin again to return. Ctrl+Alt+Space works inside Desktop. To bring it forward from another app, enable the shortcut in **Advanced → Local services → Desktop** and save.
 
 ## Ask about SSNapp
 
 1. In SSNapp choose **File → Local AI / Automation**, enable the local API and restart SSNapp. In the same menu choose **Copy MCP Setup**.
 2. Open **Apps** beside Voice in Arcane. Choose **SSNapp**, check the detected setup or paste yours and click **Enable**. Check the program, arguments and local control address. A local adapter runs with your account’s permissions.
-3. With your model loaded, type or say “Check SSNapp status” or “List my SSNapp sources.” Review the proposed action. Click **Run once** to use it, or **Cancel**. When a model guesses wrong, choose a different tool. **Tool details** shows its input format.
+3. With your model loaded, type or say “Check SSNapp status” or “List my SSNapp sources.” Review the proposed action. Click **Run once** to use it, or **Cancel**. When a model guesses wrong, choose a different tool. **Action and tool details** shows its input format.
 
 Choose **Keep enabled when I reopen Arcane** to remember this app. Leave it unchecked for a single session. For a trusted local SSNapp adapter you can also choose **Skip review for local SSNapp reads**. This applies only to status, sources and recent events on a local model when SSNapp marks the tool read-only. A connected inference server, changes and model-selected actions always require review. Choose **Update** to change these permissions or **Turn off** to revoke them.
 
-Try “Check SSNapp status, then list its sources” or “Check my SSNapp chat, summarize the questions I missed, and read them aloud.” Chat uses up to 12 recent captured events, newest first. Desktop can’t tell which messages you have already seen. A request to read the answer aloud applies to just this reply, even if automatic speech is off.
+Try “Check SSNapp status, then list its sources” or “Check my SSNapp chat, summarize the questions I missed, and read them aloud.” The first chat check reads up to 12 of the latest captured events. Ask “Check SSNapp for new messages” to read up to 12 more since the last successful check. This position is shared across chats for the active SSNapp connection and resets when the app restarts. Desktop can’t tell what you read in SSNapp. A request to read the answer aloud applies to just this reply, even if automatic speech is off.
+
+For ongoing alerts, choose **Apps → SSNapp → Watch for questions** or say “Tell me whenever someone asks a question.” Confirm **Start watching**. The local adapter checks new events while Desktop is running. It looks for question marks and common English phrases and can miss questions. Click the alert above chat to see the latest 20 matches. This check uses no model, sends no replies and keeps results in memory. **Stop watching**, disabling SSNapp, connecting to a server or exiting Desktop clears the list.
 
 Use “then” between up to three actions, for example “Check SSNapp status, then ask Microsoft Learn about microphone permissions.” Name each app explicitly. The picker gets each request separately. No result goes to another tool. Your answer model receives the question and short text results. A connected server can see private information and a saved answer may quote it. If interrupted, check the apps before trying again. Earlier actions may already have completed.
 
@@ -20,7 +22,9 @@ Use “then” between up to three actions, for example “Check SSNapp status, 
 
 The library also includes [Microsoft Learn](https://learn.microsoft.com/en-us/training/support/mcp-developer-reference) and [OpenAI Docs](https://developers.openai.com/mcp). Choose **Add an app** to name your own. Paste an HTTPS or local HTTP MCP endpoint, or a setup with one `mcpServers` entry. For a local program use a full path to an installed Windows executable and an array of arguments. Only SSNapp’s loopback `SSAPP_CONTROL_URL` environment setting is supported. Leave out credentials, environment secrets and keys. OAuth and authenticated MCP servers are outside this version.
 
-Opening **Apps** looks for SSNapp in standard Windows installation folders. You can also put a single-server JSON file such as `My Music.json` in `Documents\Arcane Apps`. The filename provides its name. Suggestions stay off until you review and enable them. Saved setups take precedence. Discovery never runs an adapter or scans the network.
+Try “Ask Microsoft Learn about microphone permissions” or “Ask OpenAI Docs about streaming.” Each service receives the search text over the internet. **Skip review for direct documentation searches** is a separate opt-in for each built-in address. It applies with a local answer model and a direct request for that service’s read-only search. Actions selected by the model still require review.
+
+Opening **Apps** looks for SSNapp and single-server `arcane-mcp.json` files directly inside app folders in standard Windows installation directories. You can also put a single-server JSON file such as `My Music.json` in `Documents\Arcane Apps`. The filename provides its name. Suggestions stay off until you review and enable them. Saved setups take precedence. Discovery never runs an adapter or scans the network.
 
 Connection settings are encrypted for your Windows account in `%LOCALAPPDATA%\Arcane Desktop\settings.apps`. Choose **Turn off** to disable an app or **Forget** to remove a custom entry. An explicit typed request such as “Use Microsoft Learn to find the Windows audio guide” offers to open the setup card. Voice can use apps you already enabled.
 
@@ -34,7 +38,7 @@ Choose a vision model. With a text-only iGPU worker you can use a vision-enabled
 - For a live guide, start with an empty draft. Choose **Guide by voice** in the camera or window preview. Check the model destination. Click **Start sharing** and ask “What should I click next?” Click **Stop sharing** or press Esc to finish. Minimizing Desktop also stops capture.
 - The preview updates locally. Each spoken turn sends one recent view, resized to at most 1,024 pixels on its longer side, along with the conversation. Guide images stay out of chat history. The question and answer can be saved according to your chat settings. The selected server may retain requests. App tools receive only the arguments you approve.
 
-**Optional tip in the Windows source build after 0.8.0.** Before starting a voice guide, check **Send one extra view for a tip if the scene changes**. Desktop compares small grayscale previews locally. When a substantial change settles and the microphone has been quiet for at least 3.5 seconds, Desktop can send one additional view to the selected model and speak a suggestion. The chat marks this as a guide tip. It cannot run app tools. This permission is used once and resets when sharing stops. With the box unchecked only spoken questions share a view.
+**Optional tip.** Before starting a voice guide, check **Send one extra view for a tip if the scene changes**. Desktop compares small grayscale previews locally. When a substantial change settles and the microphone has been quiet for at least 3.5 seconds, Desktop can send one additional view to the selected model and speak a suggestion. The chat marks this as a guide tip. It cannot run app tools. This permission is used once and resets when sharing stops. With the box unchecked only spoken questions share a view.
 
 Some Windows apps return blank or incomplete pictures. Inspect the preview before sharing. Minimized, closed and fully black or white windows stop capture. If the preview is wrong, attach an image manually. No full-screen fallback runs.
 
@@ -44,6 +48,7 @@ Run `.\build.ps1 -Test` first. These optional checks use the test executable fro
 
 - `Smoke.exe --docs-mcp` lists tools at both public documentation endpoints without calling them.
 - `Smoke.exe --ssapp <node.exe> <ssapp-mcp.js> [<arcane.exe> <model.gguf>]` uses the SSNapp adapter with a simulated loopback control API. The extended form reviews only the fixture status call and generates an answer on Arcane. Use full paths.
+- `node tests/social-feed.cjs` uses a sibling `ssn_app` checkout and a temporary local feed to test recent messages, follow-ups, new questions and stopping.
 - `Smoke.exe --live-ssapp <node.exe> <ssapp-mcp.js> <loopback-url> <arcane.exe> <model.gguf>` tests real status, sources and recent events against an isolated SSNapp instance. It runs a second Arcane MCP host on a test pipe for the cross-app check. Use a fresh SSNapp profile with no personal chat.
 - `Smoke.exe --voice-timing <arcane.exe> <model.gguf>` uses Piper to make six recorded questions and measures English recognition, first visible text, generation completion and first PCM. It runs without microphone capture or speaker playback. Install Whisper and Piper first. Installing Tiny selects it for this benchmark.
 - `Smoke.exe --voice-check` tests a generated red window, OBS Virtual Camera when it is the only camera, and a synthetic spoken question about a red image with a local vision model on port 11434. Camera frames are discarded locally.

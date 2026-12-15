@@ -200,6 +200,7 @@ internal static partial class Smoke
             return;
         }
         if (args.Length==3 && args[0]=="--ssapp") { await SocialApp(args[1],args[2]); return; }
+        if (args.Length==4 && args[0]=="--social-feed") { await PopulatedFeed(args[1],args[2],args[3]); return; }
         if (args.Length==6 && args[0]=="--live-ssapp") { await LiveSocial(args[1],args[2],args[3],args[4],args[5]); return; }
         if (args.Length==5 && args[0]=="--ssapp") { await SocialApp(args[1],args[2],args[3],args[4]); return; }
         if (args.Length == 2 && args[0] == "--server") { await ServerCheck(args[1]); return; }
@@ -226,6 +227,12 @@ internal static partial class Smoke
             Click("Companion");
             Snapshot(win,"companion",490,450);
             Check(win.Topmost && ((Border)win.FindName("Sidebar")).Visibility==Visibility.Collapsed,"companion floats without a sidebar");
+            Click("Talk");
+            Snapshot(win,"companion-voice",484,400);
+            var stopVoice=(Button)win.FindName("EndVoice");
+            Check(stopVoice.TranslatePoint(new Point(0,stopVoice.ActualHeight),(UIElement)win.Content).Y<=400,
+                "voice controls fit at minimum companion height");
+            Click("EndVoice");
             Click("Companion");
             Check(!win.Topmost && chat.Prompt.Text=="Help with my calendar" && win.Width==1120,"return to the same chat and draft");
             chat.Prompt.Clear();

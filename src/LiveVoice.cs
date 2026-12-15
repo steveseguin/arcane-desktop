@@ -71,9 +71,9 @@ namespace ArcaneDesktop
             if (!done && !code) {
                 for (int i=sent+1;i<end;i++) {
                     if (!char.IsWhiteSpace(answer[i])) continue;
-                    bool breath=i-sent>=28 && ",;:".IndexOf(answer[i-1])>=0;
+                    bool breath=i-sent>=(sent==0 ? 12 : 28) && ",;:".IndexOf(answer[i-1])>=0;
                     if (answer[i]=='\n' || ".?!。！？".IndexOf(answer[i-1])>=0 || breath ||
-                        i-sent>=(sent==0 ? 76 : 160)) { cut=i+1; break; }
+                        i-sent>=(sent==0 ? 38 : 160)) { cut=i+1; break; }
                 }
             }
             if (cut<=sent) return;

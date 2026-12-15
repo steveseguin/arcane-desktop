@@ -12,6 +12,19 @@ namespace ArcaneDesktop
 {
     internal sealed partial class ChatWindow
     {
+        async Task SetupVoice()
+        {
+            var missing=new[]{speech.Whisper,speech.Piper,speech.Tiny}.Where(p=>!p.Ready).ToArray();
+            if (installing || missing.Length==0) return;
+            string Name(SpeechPack pack)=>pack==speech.Piper ? "Piper (64 MB)" : pack==speech.Tiny ? "Whisper Tiny English (78 MB)" : "Whisper Small (486 MB)";
+            var prompt="Install the missing voice packs for your Windows account?\n\n"+
+                string.Join("\n",missing.Select(Name))+
+                "\n\nSetup downloads models and Python dependencies from Hugging Face and PyPI. Keep Desktop open until it finishes.";
+            if (System.Windows.MessageBox.Show(Window,prompt,"Set up voice",System.Windows.MessageBoxButton.YesNo,
+                System.Windows.MessageBoxImage.Question)!=System.Windows.MessageBoxResult.Yes) return;
+            await InstallPacks(missing,Name);
+        }
+
         async Task InstallPack(SpeechPack pack,string name,string size)
         {
             if (installing) return;
@@ -21,10 +34,20 @@ namespace ArcaneDesktop
                 " plus a separate Python environment. Setup uses the Python launcher (py -3), PyPI and Hugging Face.")+" Keep Desktop open during setup.",
                 "Optional speech pack",System.Windows.MessageBoxButton.YesNo,System.Windows.MessageBoxImage.Question)
                 != System.Windows.MessageBoxResult.Yes) return;
+            await InstallPacks(new[]{pack},p=>name);
+        }
+
+        async Task InstallPacks(SpeechPack[] packs,Func<SpeechPack,string> name)
+        {
             installing = true;
             PopulateVoices((string)Get<ComboBox>("Voice").SelectedItem);
-            Feedback("Installing " + name + "…");
-            try { await pack.Install(); Feedback(name + " is ready."); }
+            try {
+                foreach (var pack in packs) {
+                    Feedback("Installing "+name(pack)+"…");
+                    await pack.Install();
+                }
+                Feedback("Voice setup complete.");
+            }
             catch (System.ComponentModel.Win32Exception) { Feedback("Install 64-bit Python 3.11+ with the Windows py launcher first."); }
             catch (Exception ex) { Feedback(ex.Message); }
             finally {
