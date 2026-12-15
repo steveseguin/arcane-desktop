@@ -4,6 +4,8 @@ Use this when an AI client such as Codex should be able to ask your Arcane model
 
 MCP is included in [Windows preview 0.8.1](../README.md#get-started) and the [Mac client](../macos/README.md).
 
+For work across computers, see the [proposed pairing model and disconnect test](paired-computers.md). The current MCP connection stays local.
+
 ## Connect
 
 1. Open Arcane Desktop. On Windows choose **Advanced → Local services → MCP**, enable MCP and click **Save settings**. On Mac choose **MCP → Enable MCP for this session**.
