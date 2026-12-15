@@ -6,9 +6,21 @@ For everyday use, stay in local chat. You can switch chats without starting a se
 | --- | --- | --- |
 | Return to an unfinished message | Open another chat or press Ctrl+N | Draft text, caret and pending files stay with the original chat in this Desktop session, even before the first send. |
 | Get a faster follow-up | Keep the same worker loaded | Arcane can reuse matching tokens in memory across chats. Unloading, stopping generation or changing models releases that worker. |
-| Reopen a conversation after quitting | Enable **Save local text chats** | Eligible completed local text chats are protected by your Windows account. The model reads the conversation again on the next turn. |
+| Reopen a conversation after quitting | Enable **Save chats** (**Save local text chats** in 0.8.0) | Eligible completed local text chats are protected by your Windows account. The model reads the conversation again on the next turn. |
 | Keep a project | Open **Creations** | The files remain in Documents independently of the chat and worker. |
 | Work beyond a server model’s context | Connect through an existing ctxkeeper proxy | The proxy can maintain notes and search older turns. Its files and retention settings are separate from Desktop. |
+
+## Memory
+
+The Windows source build after 0.8.0 adds **Memory** beside **Save chats**. Choose **All local chats** for a preference like “Use metric units.” Open a creation and choose its project for a note like “The tray has to fit a 180 mm print bed.” Each note has room for 500 characters. Only notes you explicitly save become memory. The model cannot write notes.
+
+Open **Memory** to inspect, edit or **Forget** a note. The Windows account protects `%LOCALAPPDATA%\Arcane Desktop\settings.memory` with DPAPI. You can keep notes with chat saving turned off. Clearing chats keeps notes. A new project copy starts without the original project note. Moving the last chat’s project folder to Removed through Desktop forgets that project’s note.
+
+Desktop adds applicable notes to the system prompt for ordinary local chat and voice. App results, connected inference servers, browser API and MCP requests, automatic tips, structured output and raw prompts skip this feature. A visible answer can repeat a preference. Forgetting a note leaves existing chat text unchanged.
+
+Long chats initially show about 12 messages. Click **Show earlier messages** for older turns. This only changes what Desktop draws. The model still receives the conversation, and its context limit still applies.
+
+For a local recall check after building with `-Test`, run `build\Smoke.exe --memory-check <arcane.exe> <model.gguf>`. It uses a temporary profile, restarts the chat window, asks about a saved preference in two new conversations and forgets it before a third. The answer depends on the model.
 
 ## How local reuse works
 

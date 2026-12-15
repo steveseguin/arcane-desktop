@@ -104,8 +104,40 @@ namespace ArcaneDesktop
         }
     }
 
+    // Compare small grayscale previews on the UI thread. The microphone
+    // thread only sees the ready flag. No extra camera or window capture.
+    internal sealed class GuideChange
+    {
+        byte[] baseline,candidate;
+        long since;
+        internal volatile bool Ready;
+        static bool Changed(byte[] previous,byte[] next)
+        {
+            if (previous.Length!=next.Length) return true;
+            int changed=0;
+            for (int i=0;i<next.Length;i++) if (Math.Abs(previous[i]-next[i])>32) changed++;
+            return changed*6>=next.Length;
+        }
+
+        internal void Observe(BitmapSource frame,long ms)
+        {
+            var small=new TransformedBitmap(frame,new ScaleTransform(32.0/frame.PixelWidth,24.0/frame.PixelHeight));
+            var gray=new FormatConvertedBitmap(small,PixelFormats.Gray8,null,0);
+            var sample=new byte[gray.PixelWidth*gray.PixelHeight];
+            gray.CopyPixels(sample,gray.PixelWidth,0);
+            if (baseline==null) baseline=sample;
+            if (!Changed(baseline,sample)) {candidate=null;Ready=false;return;}
+            if (candidate==null || Changed(candidate,sample)) {
+                candidate=sample;
+                since=ms;
+                Ready=false;
+            } else Ready=ms-since>=1300;
+        }
+    }
+
     internal sealed partial class ChatWindow
     {
+        GuideChange tip;
         WindowView selectedView;
         Camera.Device selectedCamera;
         bool Guiding => selectedView!=null || selectedCamera!=null;
@@ -171,7 +203,7 @@ namespace ArcaneDesktop
             }
         }
 
-        void StartGuide(Camera.Device camera,WindowView view,BitmapSource frame)
+        internal void StartGuide(Camera.Device camera,WindowView view,BitmapSource frame)
         {
             if (Busy || !CanTalk || !Caps.Images || frame==null || (camera==null && view==null)) return;
             CloseCapture();
@@ -188,6 +220,7 @@ namespace ArcaneDesktop
                 Label("VoiceHint").Text="Start to share one current "+(camera!=null ? "camera view" : "view of this window")+
                     " per question with "+(server?.Address ?? "the local model")+". Views stay out of chat history. Stop to end sharing.";
                 Button("StartVoice").Content="Start sharing";
+                Check("OfferTip").Visibility=Visibility.Visible;
             } else if (dictateOnly && !recordingOnly && speech.Whisper.Ready) {
                 Label("VoiceHint").Text="Connect speakers to use the guide. Dictation won't share this view.";
             }
@@ -197,9 +230,11 @@ namespace ArcaneDesktop
         {
             var camera=selectedCamera;
             var view=selectedView;
+            var clock=Stopwatch.StartNew();
             void Display(BitmapSource frame) {
                 if (token.IsCancellationRequested) return;
                 guideFrame=frame;
+                tip?.Observe(frame,clock.ElapsedMilliseconds);
                 Get<Image>("VoicePhoto").Source=frame;
             }
             try {

@@ -108,6 +108,15 @@ internal static partial class Smoke
             var third=new ChatWindow(prefs);
             Check(third.EnabledApp(social.Name)==null,"turning off a remembered app revokes access across restart");
             third.Window.Close();
+            var longChat=Enumerable.Range(0,500).Select(n=>new Turn(n%2==0 ? "user" : "assistant","Test turn "+n)).ToList();
+            var speed=new ChatWindow(prefs);
+            var timer=Stopwatch.StartNew();
+            speed.SelectChat(longChat);
+            var messages=((StackPanel)speed.Window.FindName("Messages")).Children;
+            Check(messages.Count==13 && speed.History.Count==500,"switch to 500 messages, first 12 controls built in "+timer.ElapsedMilliseconds+"ms");
+            ((Button)messages[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(messages.Count==37 && longChat.Count==500,"history pages preserve all model context");
+            speed.Window.Close();
         } finally { Directory.Delete(root,true); }
     }
 

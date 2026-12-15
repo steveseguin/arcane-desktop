@@ -66,6 +66,9 @@ namespace ArcaneDesktop
             selectedView=null;
             selectedCamera=null;
             guideFrame=null;
+            tip=null;
+            Check("OfferTip").IsChecked=false;
+            Check("OfferTip").Visibility=Visibility.Collapsed;
             if (voiceStop!=null) { voiceStop.Cancel(); Stop(); }
             Cameras.ItemsSource=null;
             Viewfinder.Source=null;
@@ -233,11 +236,13 @@ namespace ArcaneDesktop
                 return;
             }
             bool headset=!dictate && Check("InterruptVoice").IsChecked==true;
+            bool offer=Guiding && !dictate && Check("OfferTip").IsChecked==true;
             ListeningControls(dictate);
             var current=voiceStop=new CancellationTokenSource();
             var token=current.Token;
             try {
                 if (Guiding && !dictate) {
+                    if (offer) tip=new GuideChange();
                     guideFrame=null;
                     _=Watch(token);
                 }
@@ -260,6 +265,7 @@ namespace ArcaneDesktop
                         Label("VoiceTitle").Text=dictate ? "Dictating…" : "Listening…";
                         Label("VoiceHint").Text=hint;
                     }
+                    if (offer && !duringReply) hint+=" One extra view can be shared for a tip.";
                     if (!duringReply) Listening();
                     var meter=Get<ProgressBar>("VoiceLevel");
                     meter.Value=0;
@@ -278,11 +284,15 @@ namespace ArcaneDesktop
                         InterruptReply();
                         Listening();
                     }));
-                    var audio=await Task.Run(()=>Microphone.Listen(token,level.Report,dictate,transcript,interrupt),token);
+                    var detector=duringReply ? null : tip;
+                    var audio=await Task.Run(()=>Microphone.Listen(token,level.Report,dictate,transcript,interrupt,
+                        ()=>detector?.Ready==true),token);
                     listening=false;
                     token.ThrowIfCancellationRequested();
                     meter.Visibility=Visibility.Collapsed;
                     if (audio==null) throw new IOException("Listening paused. Start again when you’re ready.");
+                    if (audio.Length==0 && detector?.Ready==true && Guiding && offer) return null;
+                    if (audio.Length==0) throw new IOException("The view changed again. Start sharing to try again.");
                     Label("VoiceTitle").Text="Transcribing…";
                     Label("VoiceHint").Text="On this PC";
                     string text=await transcript.Finish(audio);
@@ -295,13 +305,20 @@ namespace ArcaneDesktop
                     string text=await (next ?? Listen(false));
                     next=null;
                     if (dictate) { InsertTranscript(text); return; }
+                    bool automatic=text==null;
+                    tip=null;
+                    if (automatic) {
+                        offer=false;
+                        text="[Guide tip] Suggest one useful next step for this new view.";
+                    }
                     Action monitor=null;
                     if (headset) monitor=()=>{ next=Listen(true); };
                     await VoiceTurn(text,token,(part,voice,endpoint,ct)=>{
                         speechReady.GetAwaiter().GetResult();
                         ct.ThrowIfCancellationRequested();
                         SpeakNow(part,voice,endpoint,ct);
-                    },monitor);
+                    },monitor,automatic);
+                    if (offer && Guiding && !token.IsCancellationRequested) tip=new GuideChange();
                     if (next==null) await Task.Delay(160,token);
                     else if (!next.IsCompleted) {
                         Label("VoiceWords").Text="";
@@ -324,6 +341,7 @@ namespace ArcaneDesktop
         {
             Button("StartVoice").Visibility=Button("Dictate").Visibility=Visibility.Collapsed;
             Check("InterruptVoice").Visibility=Visibility.Collapsed;
+            Check("OfferTip").Visibility=Visibility.Collapsed;
             Button("EndVoice").Content=dictate ? "Cancel" : Guiding ? "Stop sharing" : "Stop voice chat";
             Button("EndVoice").Focus();
         }
@@ -351,7 +369,7 @@ namespace ArcaneDesktop
             Get<ScrollViewer>("VoiceScroll").ScrollToEnd();
         }
 
-        internal async Task VoiceTurn(string text,CancellationToken token,Action<string,string,string,CancellationToken> play,Action monitor=null)
+        internal async Task VoiceTurn(string text,CancellationToken token,Action<string,string,string,CancellationToken> play,Action monitor=null,bool automatic=false)
         {
             token.ThrowIfCancellationRequested();
             if (!CanTalk || string.IsNullOrWhiteSpace(text)) throw new IOException("Review your draft before continuing.");
@@ -373,9 +391,13 @@ namespace ArcaneDesktop
                     monitor?.Invoke();
                 },audio.Token);
                 try {
-                    // Spoken app requests still need a visible approval. Never dispatch Windows shortcuts.
+                    // An automatic tip can never ask an app to do work.
+                    if (automatic) {
+                        if (!Guiding || Check("OfferTip").IsChecked!=true) throw new IOException("Automatic tips are off.");
+                        Check("OfferTip").IsChecked=false;
+                    }
                     if (Guiding && guideFrame==null) throw new IOException("The view isn’t ready. Please try again.");
-                    await Run(text,spoken:true,view:guideFrame);
+                    await Run(text,spoken:true,view:guideFrame,allowApps:!automatic);
                     audio.Token.ThrowIfCancellationRequested();
                     if (History.Count!=before+2) throw new IOException(Label("Notice").Text);
                     var reply=History[History.Count-1];

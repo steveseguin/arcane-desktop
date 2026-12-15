@@ -431,6 +431,15 @@ internal static partial class Smoke
                 System.Windows.Media.PixelFormats.Gray8,null,new byte[400],20));
             throw new Exception("Accepted blank capture");
         } catch (IOException) { Check(true,"blank window captures stop sharing"); }
+        var scene=new GuideChange();
+        void Observe(byte shade,long ms) => scene.Observe(System.Windows.Media.Imaging.BitmapSource.Create(32,24,96,96,
+            System.Windows.Media.PixelFormats.Gray8,null,Enumerable.Repeat(shade,32*24).ToArray(),32),ms);
+        Observe(65,0); Observe(68,2000); Observe(220,2400); Observe(69,4000);
+        Check(!scene.Ready,"guide ignores small changes and passing motion");
+        Observe(220,5000); Observe(218,6100);
+        Check(!scene.Ready,"guide waits for the new picture to settle");
+        Observe(219,6500);
+        Check(scene.Ready,"a sustained view change can trigger the optional tip");
         Throws(() => new ArcaneServer("http://example.test/v1",compatible:true,key:"fixture"));
         var endpoint=new Fixture {Daemon=true};
         using (var other=new ArcaneServer("https://example.test/v1",endpoint,true,"fixture",true)) {
@@ -586,6 +595,20 @@ internal static partial class Smoke
         await barge;
         Check(monitorStarts==1 && chat.History.Last().Text=="Ready","headset listening begins once and interruption keeps the reply");
         Click("EndVoice");
+        chat.SelectChat(new List<Turn>());
+        chat.SaveNote("*","Private test preference");
+        var offer=(CheckBox)chat.Window.FindName("OfferTip");
+        chat.StartGuide(null,new WindowView(IntPtr.Zero,"Test preview"),TestImage(server.Caps,160).Preview);
+        Check(offer.IsChecked==false,"automatic tips default off");
+        offer.IsChecked=true;
+        chat.ListeningControls(false);
+        await chat.VoiceTurn("[Guide tip] Suggest a step.",CancellationToken.None,(a,v,u,ct)=>{},automatic:true);
+        Check(offer.IsChecked==false && fixture.Request.Contains("data:image/jpeg;base64,") &&
+            !fixture.Request.Contains("Private test preference") && chat.History[0].Files.Count==0,
+            "optional tip uses one view, excludes private memory and consumes consent");
+        Click("EndVoice");
+        Check(offer.Visibility==Visibility.Collapsed && offer.IsChecked==false,"ending sharing resets tip consent");
+        chat.SaveNote("*","");
         fixture.Incomplete = true;
         chat.Options = new Generation();
         chat.SelectChat(new List<Turn>());

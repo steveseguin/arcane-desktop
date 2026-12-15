@@ -34,6 +34,8 @@ Choose a vision model. With a text-only iGPU worker you can use a vision-enabled
 - For a live guide, start with an empty draft. Choose **Guide by voice** in the camera or window preview. Check the model destination. Click **Start sharing** and ask “What should I click next?” Click **Stop sharing** or press Esc to finish. Minimizing Desktop also stops capture.
 - The preview updates locally. Each spoken turn sends one recent view, resized to at most 1,024 pixels on its longer side, along with the conversation. Guide images stay out of chat history. The question and answer can be saved according to your chat settings. The selected server may retain requests. App tools receive only the arguments you approve.
 
+**Optional tip in the Windows source build after 0.8.0.** Before starting a voice guide, check **Send one extra view for a tip if the scene changes**. Desktop compares small grayscale previews locally. When a substantial change settles and the microphone has been quiet for at least 3.5 seconds, Desktop can send one additional view to the selected model and speak a suggestion. The chat marks this as a guide tip. It cannot run app tools. This permission is used once and resets when sharing stops. With the box unchecked only spoken questions share a view.
+
 Some Windows apps return blank or incomplete pictures. Inspect the preview before sharing. Minimized, closed and fully black or white windows stop capture. If the preview is wrong, attach an image manually. No full-screen fallback runs.
 
 ## Reproduce the checks

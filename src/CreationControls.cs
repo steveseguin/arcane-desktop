@@ -310,7 +310,7 @@ namespace ArcaneDesktop
             check.Visibility = Label("DeleteHelp").Visibility =
                 folder != null && Directory.Exists(Path.Combine(creations.Root,folder)) ? Visibility.Visible : Visibility.Collapsed;
             Label("DeleteName").Text = ChatName(chat);
-            Label("DeleteHelp").Text = "Leave unchecked to keep your files where they are. Moving the folder includes files you added yourself.";
+            Label("DeleteHelp").Text = "Leave unchecked to keep your files and project note. Moving the folder includes files you added and forgets the note.";
             Get<Grid>("Workspace").IsEnabled = false;
             Get<Grid>("DeleteOverlay").Visibility = Visibility.Visible;
             Button("KeepChat").Focus();
@@ -337,7 +337,11 @@ namespace ArcaneDesktop
             drafts.Remove(chat);
             if (History == chat) RestoreChat(new List<Turn>());
             else Recents();
-            if (remove && !chats.Any(c=>Folder(c)==folder)) Attempt(()=>creations.Retire(folder));
+            if (remove && !chats.Any(c=>Folder(c)==folder)) Attempt(()=>{
+                var key=ProjectKeyFor(chat);
+                creations.Retire(folder);
+                if (key!=null && notes.ContainsKey(key)) SaveNote(key,"");
+            });
             if (gallery && string.IsNullOrEmpty(Label("Notice").Text)) Gallery();
             Refresh();
         }

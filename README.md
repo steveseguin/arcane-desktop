@@ -6,6 +6,8 @@ A desktop app for the [Arcane inference engine](https://github.com/steveseguin/b
 
 **[Desktop 0.8.0 preview 1](https://github.com/steveseguin/arcane-desktop/releases/tag/v0.8.0-preview.1)** adds a pinned companion, dictation and interruptible spoken replies. Use [Apps and visual guidance](docs/guide.md) to check SSNapp, ask about a window or share a camera view with each spoken question. Try “Check my SSNapp chat, summarize the questions I missed, and read them aloud.”
 
+**On Windows main after 0.8.0** you can [save or forget preferences and project notes](docs/context.md#memory) on this PC. Long chats open at the latest messages. In a voice guide you can opt into one extra view for a tip when the scene changes. These additions require a [source build](#build).
+
 For everyday chat, see [projects and creations](docs/creations.md), [voice chat](docs/services.md#voice-chat) and [context switching](docs/context.md).
 
 **Use Arcane from Codex or another AI client** with the [built-in MCP server](docs/mcp.md). Enable MCP and choose **Copy MCP Setup**. To let Arcane use SSNapp instead, open [Apps](docs/guide.md).
@@ -54,7 +56,7 @@ Press **Enter** to send, **Shift+Enter** for a new line and **Ctrl+N** for a new
 
 Switching chats keeps drafts, cursor position and unsent attachments in memory until you quit or delete the chat. [How switching, prompt reuse and ctxkeeper work](docs/context.md) explains what survives a model unload.
 
-Chats stay in memory by default. **Save local text chats** opts in to a Windows account-protected file at `%LOCALAPPDATA%\Arcane Desktop\settings.chats` using DPAPI. It keeps up to 30 recent, complete local text conversations within 2 MiB, up to 512 messages each. The snapshot includes eligible open chats. Chats with media, raw turns, tool calls or interrupted replies are skipped. Server sessions, separate reasoning, system prompts and unsent drafts are excluded. A response can still quote sensitive content.
+Chats stay in memory by default. **Save chats** (called **Save local text chats** in 0.8.0) opts in to a Windows account-protected file at `%LOCALAPPDATA%\Arcane Desktop\settings.chats` using DPAPI. It keeps up to 30 recent, complete local text conversations within 2 MiB, up to 512 messages each. The snapshot includes eligible open chats. Chats with media, raw turns, tool calls or interrupted replies are skipped. Server sessions, separate reasoning, system prompts and unsent drafts are excluded. A response can still quote sensitive content.
 
 Reopen a saved chat and choose a model to continue. The next message includes prior visible turns. Turn saving off to delete the file, or use the trash icon to clear the active chat list including saved chats in local mode. Uninstalling leaves user data, models and the separate engine in place. `settings.txt` contains only the engine path, GPU index, context size and reply limit.
 
@@ -109,7 +111,7 @@ Optionally pass an engine, a model, or both for this launch.
 .\build\ArcaneDesktop.exe --engine 'C:\Arcane\arcane.exe' --model 'C:\Models\chat.gguf'
 ```
 
-For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.8.0.exe`. It contains the app and uninstaller. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
+For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.8.1.exe`. It contains the app and uninstaller. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
 
 ```powershell
 .\build.ps1 -Test -EngineInstallers '..\b70-optimization-lab\arcane\build\installers'

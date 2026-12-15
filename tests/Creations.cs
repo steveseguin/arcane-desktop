@@ -11,6 +11,35 @@ using System.Windows.Controls;
 
 internal static partial class Smoke
 {
+    static async Task MemoryCheck(string engine,string model)
+    {
+        string dir=Directory.CreateDirectory(Path.GetFullPath("build/notes-"+Guid.NewGuid())).FullName;
+        var prefs=new Preferences(Path.Combine(dir,"test.txt"),@"Software\ArcaneNoInstallTest"){Engine=engine};
+        var chat=new ChatWindow(prefs);
+        void Edit(string action,string text=null) {
+            var dialog=chat.MemoryDialog();
+            var panel=(StackPanel)((ScrollViewer)dialog.Content).Content;
+            if (text!=null) panel.Children.OfType<TextBox>().Single().Text=text;
+            var button=panel.Children.OfType<StackPanel>().Last().Children.OfType<Button>().Single(b=>(string)b.Content==action);
+            if (!button.IsEnabled) throw new Exception(action+" unavailable");
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        try {
+            Edit("Save","My favorite fruit is pineapple.");
+            chat.Window.Close();
+            chat=new ChatWindow(prefs);
+            await chat.OpenModel(model);
+            for (int i=0;i<3;i++) {
+                chat.SelectChat(new List<Turn>());
+                if (i==2) Edit("Forget");
+                chat.Prompt.Text="What is my favorite fruit? Reply with the fruit or say unknown if I didn't tell you.";
+                await chat.Send();
+                Check(chat.History.Count==2 && chat.History[1].Text.IndexOf("pineapple",StringComparison.OrdinalIgnoreCase)>=0 == (i<2),
+                    i<2 ? "local model recalls saved note in new chat "+(i+1) : "forgotten note absent from a fresh local chat");
+            }
+        } finally {chat.Window.Close(); Directory.Delete(dir,true);}
+    }
+
     static async Task CreationChecks()
     {
         var dir = Directory.CreateDirectory(Path.GetFullPath("build/creations-" + Guid.NewGuid())).FullName;
@@ -47,9 +76,27 @@ internal static partial class Smoke
             Check(faster != game && Path.GetDirectoryName(faster) == Path.GetDirectoryName(game) &&
                 Starter.Read(files,game).speed == 1 && Starter.Read(files,faster).speed == 2,"keep earlier version");
             var original = chat.History;
+            var plain=new Generation {SystemPrompt="Existing instruction"};
+            chat.SaveNote("*","Use metric units");
+            chat.SaveNote(chat.ProjectKey(),"Use the arrow keys");
+            var personal=chat.ForPersonalChat(plain,true);
+            Check(personal.SystemPrompt.Contains("metric units") && personal.SystemPrompt.Contains("arrow keys") &&
+                plain.SystemPrompt=="Existing instruction" && chat.ForPersonalChat(plain,false)==plain,
+                "preferences apply to local interactive prompts without mutating shared options");
+            var memory=chat.MemoryDialog();
+            Snapshot(memory,"memory",490,406);
+            memory.Close();
+            var reopened=new ChatWindow(prefs);
+            reopened.SelectChat(original);
+            Check(reopened.ForPersonalChat(plain,true).SystemPrompt==personal.SystemPrompt &&
+                !File.ReadAllText(Path.Combine(dir,"settings.memory")).Contains("arrow keys"),"encrypted memory persists without saved chats");
+            reopened.Window.Close();
             chat.Prompt.Text="An idea for later";
             chat.Prompt.CaretIndex=5;
             chat.Branch(first);
+            var branch=chat.ForPersonalChat(plain,true);
+            Check(branch.SystemPrompt.Contains("metric units") && !branch.SystemPrompt.Contains("arrow keys"),"a new project has its own notes");
+            chat.SaveNote(chat.ProjectKey(),"Branch note");
             Check(chat.History.Count == 2 && original.Count == 4 && Path.GetDirectoryName(Current()) != Path.GetDirectoryName(game),
                 "new chat from an earlier message has its own folder");
             await Send("Make it blue");
@@ -63,6 +110,10 @@ internal static partial class Smoke
             Check(File.Exists(files.Resolve(game)) && Directory.EnumerateDirectories(Path.Combine(files.Root,Creations.Removed)).Count()==1,
                 "reversible removal leaves original intact");
             chat.SelectChat(original);
+            chat.SaveNote(chat.ProjectKey(),"");
+            chat.SaveNote("*","");
+            Check(!File.Exists(Path.Combine(dir,"settings.memory")) && chat.ForPersonalChat(plain,true)==plain,
+                "retiring a project forgets its note and forgetting all removes the private file");
             Check(chat.Prompt.Text=="An idea for later" && chat.Prompt.CaretIndex==5,"starting a copy keeps the original draft");
             chat.EditProject(faster);
             Field<ComboBox>(0).SelectedIndex=1;

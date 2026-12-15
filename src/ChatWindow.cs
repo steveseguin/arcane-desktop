@@ -83,6 +83,8 @@ namespace ArcaneDesktop
             InitializeServices();
             InitializeCapture();
             InitializeApps();
+            InitializeMemory();
+            MemoryLabel();
             InitializeCompanion();
             Button("Advanced").Click += (_,e) => {
                 advanced = !advanced;
@@ -95,7 +97,7 @@ namespace ArcaneDesktop
             Button("ClearChats").Click += (_, e) => {
                 bool persist = server == null && saved.Enabled;
                 if (MessageBox.Show(Window, (persist ? "Delete all open and saved local chats?" : "Remove all chats from this session?") +
-                    "\n\nYour creations stay in Documents.", "Clear chats",
+                    "\n\nYour creations and saved memory stay on this PC.", "Clear chats",
                     MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes) {
                     if (persist && !StoreHistory(new List<List<Turn>>())) return;
                     foreach (var chat in chats) drafts.Remove(chat);
@@ -289,6 +291,9 @@ namespace ArcaneDesktop
             var toggle = Get<CheckBox>("SaveChats");
             toggle.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
             toggle.IsEnabled = !Busy && !historyError;
+            Button("Memory").Visibility=toggle.Visibility;
+            Button("Memory").IsEnabled=!Busy;
+            if (older!=null) older.IsEnabled=!Busy;
             Button("CreationsButton").Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
             ShowFeatures(ready);
             Label("Privacy").MaxWidth = 412;
@@ -366,7 +371,6 @@ namespace ArcaneDesktop
 
         void RestoreChat(List<Turn> chat)
         {
-            playback?.Cancel();
             ShowLibrary(false);
             History = chat;
             pending.Clear();
@@ -374,8 +378,7 @@ namespace ArcaneDesktop
             drafts.Remove(chat);
             if (draft != null) pending.AddRange(draft.Files);
             ShowFiles();
-            Get<StackPanel>("Messages").Children.Clear();
-            foreach (var turn in chat) AddMessage(turn);
+            Redraw();
             Prompt.Text = draft?.Text ?? "";
             Prompt.CaretIndex = draft?.Caret ?? 0;
             Label("Usage").Text = "";
@@ -461,11 +464,29 @@ namespace ArcaneDesktop
             Engine = null;
         }
 
-        void Redraw()
+        Button older;
+        void Redraw(int visible=12)
         {
             playback?.Cancel();
             Get<StackPanel>("Messages").Children.Clear();
-            foreach (var turn in History) AddMessage(turn);
+            older=null;
+            int first=Math.Max(0,History.Count-visible);
+            while (first>0 && History[first].Role!="user") first--;
+            if (first>0) {
+                int next=History.Count-first+24;
+                older=ActionButton("Show earlier messages ("+first+")",()=>{
+                    if (Busy) return;
+                    var scroll=Get<ScrollViewer>("Scroll");
+                    double distance=scroll.ExtentHeight-scroll.VerticalOffset;
+                    Redraw(next);
+                    scroll.UpdateLayout();
+                    scroll.ScrollToVerticalOffset(Math.Max(0,scroll.ExtentHeight-distance));
+                });
+                older.HorizontalAlignment=HorizontalAlignment.Center;
+                older.IsEnabled=!Busy;
+                Get<StackPanel>("Messages").Children.Add(older);
+            }
+            for (int i=first;i<History.Count;i++) AddMessage(History[i]);
         }
 
         async Task Run(string prompt, bool test = false, bool continuation = false, bool spoken = false, bool allowApps = true,
@@ -556,6 +577,7 @@ namespace ArcaneDesktop
                 });
                 var timer = System.Diagnostics.Stopwatch.StartNew();
                 var generation=spoken ? Options.ForVoice(Caps) : Options;
+                generation=ForPersonalChat(generation,!external.CanBeCanceled && appData==null && !continuation && (allowApps || !spoken));
                 int count;
                 if (server != null) {
                     if (server.UsesKeeper || Options.Resume) server.Session = sessionIds.GetValue(History,_=>"desktop-"+Guid.NewGuid().ToString("N"));

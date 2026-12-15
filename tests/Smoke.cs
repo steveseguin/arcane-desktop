@@ -189,6 +189,7 @@ internal static partial class Smoke
             return;
         }
         if (args.Length==3 && args[0]=="--voice-timing") { await VoiceTiming(args[1],args[2]); return; }
+        if (args.Length==3 && args[0]=="--memory-check") { await MemoryCheck(args[1],args[2]); return; }
         if (args.Length==1 && args[0]=="--docs-mcp") {
             foreach (var url in new[]{"https://learn.microsoft.com/api/mcp","https://developers.openai.com/mcp"}) {
                 using (var app=new AppConnection(AppProfile.Parse("Docs",url))) {
@@ -248,6 +249,13 @@ internal static partial class Smoke
             var detector=new Microphone.Utterance();
             var silence=new byte[3200];
             var sound=Enumerable.Repeat((byte)8,3200).ToArray();
+            var quiet=new Microphone.Utterance();
+            for (int i=0;i<34;i++) quiet.Add(silence);
+            Check(!quiet.CanOfferTip,"tips wait for a quiet microphone");
+            quiet.Add(silence);
+            Check(quiet.CanOfferTip,"a silent guide can offer a tip after 3.5 seconds");
+            quiet.Add(sound);
+            Check(!quiet.CanOfferTip,"a person starting to speak gets priority");
             detector.Add(sound);detector.Add(sound);
             Check(!detector.Interrupt,"a short sound does not interrupt playback");
             Check(detector.Level>0 && detector.Level<=1,"bounded microphone signal");

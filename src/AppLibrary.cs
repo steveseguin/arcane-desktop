@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
 
 namespace ArcaneDesktop
@@ -90,8 +88,7 @@ namespace ArcaneDesktop
         {
             if (!File.Exists(AppPath)) return;
             try {
-                var data=ProtectedData.Unprotect(File.ReadAllBytes(AppPath),null,DataProtectionScope.CurrentUser);
-                foreach (var pair in Json.Map(Json.Read(Encoding.UTF8.GetString(data)))) {
+                foreach (var pair in PrivateFile.Read(AppPath)) {
                     // The original format was a map of name to setup string.
                     string setup=pair.Value as string ?? Json.Str(pair.Value,"setup");
                     if (setup==null) continue;
@@ -117,14 +114,7 @@ namespace ArcaneDesktop
                 bool remember=active?.Remember==true && active.Setup==p.Value;
                 return new {setup=p.Value,remember,reads=remember && active.TrustedReads};
             });
-            var data=Encoding.UTF8.GetBytes(Json.Write(records));
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(AppPath)));
-            string temp=AppPath+"."+Guid.NewGuid().ToString("N");
-            try {
-                File.WriteAllBytes(temp,ProtectedData.Protect(data,null,DataProtectionScope.CurrentUser));
-                if (File.Exists(AppPath)) File.Replace(temp,AppPath,null);
-                else File.Move(temp,AppPath);
-            } finally { File.Delete(temp); }
+            PrivateFile.Write(AppPath,records);
             enabledApps.RemoveAll(a=>a.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
             if (forget) profiles.Remove(name);
             else if (app!=null) {
