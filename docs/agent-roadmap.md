@@ -69,7 +69,7 @@ Bridge existing Ninja mailboxes first. For automatic turns, evaluate an owner-en
 
 ### 5. Share inference and keep live interaction responsive
 
-**[Live answer](paired-work.md#live-answers-and-draft-and-review) is available on main.** The requester uses an explicitly paired worker’s loopback API through Ninja, with one interruptible text stream at a time. When idle, the worker offers an interactive request the slot before starting another saved job. A busy model declines. There is no general HTTP endpoint or automatic fallback. Multi-slot routing, speech, camera sharing and cross-network latency measurements remain open.
+**[Live chat](paired-work.md#live-answers-and-draft-and-review) is available on main.** The requester uses an explicitly paired worker’s loopback API through Ninja, with one interruptible text stream per worker. The Windows app can switch between temporary chats with different workers. Each has a separate draft and an optional one-exchange follow-up. The integration check compares first visible text with a warm local API call on the same computer. When idle, the worker offers an interactive request the slot before starting another saved job. A busy model declines. There is no general HTTP endpoint or automatic fallback. Multi-slot routing, speech, camera sharing and cross-network latency measurements remain open.
 
 For broader sharing, expose an explicitly enabled Arcane model through a scoped worker proxy. Advertise availability, queue and permitted models separately from agent capabilities. Keep the engine endpoint local. Start with text streaming, cancellation, fair per-device limits and a reserved interactive slot. Drop an interrupted live stream visibly. Never silently turn a voice turn into a durable job.
 

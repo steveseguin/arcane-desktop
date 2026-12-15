@@ -14,7 +14,7 @@ For everyday chat, see [projects and creations](docs/creations.md), [voice chat]
 
 **Optional [text worker](agents/README.md)** · Ask a local Arcane model on another Windows or Linux computer. Once accepted, a question can finish while your laptop is offline. Return to **Paired work → Refresh** for the answer. The [worker ZIP](https://github.com/steveseguin/arcane-desktop/releases/download/v0.9.0-preview.1/Arcane-Worker-0.9.0.zip) is separate. Pairing requires Ninja and verification on both devices. Use non-sensitive test data. The worker stores its journal unencrypted.
 
-**In the [0.10.0 source build](#build)** · [Ask live or have two workers draft and review](docs/paired-work.md#live-answers-and-draft-and-review). Build Desktop and the worker together. These options require a new pairing and are absent from the 0.9.0 downloads above.
+**In the [0.10.0 source build](#build)** · [Chat with paired workers or have two draft and review](docs/paired-work.md#live-answers-and-draft-and-review). Switch between temporary chats while answers stream. You can include the last exchange in a follow-up. Build Desktop and the worker together. These options require a new pairing and are absent from the 0.9.0 downloads above.
 
 ![Making a game in Arcane Desktop](docs/creation.png)
 

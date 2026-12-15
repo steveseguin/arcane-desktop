@@ -29,10 +29,12 @@ async def check(directory):
 
     room = secrets.token_hex(16)
     async with peers(directory, room, None) as (desk, studio):
-        await drive("desk", "invite")
+        invite = asyncio.create_task(drive("desk", "invite-wait"))
         await received(studio, 1)
         code = await drive("studio", "compare")
         await received(desk, 1)
+        assert code and code == await invite
+        print("PASS foreground pairing update without a manual refresh")
         assert code and code == await drive("desk", "code")
         await drive("desk", "confirm")
         await received(studio, 2)

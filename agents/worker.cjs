@@ -247,8 +247,11 @@ class Worker {
             turn.until = now+6500;
             this.lastLive = turn.pair;
             const signal = AbortSignal.any([turn.controller.signal, AbortSignal.timeout(120000)]);
-            void generate(this.config, frame.value, signal, value => { turn.part=value; })
-                .then(value => { turn.answer=value; }, () => { turn.failed=true; });
+            void generate(this.config, frame.value, signal, value => {
+                if (!turn.part) this.wire.wake?.();
+                turn.part=value;
+            }).then(value => { turn.answer=value; }, () => { turn.failed=true; })
+                .finally(()=>this.wire.wake?.());
         }
         const t = this.live;
         if (!t) return;
@@ -337,7 +340,7 @@ class Worker {
         };
         void run();
     }
-    stop() { this.current?.controller.abort(); this.endLive(); }
+    stop() { this.current?.controller.abort(); this.endLive(); this.wire.close(); }
 }
 
 async function main(args) {
@@ -371,7 +374,7 @@ async function main(args) {
         try {
             while (!done) {
                 await worker.tick(commands.shift());
-                if (!commands.length) await new Promise(resolve => setTimeout(resolve, worker.live ? 100 : 500));
+                if (!commands.length) await worker.wire.wait(worker.live ? 100 : 500);
             }
         } finally { worker.stop(); }
     } finally { lines.close(); process.stdin.pause(); store.close(); }

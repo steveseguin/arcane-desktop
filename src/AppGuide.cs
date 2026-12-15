@@ -130,7 +130,7 @@ namespace ArcaneDesktop
                 var add=AppAction(ui.Actions,"＋ Add an app",()=>Setup(null));
                 add.Name="AddApp";
                 add.Foreground=Brush("Violet");
-                AppEntry(panel,"Agents","Send a message or pair two computers.","\uE716",
+                AppEntry(panel,"Agents","Message an agent or chat with a paired computer.","\uE716",
                     ()=>AgentPage(ui,Home)).Name="OpenAgents";
                 panel.Children.Add(new TextBlock {Text="Use in chat",FontSize=16,FontWeight=FontWeights.SemiBold,
                     Margin=new Thickness(0,14,0,0)});

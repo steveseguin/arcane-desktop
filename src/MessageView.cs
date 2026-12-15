@@ -38,14 +38,15 @@ namespace ArcaneDesktop
             return body;
         }
 
-        Action<bool> AddMessage(Turn turn, bool streaming = false)
+        Action<bool> AddMessage(Turn turn, bool streaming = false, StackPanel liveChat = null)
         {
             bool user = turn.Role != "assistant";
             var panel = new StackPanel();
             var header = new DockPanel { Margin = new Thickness(2,0,0,6) };
             var copy = ActionButton("Copy", () => CopyText(turn.Text));
+            if (liveChat!=null) copy.Style=(Style)Window.FindResource(typeof(Button));
             if (!user) {
-                AddAnswerMenu(header,turn);
+                if (liveChat==null) AddAnswerMenu(header,turn);
                 DockPanel.SetDock(copy, Dock.Right);
                 header.Children.Add(copy);
                 header.Children.Add(new Image { Source = Window.Icon, Width = 18, Height = 18, Margin = new Thickness(0,0,8,0) });
@@ -65,9 +66,10 @@ namespace ArcaneDesktop
                 Foreground = Brush("Muted"), Margin = new Thickness(0,0,0,9) };
             if (!user) panel.Children.Add(section);
             var body = Plain(turn.Text);
+            if (liveChat!=null && !user) body.Name="WorkLiveText";
             if (turn.Building && streaming) body.Text="Creating your file…";
             panel.Children.Add(body);
-            Get<StackPanel>("Messages").Children.Add(new Border {
+            (liveChat ?? Get<StackPanel>("Messages")).Children.Add(new Border {
                 Background = user ? new SolidColorBrush(Color.FromRgb(241,240,251)) : Brushes.Transparent,
                 CornerRadius = new CornerRadius(15), Padding = new Thickness(15,13,15,15),
                 Margin = new Thickness(0,0,0,12), Child = panel
@@ -84,6 +86,8 @@ namespace ArcaneDesktop
                 body.Visibility = turn.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                 if (shown < turn.Text.Length) body.AppendText(turn.Text.Substring(shown));
                 shown = turn.Text.Length;
+                // Live peer text is display-only. Never offer actions from local chat.
+                if (liveChat!=null) return;
                 if (!final) return;
                 if (!string.IsNullOrWhiteSpace(turn.Text) && !turn.Building) {
                     AutomationProperties.SetAutomationId(copy,"CopyAnswer");

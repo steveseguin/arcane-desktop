@@ -19,14 +19,13 @@ namespace ArcaneDesktop
                 VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
             readonly Button back;
             readonly ContentControl strip=new ContentControl {HorizontalContentAlignment=HorizontalAlignment.Stretch};
+            internal readonly ContentControl Footer=new ContentControl {HorizontalContentAlignment=HorizontalAlignment.Stretch};
             readonly DockPanel root=new DockPanel();
             internal readonly CancellationToken Closed;
             internal Func<bool> HasDraft;
             internal bool Sending;
-            internal bool Streaming {
-                get => !strip.IsEnabled;
-                set { strip.IsEnabled=back.IsEnabled=!value; }
-            }
+            internal Action Interrupt;
+            internal Func<bool> LeaveAgents;
             Action previous;
             internal bool Busy { get => !root.IsEnabled; set => root.IsEnabled=!value; }
 
@@ -37,13 +36,15 @@ namespace ArcaneDesktop
                 var lifetime=new CancellationTokenSource();
                 Closed=lifetime.Token;
                 Dialog.Closed+=(_,e)=>{ lifetime.Cancel(); lifetime.Dispose(); };
-                Dialog.Closing+=(_,e)=>e.Cancel=Sending || !Leave();
+                Dialog.Closing+=(_,e)=>e.Cancel=Sending || !Leave() || LeaveAgents?.Invoke()==false;
                 Dialog.Content=root;
                 var top=new DockPanel {Margin=new Thickness(20,16,20,6)};
                 DockPanel.SetDock(top,Dock.Top);
                 DockPanel.SetDock(strip,Dock.Top);
+                DockPanel.SetDock(Footer,Dock.Bottom);
                 root.Children.Add(top);
                 root.Children.Add(strip);
+                root.Children.Add(Footer);
                 root.Children.Add(Body);
                 DockPanel.SetDock(Actions,Dock.Right);
                 top.Children.Add(Actions);
@@ -55,8 +56,9 @@ namespace ArcaneDesktop
                 top.Children.Add(back);
                 top.Children.Add(heading);
                 Dialog.KeyDown+=(_,e)=>{
-                    if (e.Key!=Key.Escape || Busy || Streaming || e.IsRepeat) return;
+                    if (e.Key!=Key.Escape || Busy || e.IsRepeat) return;
                     e.Handled=true;
+                    if (Interrupt!=null) { Interrupt(); return; }
                     if (previous==null) Dialog.Close(); else if (Leave()) previous();
                 };
             }
@@ -68,6 +70,8 @@ namespace ArcaneDesktop
             internal void Show(string title,StackPanel page,Action goBack=null,FrameworkElement tabs=null) {
                 previous=goBack;
                 HasDraft=null;
+                Interrupt=null;
+                Footer.Content=null;
                 back.Visibility=goBack==null ? Visibility.Collapsed : Visibility.Visible;
                 heading.Text=Dialog.Title=title;
                 heading.ToolTip=title;

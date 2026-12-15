@@ -95,7 +95,7 @@ namespace ArcaneDesktop
             work.Name="AgentWork";
             bool paired=false,connected=false;
             var drafts=new System.Collections.Generic.Dictionary<string,string>();
-            var readWork=PairedWork(ui,inbox,jobs,drafts);
+            Func<Task> readWork=null;
             void Switch(bool showWork) {
                 if (ui.Busy || showWork==paired) return;
                 paired=showWork;
@@ -103,8 +103,9 @@ namespace ArcaneDesktop
                 if (paired) _=readWork();
             }
             void OpenTab() {
-                ui.Show("Agents",paired ? jobs : page,()=>AgentPage(ui,home),tabs);
-                ui.HasDraft=()=>!string.IsNullOrWhiteSpace(message.Text) || drafts.Values.Any(t=>!string.IsNullOrWhiteSpace(t));
+                ui.Show("Agents",paired ? jobs : page,()=>{
+                    if (ui.LeaveAgents?.Invoke()!=false) AgentPage(ui,home);
+                },tabs);
                 foreach (var tab in new[]{messages,work}) {
                     bool current=(tab==work)==paired;
                     tab.Background=current ? System.Windows.Media.Brushes.White : System.Windows.Media.Brushes.Transparent;
@@ -135,6 +136,7 @@ namespace ArcaneDesktop
             var recent=new StackPanel {Name="AgentRecent"};
             page.Children.Add(recent);
             Button send=null;
+            readWork=PairedWork(ui,inbox,jobs,drafts,OpenTab,()=>!string.IsNullOrWhiteSpace(message.Text));
             string[] Selection() => people.Children.OfType<CheckBox>().Where(c=>c.IsChecked==true).Select(c=>(string)c.Tag).ToArray();
             void Update() {
                 var recipients=Selection();
@@ -238,7 +240,8 @@ namespace ArcaneDesktop
             }
             messages.Click+=(_,e)=>Switch(false);
             work.Click+=(_,e)=>Switch(true);
-            var pair=AppAction(actions,"Pair a computer",async ()=>await RunAgents(false,openWork:true));
+            var pair=AppAction(actions,File.Exists(Path.ChangeExtension(file,".jobs")) ? "Paired work" : "Pair a computer",
+                async ()=>await RunAgents(false,openWork:true));
             pair.Name="AgentPair";
             pair.IsEnabled=inbox!=null;
             var connect=AppAction(actions,"Connect",async ()=>await RunAgents(false),true);

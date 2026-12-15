@@ -48,12 +48,15 @@ def model_gate(api, started, allow, requests):
                 self.end_headers()
                 if body and data["stream"]:
                     # Pace interruption tests so they reach the UI before the final token.
-                    paced = len(requests) in (1,3)
+                    # The two worker processes share a single-slot model. Finish
+                    # generation before holding back the first parallel stream.
+                    hold = len(requests)==8
+                    paced = hold or len(requests) in (1,4)
                     try:
-                        for line in reply:
+                        for line in (list(reply) if hold else reply):
                             self.wfile.write(line)
                             if paced and line.startswith(b"data:"):
-                                time.sleep(.08)
+                                time.sleep(.18 if hold else .08)
                     except ConnectionError:
                         if not paced:
                             raise
@@ -75,6 +78,30 @@ def model_gate(api, started, allow, requests):
             thread.join()
 
 
+def direct_measurement(api, request):
+    # Same warmed model, input and reply cap as Desktop. This is a local
+    # comparison, not a throughput or cross-network benchmark.
+    conn = http.client.HTTPConnection("127.0.0.1", api.port, timeout=30)
+    start = time.perf_counter()
+    first = None
+    try:
+        conn.request("POST", "/v1/chat/completions", json.dumps(request), {"Content-Type": "application/json"})
+        reply = conn.getresponse()
+        assert reply.status == 200
+        for line in reply:
+            if line.strip() == b"data: [DONE]":
+                assert first is not None
+                print(f"TIMING loopback first={1000*(first-start):.0f}ms total={1000*(time.perf_counter()-start):.0f}ms", flush=True)
+                return
+            if not first and line.startswith(b"data:"):
+                choice = json.loads(line[5:])["choices"][0]
+                if choice.get("delta", {}).get("content", "").strip():
+                    first = time.perf_counter()
+        raise AssertionError("missing stream end")
+    finally:
+        conn.close()
+
+
 async def check(directory, engine, model, shared=False):
     async def desk(action):
         result = await asyncio.to_thread(subprocess.run, [
@@ -83,6 +110,9 @@ async def check(directory, engine, model, shared=False):
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
         if result.returncode:
             raise RuntimeError(result.stdout or f"Desktop test exited with {result.returncode}")
+        for line in result.stdout.splitlines():
+            if line.startswith("TIMING "):
+                print(line, flush=True)
         return next((s[6:] for s in result.stdout.splitlines() if s.startswith("MATCH ")), None)
 
     async def read(child, prefix):
@@ -130,7 +160,7 @@ async def check(directory, engine, model, shared=False):
                         for i, child in enumerate((writer, reviewer)):
                             await desk("worker-editor" if i else "invite")
                             await read(child, "desk invite")
-                            command(child, "pair desk team" if i else "pair desk both")
+                            command(child, "pair desk both")
                             code = (await read(child, "desk compare ")).split(" ", 2)[2]
                             await delivered(clients[0], 2*i+1)
                             assert code == await desk("worker-code")
@@ -142,8 +172,13 @@ async def check(directory, engine, model, shared=False):
                         await desk("worker-cancel")
                         await asyncio.sleep(1)
                         await desk("worker-live")
-                        assert len(requests)==2 and all(r["stream"] for r in requests)
-                        print("PASS real streaming answer and WPF stop with draft recovery", flush=True)
+                        assert len(requests)==3 and all(r["stream"] for r in requests)
+                        original, followup = (r["messages"][0]["content"] for r in requests[1:3])
+                        assert original == "Write a short paragraph about a picnic with friends."
+                        assert followup.startswith("Previous question: " + original + "\nPrevious answer: ")
+                        assert followup.endswith("\nFollow-up: Give that a short title.") and "private saved request" not in followup
+                        await asyncio.to_thread(direct_measurement, address, requests[1])
+                        print("PASS real streaming, scoped follow-up, WPF stop and draft recovery", flush=True)
                         drop = asyncio.create_task(desk("worker-drop"))
                         for _ in range(180):
                             if drop.done() or (directory / "desk/started.txt").exists():
@@ -156,18 +191,18 @@ async def check(directory, engine, model, shared=False):
                         pid = int(await asyncio.wait_for(asyncio.to_thread(relay.stdout.readline),10))
                         await online(directory / "desk", pid)
                         await until(lambda: clients[0]("p2p_status"), lambda s:s["peersConnected"]==2)
-                        assert len(requests)==3
+                        assert len(requests)==4
                         print("PASS live disconnect leaves a partial answer and does not retry", flush=True)
                         allow.clear()
                         await desk("worker-team")
                         await desk("worker-team-ready")
                         command(relay,"offline")
                         await read(relay,"offline")
-                        assert len(requests)==3
+                        assert len(requests)==4
                         allow.set()
                         await read(reviewer,"finished · reviewer with studio")
                         await read(writer,"finished · writer with editor")
-                        assert len(requests)==6 and not any(r["stream"] for r in requests[3:])
+                        assert len(requests)==7 and not any(r["stream"] for r in requests[4:])
                         print("PASS direct draft, feedback and revision with controller sidecar offline", flush=True)
                         command(relay,"online")
                         pid = int(await asyncio.wait_for(asyncio.to_thread(relay.stdout.readline),10))
@@ -175,7 +210,11 @@ async def check(directory, engine, model, shared=False):
                         await until(lambda: clients[0]("p2p_status"), lambda s:s["peersConnected"]==2)
                         await desk("worker-team-result")
                         await desk("worker-team-result")
-                        assert len(requests)==6
+                        assert len(requests)==7
+                        await desk("worker-parallel")
+                        assert len(requests)==9 and requests[7]["messages"][0]["content"]==original
+                        assert requests[8]["messages"][0]["content"]=="Say hello in two words."
+                        print("PASS concurrent worker chats, separate drafts and interruption", flush=True)
                         close(writer)
                         close(reviewer)
                         print("PASS reconnect, one final answer with optional review and no repeat",flush=True)

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -27,7 +26,8 @@ namespace ArcaneDesktop
             }
         }
 
-        Func<Task> PairedWork(AppPages ui,AgentInbox inbox,StackPanel stack,Dictionary<string,string> drafts)
+        Func<Task> PairedWork(AppPages ui,AgentInbox inbox,StackPanel stack,Dictionary<string,string> drafts,
+            Action openTab,Func<bool> hasMessage)
         {
             var dialog=ui.Dialog;
             var notice=AppHint(stack,"");
@@ -35,15 +35,36 @@ namespace ArcaneDesktop
             var content=new StackPanel {Name="WorkContent"};
             var unclaimed=new HashSet<string>();
             string selected=null,reviewer=null,mode="send";
-            var live=new StackPanel {Visibility=Visibility.Collapsed};
-            stack.Children.Add(live);
+            var chats=new Dictionary<string,WorkerChat>();
+            var sessions=new StackPanel();
+            stack.Children.Add(sessions);
+            var check=new System.Windows.Threading.DispatcherTimer {Interval=TimeSpan.FromSeconds(2)};
+            DateTime lastMail=DateTime.MinValue;
+            bool waiting=false;
+            long expiry=0;
+            stack.Unloaded+=(_,e)=>check.Stop();
+            stack.Loaded+=(_,e)=>{ if (waiting) check.Start(); };
+            void Back() {
+                ui.Dialog.SizeToContent=SizeToContent.Height;
+                openTab();
+            }
+            ui.LeaveAgents=()=>{
+                bool live=chats.Values.Any(c=>c.HasWork);
+                if (dialog.IsLoaded && (live || hasMessage() || drafts.Values.Any(t=>!string.IsNullOrWhiteSpace(t))) &&
+                    MessageBox.Show(dialog,live ? "Stop live replies and discard unsent drafts?" : "Discard your unsent text?","Leave Agents",
+                        MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)!=MessageBoxResult.OK) return false;
+                foreach (var chat in chats.Values.ToArray()) chat.Close();
+                check.Stop();
+                ui.LeaveAgents=null;
+                return true;
+            };
             bool manage=false,composeOpen=false,olderOpen=false;
             string S(object obj,string name) => Json.Str(obj,name);
             string Date(object obj,string name) => DateTimeOffset.FromUnixTimeMilliseconds(
                 Convert.ToInt64(Json.Get(obj,name))).LocalDateTime.ToString("g");
             string Name(object pair) => string.IsNullOrEmpty(S(pair,"label")) ? S(pair,"peer") :
                 S(pair,"label")+" ("+S(pair,"peer")+")";
-            string Options(object pair) => (Json.Flag(pair,"live") ? " · Live answers" : "")+
+            string Options(object pair) => (Json.Flag(pair,"live") ? " · Live chat" : "")+
                 (Json.Flag(pair,"team") ? " · Draft and review" : "");
             void Heading(StackPanel panel,string title) => panel.Children.Add(new TextBlock {
                 Text=title,TextWrapping=TextWrapping.Wrap,FontSize=16,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,9,0,4)});
@@ -75,8 +96,11 @@ namespace ArcaneDesktop
                 ui.Busy=true;
                 ui.Sending=!reading;
                 notice.Text="Checking paired work…";
+                check.Stop();
+                waiting=false;
                 try {
                     var token=ui.Closed;
+                    lastMail=inbox.MailChanged;
                     var view=await Task.Run(()=>inbox.Work(action,token));
                     if (token.IsCancellationRequested) return;
                     string warning=S(view,"warning");
@@ -85,9 +109,11 @@ namespace ArcaneDesktop
                         if (clear=="send") composeOpen=false;
                     }
                     Render(view);
-                    notice.Text=string.IsNullOrEmpty(warning) ? "Refresh to check for invitations and replies." : warning;
+                    notice.Text=string.IsNullOrEmpty(warning) ? waiting ? "Checking for pairing updates while this page is open." :
+                        "Refresh to check for invitations and replies." : warning;
                     notice.Foreground=string.IsNullOrEmpty(warning) ? Brush("Muted") : System.Windows.Media.Brushes.Firebrick;
                     if (!string.IsNullOrEmpty(warning)) notice.BringIntoView();
+                    else if (waiting && stack.IsLoaded) check.Start();
                 } catch (Exception) {
                     if (!ui.Closed.IsCancellationRequested) {
                         notice.Text="Can’t check paired work. Reconnect to the same Ninja session and refresh before trying again.";
@@ -96,63 +122,19 @@ namespace ArcaneDesktop
                     }
                 } finally { ui.Busy=ui.Sending=false; }
             }
-            async Task AskLive(object target,TextBox draft) {
-                if (ui.Busy || ui.Streaming) return;
-                using (var cancel=CancellationTokenSource.CreateLinkedTokenSource(ui.Closed)) {
-                    string prompt=draft.Text,pair=S(target,"id"),status=null;
-                    ui.Streaming=true;
-                    var refresh=(Button)ui.Actions.Children[0];
-                    refresh.Visibility=content.Visibility=Visibility.Collapsed;
-                    var stop=AppAction(ui.Actions,"Stop",()=>cancel.Cancel(),true);
-                    stop.Name="WorkStopLive";
-                    live.Children.Clear();
-                    live.Visibility=Visibility.Visible;
-                    var question=AppResult(prompt);
-                    question.Background=System.Windows.Media.Brushes.Transparent;
-                    question.BorderThickness=new Thickness(0);
-                    question.Padding=new Thickness(0,3,0,4);
-                    live.Children.Add(question);
-                    Heading(live,Name(target)+"  ·  "+S(target,"model"));
-                    var output=AppResult("");
-                    output.Name="WorkLiveText";
-                    output.MaxHeight=220;
-                    output.Visibility=Visibility.Collapsed;
-                    live.Children.Add(output);
-                    notice.Text="Connecting for a live answer…";
-                    ui.Body.ScrollToTop();
-                    try {
-                        var reply=await Task.Run(()=>inbox.Work(new {type="live",pair,text=prompt},cancel.Token,
-                            value=>dialog.Dispatcher.Invoke(()=>{
-                                if (cancel.IsCancellationRequested) return;
-                                notice.Text="Answering live…";
-                                output.Visibility=Visibility.Visible;
-                                output.Text=value;
-                                output.ScrollToEnd();
-                            })));
-                        status=S(reply,"status");
-                    } catch (Exception) { status="interrupted"; }
-                    finally {
-                        ui.Actions.Children.Remove(stop);
-                        refresh.Visibility=content.Visibility=Visibility.Visible;
-                        ui.Streaming=false;
-                    }
-                    if (ui.Closed.IsCancellationRequested) return;
-                    if (status=="done" && output.Text.Length>0) {
-                        draft.Clear();
-                        notice.Text="Live answer · Not saved in Paired work";
-                    } else {
-                        notice.Text=cancel.IsCancellationRequested ? "Stopped. Your question is still here." :
-                            status=="busy" ? "Worker busy or paused. Try again later." :
-                            status=="failed" ? "No complete answer. Check the model or try a shorter question." :
-                            "Connection lost. The live answer won’t resume.";
-                        if (output.Text.Length>0) AppHint(live,"Partial answer");
-                    }
-                    AppAction(Row(live),"Dismiss",()=>{
-                        live.Children.Clear();
-                        live.Visibility=Visibility.Collapsed;
-                        notice.Text="Refresh to check for invitations and replies.";
-                    });
-                }
+            check.Tick+=async (_,e)=>{
+                if (ui.Closed.IsCancellationRequested || ui.Body.Content!=stack) { check.Stop(); return; }
+                var focus=System.Windows.Input.Keyboard.FocusedElement;
+                if (ui.Busy || chats.Count!=0 || drafts.Count!=0 || focus is TextBox box && !box.IsReadOnly ||
+                    focus is ComboBox picker && picker.IsDropDownOpen) return;
+                if (lastMail!=inbox.MailChanged || DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()>=expiry)
+                    await Run(new {type="refresh"},reading:true);
+            };
+            void OpenChat(object target) {
+                string pair=S(target,"id");
+                if (!chats.TryGetValue(pair,out var chat))
+                    chats[pair]=chat=LiveChat(ui,inbox,pair,Name(target),S(target,"model"),sessions,Back,()=>chats.Remove(pair));
+                chat.Open();
             }
             void PairCard(StackPanel panel,object item) {
                 string pair=S(item,"id"),phase=S(item,"phase");
@@ -176,11 +158,19 @@ namespace ArcaneDesktop
                         if (rename.IsEnabled) drafts[pair]=label.Text; else drafts.Remove(pair);
                     };
                     AppAction(Row(panel),"Unpair",async ()=>{
-                        if (MessageBox.Show(dialog,"Remove this pairing and stop sharing updates? Work on the other device can continue until it hears from you.",
+                        if (MessageBox.Show(dialog,"Remove this pairing and close its live chat? Work on the other device can continue until it hears from you.",
                             "Unpair computer",MessageBoxButton.OKCancel,MessageBoxImage.Question)==MessageBoxResult.OK)
+                        {
+                            if (chats.TryGetValue(pair,out var chat)) chat.Close();
                             await Run(new {type="remove",pair},pair);
+                        }
                     });
                     return;
+                }
+                if (phase=="pending" || phase=="confirming") {
+                    long end=Convert.ToInt64(Json.Get(item,"expires"));
+                    expiry=waiting ? Math.Min(end,expiry) : end;
+                    waiting=true;
                 }
                 string code=S(item,"code");
                 if (code!=null) {
@@ -190,11 +180,28 @@ namespace ArcaneDesktop
                             Foreground=Brush("Violet"),Name="WorkCode"}});
                     AppHint(panel,S(item,"model") is string model ?
                         "Automatic text replies from "+model+" for 30 days."+
-                        (Json.Flag(item,"live") ? " Live answers allowed." : "")+
+                        (Json.Flag(item,"live") ? " Live chat allowed." : "")+
                         (Json.Flag(item,"team") ? " You can share drafts and feedback with a second worker you choose." : "") :
                         "Pairing allows text requests for 30 days. You choose which to accept. Files and computer controls stay private.");
                 }
-                AppHint(panel,(phase=="pending" ? "Waiting for the other person. " :
+                if (phase=="pending") {
+                    var guide=new StackPanel();
+                    panel.Children.Add(new Expander {Name="WorkPairHelp",Header="Pairing a worker?",Content=guide});
+                    AppHint(guide,"In the worker console, choose what this PC can ask for. Copy the command there, then compare codes.");
+                    var modes=new ComboBox {Name="WorkAccess",Padding=new Thickness(6)};
+                    AutomationProperties.SetName(modes,"Worker permissions");
+                    foreach (var option in new[]{("Saved requests only",""),("Also allow live chat"," live"),
+                        ("Also allow draft and review"," team"),("Also allow live chat and draft review"," both")})
+                        modes.Items.Add(new ComboBoxItem {Content=option.Item1,Tag=option.Item2});
+                    guide.Children.Add(modes);
+                    var line=AppResult("");
+                    line.Name="WorkPairCommand";
+                    guide.Children.Add(line);
+                    modes.SelectionChanged+=(_,e)=>line.Text="pair "+inbox.Sender+(string)((ComboBoxItem)modes.SelectedItem).Tag;
+                    modes.SelectedIndex=0;
+                    AppAction(Row(guide),"Copy command",()=>CopyText(line.Text));
+                }
+                AppHint(panel,(phase=="pending" ? "Waiting for "+S(item,"peer")+". " :
                     phase=="confirming" ? "Waiting for their confirmation. " :
                     phase=="invite" ? "Wants to pair with you. " : "")+"Invitation expires "+Date(item,"expires")+".");
                 var buttons=Row(panel);
@@ -270,6 +277,15 @@ namespace ArcaneDesktop
                 var pairs=(object[])Json.Get(view,"pairs");
                 var jobs=(object[])Json.Get(view,"jobs");
                 var paired=pairs.Where(p=>S(p,"phase")=="paired").ToArray();
+                foreach (var id in chats.Keys.Where(id=>!paired.Any(p=>S(p,"id")==id && Json.Flag(p,"live"))).ToArray()) {
+                    string previous=chats[id].Draft();
+                    if (!string.IsNullOrWhiteSpace(previous)) {
+                        string key="live/"+id;
+                        drafts[key]=previous;
+                        unclaimed.Add(key);
+                    }
+                    chats[id].Close();
+                }
                 foreach (var pending in pairs.Except(paired)) PairCard(content,pending);
                 if (paired.Length>0) {
                     var compose=new StackPanel();
@@ -296,7 +312,7 @@ namespace ArcaneDesktop
                     var draft=Draft(compose,"send","WorkText","Text request");
                     object Target(string id) => paired.FirstOrDefault(p=>S(p,"id")==id);
                     var send=AppAction(Row(compose),"Send request",async ()=>{
-                        if (mode=="live") await AskLive(Target(selected),draft);
+                        if (mode=="live") OpenChat(Target(selected));
                         else await Run(new {type=mode,pair=selected,reviewer,text=draft.Text},"send");
                     },true);
                     send.Name="WorkSend";
@@ -304,21 +320,22 @@ namespace ArcaneDesktop
                         var target=Target(selected);
                         string model=S(target,"model");
                         bool team=mode=="team",stream=mode=="live",online=Json.Flag(target,"online");
+                        draft.Visibility=stream ? Visibility.Collapsed : Visibility.Visible;
                         second.Visibility=team ? Visibility.Visible : Visibility.Collapsed;
                         var other=Target(reviewer);
                         string offline=online && (!team || other==null || Json.Flag(other,"online")) ? "" : "Ninja offline. Delivery may wait. ";
                         string roles=other==null ? "Choose a reviewer." : model==S(other,"model") ?
                             "Both use "+model+"." : model+" writes. "+S(other,"model")+" reviews.";
                         destination.Text=target==null ? "Choose a computer to see who will answer." :
-                            stream ? (online ? "Live from "+model+". Keep this window open. This question won’t be saved as a task." :
-                                "Ninja is offline. Reconnect and refresh to ask live.") :
+                            stream ? (online ? "Temporary text chat with "+model+". Your other chats stay private." :
+                                "Ninja is offline. Reconnect and refresh to chat.") :
                             team ? (second.Items.Count<2 ? "Pair another worker with Draft and review enabled." :
                                 offline+roles+
                                 " They share your question, a draft and feedback for one revision.") :
                             offline+(model==null ? "A person reviews the request." : "Automatic reply from "+model+".")+
                             " Only this text is shared. Requests last up to 24 hours. Copies stay for seven more days.";
-                        send.Content=team ? "Send to both" : stream ? "Ask live" : model==null ? "Send request" : "Ask worker";
-                        send.IsEnabled=target!=null && !string.IsNullOrWhiteSpace(draft.Text) &&
+                        send.Content=team ? "Send to both" : stream ? "Open chat" : model==null ? "Send request" : "Ask worker";
+                        send.IsEnabled=target!=null && (stream || !string.IsNullOrWhiteSpace(draft.Text)) &&
                             (!team || other!=null && reviewer!=selected) && (!stream || online);
                     }
                     bool changing=false;
@@ -328,7 +345,7 @@ namespace ArcaneDesktop
                         var target=Target(selected);
                         choices.Items.Clear();
                         choices.Items.Add(new ComboBoxItem {Content="Ask and come back later",Tag="send"});
-                        if (Json.Flag(target,"live")) choices.Items.Add(new ComboBoxItem {Content="Live answer",Tag="live"});
+                        if (Json.Flag(target,"live")) choices.Items.Add(new ComboBoxItem {Content="Live chat",Tag="live"});
                         if (Json.Flag(target,"team")) choices.Items.Add(new ComboBoxItem {Content="Draft and review",Tag="team"});
                         choices.Visibility=choices.Items.Count>1 ? Visibility.Visible : Visibility.Collapsed;
                         choices.SelectedItem=choices.Items.OfType<ComboBoxItem>().FirstOrDefault(i=>(string)i.Tag==mode) ?? choices.Items[0];

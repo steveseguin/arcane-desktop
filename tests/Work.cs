@@ -26,7 +26,7 @@ internal static partial class Smoke
         Control<TextBox>("AgentFolder").Text=folder;
         Control<TextBox>("AgentNode").Text=node;
         Control<TextBox>("AgentAdapter").Text=adapter;
-        if (mode.StartsWith("worker-") || mode=="invite") await Press("AgentPair");
+        if (mode.StartsWith("worker-") || mode.StartsWith("invite")) await Press("AgentPair");
         else {
             await Press("AgentConnect");
             Control<TextBox>("AgentMessage").Text="Unsent ordinary message";
@@ -41,12 +41,13 @@ internal static partial class Smoke
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             for (int i=0;!stack.IsEnabled && i<800;i++) await Task.Delay(25);
             var notice=Find<TextBlock>("Notice").Text;
-            if (!stack.IsEnabled || !notice.StartsWith("Refresh to check")) throw new Exception(name+" failed. "+notice);
+            if (!stack.IsEnabled || !(notice.StartsWith("Refresh to check") || notice.StartsWith("Checking for pairing")))
+                throw new Exception(name+" failed. "+notice);
         }
         Check(Find<StackPanel>("Content")?.IsEnabled==true,"open paired work from the same window");
-        void SelectMode(string choice) {
+        void SelectMode(string choice,string peer="studio") {
             var to=Find<ComboBox>("To");
-            to.SelectedItem=to.Items.OfType<ComboBoxItem>().First(i=>i.Content.ToString().StartsWith("studio"));
+            to.SelectedItem=to.Items.OfType<ComboBoxItem>().First(i=>i.Content.ToString().StartsWith(peer));
             var options=Find<ComboBox>("Mode");
             options.SelectedItem=options.Items.OfType<ComboBoxItem>().First(i=>(string)i.Tag==choice);
         }
@@ -84,33 +85,110 @@ internal static partial class Smoke
                 break;
             case "worker-live":
             case "worker-drop":
+            case "worker-parallel":
             case "worker-cancel":
                 SelectMode("live");
-                var question="Write a short paragraph about a picnic with friends.";
-                Find<TextBox>("Text").Text=question;
+                Find<TextBox>("Text").Text="private saved request";
                 await Press("WorkSend");
-                Check(Find<Button>("StopLive")!=null,"live stop visible");
-                for (int i=0;i<340 && Find<TextBox>("LiveText").Text.Length==0 && Find<Button>("StopLive")!=null;i++)
-                    await Task.Delay(50);
-                Check(Find<TextBox>("LiveText").Text.Length>0,"first live text "+Find<TextBlock>("Notice").Text);
+                Check(Find<TextBlock>("Identity").Text.StartsWith("studio") &&
+                    Find<TextBox>("ChatInput").Text=="" && Find<CheckBox>("Context").Visibility==Visibility.Collapsed,
+                    "live chat starts empty with correct destination");
+                const string question="Write a short paragraph about a picnic with friends.";
+                Find<TextBox>("ChatInput").Text=question;
+                bool BusyChat() => (string)Find<Button>("ChatSend").Content=="Stop";
+                async Task CompleteChat() {
+                    for (int i=0;i<650 && BusyChat();i++) await Task.Delay(25);
+                    Check(!BusyChat(),"live turn ended");
+                }
+                var clock=System.Diagnostics.Stopwatch.StartNew();
+                await Press("WorkChatSend");
+                Check(BusyChat(),"live stop visible");
+                for (int i=0;i<680 && Find<TextBox>("LiveText").Text.Length==0 && BusyChat();i++)
+                    await Task.Delay(25);
+                long first=clock.ElapsedMilliseconds;
+                Check(Find<TextBox>("LiveText").Text.Length>0,"first live text "+Find<TextBlock>("LiveStatus").Text);
                 if (mode=="worker-drop") File.WriteAllText(Path.Combine(folder,"started.txt"),"stream");
                 if (mode=="worker-cancel") {
                     Snapshot(dialog,"worker-live",490,460);
-                    await Press("WorkStopLive");
+                    clock.Restart();
+                    await Press("WorkChatSend");
                 }
-                for (int i=0;i<240 && Find<Button>("StopLive")!=null;i++) await Task.Delay(50);
-                string expected=mode=="worker-cancel" ? "Stopped" : mode=="worker-drop" ? "Connection lost" : "Live answer";
-                Check(Find<TextBlock>("Notice").Text.StartsWith(expected) &&
-                    Find<TextBox>("Text").Text==(mode=="worker-live" ? "" : question),
-                    "live result and draft after "+mode+" · "+Find<TextBlock>("Notice").Text);
+                if (mode=="worker-parallel") {
+                    await Press("AppsBack");
+                    Check(Find<TextBox>("Text").Text=="private saved request","preserved separate saved task draft");
+                    SelectMode("live","editor");
+                    await Press("WorkSend");
+                    Check(Find<TextBlock>("Identity").Text.StartsWith("editor") &&
+                        Find<TextBox>("ChatInput").Text=="" && Find<TextBox>("LiveText")==null,"editor has independent chat");
+                    Find<TextBox>("ChatInput").Text="Say hello in two words.";
+                    await Press("WorkChatSend");
+                    await CompleteChat();
+                    Check(Find<TextBlock>("LiveStatus").Text=="" && Find<TextBox>("LiveText").Text.Length>0,
+                        "editor answered · "+Find<TextBlock>("LiveStatus").Text);
+                    Find<TextBox>("ChatInput").Text="draft for editor";
+                    await Press("AppsBack");
+                    Snapshot(dialog,"worker-switch",490,565);
+                    await Press("WorkResume");
+                    Check(Find<TextBlock>("Identity").Text.StartsWith("studio") && BusyChat(),
+                        "studio still answering while editor finished");
+                    await Press("WorkChatSend");
+                    await CompleteChat();
+                    Check(Find<TextBox>("ChatInput").Text==question,"only studio draft restored");
+                    break;
+                }
+                await CompleteChat();
+                Console.WriteLine("TIMING "+mode+" first="+first+"ms "+(mode=="worker-cancel" ? "stop=" : "total=")+clock.ElapsedMilliseconds+"ms");
+                string expected=mode=="worker-cancel" ? "Stopped" : mode=="worker-drop" ? "Connection lost" : "";
+                var liveStatus=Find<TextBlock>("LiveStatus").Text;
+                Check((expected=="" ? liveStatus=="" : liveStatus.StartsWith(expected)) &&
+                    Find<TextBox>("ChatInput").Text==(mode=="worker-live" ? "" : question),
+                    "live result and draft after "+mode+" · "+liveStatus);
                 Snapshot(dialog,mode=="worker-live" ? "worker-done" : mode,490,610);
+                if (mode=="worker-live") {
+                    var context=Find<CheckBox>("Context");
+                    Check(context.Visibility==Visibility.Visible && context.IsChecked!=true,"previous exchange is opt-in");
+                    context.IsChecked=true;
+                    Find<TextBox>("ChatInput").Text=new string('a',2000);
+                    Check(!Find<Button>("ChatSend").IsEnabled,"never silently truncate follow-up");
+                    Find<TextBox>("ChatInput").Text="Give that a short title.";
+                    await Press("AppsBack");
+                    await Press("WorkResume");
+                    Check(Find<TextBox>("ChatInput").Text=="Give that a short title." &&
+                        Find<CheckBox>("Context").IsChecked==true,"follow-up draft survives switching");
+                    await Press("WorkChatSend");
+                    await CompleteChat();
+                    Check(Find<TextBlock>("LiveStatus").Text=="" && chat.Engine==null,"follow-up stayed on worker");
+                    Check(context.IsChecked!=true,"sharing a previous exchange requires a new choice each time");
+                    Snapshot(dialog,"worker-followup",490,605);
+                }
                 break;
+            case "invite-wait":
             case "invite":
                 var choices=Find<ComboBox>("Peer");
                 Check(choices?.Items.Contains("studio")==true,"studio is visible before inviting");
                 choices.SelectedItem="studio";
                 Snapshot(dialog,"work-invite",490,360);
                 await Click("Invite");
+                Find<Expander>("PairHelp").IsExpanded=true;
+                Check(Find<TextBox>("PairCommand").Text=="pair desk","worker starts with saved requests only");
+                Find<ComboBox>("Access").SelectedIndex=3;
+                Check(Find<TextBox>("PairCommand").Text=="pair desk both","local routing ID only in worker command");
+                Snapshot(dialog,"worker-invite",490,510);
+                if (mode=="invite-wait") {
+                    dialog.ShowActivated=false;
+                    dialog.Opacity=0;
+                    dialog.Show();
+                    dialog.UpdateLayout();
+                    var cancel=Find<StackPanel>("Content").Children.OfType<StackPanel>()
+                        .SelectMany(row=>row.Children.OfType<Button>()).First(b=>Equals(b.Content,"Cancel"));
+                    var bottom=cancel.TranslatePoint(new Point(0,cancel.ActualHeight),stack).Y;
+                    Check(bottom<=stack.ActualHeight || stack.Children.OfType<ScrollViewer>().Single().ScrollableHeight>0,
+                        "invitation controls fit the window or scroll into view");
+                    Snapshot(dialog,"worker-invite-window",(int)stack.ActualWidth,(int)stack.ActualHeight);
+                    for (int i=0;i<150 && Find<TextBlock>("Code")==null;i++) await Task.Delay(80);
+                    Check(Find<TextBlock>("Code")!=null,"incoming code appeared without a manual refresh");
+                    goto case "code";
+                }
                 break;
             case "compare":
                 await Click("Compare");

@@ -491,6 +491,29 @@ class LiveWire {
         this.directory = directory;
         this.seen = new Set();
     }
+    // Ninja 0.3.1 writes a handoff file before delivery. A directory change
+    // only shortens a wait. The public inbox API remains the source of truth,
+    // including on filesystems without notifications and before first pairing.
+    wait(ms) {
+        if (!this.watcher) {
+            try {
+                const folder = require('node:path').join(this.directory,'handoffs');
+                this.watcher = require('node:fs').watch(folder,{persistent:false},(_,file)=>{
+                    if (!file || file.endsWith('.json')) this.wake?.();
+                });
+                this.watcher.on('error',()=>this.close());
+            } catch { /* polling fallback */ }
+        }
+        return new Promise(resolve=>{
+            const timer=setTimeout(()=>this.wake(),ms);
+            this.wake=()=>{ clearTimeout(timer); this.wake=null; resolve(); };
+        });
+    }
+    close() {
+        this.watcher?.close();
+        this.watcher=null;
+        this.wake?.();
+    }
     send(work, p, frame) {
         const session = this.api.readAgentSession(this.directory);
         requireValid(session?.streamId === work.self && hash(session.room) === work.room &&
@@ -562,10 +585,11 @@ async function liveAsk(input, api, update, signal) {
                 if (frame.type === 'done') { closed=true; return 'done'; }
             }
             if (challenge && work.now-sent>=1500) { send('ping'); sent=work.now; }
-            await new Promise(resolve => setTimeout(resolve,100));
+            await wire.wait(100);
         }
         return 'interrupted';
     } finally {
+        wire.close();
         if (!closed) try { send('cancel'); } catch { /* the host also expires an unanswered lease */ }
     }
 }

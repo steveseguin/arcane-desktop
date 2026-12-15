@@ -10,6 +10,16 @@ namespace ArcaneDesktop
 {
     internal sealed partial class AgentInbox
     {
+        // A hint for visible invitations only. The Node helper still verifies
+        // the session and reads all mail through Ninja's public API.
+        internal DateTime MailChanged {
+            get {
+                try { return Directory.GetLastWriteTimeUtc(Path.Combine(stateDirectory,"handoffs")); }
+                catch (IOException) { return DateTime.MinValue; }
+                catch (UnauthorizedAccessException) { return DateTime.MinValue; }
+            }
+        }
+
         // A second window must never overwrite a newer approval or resurrect a removed key.
         internal static FileStream LockWork(string file) => new FileStream(file+".lock",
             FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None,1,FileOptions.DeleteOnClose);
@@ -18,7 +28,7 @@ namespace ArcaneDesktop
         {
             if (scope==null) throw new IOException("Connect to Ninja first.");
             string path=Path.ChangeExtension(file,".jobs");
-            using (LockWork(path))
+            using (var guard=LockWork(path))
             using (var script=new FileStream(Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".cjs"),
                 FileMode.CreateNew,FileAccess.Write,FileShare.Read,4096,FileOptions.DeleteOnClose))
             using (var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel)) {
@@ -26,6 +36,9 @@ namespace ArcaneDesktop
                 var token=timeout.Token;
                 token.ThrowIfCancellationRequested();
                 var profiles=File.Exists(path) ? PrivateFile.Read(path) : new Dictionary<string,object>();
+                // Live helpers can only return text/status. They never save a journal.
+                // Release the snapshot lock so a different worker can answer in parallel.
+                if (progress!=null) guard.Dispose();
                 // The executable contains the fixed helper. No keys, room names, job
                 // data or user-provided script text go on the command line.
                 // A Windows command line is limited to 32K. Keep the fixed helper

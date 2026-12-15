@@ -36,7 +36,7 @@ Use the exact model ID including case. It must start with a letter or digit and 
 
 ## Pair once, then ask
 
-1. In Desktop 0.9.0 or later open **Apps → Agents → Pair a computer**. Select **studio** and choose **Invite**.
+1. In Desktop 0.9.0 or later open **Apps → Agents → Pair a computer**. If **Paired work** appears instead, use it. Select **studio** and choose **Invite**. In 0.10.0, **Pairing a worker?** shows the exact command for the requester’s Ninja ID. The worker owner chooses permissions.
 2. At the worker terminal wait for `arcane invite`, then type `pair arcane`. On Desktop choose **Refresh**. Compare all four groups in person or by a trusted call. Check the model name. Cancel on a mismatch.
 3. Within ten minutes click **Codes match** in Desktop. At the worker type `confirm arcane` followed by a space and the four matching groups. Refresh Desktop. The paired PC can now request automatic text answers from this model for up to 30 days. Each new computer needs its own confirmation.
 4. Under **New request**, select **studio · AI worker**, enter a short question and choose **Ask worker**. Use **Refresh** to check progress. A connected Ninja peer can still have its worker paused or closed. Wait for **Accepted** or **In progress** before disconnecting. When you reconnect, refresh again to collect the reply.
@@ -54,7 +54,7 @@ Use the same source version on both ends. Choose one of these commands **in plac
 | `pair arcane team` | Also select this worker to write or review with a second worker of the requester’s choice. |
 | `pair arcane both` | Use all three modes. |
 
-**Live answer** uses your local model’s streaming chat API. Keep both sides connected and the requesting window open. The first request reserves the model briefly. A busy or paused worker declines new live turns. The worker sends text updates and stops on cancellation, loss of contact or timeout. A stopped stream never becomes a background job. Live text stays out of the Arcane job journal. Ninja may retain encrypted packets and the local model server can keep logs.
+**Live chat** uses your local model’s streaming chat API. A requester can include the last completed exchange with this same worker in a follow-up. The whole input still has to fit within 2,000 characters. Keep both sides connected and the requesting PC in **Agents**. The first request reserves the model briefly. A busy or paused worker declines new live turns. The worker sends text updates and stops on cancellation, loss of contact or timeout. A stopped stream never becomes a background job. Live text stays out of the Arcane job journal. Ninja may retain encrypted packets and the local model server can keep logs.
 
 **Draft and review** needs two separate worker IDs in the same room. Pair both with the requester using `team` or `both`. Each receives the original question, the other worker’s ID and a key for that job. The writer sends one draft directly to the reviewer. The reviewer sends feedback to the writer and the requester. The writer returns one revision to the requester. Both must accept before the controller can leave. Keep the workers, their sidecars and their models running. A failed or stopped role asks the other to stop too. Drafts and feedback are stored in local journals.
 
