@@ -49,6 +49,7 @@ async def check(directory):
         await received(desk, 6)
         await drive("desk", "result")
         await drive("desk", "result")
+        await drive("desk", "followup")
         print("PASS recovered final answer in a fresh controller, repeated refresh")
 
 

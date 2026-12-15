@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Automation;
 
 namespace ArcaneDesktop
 {
@@ -78,13 +79,18 @@ namespace ArcaneDesktop
             AppCount();
         }
 
+        Window AppWindow(string title) => new Window {
+            Owner=Window.IsLoaded ? Window : null,Title=title,Icon=Window.Icon,Width=Math.Min(500,SystemParameters.WorkArea.Width-16),
+            MaxHeight=Math.Min(620,SystemParameters.WorkArea.Height-20),SizeToContent=SizeToContent.Height,
+            ResizeMode=ResizeMode.NoResize,Background=Window.Background,Foreground=Brush("Ink"),
+            WindowStartupLocation=WindowStartupLocation.CenterOwner,ShowInTaskbar=false,FontSize=14,UseLayoutRounding=true
+        };
+
         Window AppDialog(string title,out StackPanel stack)
         {
             stack=new StackPanel {Margin=new Thickness(24)};
-            var dialog=new Window {Owner=Window.IsLoaded ? Window : null,Title=title,Icon=Window.Icon,Width=500,MaxHeight=Math.Min(620,SystemParameters.WorkArea.Height-20),
-                SizeToContent=SizeToContent.Height,ResizeMode=ResizeMode.NoResize,Background=Window.Background,
-                WindowStartupLocation=WindowStartupLocation.CenterOwner,ShowInTaskbar=false,FontSize=14,
-                Content=new ScrollViewer {Content=stack,Background=Window.Background,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
+            var dialog=AppWindow(title);
+            dialog.Content=new ScrollViewer {Content=stack,Background=Window.Background,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
             stack.Children.Add(new TextBlock {Text=title,FontSize=22,FontWeight=FontWeights.SemiBold});
             dialog.PreviewKeyDown+=(_,e)=>{ if (e.Key==System.Windows.Input.Key.Escape) dialog.Close(); };
             return dialog;
@@ -99,76 +105,108 @@ namespace ArcaneDesktop
 
         static TextBox AppField(StackPanel stack,int height=36)
         {
-            var box=new TextBox {Height=height,Padding=new Thickness(6),TextWrapping=TextWrapping.Wrap,
+            var box=new TextBox {Height=height,Padding=new Thickness(7),TextWrapping=TextWrapping.Wrap,
+                BorderBrush=System.Windows.Media.Brushes.LightSteelBlue,VerticalContentAlignment=height>36 ? VerticalAlignment.Top : VerticalAlignment.Center,
                 VerticalScrollBarVisibility=ScrollBarVisibility.Auto,AcceptsReturn=height>36,MaxLength=16384};
             stack.Children.Add(box);
             return box;
         }
 
-        Button AppAction(StackPanel stack,string title,Action action,bool primary=false)
+        Button AppAction(Panel stack,string title,Action action=null,bool primary=false)
         {
             var button=new Button { Content=title,Style=(Style)Window.FindResource(primary ? (object)"Primary" : typeof(Button)) };
-            button.Click+=(_,e)=>action();
+            if (action!=null) button.Click+=(_,e)=>action();
             stack.Children.Add(button);
-            return button;
-        }
-
-        Button AppHeaderAction(StackPanel stack,string label,Action action)
-        {
-            var heading=(TextBlock)stack.Children[0];
-            stack.Children.Remove(heading);
-            var header=new DockPanel();
-            var links=new StackPanel();
-            DockPanel.SetDock(links,Dock.Right);
-            header.Children.Add(links);
-            header.Children.Add(heading);
-            heading.VerticalAlignment=VerticalAlignment.Center;
-            stack.Children.Insert(0,header);
-            var button=AppAction(links,label,action);
-            button.Foreground=Brush("Violet");
             return button;
         }
 
         internal Window AppLibrary(string initial=null)
         {
-            var dialog=AppDialog("Apps",out var stack);
-            AppHeaderAction(stack,"Agents…",()=>{ dialog.Close(); AgentDialog().ShowDialog(); });
-            AppHint(stack,"Mention an app by name in chat or voice. Use “then” to ask for another action.");
+            var ui=new AppPages(this);
             var found=AppDiscovery.Installed();
-            var list=new ComboBox {Padding=new Thickness(7)};
-            stack.Children.Add(list);
+            void Home() {
+                var panel=new StackPanel {Name="AppsHome"};
+                ui.Show("Apps",panel);
+                var add=AppAction(ui.Actions,"＋ Add an app",()=>Setup(null));
+                add.Name="AddApp";
+                add.Foreground=Brush("Violet");
+                AppEntry(panel,"Agents","Send a message or pair two computers.","\uE716",
+                    ()=>AgentPage(ui,Home)).Name="OpenAgents";
+                panel.Children.Add(new TextBlock {Text="Use in chat",FontSize=16,FontWeight=FontWeights.SemiBold,
+                    Margin=new Thickness(0,14,0,0)});
+                AppHint(panel,"Enable an app, then mention its name in chat or by voice.");
+                foreach (string key in profiles.Keys.Union(found.Keys,StringComparer.OrdinalIgnoreCase)
+                    .OrderByDescending(k=>EnabledApp(k)!=null)) {
+                    bool active=EnabledApp(key)!=null;
+                    bool local=found.ContainsKey(key) && (!profiles.ContainsKey(key) || string.IsNullOrEmpty(profiles[key]));
+                    var item=AppEntry(panel,key,key==AppGuide.Social ? "Live chat, sources and questions" : null,
+                        key==AppGuide.Social ? "\uE8F2" : key=="Microsoft Learn" || key=="OpenAI Docs" ? "\uE82D" : "\uE74C",
+                        ()=>Setup(key),active ? "On" : local ? "Found on PC" : "Off");
+                    item.Tag=key;
+                }
+            }
+            void Setup(string key) {
+                AppSettings(ui,key,found,Home,Setup);
+            }
+            if (initial==null) Home(); else Setup(initial);
+            return ui.Dialog;
+        }
+
+        void AppSettings(AppPages ui,string key,IDictionary<string,string> found,Action home,Action<string> reload)
+        {
+            var dialog=ui.Dialog;
+            var stack=new StackPanel();
+            bool add=key==null;
+            string setup=null;
+            bool savedSetup=!add && profiles.TryGetValue(key,out setup);
+            bool detected=!add && string.IsNullOrEmpty(setup) && found.TryGetValue(key,out setup);
+            var current=add ? null : EnabledApp(key);
+            bool active=current!=null;
+            ui.Show(add ? "Add an app" : key,stack,home);
+            if (add) AppHint(stack,"App name");
             var name=AppField(stack);
+            name.Name="AppName";
+            name.Text=key ?? "";
+            name.Visibility=add ? Visibility.Visible : Visibility.Collapsed;
+            AutomationProperties.SetName(name,"App name");
             var hint=AppHint(stack,"");
             var fields=new StackPanel();
             var config=AppField(fields,76);
+            config.Name="AppSetup";
+            config.Text=setup ?? "";
+            var initialSetup=config.Text;
+            AutomationProperties.SetName(config,"MCP setup or address");
             var connection=new Expander {Header="Connection settings",Content=fields};
             stack.Children.Add(connection);
             var status=AppHint(stack,"");
+            void ShowError(string reason) {
+                status.Text=reason;
+                status.Foreground=System.Windows.Media.Brushes.Firebrick;
+                status.BringIntoView();
+            }
             var watch=AppAction(stack,"Watch for questions…",()=>{
                 dialog.Close();
-                OfferQuestions();
+                if (!dialog.IsVisible) OfferQuestions();
             });
             var buttons=new StackPanel {Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
             stack.Children.Add(buttons);
-            void Reload(string select) {
-                list.ItemsSource=profiles.Keys.Union(found.Keys,StringComparer.OrdinalIgnoreCase).Concat(new[]{"＋ Add an app"}).ToArray();
-                list.SelectedItem=select;
-            }
             var remove=AppAction(buttons,"Forget",()=>{
+                if (!ui.Leave()) return;
                 try {
                     SaveApp(name.Text,null,true);
-                    Reload(AppGuide.Social);
-                } catch (Exception ex) {status.Text=ex.Message;}
+                    home();
+                } catch (Exception ex) { ShowError(ex.Message); }
             });
             var off=AppAction(buttons,"Turn off",()=>{
-                try { SaveApp(name.Text,null); Reload(name.Text); }
-                catch (Exception ex) {status.Text=ex.Message;}
+                if (!ui.Leave()) return;
+                try { SaveApp(name.Text,null); reload(key); }
+                catch (Exception ex) { ShowError(ex.Message); }
             });
-            AppAction(buttons,"Done",dialog.Close);
+            ui.HasDraft=()=>config.Text!=initialSetup || (add && !string.IsNullOrEmpty(name.Text));
             var enable=AppAction(buttons,"Enable",()=>{
                 try {
                     var app=AppProfile.Parse(name.Text,config.Text);
-                    if (name.IsVisible && profiles.ContainsKey(app.Name)) throw new ArgumentException("This name is already in use.");
+                    if (add && (profiles.ContainsKey(app.Name) || found.ContainsKey(app.Name))) throw new ArgumentException("This name is already in use.");
                     string warning=app.Url==null ? "Only enable a program you trust. Arcane will launch this program with your Windows permissions when you mention it." :
                         "Arcane will contact this address when you mention this app. Approved tool arguments go to this server.";
                     // The target is displayed separately from the untrusted setup text.
@@ -199,41 +237,32 @@ namespace ArcaneDesktop
                     app.Remember=remember.IsChecked==true;
                     app.TrustedReads=trust.IsChecked==true;
                     SaveApp(app.Name,app);
+                    ui.HasDraft=null;
                     dialog.Close();
                     Notice(app.Name+" is on. Mention "+app.Name+" in your question to use it.",true);
-                } catch (Exception ex) { status.Text=ex.Message; }
+                } catch (Exception ex) { connection.IsExpanded=true; ShowError(ex.Message); }
             },true);
-            list.SelectionChanged+=(_,e)=>{
-                if (!(list.SelectedItem is string key)) return;
-                bool savedSetup=profiles.TryGetValue(key,out string setup);
-                bool detected=string.IsNullOrEmpty(setup) && found.TryGetValue(key,out setup);
-                bool add=!savedSetup && !detected;
-                name.Visibility=add ? Visibility.Visible : Visibility.Collapsed;
-                name.Text=add ? "" : key;
-                name.ToolTip="App name";
-                config.Text=setup ?? "";
-                var current=EnabledApp(key);
-                bool active=current!=null;
-                watch.Visibility=key==AppGuide.Social && current?.Program!=null && server==null && watching==null ?
-                    Visibility.Visible : Visibility.Collapsed;
-                connection.IsExpanded=string.IsNullOrEmpty(setup);
-                connection.Header=connection.IsExpanded ? "Paste MCP setup or address" : "Connection settings";
-                hint.Text=key==AppGuide.Social ? (connection.IsExpanded ?
-                    "In SSNapp, turn on File → Local AI / Automation and restart. Choose Copy MCP Setup there, then paste it below." :
-                    "Try “Check SSNapp status, then list my sources.”") :
-                    add ? "Give the app a name. Paste one MCP server below without keys or passwords." :
-                    "Try “Ask "+key+" about microphone settings.”";
-                if (!add && key!="Microsoft Learn" && key!="OpenAI Docs" && key!=AppGuide.Social)
-                    hint.Text="Mention "+key+" by name in your request.";
-                status.Text=active ? (current.Remember ? "On · Remembered" : "On · This session")+
-                    (current.TrustedReads ? " · Trusted reads" : " · Ask every time") :
-                    detected ? "Found on this PC · Off until you enable it" : "Off · Only add apps you trust.";
-                enable.Content=active ? "Update" : "Enable";
-                off.Visibility=active ? Visibility.Visible : Visibility.Collapsed;
-                remove.Visibility=!savedSetup || key=="Microsoft Learn" || key=="OpenAI Docs" || key==AppGuide.Social ? Visibility.Collapsed : Visibility.Visible;
-            };
-            Reload(initial ?? enabledApps.FirstOrDefault()?.Name ?? AppGuide.Social);
-            return dialog;
+            watch.Visibility=key==AppGuide.Social && current?.Program!=null && server==null && watching==null ?
+                Visibility.Visible : Visibility.Collapsed;
+            connection.IsExpanded=string.IsNullOrEmpty(setup);
+            connection.Header=connection.IsExpanded ? "Paste MCP setup or address" : "Connection settings";
+            hint.Text=key==AppGuide.Social ? (connection.IsExpanded ?
+                "In SSNapp, turn on File → Local AI / Automation and restart. Choose Copy MCP Setup and paste it below." :
+                "Try “Check SSNapp status, then list my sources.”") :
+                add ? "Paste one MCP server below. Leave out keys and passwords." :
+                key=="Microsoft Learn" || key=="OpenAI Docs" ? "Try “Ask "+key+" about microphone settings.”" :
+                "Mention "+key+" by name in your request.";
+            status.Text=active ? (current.Remember ? "On · Remembered" : "On · This session")+
+                (current.TrustedReads ? " · Trusted reads" : " · Ask every time") :
+                detected ? "Found on this PC · Off until you enable it" : "Only enable apps you trust.";
+            enable.Content=active ? "Update" : "Enable";
+            enable.Name="EnableApp";
+            void Ready() => enable.IsEnabled=!string.IsNullOrWhiteSpace(name.Text) && !string.IsNullOrWhiteSpace(config.Text);
+            name.TextChanged+=(_,e)=>Ready();
+            config.TextChanged+=(_,e)=>Ready();
+            Ready();
+            off.Visibility=active ? Visibility.Visible : Visibility.Collapsed;
+            remove.Visibility=!savedSetup || key=="Microsoft Learn" || key=="OpenAI Docs" || key==AppGuide.Social ? Visibility.Collapsed : Visibility.Visible;
         }
 
         internal void EnableApp(AppProfile app)

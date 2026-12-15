@@ -64,6 +64,7 @@ internal static partial class Smoke
         var gen = new Generation { SystemPrompt = "Return a JSON object with an integer answer.", Temperature = .25,
             Seed = 42, TopP = .9, TopK = 40, MinP = .05, Penalty = 1.05, Format = "JSON schema", SchemaText = schema };
         chat.EditOptions(gen,256);
+        Check(((Expander)chat.Window.FindName("Sampling")).IsExpanded,"active sampling settings are visible");
         chat.ApplyOptions();
         Check(chat.Options.Seed == 42 && chat.Options.Structured, "sampling and schema form");
         chat.Prompt.Text = "What is 2 + 2? Return JSON.";
@@ -73,6 +74,7 @@ internal static partial class Smoke
             "real worker structured sampling " + notice.Text);
         chat.SelectChat(new List<Turn>());
         chat.EditOptions(new Generation { Thinking = caps.Thinking ? "Off" : "Auto" },256);
+        Check(!((Expander)chat.Window.FindName("Sampling")).IsExpanded,"default sampling stays collapsed");
         chat.ApplyOptions();
         chat.Prompt.Text = "What is 2 + 2? Reply with just the number.";
         await chat.Send();

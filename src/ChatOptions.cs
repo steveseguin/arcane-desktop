@@ -201,7 +201,8 @@ namespace ArcaneDesktop
             think.SelectedItem = caps.Thinking ? opt.Thinking : "Auto";
             Get<TextBox>("Schema").Text = opt.SchemaText.Length > 0 ? opt.SchemaText :
                 "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}},\"required\":[\"answer\"],\"additionalProperties\":false}";
-            Get<StackPanel>("Sampling").IsEnabled = caps.Sampling;
+            Get<Expander>("Sampling").Visibility=caps.Sampling ? Visibility.Visible : Visibility.Collapsed;
+            Get<Expander>("Sampling").IsExpanded=caps.Sampling && opt.Sampling;
             var sample = caps.Sampling ? opt : new Generation();
             void Number(string id, object n) => Get<TextBox>(id).Text = Convert.ToString(n, CultureInfo.InvariantCulture);
             Number("Temperature", sample.Temperature);
@@ -211,6 +212,7 @@ namespace ArcaneDesktop
             Number("Penalty", sample.Penalty);
             Number("Seed", sample.Seed);
             Get<Expander>("ToolArea").Visibility = caps.Tools ? Visibility.Visible : Visibility.Collapsed;
+            Get<Expander>("ToolArea").IsExpanded=caps.Tools && opt.ToolText.Length>0;
             Check("Resume").Visibility=server?.CanResume==true ? Visibility.Visible : Visibility.Collapsed;
             Check("Resume").IsChecked=opt.Resume;
             Get<TextBox>("Tools").Text = caps.Tools ? opt.ToolText : "";

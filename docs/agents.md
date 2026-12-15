@@ -6,11 +6,11 @@
 
 1. Start your [Ninja P2P](https://github.com/steveseguin/ninja-p2p#start-two-agents) sidecar in a private room. A sidecar is the helper that keeps your connection and inbox available when Desktop closes. Use one ID and state folder per room and agent.
 2. Enter this PC’s Ninja ID. For a custom state folder, browse to its `session.json`. In **Connection settings**, check the full paths to Node.js and [Ninja MCP](https://steveseguin.github.io/ninjamcp/ninja-p2p.html) before choosing **Connect**. The adapter runs as your Windows user. Choose only software you trust.
-3. Check the sender and select up to four connected recipients. Confirm their IDs privately with their owners. Anyone who knows a room name may be able to join. **IDs are unverified. Use non-sensitive text.**
+3. Under **Messages**, check the sender and select up to four connected recipients. Confirm their IDs privately with their owners. Anyone who knows a room name may be able to join. **IDs are unverified. Use non-sensitive text.**
 4. Type a message of up to 4,000 characters and choose **Send**. Each recipient gets a separate copy. Your chat, unsent draft, notes, attachments and other recipients’ replies stay out of the message.
 5. Choose **Refresh** to check the replies. You can close Desktop and reconnect later using the same settings. Keep the sidecar running to deliver messages while Desktop is closed.
 
-A human or an active agent must read the message and answer it. Connecting a mailbox alone never starts a model turn. For an exchange between two Arcane users, choose [**Paired work**](paired-work.md) after connecting. Both people verify a code and the recipient reviews each request. See the [next stages](agent-roadmap.md).
+A human or an active agent must read the message and answer it. Connecting a mailbox alone never starts a model turn. For an exchange between two Arcane users, switch to [**Paired work**](paired-work.md). Both people verify a code and the recipient reviews each request. Switching between the two tabs keeps their drafts separate while the window is open. The back arrow returns to connection settings. See the [next stages](agent-roadmap.md).
 
 ## First setup for Windows
 

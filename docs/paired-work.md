@@ -16,14 +16,16 @@ Pairing is specific to these profiles and this room. The confirmation compares k
 | Person | What to do |
 | --- | --- |
 | Requester | Under **New request**, check the selected computer. Type a question and choose **Send request**. Only the typed request and job metadata travel. Your conversation, files, camera, microphone and tools stay out of it. |
-| Recipient | Choose **Refresh** and review the exact request. Choose **Decline** or **Accept**. **Start** optionally marks that you are working. Type your answer and choose **Send reply**, or choose **Can’t finish**. |
+| Recipient | Choose **Refresh** and review the exact request. Choose **Decline** or **Accept**. **Mark in progress** lets the requester know you’ve started. Type your answer and choose **Send reply**. Use **•••** to stop or report that you can’t finish. |
 | Requester | Choose **Refresh** for the latest confirmed state. **Awaiting acceptance** means the other app has the request. **Accepted** requires the other person's decision. **Finished** shows the answer they reported. Verify it before relying on it. |
 
 Each request has one reply, up to 2,000 characters each way, and a deadline of 24 hours or the end of the pairing, whichever comes first. Up to 24 invitations and pairings and 64 retained jobs fit in a profile. Use only test data during this preview.
 
 **Offline work** — Once accepted, a request is saved locally. You can reopen the same profile and submit your answer with both sidecars stopped if their session files still exist. Restart Ninja in the same room and refresh on both devices to deliver and collect outstanding work. An unsent reply draft lasts only while that window is open. If delivery is uncertain, refresh before sending again. A fresh **Send request** creates a separate job.
 
-**Stop** — A requester sees **Stop requested** until the other computer processes the request. It may have already finished. A disconnected PC cannot receive a stop immediately. Expired work cannot be accepted or answered. The receiving PC reconciles deadlines when it next opens or refreshes the screen.
+**Request stop** — A requester sees **Stop requested** until the other computer processes the request. It may have already finished. A disconnected PC cannot receive a stop immediately. Expired work cannot be accepted or answered. The receiving PC reconciles deadlines when it next opens or refreshes the screen.
+
+Active requests appear first. Expand **Past requests** to read earlier replies. You can switch to **Messages** and back without losing an unsent reply. Refreshing also preserves the text.
 
 ## Manage a pairing
 

@@ -12,18 +12,19 @@ namespace ArcaneDesktop
 {
     internal sealed partial class ChatWindow
     {
-        internal Window AgentDialog()
+        void AgentPage(AppPages ui,Action home)
         {
-            var dialog=AppDialog("Agents",out var stack);
+            var dialog=ui.Dialog;
+            var setup=new StackPanel();
+            ui.Show("Agents",setup,home);
             string file=Path.ChangeExtension(settings.ServicePath,".agents");
             AgentInbox inbox;
             try { inbox=new AgentInbox(file); }
             catch (Exception) {
-                AppHint(stack,"Can’t read the saved connection. Reset it to connect again.");
+                AppHint(setup,"Can’t read the saved connection. Choose Forget to reset it.");
                 inbox=null;
             }
-            var setup=new StackPanel();
-            stack.Children.Add(setup);
+
             TextBox PathField(StackPanel parent,string title,string initial,string name,string filename) {
                 AppHint(parent,title);
                 var row=new DockPanel();
@@ -48,37 +49,79 @@ namespace ArcaneDesktop
                 AutomationProperties.SetName(browse,"Find "+filename);
                 return field;
             }
-            AppHint(setup,"Send a message without loading a model. Start Ninja P2P in a private room first.");
+            AppHint(setup,"Start Ninja P2P in a private room. No model is needed.");
             var folder=PathField(setup,"Your Ninja ID or session folder",inbox?.Folder,"AgentFolder","session.json");
             var paths=new StackPanel();
             var details=new Expander {Header="Connection settings",Content=paths,IsExpanded=!File.Exists(file),Margin=new Thickness(0,12,0,0)};
             setup.Children.Add(details);
             var node=PathField(paths,"Node.js 20 or later",inbox?.Node,"AgentNode","node.exe");
             var adapter=PathField(paths,"Ninja MCP adapter",inbox?.Adapter,"AgentAdapter","vdo-mcp-p2p.js");
-            AppHint(setup,"Connect runs the selected Ninja script as you. Use a trusted installation. Arcane saves these paths and the last 16 request references on this PC.");
+            AppHint(setup,"Connect runs the adapter with your Windows permissions. Use a trusted installation. Arcane saves these paths and the last 16 request references on this PC.");
             var actions=new StackPanel {Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
             setup.Children.Add(actions);
-            AppAction(actions,"Setup guide ↗",()=>Browse("https://github.com/steveseguin/arcane-desktop/blob/main/docs/agents.md"));
-            var page=new StackPanel {Visibility=Visibility.Collapsed};
-            stack.Children.Add(page);
+            AppAction(ui.Actions,"Setup guide ↗",()=>Browse("https://github.com/steveseguin/arcane-desktop/blob/main/docs/agents.md")).Foreground=Brush("Violet");
+            var page=new StackPanel();
+            var jobs=new StackPanel();
+            TextBox message=null;
+            var error=AppHint(setup,"");
+            error.Visibility=Visibility.Collapsed;
+            error.Foreground=System.Windows.Media.Brushes.Firebrick;
+            error.Name="ConnectionError";
+            void ShowError(string reason) {
+                error.Text=reason;
+                error.Foreground=System.Windows.Media.Brushes.Firebrick;
+                error.Visibility=Visibility.Visible;
+                error.BringIntoView();
+            }
+            var tabs=new DockPanel {Margin=new Thickness(24,5,24,5)};
+            var bar=new System.Windows.Controls.Primitives.UniformGrid {Rows=1,Columns=2};
+            var background=new Border {Background=Brush("Pale"),Padding=new Thickness(3),CornerRadius=new CornerRadius(11),Child=bar};
+            tabs.Children.Add(background);
+            var messages=AppAction(bar,"Messages");
+            var work=AppAction(bar,"Paired work");
+            messages.Name="AgentMessages";
+            work.Name="AgentWork";
+            bool paired=false,connected=false;
+            var drafts=new System.Collections.Generic.Dictionary<string,string>();
+            var readWork=PairedWork(ui,inbox,jobs,drafts);
+            void Switch(bool showWork) {
+                if (ui.Busy || showWork==paired) return;
+                paired=showWork;
+                OpenTab();
+                if (paired) _=readWork();
+            }
+            void OpenTab() {
+                ui.Show("Agents",paired ? jobs : page,()=>AgentPage(ui,home),tabs);
+                ui.HasDraft=()=>!string.IsNullOrWhiteSpace(message.Text) || drafts.Values.Any(t=>!string.IsNullOrWhiteSpace(t));
+                foreach (var tab in new[]{messages,work}) {
+                    bool current=(tab==work)==paired;
+                    tab.Background=current ? System.Windows.Media.Brushes.White : System.Windows.Media.Brushes.Transparent;
+                    tab.Foreground=Brush(current ? "Violet" : "Muted");
+                    tab.FontWeight=current ? FontWeights.SemiBold : FontWeights.Normal;
+                    tab.Padding=new Thickness(11,6,11,6);
+                    AutomationProperties.SetItemStatus(tab,current ? "Selected" : "");
+                }
+                var refresh=AppAction(ui.Actions,"Refresh",async ()=>{ if (paired) await readWork(); else await RunAgents(false); });
+                refresh.Name=paired ? "WorkRefresh" : "AgentRefresh";
+                refresh.Foreground=Brush("Violet");
+            }
             var identity=AppHint(page,"");
             var people=new StackPanel {Name="AgentPeers"};
             page.Children.Add(new ScrollViewer {Content=people,MaxHeight=110,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
             var selected=new TextBlock {TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.SemiBold};
             page.Children.Add(selected);
-            AppHint(page,"Only this message is shared. Verify the selected IDs with their owners before sending.");
-            var message=AppField(page,78);
+            AppHint(page,"Verify IDs with their owners. Use Paired work to compare codes.");
+            message=AppField(page,78);
             message.Name="AgentMessage";
             AutomationProperties.SetName(message,"Message to selected agents");
             message.MaxLength=AgentInbox.MaxText;
             var buttons=new StackPanel {Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,9,0,0)};
             page.Children.Add(buttons);
-            AppAction(buttons,"Paired work…",()=>WorkDialog(inbox,dialog).ShowDialog()).Foreground=Brush("Violet");
-            var notice=AppHint(stack,"");
+            var notice=AppHint(page,"");
             notice.Margin=new Thickness(0,4,0,6);
             notice.Name="AgentNotice";
             var recent=new StackPanel {Name="AgentRecent"};
-            stack.Children.Add(recent);
+            page.Children.Add(recent);
             Button send=null;
             string[] Selection() => people.Children.OfType<CheckBox>().Where(c=>c.IsChecked==true).Select(c=>(string)c.Tag).ToArray();
             void Update() {
@@ -91,15 +134,16 @@ namespace ArcaneDesktop
                 foreach (var choice in people.Children.OfType<CheckBox>())
                     choice.IsEnabled=count<AgentInbox.MaxPeers || choice.IsChecked==true;
             }
-            void ShowInbox() {
-                setup.Visibility=Visibility.Collapsed;
-                page.Visibility=Visibility.Visible;
-                identity.Text="Sending as "+inbox.Sender+"  ·  "+(!inbox.Online ? "Ninja is offline. Check your sidecar and refresh." :
+            void ShowInbox(bool keepSelection=false) {
+                var chosen=keepSelection ? Selection() : Array.Empty<string>();
+                if (chosen.Except(inbox.Peers).Any()) chosen=Array.Empty<string>();
+                identity.Text="Sending as "+inbox.Sender+"  ·  "+(!inbox.Online ? "Ninja is offline. Restart it and refresh." :
                     inbox.Peers.Length==0 ? "No agents available. Check the room and refresh." : "Choose up to four agents");
+                message.IsEnabled=inbox.Peers.Length>0 || message.Text.Length>0;
                 people.Children.Clear();
                 foreach (var id in inbox.Peers) {
                     var choice=new CheckBox {Content=new TextBlock {Text=id,TextWrapping=TextWrapping.Wrap,MaxWidth=384},
-                        Tag=id,Margin=new Thickness(0,3,0,3)};
+                        Tag=id,IsChecked=chosen.Contains(id),Margin=new Thickness(0,3,0,3)};
                     AutomationProperties.SetName(choice,id);
                     choice.Click+=(_,e)=>Update();
                     people.Children.Add(choice);
@@ -118,41 +162,42 @@ namespace ArcaneDesktop
                         FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap});
                     recent.Children.Add(row);
                     if (!string.IsNullOrEmpty(ticket.Reply))
-                        recent.Children.Add(new TextBox {Text=ticket.Reply,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,
-                            Padding=new Thickness(7),MaxHeight=116,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
+                        recent.Children.Add(AppResult(ticket.Reply));
                 }
             }
 
-            var closed=new CancellationTokenSource();
-            bool sending=false;
-            dialog.Closing+=(_,e)=>{ if (sending) e.Cancel=true; };
-            dialog.Closed+=(_,e)=>{ closed.Cancel(); closed.Dispose(); };
             async Task RunAgents(bool submit) {
-                if (!stack.IsEnabled) return;
+                if (ui.Busy) return;
                 string[] recipients=submit ? Selection() : Array.Empty<string>();
                 string request=message.Text;
-                bool first=setup.Visibility==Visibility.Visible;
-                sending=submit;
-                stack.IsEnabled=false;
-                notice.Text=submit ? "Sending…" : "Checking Ninja…";
+                bool first=!connected;
+                ui.Sending=submit;
+                ui.Busy=true;
+                var feedback=first ? error : notice;
+                feedback.Visibility=Visibility.Visible;
+                feedback.Foreground=Brush("Muted");
+                feedback.Text=submit ? "Sending…" : "Checking Ninja…";
                 try {
                     if (first) {
                         try { inbox.Configure(node.Text,adapter.Text,folder.Text); }
-                        catch (ArgumentException ex) { details.IsExpanded=true; notice.Text=ex.Message; return; }
+                        catch (ArgumentException ex) { details.IsExpanded=true; ShowError(ex.Message); return; }
                     }
-                    using (var stop=CancellationTokenSource.CreateLinkedTokenSource(closed.Token)) {
+                    using (var stop=CancellationTokenSource.CreateLinkedTokenSource(ui.Closed)) {
                         stop.CancelAfter(TimeSpan.FromSeconds(15));
                         await Task.Run(()=>inbox.Sync(recipients,request,stop.Token));
                     }
-                    if (closed.IsCancellationRequested) return;
-                    ShowInbox();
+                    if (ui.Closed.IsCancellationRequested) return;
+                    if (first) { connected=true; OpenTab(); }
+                    ShowInbox(!submit);
                     if (submit) message.Clear();
                     notice.Text=submit ? "Queued. Refresh to check for replies." : "";
+                    notice.Visibility=submit ? Visibility.Visible : Visibility.Collapsed;
+                    recent.Margin=new Thickness(0,submit ? 0 : 12,0,0);
                 } catch (Exception) {
-                    if (closed.IsCancellationRequested) return;
+                    if (ui.Closed.IsCancellationRequested) return;
                     if (first) {
                         details.IsExpanded=true;
-                        notice.Text="Can’t connect. Check Node, the Ninja packages and your session.";
+                        ShowError("Can’t connect. Check Node, the Ninja packages and your session.");
                     }
                     else {
                         ShowInbox();
@@ -162,28 +207,29 @@ namespace ArcaneDesktop
                         notice.Text=submit ? "Send interrupted. Check recent requests and Ninja, then refresh." :
                             "Can’t check Ninja. Showing previous information. Refresh or reopen Agents.";
                     }
-                } finally { stack.IsEnabled=true; sending=false; }
+                } finally { ui.Busy=ui.Sending=false; }
             }
             if (File.Exists(file)) {
                 AppAction(actions,"Forget",()=>{
                     if (MessageBox.Show(dialog,"Remove all local agent connections, pairing keys, jobs and recent requests? Messages and work on other computers will remain.",
                         "Forget agents",MessageBoxButton.OKCancel,MessageBoxImage.Question)!=MessageBoxResult.OK) return;
                     try {
-                        var jobs=Path.ChangeExtension(file,".jobs");
-                        using (AgentInbox.LockWork(jobs)) { File.Delete(jobs); File.Delete(file); }
+                        var path=Path.ChangeExtension(file,".jobs");
+                        using (AgentInbox.LockWork(path)) { File.Delete(path); File.Delete(file); }
                         dialog.Close();
                     }
-                    catch (Exception) { notice.Text="Couldn’t remove the saved connection."; }
+                    catch (Exception) { ShowError("Couldn’t remove the saved connection. Close any other Arcane window and try again."); }
                 });
             }
+            messages.Click+=(_,e)=>Switch(false);
+            work.Click+=(_,e)=>Switch(true);
             var connect=AppAction(actions,"Connect",async ()=>await RunAgents(false),true);
             connect.Name="AgentConnect";
             connect.IsEnabled=inbox!=null;
-            AppAction(buttons,"Refresh",async ()=>await RunAgents(false)).Name="AgentRefresh";
+
             send=AppAction(buttons,"Send",async ()=>await RunAgents(true),true);
             send.Name="AgentSend";
             message.TextChanged+=(_,e)=>Update();
-            return dialog;
         }
     }
 }

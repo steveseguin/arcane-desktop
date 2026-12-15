@@ -2,7 +2,6 @@ using ArcaneDesktop;
 using System;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -14,12 +13,22 @@ internal static partial class Smoke
         const string prompt="Which day works for the school fair?";
         const string reply="Saturday works for us. 🎈";
         var prefs=new Preferences(Path.Combine(folder,"work.txt"),@"Software\ArcaneNoInstallTest");
-        var inbox=new AgentInbox(Path.ChangeExtension(prefs.ServicePath,".agents"));
-        inbox.Configure(node,adapter,folder);
-        await Task.Run(()=>inbox.Sync(Array.Empty<string>(),"",CancellationToken.None));
         var chat=new ChatWindow(prefs);
-        var dialog=chat.WorkDialog(inbox,chat.Window);
-        var stack=(StackPanel)((ScrollViewer)dialog.Content).Content;
+        var dialog=chat.AppLibrary();
+        var stack=(DockPanel)dialog.Content;
+        T Control<T>(string name) where T:FrameworkElement => (T)LogicalTreeHelper.FindLogicalNode(dialog,name);
+        async Task Press(string name) {
+            Control<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for (int i=0;!stack.IsEnabled && i<800;i++) await Task.Delay(25);
+            if (!stack.IsEnabled) throw new Exception("Timeout "+name);
+        }
+        await Press("OpenAgents");
+        Control<TextBox>("AgentFolder").Text=folder;
+        Control<TextBox>("AgentNode").Text=node;
+        Control<TextBox>("AgentAdapter").Text=adapter;
+        await Press("AgentConnect");
+        Control<TextBox>("AgentMessage").Text="Unsent ordinary message";
+        await Press("AgentWork");
         T Find<T>(string name) where T:FrameworkElement => (T)LogicalTreeHelper.FindLogicalNode(dialog,"Work"+name);
         bool Heading(string text) => Find<StackPanel>("Content").Children.OfType<TextBlock>().Any(t=>t.Text.Contains(text));
         bool Message(string text) => Find<StackPanel>("Content").Children.OfType<TextBox>().Any(t=>t.IsReadOnly && t.Text==text);
@@ -31,7 +40,7 @@ internal static partial class Smoke
             var notice=Find<TextBlock>("Notice").Text;
             if (!stack.IsEnabled || !notice.StartsWith("Refresh to check")) throw new Exception(name+" failed. "+notice);
         }
-        await Click("Refresh");
+        Check(Find<StackPanel>("Content")?.IsEnabled==true,"open paired work from the same window");
         switch (mode) {
             case "invite":
                 var choices=Find<ComboBox>("Peer");
@@ -41,7 +50,7 @@ internal static partial class Smoke
                 break;
             case "compare":
                 await Click("Compare");
-                Snapshot(dialog,"work-compare",490,453);
+                Snapshot(dialog,"work-compare",490,474);
                 goto case "code";
             case "code":
                 Console.WriteLine("MATCH "+Find<TextBlock>("Code").Text);
@@ -51,18 +60,27 @@ internal static partial class Smoke
                 break;
             case "request":
                 Find<TextBox>("Text").Text=prompt;
+                await Click("Refresh");
+                Check(Find<TextBox>("Text").Text==prompt && Find<Button>("Send").IsEnabled,
+                    "request draft and intended computer survive refresh");
+                Snapshot(dialog,"work-request",490,470);
                 await Click("Send");
                 Check(Heading("Awaiting review") && Message(prompt),"sent request is awaiting review");
                 break;
             case "review":
                 Check(Heading("Needs your review") && Message(prompt),"paired request needs local acceptance");
-                Snapshot(dialog,"work-review",490,335);
+                Snapshot(dialog,"work-review",490,415);
                 await Click("Accept");
                 Check(Heading("Accepted"),"explicit user action accepts exactly one request");
                 break;
             case "finish":
                 Check(Heading("Accepted") && Message(prompt),"request and acceptance survived offline restart");
                 Find<TextBox>("Reply").Text=reply;
+                await Press("AgentMessages");
+                Check(Control<TextBox>("AgentMessage").Text=="Unsent ordinary message","ordinary message preserved separately");
+                await Press("AgentWork");
+                Check(Find<TextBox>("Reply").Text==reply,"paired work draft survives changing tabs");
+                Snapshot(dialog,"work-reply",490,531);
                 await Click("Start");
                 Check(Heading("In progress") && Find<TextBox>("Reply").Text==reply,"Start preserves the pending reply");
                 await Click("Finish");
@@ -70,7 +88,21 @@ internal static partial class Smoke
                 break;
             case "result":
                 Check(Heading("Finished") && Message(prompt) && Message(reply),"fresh controller recovered result");
-                Snapshot(dialog,"work-result",490,366);
+                Snapshot(dialog,"work-result",490,431);
+                break;
+            case "followup":
+                var sections=Find<StackPanel>("Content").Children.OfType<Expander>().ToArray();
+                sections.First().IsExpanded=true;
+                Find<TextBox>("Text").Text="Is the morning better?";
+                await Click("Send");
+                var past=Find<StackPanel>("Content").Children.OfType<Expander>().Last();
+                Check(past.Header.ToString().StartsWith("Past requests") && !past.IsExpanded && Heading("Awaiting review"),
+                    "active request takes priority over past work");
+                past.IsExpanded=true;
+                await Click("Refresh");
+                past=Find<StackPanel>("Content").Children.OfType<Expander>().Last();
+                Check(past.IsExpanded && ((StackPanel)past.Content).Children.OfType<TextBox>().Any(b=>b.Text==reply),
+                    "past replies remain available and stay expanded on refresh");
                 break;
             default: throw new Exception("Invalid work scenario");
         }

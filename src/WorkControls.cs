@@ -1,11 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 
 namespace ArcaneDesktop
 {
@@ -26,17 +26,14 @@ namespace ArcaneDesktop
             }
         }
 
-        internal Window WorkDialog(AgentInbox inbox,Window owner)
+        Func<Task> PairedWork(AppPages ui,AgentInbox inbox,StackPanel stack,Dictionary<string,string> drafts)
         {
-            var dialog=AppDialog("Paired work",out var stack);
-            if (owner.IsLoaded) dialog.Owner=owner;
-            var closed=new CancellationTokenSource();
-            dialog.Closed+=(_,e)=>{ closed.Cancel(); closed.Dispose(); };
+            var dialog=ui.Dialog;
             var notice=AppHint(stack,"");
             notice.Name="WorkNotice";
             var content=new StackPanel {Name="WorkContent"};
-            var drafts=new Dictionary<string,string>();
             string selected=null;
+            bool manage=false,composeOpen=false,olderOpen=false;
             string S(object obj,string name) => Json.Str(obj,name);
             string Date(object obj,string name) => DateTimeOffset.FromUnixTimeMilliseconds(
                 Convert.ToInt64(Json.Get(obj,name))).LocalDateTime.ToString("g");
@@ -56,56 +53,75 @@ namespace ArcaneDesktop
                 box.Name=name;
                 AutomationProperties.SetName(box,hint);
                 if (drafts.TryGetValue(id,out var previous)) box.Text=previous;
-                box.TextChanged+=(_,e)=>drafts[id]=box.Text;
+                box.TextChanged+=(_,e)=>{ if (box.Text.Length==0) drafts.Remove(id); else drafts[id]=box.Text; };
                 return box;
             }
-            void ShowText(StackPanel panel,string text) {
-                panel.Children.Add(new TextBox {Text=text,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,
-                    Padding=new Thickness(7),MaxHeight=108,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
+            Expander Section(string title,StackPanel body,bool open,Action<bool> remember) {
+                var section=new Expander {Header=title,Content=body,IsExpanded=open,Margin=new Thickness(0,6,0,6)};
+                section.Expanded+=(_,e)=>{ if (e.OriginalSource==section) remember(true); };
+                section.Collapsed+=(_,e)=>{ if (e.OriginalSource==section) remember(false); };
+                content.Children.Add(section);
+                return section;
             }
-            async Task Run(object action,string clear=null) {
-                if (!stack.IsEnabled) return;
-                stack.IsEnabled=false;
+            async Task Run(object action,string clear=null,bool reading=false) {
+                if (ui.Busy) return;
+                ui.Busy=true;
+                ui.Sending=!reading;
                 notice.Text="Checking paired work…";
                 try {
-                    var token=closed.Token;
+                    var token=ui.Closed;
                     var view=await Task.Run(()=>inbox.Work(action,token));
                     if (token.IsCancellationRequested) return;
                     string warning=S(view,"warning");
-                    if (clear!=null && Json.Flag(view,"applied")) drafts.Remove(clear);
+                    if (clear!=null && Json.Flag(view,"applied")) {
+                        drafts.Remove(clear);
+                        if (clear=="send") composeOpen=false;
+                    }
                     Render(view);
-                    notice.Text=string.IsNullOrEmpty(warning) ? "Refresh to check for invitations, requests and replies." : warning;
+                    notice.Text=string.IsNullOrEmpty(warning) ? "Refresh to check for invitations and replies." : warning;
+                    notice.Foreground=string.IsNullOrEmpty(warning) ? Brush("Muted") : System.Windows.Media.Brushes.Firebrick;
+                    if (!string.IsNullOrEmpty(warning)) notice.BringIntoView();
                 } catch (Exception) {
-                    if (!closed.IsCancellationRequested) {
+                    if (!ui.Closed.IsCancellationRequested) {
                         notice.Text="Can’t check paired work. Reconnect to the same Ninja session and refresh before trying again.";
+                        notice.BringIntoView();
                         content.IsEnabled=false;
                     }
-                } finally { stack.IsEnabled=true; }
+                } finally { ui.Busy=ui.Sending=false; }
             }
             void PairCard(StackPanel panel,object item) {
                 string pair=S(item,"id"),phase=S(item,"phase");
                 Heading(panel,Name(item));
                 if (phase=="paired") {
                     AppHint(panel,"Text requests until "+Date(item,"expires"));
-                    var label=AppField(panel);
-                    label.Text=S(item,"label") ?? "";
+                    var fields=new StackPanel();
+                    var edit=new Expander {Header="Name on this PC",Content=fields,IsExpanded=drafts.ContainsKey(pair)};
+                    panel.Children.Add(edit);
+                    var label=AppField(fields);
+                    string original=S(item,"label") ?? "";
+                    label.Text=drafts.TryGetValue(pair,out var changed) ? changed : original;
                     label.MaxLength=32;
                     AutomationProperties.SetName(label,"Name on this PC");
-                    var row=Row(panel);
-                    AppAction(row,"Rename",async ()=>await Run(new {type="rename",pair,label=label.Text}));
-                    AppAction(row,"Unpair",async ()=>{
+                    var rename=AppAction(Row(fields),"Rename",async ()=>await Run(new {type="rename",pair,label=label.Text},pair),true);
+                    rename.IsEnabled=label.Text!=original;
+                    label.TextChanged+=(_,e)=>{
+                        rename.IsEnabled=label.Text!=original;
+                        if (rename.IsEnabled) drafts[pair]=label.Text; else drafts.Remove(pair);
+                    };
+                    AppAction(Row(panel),"Unpair",async ()=>{
                         if (MessageBox.Show(dialog,"Remove this pairing and stop sharing updates? Work on the other device can continue until it hears from you.",
                             "Unpair computer",MessageBoxButton.OKCancel,MessageBoxImage.Question)==MessageBoxResult.OK)
-                            await Run(new {type="remove",pair});
+                            await Run(new {type="remove",pair},pair);
                     });
                     return;
                 }
                 string code=S(item,"code");
                 if (code!=null) {
-                    AppHint(panel,"Compare this code on both screens or over a trusted call. Confirm on both devices only if every group matches.");
-                    panel.Children.Add(new TextBlock {Text=code,FontSize=21,FontWeight=FontWeights.SemiBold,
-                        Foreground=Brush("Violet"),Name="WorkCode"});
-                    AppHint(panel,"Allows text requests for 30 days. Each person decides what to accept. No files or computer controls.");
+                    AppHint(panel,"Compare all four groups in person or on a trusted call. Confirm on both computers only if they match.");
+                    panel.Children.Add(new Border {Background=Brush("Pale"),CornerRadius=new CornerRadius(10),Padding=new Thickness(8,13,8,13),
+                        Child=new TextBlock {Text=code,FontSize=22,FontWeight=FontWeights.SemiBold,TextAlignment=TextAlignment.Center,
+                            Foreground=Brush("Violet"),Name="WorkCode"}});
+                    AppHint(panel,"Pairing allows text requests for 30 days. You choose which to accept. Files and computer controls stay private.");
                 }
                 AppHint(panel,(phase=="pending" ? "Waiting for the other person. " :
                     phase=="confirming" ? "Waiting for their confirmation. " :
@@ -115,34 +131,46 @@ namespace ArcaneDesktop
                 if (phase=="invite") AppAction(buttons,"Compare codes",async ()=>await Run(new {type="compare",pair}),true).Name="WorkCompare";
                 if (phase=="compare") AppAction(buttons,"Codes match",async ()=>await Run(new {type="confirm",pair,code}),true).Name="WorkConfirm";
             }
-            void JobCard(object j,object[] paired) {
+            void JobCard(StackPanel panel,object j,object[] paired) {
                 string pair=S(j,"pair"),job=S(j,"job"),project=S(j,"project"),digest=S(j,"digest"),status=S(j,"status");
+                string draftKey=pair+"/"+job;
                 var seq=Json.Get(j,"seq");
                 bool incoming=Json.Flag(j,"incoming"),ended=Json.Flag(j,"ended");
                 var other=paired.FirstOrDefault(p=>S(p,"id")==pair);
-                Heading(content,(incoming ? "From " : "To ")+(other==null ? S(j,"peer") : Name(other))+"  ·  "+WorkStatus(status,incoming));
-                AppHint(content,(ended ? "Saved until " : "Due ")+Date(j,ended ? "retainUntil" : "deadline"));
-                ShowText(content,S(j,"prompt"));
+                Heading(panel,(incoming ? "From " : "To ")+(other==null ? S(j,"peer") : Name(other))+"  ·  "+WorkStatus(status,incoming));
+                var date=AppHint(panel,(ended ? "Saved until " : "Due ")+Date(j,ended ? "retainUntil" : "deadline"));
+                date.Margin=new Thickness(0,0,0,8);
+                date.FontSize=13;
+                panel.Children.Add(AppResult(S(j,"prompt")));
                 if (status=="finished") {
-                    AppHint(content,"Reply");
-                    ShowText(content,S(j,"result"));
+                    AppHint(panel,"Reply");
+                    panel.Children.Add(AppResult(S(j,"result")));
                 }
                 if (ended || status=="stopping") return;
                 TextBox response=null;
                 if (incoming && status!="review") {
-                    AppHint(content,"Your reply");
-                    response=Draft(content,job,"WorkReply","Your reply");
+                    AppHint(panel,"Your reply");
+                    response=Draft(panel,draftKey,"WorkReply","Your reply");
                 }
-                var row=Row(content);
-                Button Act(string title,string type,bool primary=false) => AppAction(row,title,async ()=>
-                    await Run(new {type,pair,job,project,digest,seq,text=type=="finish" ? response.Text : null},type=="start" ? null : job),primary);
-                Act(incoming && status=="review" ? "Decline" : "Stop","stop").Name="WorkStop";
-                if (!incoming) return;
-                if (status=="review") Act("Accept","accept",true).Name="WorkAccept";
-                else {
-                    Act("Can’t finish","fail");
-                    if (status=="accepted") Act("Start","start").Name="WorkStart";
-                    var finish=Act("Send reply","finish",true);
+                var row=Row(panel);
+                async Task Act(string type) {
+                    if ((type=="stop" || type=="fail") && !string.IsNullOrWhiteSpace(response?.Text) &&
+                        MessageBox.Show(dialog,"End this request and discard your unsent reply?","End request",
+                            MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)!=MessageBoxResult.OK) return;
+                    await Run(new {type,pair,job,project,digest,seq,text=type=="finish" ? response.Text : null},type=="start" ? null : draftKey);
+                }
+                if (response==null) {
+                    AppAction(row,incoming ? "Decline" : "Request stop",async ()=>await Act("stop")).Name="WorkStop";
+                    if (incoming) AppAction(row,"Accept",async ()=>await Act("accept"),true).Name="WorkAccept";
+                } else {
+                    var menu=new ContextMenu {Placement=PlacementMode.Bottom};
+                    Choice(menu,"Stop this request",async ()=>await Act("stop"));
+                    Choice(menu,"Report that I can’t finish",async ()=>await Act("fail"));
+                    var more=AppAction(row,"•••",()=>menu.IsOpen=true);
+                    AutomationProperties.SetName(more,"More request actions");
+                    menu.PlacementTarget=more;
+                    if (status=="accepted") AppAction(row,"Mark in progress",async ()=>await Act("start")).Name="WorkStart";
+                    var finish=AppAction(row,"Send reply",async ()=>await Act("finish"),true);
                     finish.Name="WorkFinish";
                     finish.IsEnabled=!string.IsNullOrWhiteSpace(response.Text);
                     response.TextChanged+=(_,e)=>finish.IsEnabled=!string.IsNullOrWhiteSpace(response.Text);
@@ -161,8 +189,7 @@ namespace ArcaneDesktop
                         Heading(content,"New request");
                         content.Children.Add(compose);
                     } else {
-                        content.Children.Add(new Expander {Header="New request",Content=compose,
-                            IsExpanded=drafts.ContainsKey("send"),Margin=new Thickness(0,7,0,4)});
+                        Section("New request",compose,composeOpen || drafts.ContainsKey("send"),open=>composeOpen=open);
                     }
                     var to=new ComboBox {Name="WorkTo",Padding=new Thickness(7)};
                     AutomationProperties.SetName(to,"Paired computer");
@@ -184,7 +211,7 @@ namespace ArcaneDesktop
                 }
                 var computers=new StackPanel();
                 if (paired.Length>0)
-                    content.Children.Add(new Expander {Header="Manage computers",Content=computers,Margin=new Thickness(0,7,0,7)});
+                    Section("Manage computers",computers,manage,open=>manage=open);
                 else content.Children.Add(computers);
                 var available=(object[])Json.Get(view,"available");
                 if (available.Length>0) {
@@ -199,12 +226,19 @@ namespace ArcaneDesktop
                     pick.SelectionChanged+=(_,e)=>invite.IsEnabled=pick.SelectedItem!=null;
                 } else if (pairs.Length==0) AppHint(computers,"No other computers available. Connect both to the same private Ninja room.");
                 foreach (var p in paired) PairCard(computers,p);
-                foreach (var job in jobs.OrderBy(j=>Json.Flag(j,"ended")).ThenByDescending(j=>Json.Flag(j,"incoming"))) JobCard(job,paired);
+                var active=jobs.Where(j=>!Json.Flag(j,"ended")).OrderByDescending(j=>Json.Flag(j,"incoming")).ToArray();
+                foreach (var job in active) JobCard(content,job,paired);
+                var past=jobs.Where(j=>Json.Flag(j,"ended")).ToArray();
+                int show=active.Length==0 && past.Length>0 ? 1 : 0;
+                if (show==1) JobCard(content,past[0],paired);
+                if (past.Length>show) {
+                    var history=new StackPanel();
+                    Section("Past requests ("+(past.Length-show)+")",history,olderOpen,open=>olderOpen=open);
+                    foreach (var job in past.Skip(show)) JobCard(history,job,paired);
+                }
             }
-            AppHeaderAction(stack,"Refresh",async ()=>await Run(new {type="refresh"})).Name="WorkRefresh";
             stack.Children.Add(content);
-            dialog.Loaded+=async (_,e)=>await Run(new {type="refresh"});
-            return dialog;
+            return ()=>Run(new {type="refresh"},reading:true);
         }
     }
 }

@@ -63,8 +63,24 @@ internal static partial class Smoke
         Check(ticket.Status.Contains("Conflicting") && ticket.Reply==null,"contradictory agent replies require review");
         Inspect("expired");
         Check(ticket.Status.Contains("expired"),"expired handoffs do not imply delivery");
-        var setup=chat.AgentDialog();
-        Snapshot(setup,"agents-setup",490,525);
+        var setup=chat.AppLibrary();
+        Control Find(string name) => (Control)LogicalTreeHelper.FindLogicalNode(setup,name);
+        void Click(string name) => Find(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Click("AddApp");
+        Check(!Find("EnableApp").IsEnabled,"empty custom app cannot be enabled");
+        ((TextBox)Find("AppName")).Text="Local notes";
+        ((TextBox)Find("AppSetup")).Text="https://example.test/mcp";
+        Check(Find("EnableApp").IsEnabled,"configured custom app ready for review");
+        Snapshot(setup,"apps-add",490,385);
+        Click("AppsBack");
+        var home=(StackPanel)LogicalTreeHelper.FindLogicalNode(setup,"AppsHome");
+        home.Children.OfType<Button>().First(b=>b.Tag as string==AppGuide.Social).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Snapshot(setup,"apps-social",490,346);
+        Click("AppsBack");
+        Click("OpenAgents");
+        Snapshot(setup,"agents-setup",490,514);
+        Click("AppsBack");
+        Check(Find("OpenAgents")!=null && chat.EnabledApp("Local notes")==null,"Apps navigation leaves unapproved setup disabled");
         setup.Close();
     }
 
@@ -73,8 +89,9 @@ internal static partial class Smoke
         var prefs=new Preferences(Path.Combine(folder,"test.txt"),@"Software\ArcaneNoInstallTest");
         var chat=new ChatWindow(prefs);
         chat.Prompt.Text="Private draft";
-        var dialog=chat.AgentDialog();
-        var stack=(StackPanel)((ScrollViewer)dialog.Content).Content;
+        var dialog=chat.AppLibrary();
+        ((Button)LogicalTreeHelper.FindLogicalNode(dialog,"OpenAgents")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var stack=(DockPanel)dialog.Content;
         T Find<T>(string name) where T:FrameworkElement => (T)LogicalTreeHelper.FindLogicalNode(dialog,"Agent"+name);
         async Task Click(string name) {
             var button=Find<Button>(name);
@@ -83,8 +100,6 @@ internal static partial class Smoke
             for (int i=0;!stack.IsEnabled && i<800;i++) await Task.Delay(25);
             if (!stack.IsEnabled) throw new Exception("Timed out "+name);
         }
-        var recent=Find<StackPanel>("Recent");
-        string[] Headings() => recent.Children.OfType<DockPanel>().Select(r=>((TextBlock)r.Children[1]).Text).ToArray();
         var file=Path.ChangeExtension(prefs.ServicePath,".agents");
         bool sending=mode=="send" || mode=="partial";
         if (sending) {
@@ -94,6 +109,8 @@ internal static partial class Smoke
             Check(!File.Exists(file) && chat.Engine==null,"no model or Ninja profile created when opening Agents");
         } else Check(Find<TextBox>("Folder").Text==folder,"reopened Agents restores the saved connection");
         await Click("Connect");
+        var recent=Find<StackPanel>("Recent");
+        string[] Headings() => recent.Children.OfType<DockPanel>().Select(r=>((TextBlock)r.Children[1]).Text).ToArray();
         var choices=Find<StackPanel>("Peers").Children.OfType<CheckBox>().ToArray();
         int expected=mode=="new-room" ? 1 : (mode=="partial" || mode=="uncertain") ? 3 : 2;
         Check(choices.Length==expected && choices.All(c=>c.IsChecked!=true) &&
@@ -104,7 +121,12 @@ internal static partial class Smoke
                 choice.IsChecked=true;
                 choice.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
             }
-            if (mode=="send") Snapshot(dialog,"agents-send",490,382);
+            if (mode=="send") {
+                await Click("Refresh");
+                Check(Find<TextBox>("Message").Text.StartsWith("Check") && Find<Button>("Send").IsEnabled,
+                    "refresh preserves agent selection and unsent text");
+                Snapshot(dialog,"agents-send",490,407);
+            }
             await Click("Send");
             if (mode=="partial") Check(Headings().Contains("office  ·  Queued") &&
                 Headings().Any(t=>t.StartsWith("studio  ·  Send uncertain")) && !Find<Button>("Send").IsEnabled &&
@@ -122,7 +144,7 @@ internal static partial class Smoke
             Check(headings.Contains("studio  ·  Replied") && headings.Contains("office  ·  Reported an error") &&
                 recent.Children.OfType<TextBox>().Select(t=>t.Text).SequenceEqual(new[]{"Friday works. 🎲","Calendar unavailable"}),
                 "reopened Desktop matches both success and error after repeated refresh");
-            Snapshot(dialog,"agents",490,565);
+            Snapshot(dialog,"agents",490,575);
         } else Check(recent.Children.Count==0,"same sender and folder in a different room have no inherited requests");
         var data=Json.Write(PrivateFile.Read(file));
         Check(!File.ReadAllText(file).Contains("studio") && !data.Contains("Friday") && !data.Contains("Calendar") &&
@@ -137,7 +159,44 @@ internal static partial class Smoke
     {
         AgentTests(chat);
         var dialog=chat.AppLibrary();
-        Snapshot(dialog,"apps",490,402);
+        Snapshot(dialog,"apps",490,398);
+        // Exercise native layout and routed keyboard events without taking the
+        // desktop foreground, changing a live profile or sending global input.
+        dialog.Opacity=0;
+        dialog.ShowActivated=false;
+        dialog.Width=420;
+        dialog.MaxHeight=400;
+        dialog.Show();
+        await Task.Delay(40);
+        var pageRoot=(DockPanel)dialog.Content;
+        var viewport=pageRoot.Children.OfType<ScrollViewer>().Single();
+        Button Find(string name) => (Button)LogicalTreeHelper.FindLogicalNode(dialog,name);
+        void Click(string name) => Find(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Click("OpenAgents");
+        await Task.Delay(40);
+        viewport.ScrollToEnd();
+        dialog.UpdateLayout();
+        var back=Find("AppsBack");
+        var connect=Find("AgentConnect");
+        Check(viewport.ScrollableHeight>0 && viewport.VerticalOffset>0 &&
+            back.TranslatePoint(new Point(),pageRoot).Y>=0 &&
+            connect.TranslatePoint(new Point(0,connect.ActualHeight),pageRoot).Y<=pageRoot.ActualHeight+1,
+            "compact Apps window keeps navigation pinned and Connect reachable");
+        Snapshot(dialog,"agents-scrolled",(int)pageRoot.ActualWidth,(int)pageRoot.ActualHeight);
+        ((TextBox)LogicalTreeHelper.FindLogicalNode(dialog,"AgentNode")).Clear();
+        Click("AgentConnect");
+        await Task.Delay(40);
+        dialog.UpdateLayout();
+        var error=(TextBlock)LogicalTreeHelper.FindLogicalNode(dialog,"ConnectionError");
+        Check(error.IsVisible && error.Text.Contains("node.exe") && connect.IsEnabled &&
+            error.TranslatePoint(new Point(0,error.ActualHeight),pageRoot).Y<=pageRoot.ActualHeight+1,
+            "invalid setup explains which path to fix in the compact window");
+        dialog.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+            PresentationSource.FromVisual(dialog),Environment.TickCount,System.Windows.Input.Key.Escape)
+            {RoutedEvent=System.Windows.Input.Keyboard.KeyDownEvent});
+        dialog.UpdateLayout();
+        Check(dialog.IsVisible && Find("OpenAgents")!=null && viewport.VerticalOffset==0,
+            "Escape returns to the top of the directory without dismissing Apps");
         dialog.Close();
         var app=AppProfile.Parse("Demo","https://example.test/mcp");
         var mock=new RemoteApp();
