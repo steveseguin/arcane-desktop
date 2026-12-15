@@ -13,7 +13,8 @@ namespace ArcaneDesktop
     internal sealed class Speech : IDisposable
     {
         internal const string Auto = "Automatic", Neural = "Piper · LJ Speech", Native = "Arcane server";
-        internal readonly SpeechPack Piper = new SpeechPack("piper"), Whisper = new SpeechPack("whisper");
+        internal readonly SpeechPack Piper = new SpeechPack("piper"), Whisper = new SpeechPack("whisper"), Tiny=new SpeechPack("tiny");
+        internal SpeechPack Recognizer(bool english) => english && Tiny.Ready ? Tiny : Whisper;
         internal const int Rate = 22050;
         readonly Lazy<string[]> windows = new Lazy<string[]>(() => {
             try {
@@ -183,6 +184,18 @@ namespace ArcaneDesktop
             return result;
         }
 
-        public void Dispose() { Piper.Dispose(); Whisper.Dispose(); client.Dispose(); }
+        internal string LiveWords(byte[] data,bool english,CancellationToken token)
+        {
+            if (!english) return Transcribe(data,token);
+            var header=Encoding.ASCII.GetBytes("ARCANE-EN\n");
+            var input=new byte[data.Length+header.Length];
+            header.CopyTo(input,0);
+            data.CopyTo(input,header.Length);
+            string words="";
+            Recognizer(true).Run(input,b=>words=Encoding.UTF8.GetString(b).Trim(),token);
+            return words;
+        }
+
+        public void Dispose() { Piper.Dispose(); Whisper.Dispose(); Tiny.Dispose(); client.Dispose(); }
     }
 }

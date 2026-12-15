@@ -67,6 +67,13 @@ namespace ArcaneDesktop
         internal bool Sampling => Temperature != 0 || TopP != 1 || MinP != 0 || TopK != 0 || Penalty != 1 || Seed.HasValue;
         internal object Schema;
         internal object[] Tools;
+        internal Generation ForVoice(Features caps)
+        {
+            var opt=(Generation)MemberwiseClone();
+            if (caps.Thinking && Thinking=="Auto") opt.Thinking="Off";
+            if (SystemPrompt.Length==0) opt.SystemPrompt="Speak naturally. Keep answers short unless asked for detail.";
+            return opt;
+        }
         internal void Validate(Features caps)
         {
             if (Raw && (SystemPrompt.Length > 0 || Thinking != "Auto" || ToolText.Length > 0))

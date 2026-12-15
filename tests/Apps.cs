@@ -9,6 +9,8 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
 
 internal static partial class Smoke
 {
@@ -58,18 +60,20 @@ internal static partial class Smoke
         foreach (string bad in new[]{"http://example.test/mcp","https://example.test/mcp?key=x","https://user@example.test","{\"mcpServers\":{}}"}) {
             try {AppProfile.Parse("Demo",bad);throw new Exception("accepted invalid app");} catch (ArgumentException) {}
         }
-        Check(AppGuide.Mentions("Show Social Stream Ninja status",AppGuide.Social) && !AppGuide.Mentions("xssapp",AppGuide.Social) &&
+        Check(AppGuide.Requests("Check SSNapp status",AppGuide.Social) && !AppGuide.Requests("What is SSNapp?",AppGuide.Social) &&
+            AppGuide.Mentions("Show Social Stream Ninja status",AppGuide.Social) && !AppGuide.Mentions("xssapp",AppGuide.Social) &&
             AppGuide.Quick("Check SSNapp status")=="ssapp_get_status" && AppGuide.Quick("Stop all sources")==null,"app mention routing and SSNapp read shortcuts");
     }
 
-    static async Task SocialApp(string node,string script)
+    static async Task SocialApp(string node,string script,string engine=null,string model=null)
     {
         var server=new TcpListener(IPAddress.Loopback,0);
         server.Start();
         try {
             string endpoint="http://127.0.0.1:"+((IPEndPoint)server.LocalEndpoint).Port;
             var fixture=Task.Run(async ()=>{
-                foreach (string route in new[]{"capabilities","status"}) {
+                var routes=new[]{"capabilities","status"};
+                foreach (string route in engine==null ? routes : routes.Concat(routes)) {
                     using (var c=await server.AcceptTcpClientAsync())
                     using (var reader=new StreamReader(c.GetStream())) {
                         if (!(await reader.ReadLineAsync()).StartsWith("GET /api/v1/"+route+" ")) throw new Exception("Wrong route");
@@ -88,6 +92,35 @@ internal static partial class Smoke
                 var result=await client.Call("ssapp_get_status",Json.Read("{}"),CancellationToken.None);
                 Check(result.Contains("fixture-ready"),"SSNapp real adapter + simulated control API, "+client.Tools.Count+" tools, status in "+clock.ElapsedMilliseconds+"ms");
             }
+            if (engine!=null) {
+                string file=Path.GetFullPath("build/app-"+Guid.NewGuid()+".txt");
+                var chat=new ChatWindow(new Preferences(file,@"Software\ArcaneNoInstallTest"){Engine=engine});
+                var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(60) };
+                bool approved=false;
+                try {
+                    await chat.OpenModel(model);
+                    chat.EnableApp(app);
+                    timer.Tick+=(_,e)=>{
+                        var review=Application.Current.Windows.OfType<Window>().FirstOrDefault(w=>w.Title=="Use SSNapp?" && w.IsVisible);
+                        if (review==null) return;
+                        timer.Stop();
+                        var body=(StackPanel)((ScrollViewer)review.Content).Content;
+                        Snapshot(review,"ssnapp",490,390);
+                        if ((string)body.Children.OfType<ComboBox>().Single().SelectedItem!="ssapp_get_status") {review.Close();return;}
+                        approved=true;
+                        body.Children.OfType<StackPanel>().Last().Children.OfType<Button>().Single(b=>(string)b.Content=="Run once")
+                            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    };
+                    timer.Start();
+                    string prompt="Check SSNapp status. What is the exact message field?";
+                    chat.Prompt.Text=prompt;
+                    await chat.Send();
+                    Check(approved && chat.History.Count==2 && chat.History[0].Text==prompt && chat.History[1].Text.Length>0,
+                        "SSNapp mention, review and native response without storing the tool payload");
+                    Console.WriteLine(chat.History[1].Text.Substring(0,Math.Min(140,chat.History[1].Text.Length)));
+                } finally {timer.Stop(); chat.Window.Close();File.Delete(file);}
+            }
+            if (await Task.WhenAny(fixture,Task.Delay(3000))!=fixture) throw new Exception("Control fixture did not receive expected calls");
             await fixture;
         } finally {server.Stop();}
     }

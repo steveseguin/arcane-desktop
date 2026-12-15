@@ -177,7 +177,18 @@ internal static partial class Smoke
 
     static async Task Run(string[] args)
     {
+        if (args.Length==3 && args[0]=="--voice-timing") { await VoiceTiming(args[1],args[2]); return; }
+        if (args.Length==1 && args[0]=="--docs-mcp") {
+            foreach (var url in new[]{"https://learn.microsoft.com/api/mcp","https://developers.openai.com/mcp"}) {
+                using (var app=new AppConnection(AppProfile.Parse("Docs",url))) {
+                    await app.Discover(CancellationToken.None);
+                    Check(app.Tools.Count>0,url+" lists "+app.Tools.Count+" tools");
+                }
+            }
+            return;
+        }
         if (args.Length==3 && args[0]=="--ssapp") { await SocialApp(args[1],args[2]); return; }
+        if (args.Length==5 && args[0]=="--ssapp") { await SocialApp(args[1],args[2],args[3],args[4]); return; }
         if (args.Length == 2 && args[0] == "--server") { await ServerCheck(args[1]); return; }
         if (args.Length == 1 && args[0]=="--voice-check") { await VoiceCheck(); return; }
         await CheckFeatures();
@@ -197,6 +208,13 @@ internal static partial class Smoke
             await AppTests(chat);
             Snapshot(win, "compact", 844, 580);
             void Click(string id) => ((Button)win.FindName(id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            chat.Prompt.Text="Help with my calendar";
+            Click("Companion");
+            Snapshot(win,"companion",490,450);
+            Check(win.Topmost && ((Border)win.FindName("Sidebar")).Visibility==Visibility.Collapsed,"companion floats without a sidebar");
+            Click("Companion");
+            Check(!win.Topmost && chat.Prompt.Text=="Help with my calendar" && win.Width==1120,"return to the same chat and draft");
+            chat.Prompt.Clear();
             var advanced=(StackPanel)win.FindName("AdvancedPanel");
             Check(advanced.Visibility==Visibility.Collapsed,"advanced controls start hidden");
             Click("Advanced");
@@ -218,11 +236,18 @@ internal static partial class Smoke
             var silence=new byte[3200];
             var sound=Enumerable.Repeat((byte)8,3200).ToArray();
             detector.Add(sound);detector.Add(sound);
+            Check(!detector.Interrupt,"a short sound does not interrupt playback");
             Check(detector.Level>0 && detector.Level<=1,"bounded microphone signal");
             for (int i=0;i<10;i++) detector.Add(silence);
             Check(detector.HasSpeech && !detector.Complete && detector.Level==0,"voice tolerates a brief pause");
             detector.Add(silence);
             Check(detector.Complete,"voice finishes after a pause");
+            detector=new Microphone.Utterance();
+            for (int i=0;i<14;i++) detector.Add(sound);
+            Check(detector.Interrupt,"sustained speech can interrupt a headphones session");
+            for (int i=0;i<7;i++) detector.Add(silence);
+            Check(detector.Complete && detector.LastWord==14,"longer speech commits after 700 ms with a reusable preview");
+            await LiveChecks();
             detector=new Microphone.Utterance();
             for (int i=0;i<150;i++) detector.Add(silence);
             Check(!detector.HasSpeech && detector.Complete,"idle timeout without sending silence");

@@ -21,9 +21,16 @@ namespace ArcaneDesktop
             return Regex.IsMatch(text,@"(?<![\w.])"+pattern+@"(?!\w)",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
         }
 
+        internal static bool Requests(string text,string name)
+        {
+            string target=Regex.Replace(text,@"(?i)^(?:please\s+)?(?:use|ask|check|open)\s+|^@","");
+            return target!=text && Mentions(target,name);
+        }
+
         internal static string Quick(string prompt)
         {
             if (Regex.IsMatch(prompt,@"(?i)\b(start|stop|remove|delete|add|change|update|edit|reset|open|send|restart|reload)\b")) return null;
+            if (Regex.IsMatch(prompt,@"(?i)\b(?:ssnapp|ssapp|social stream(?: ninja)?)\s+status\b")) return "ssapp_get_status";
             if (Regex.IsMatch(prompt,@"(?i)\b(events?|messages?)\b")) return "ssapp_get_recent_source_events";
             if (Regex.IsMatch(prompt,@"(?i)\bsources\b")) return "ssapp_list_sources";
             if (Regex.IsMatch(prompt,@"(?i)\b(status|running|online|connected)\b")) return "ssapp_get_status";
@@ -115,7 +122,7 @@ namespace ArcaneDesktop
             return button;
         }
 
-        internal Window AppLibrary()
+        internal Window AppLibrary(string initial=null)
         {
             var dialog=AppDialog("Apps",out var stack);
             AppHint(stack,"Mention an enabled app by name in chat or voice. Review each action before it runs. Apps turn off when you quit.");
@@ -162,8 +169,7 @@ namespace ArcaneDesktop
                     if (check.ShowDialog()!=true) return;
                     profiles[app.Name]=app.Setup;
                     StoreApps();
-                    Disable();
-                    enabledApps.Add(app);
+                    EnableApp(app);
                     dialog.Close();
                     Notice(app.Name+" is on. Mention "+app.Name+" in your question to use it.",true);
                 } catch (Exception ex) { status.Text=ex.Message; }
@@ -183,8 +189,15 @@ namespace ArcaneDesktop
                 off.Visibility=active ? Visibility.Visible : Visibility.Collapsed;
                 remove.Visibility=add || key=="Microsoft Learn" || key=="OpenAI Docs" || key==AppGuide.Social ? Visibility.Collapsed : Visibility.Visible;
             };
-            Reload(enabledApps.FirstOrDefault()?.Name ?? AppGuide.Social);
+            dialog.Closed+=(_,e)=>Button("Apps").Content=enabledApps.Count==0 ? "Apps" : "Apps · "+enabledApps.Count;
+            Reload(initial ?? enabledApps.FirstOrDefault()?.Name ?? AppGuide.Social);
             return dialog;
+        }
+
+        internal void EnableApp(AppProfile app)
+        {
+            enabledApps.RemoveAll(a=>a.Name.Equals(app.Name,StringComparison.OrdinalIgnoreCase));
+            enabledApps.Add(app);
         }
 
         async Task<string> PlanApp(string instruction,CancellationToken token)
@@ -210,8 +223,9 @@ namespace ArcaneDesktop
             Action<string,object> approve)
         {
             var dialog=AppDialog("Use "+app.Name+"?",out var stack);
-            AppHint(stack,"Run one action in "+app.Name+". Its text result will go to "+(server?.Address ?? "the model on this PC")+".");
+            AppHint(stack,"Run one action in "+app.Name+". Its text result"+(Guiding ? " and your current view" : "")+" will go to "+(server?.Address ?? "the model on this PC")+".");
             var tools=new ComboBox {ItemsSource=ranked,Padding=new Thickness(6),MaxDropDownHeight=220};
+            var title=AppHint(stack,"");
             stack.Children.Add(tools);
             var desc=AppHint(stack,"");
             desc.MaxHeight=64;
@@ -226,6 +240,7 @@ namespace ArcaneDesktop
             tools.SelectionChanged+=(_,e)=>{
                 if (!(tools.SelectedItem is string key)) return;
                 var tool=connection.Tools[key];
+                title.Text=Json.Str(tool,"title") ?? key.Replace('_',' ');
                 desc.Text=Json.Str(tool,"description") ?? key;
                 var input=Json.Get(tool,"inputSchema");
                 schema.Text=Json.Write(input);
@@ -265,7 +280,9 @@ namespace ArcaneDesktop
                         var plan=Json.Map(Json.Read(proposal));
                         var key=Json.Str(plan,"name");
                         if (ranked.Take(5).Contains(key)) {
-                            args=Json.Write(Json.Map(Json.Get(plan,"arguments")));
+                            var proposed=Json.Map(Json.Get(plan,"arguments"));
+                            proposed.Remove("confirm");
+                            args=Json.Write(proposed);
                             tool=key;
                         }
                     } catch (Exception ex) when (ex is ArgumentException || ex is InvalidDataException || ex is InvalidOperationException) {}

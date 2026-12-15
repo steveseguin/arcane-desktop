@@ -51,9 +51,17 @@ namespace ArcaneDesktop
                 Get<TextBox>("Address").Focus();
             };
             Button("CancelServer").Click += (_,e) => CloseOptions();
-            Field("Address").TextChanged += (_,e) => ResetServerModels();
+            Field("Address").TextChanged += (_,e) => { Get<PasswordBox>("ServerKey").Clear(); ResetServerModels(); };
+            Check("Compatible").Click+=(_,e)=>{
+                bool use=Check("Compatible").IsChecked==true;
+                Check("CompatibleVision").Visibility=use ? Visibility.Visible : Visibility.Collapsed;
+                Check("CompatibleVision").IsChecked=false;
+                Get<PasswordBox>("ServerKey").Clear();
+                if (use) Check("Keeper").IsChecked=false;
+                ResetServerModels();
+            };
             Get<ComboBox>("ServerModel").SelectionChanged += (_,e) =>
-                Label("KeeperHint").Visibility=(Get<ComboBox>("ServerModel").SelectedItem as string)?.EndsWith("+ctx",StringComparison.Ordinal)==true ?
+                Label("KeeperHint").Visibility=Check("Compatible").IsChecked!=true && (Get<ComboBox>("ServerModel").SelectedItem as string)?.EndsWith("+ctx",StringComparison.Ordinal)==true ?
                     Visibility.Visible : Visibility.Collapsed;
             string direct=Field("Address").Text, proxy="http://127.0.0.1:18200";
             Check("Keeper").Click += (_,e) => {
@@ -75,7 +83,7 @@ namespace ArcaneDesktop
             var picker=Get<ComboBox>("ServerModel");
             picker.ItemsSource=null;
             Get<StackPanel>("ModelChoice").Visibility=Visibility.Collapsed;
-            Get<StackPanel>("ProxyChoice").Visibility=Visibility.Visible;
+            Get<StackPanel>("ProxyChoice").Visibility=Check("Compatible").IsChecked==true ? Visibility.Collapsed : Visibility.Visible;
             Label("ConnectError").Text="";
         }
 
@@ -93,6 +101,7 @@ namespace ArcaneDesktop
         void CloseOptions()
         {
             if (Busy) { Stop(); return; }
+            Get<PasswordBox>("ServerKey").Clear();
             Get<Grid>("Workspace").IsEnabled = true;
             Get<Grid>("OptionsOverlay").Visibility = Get<Grid>("ServerOverlay").Visibility = Visibility.Collapsed;
             if (!InLibrary) Prompt.Focus();
@@ -103,12 +112,14 @@ namespace ArcaneDesktop
             if (Busy) return;
             var address = Get<TextBox>("Address");
             var picker=Get<ComboBox>("ServerModel");
-            address.IsEnabled = Button("Connect").IsEnabled = Check("Keeper").IsEnabled = picker.IsEnabled = false;
+            Get<Expander>("ConnectionDetails").IsEnabled=address.IsEnabled = Button("Connect").IsEnabled = Check("Keeper").IsEnabled = picker.IsEnabled = false;
             Label("ConnectError").Text = "Checking server capabilities…";
             cancel = new CancellationTokenSource();
             ArcaneServer next = null;
             try {
-                next = new ArcaneServer(address.Text) { Keeper=Check("Keeper").IsChecked == true };
+                next = new ArcaneServer(address.Text,compatible:Check("Compatible").IsChecked==true,
+                    images:Check("CompatibleVision").IsChecked==true,key:Get<PasswordBox>("ServerKey").Password)
+                    { Keeper=Check("Keeper").IsChecked == true };
                 await next.Connect(cancel.Token,picker.SelectedItem as string);
                 cancel.Token.ThrowIfCancellationRequested();
                 if (next.Model==null && next.Models.Length>1) {
@@ -125,7 +136,7 @@ namespace ArcaneDesktop
                 Label("ConnectError").Text = ex is OperationCanceledException ? "Connection cancelled or timed out." : ex.Message;
             } finally {
                 next?.Dispose();
-                address.IsEnabled = Button("Connect").IsEnabled = Check("Keeper").IsEnabled = picker.IsEnabled = true;
+                Get<Expander>("ConnectionDetails").IsEnabled=address.IsEnabled = Button("Connect").IsEnabled = Check("Keeper").IsEnabled = picker.IsEnabled = true;
                 bool close = cancel.IsCancellationRequested || server != null;
                 EndOperation();
                 if (close && !closing) CloseOptions();

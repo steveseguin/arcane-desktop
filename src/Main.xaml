@@ -82,7 +82,7 @@
   <Grid Background="#FCFCFE">
     <Grid x:Name="Workspace">
       <Grid.ColumnDefinitions><ColumnDefinition Width="240"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-      <Border Background="#F1F1F8" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0">
+      <Border x:Name="Sidebar" Background="#F1F1F8" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0">
         <DockPanel Margin="16,0">
           <StackPanel DockPanel.Dock="Top">
             <StackPanel Orientation="Horizontal" Height="76" Margin="6,0">
@@ -172,6 +172,9 @@
               <Button x:Name="Unload" Content="Unload" Padding="9,5" Margin="0,0,10,0" FontSize="13" Foreground="#605886" Visibility="Collapsed"/>
               <Ellipse x:Name="Dot" Width="7" Height="7" Fill="#898CA0" Margin="0,0,8,0"/>
               <TextBlock x:Name="Status" Text="Idle" FontSize="13" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+              <Button x:Name="Companion" Padding="7,5" Margin="9,0,0,0" ToolTip="Keep a small chat above other apps (Ctrl+Alt+Space)" AutomationProperties.Name="Toggle companion window">
+                <TextBlock x:Name="PinIcon" Style="{StaticResource Glyph}" Text="&#xE718;"/>
+              </Button>
             </StackPanel>
             <Button x:Name="Model" ToolTip="Open a GGUF model (Ctrl+O)" HorizontalAlignment="Left" Padding="10,8">
               <DockPanel>
@@ -260,6 +263,9 @@
                 <Button x:Name="Camera" DockPanel.Dock="Left" Padding="7,5" ToolTip="Take a photo" AutomationProperties.Name="Take a photo">
                   <TextBlock Style="{StaticResource Glyph}" Text="&#xE722;"/>
                 </Button>
+                <Button x:Name="ShowWindow" DockPanel.Dock="Left" Padding="7,5" ToolTip="Show one window or get voice guidance" AutomationProperties.Name="Show a window">
+                  <TextBlock Style="{StaticResource Glyph}" Text="&#xE7F4;"/>
+                </Button>
                 <Button x:Name="Talk" DockPanel.Dock="Left" Padding="7,5" Foreground="{StaticResource Violet}" ToolTip="Start a voice conversation">
                   <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE720;"/><TextBlock Text="Voice" FontSize="13" Margin="6,0,0,0"/></StackPanel>
                 </Button>
@@ -333,6 +339,7 @@
             <DockPanel>
               <Button x:Name="CancelCamera" DockPanel.Dock="Left" Content="Cancel"/>
               <Button x:Name="Take" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Take photo"/>
+              <Button x:Name="CameraGuide" DockPanel.Dock="Right" Foreground="{StaticResource Violet}" Content="Guide by voice"/>
               <Button x:Name="UsePhoto" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Add to message"/>
               <Button x:Name="AskPhoto" DockPanel.Dock="Right" Foreground="{StaticResource Violet}" Content="Ask by voice" ToolTip="Review the photo before turning on the microphone"/>
               <Button x:Name="KeepPhoto" DockPanel.Dock="Right" Content="Save to Creations"/>
@@ -353,6 +360,7 @@
           <TextBlock x:Name="VoiceIcon" Style="{StaticResource Glyph}" Foreground="{StaticResource Violet}" Text="&#xE720;" FontSize="30" HorizontalAlignment="Center"/>
           <TextBlock x:Name="VoiceTitle" Text="Voice chat" TextAlignment="Center" FontSize="22" FontWeight="SemiBold" Margin="0,10,0,6" AutomationProperties.LiveSetting="Polite"/>
           <TextBlock x:Name="VoiceHint" TextWrapping="Wrap" TextAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,0,12"/>
+          <CheckBox x:Name="InterruptVoice" Content="Keep the mic on during replies to interrupt (headphones)" FontSize="13" HorizontalAlignment="Center" Margin="0,0,0,6" Visibility="Collapsed"/>
           <ProgressBar x:Name="VoiceLevel" Visibility="Collapsed" Foreground="{StaticResource Violet}" Background="#EFEEFA" BorderThickness="0" Width="136" Height="5" Maximum="1" AutomationProperties.Name="Microphone level"/>
           <ScrollViewer x:Name="VoiceScroll" MaxHeight="134" VerticalScrollBarVisibility="Auto">
             <TextBlock x:Name="VoiceWords" TextWrapping="Wrap" TextAlignment="Center" FontSize="16"/>
@@ -494,7 +502,7 @@
               </StackPanel>
             </TabItem>
             <TabItem Header="Speech">
-              <StackPanel>
+              <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
                 <TextBlock Text="Read aloud" FontSize="17" FontWeight="SemiBold"/>
                 <DockPanel Margin="0,7,0,6">
                   <Button x:Name="PreviewVoice" DockPanel.Dock="Right" Content="Preview" Style="{StaticResource Tile}" Margin="9,0,0,0"/>
@@ -512,13 +520,19 @@
                   <Button x:Name="InstallWhisper" DockPanel.Dock="Right" Content="Install" Padding="12,6" Style="{StaticResource Tile}"/>
                   <TextBlock Text="Whisper Small · Speech recognition" VerticalAlignment="Center"/>
                 </DockPanel>
-                <TextBlock Text="Optional CPU packs use Python 3.11+ and download separately. Use Transcribe to insert a recording into a local draft." TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,7,0,0"/>
-              </StackPanel>
+                <DockPanel Margin="0,6,0,0">
+                  <Button x:Name="InstallTiny" DockPanel.Dock="Right" Content="Install" Padding="12,6" Style="{StaticResource Tile}"/>
+                  <TextBlock Text="Tiny English · Optional Whisper add-on" VerticalAlignment="Center"/>
+                </DockPanel>
+                <CheckBox x:Name="EnglishVoice" Content="Faster English voice chat (uses Tiny if installed)" Margin="0,7,0,4"/>
+                <TextBlock Text="Voice chat defaults to automatic language detection. Tiny can miss more words. Dictation and recordings always use Whisper Small. Packs need Python 3.11+." TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Muted}"/>
+              </StackPanel></ScrollViewer>
             </TabItem>
             <TabItem Header="Desktop">
               <StackPanel>
                 <TextBlock Text="Background activity" FontSize="17" FontWeight="SemiBold"/>
                 <CheckBox x:Name="KeepTray" Content="Keep Desktop running in the system tray when I close it"/>
+                <CheckBox x:Name="GlobalCompanion" Content="Open the companion from other apps with Ctrl+Alt+Space"/>
                 <CheckBox x:Name="Login" Content="Start Desktop in the tray when I sign in to Windows"/>
                 <DockPanel Margin="0,13,0,10">
                   <TextBox x:Name="IdleMinutes" DockPanel.Dock="Right" Width="70" MaxLength="4" Style="{StaticResource Input}" AutomationProperties.Name="Idle minutes"/>
@@ -556,9 +570,19 @@
       <Border Width="500" VerticalAlignment="Center" Background="White" CornerRadius="20" Padding="26">
         <StackPanel>
           <TextBlock Text="Connect to a server" FontSize="23" FontWeight="SemiBold"/>
-          <TextBlock Text="Use Arcane or a single-model llama.cpp server. A vision model lets you attach images or use the camera." Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,10,0,17"/>
+          <TextBlock Text="Arcane detects loaded models, vision, audio and context support automatically." Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,10,0,17"/>
           <TextBlock Text="Server address" Style="{StaticResource Label}"/>
           <TextBox x:Name="Address" AutomationProperties.Name="Arcane server address" Style="{StaticResource Input}" Margin="0,6,0,14" Text="http://127.0.0.1:8001"/>
+          <Expander Header="Other servers and sign-in" x:Name="ConnectionDetails" Margin="0,0,0,10">
+            <StackPanel Margin="0,6,0,0">
+              <CheckBox x:Name="Compatible" Content="Use an OpenAI-compatible endpoint (/v1)"/>
+              <CheckBox x:Name="CompatibleVision" Content="This model accepts images" Visibility="Collapsed"/>
+              <DockPanel Margin="0,6,0,4">
+                <TextBlock Text="API key · optional" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <PasswordBox x:Name="ServerKey" PasswordChar="●" Padding="6" MaxLength="2048" ToolTip="For this connection only. Remote keys require HTTPS." AutomationProperties.Name="Session API key"/>
+              </DockPanel>
+            </StackPanel>
+          </Expander>
           <StackPanel x:Name="ModelChoice" Visibility="Collapsed" Margin="0,0,0,12">
             <TextBlock Text="Choose a loaded model" Style="{StaticResource Label}"/>
             <ComboBox x:Name="ServerModel" AutomationProperties.Name="Server model" Margin="0,5,0,0" Padding="8,6"/>

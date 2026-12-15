@@ -1,0 +1,118 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+
+namespace ArcaneDesktop
+{
+    internal sealed partial class ChatWindow
+    {
+        bool companion,registered;
+        Rect original;
+        WindowState previousState;
+        HwndSource host;
+        const int CompanionKey=0x50CA;
+        [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr handle,int id,uint modifiers,uint key);
+        [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr handle,int id);
+
+        void InitializeCompanion()
+        {
+            Button("Companion").Click+=(_,e)=>ToggleCompanion();
+            Window.PreviewKeyDown+=(_,e)=>{
+                if (!registered && (e.Key==Key.Space || e.SystemKey==Key.Space) &&
+                    Keyboard.Modifiers==(ModifierKeys.Control|ModifierKeys.Alt)) {
+                    e.Handled=true;
+                    if (!e.IsRepeat) ToggleCompanion();
+                }
+            };
+            Window.SourceInitialized+=(_,e)=>{
+                host=HwndSource.FromHwnd(new WindowInteropHelper(Window).Handle);
+                host.AddHook(OnShortcut);
+                UpdateCompanionKey();
+            };
+            Window.Closed+=(_,e)=>{
+                if (registered && host!=null && !host.IsDisposed) UnregisterHotKey(host.Handle,CompanionKey);
+                host=null;
+            };
+        }
+
+        void UpdateCompanionKey()
+        {
+            if (host==null || registered==services.GlobalCompanion) return;
+            if (registered) {
+                UnregisterHotKey(host.Handle,CompanionKey);
+                registered=false;
+            } else {
+                registered=RegisterHotKey(host.Handle,CompanionKey,0x4003,0x20);
+                if (!registered) Notice("Ctrl+Alt+Space is unavailable. Use the pin in Arcane.");
+            }
+        }
+
+        IntPtr OnShortcut(IntPtr hwnd,int message,IntPtr w,IntPtr l,ref bool handled)
+        {
+            if (message==0x0312 && w==new IntPtr(CompanionKey)) {
+                handled=true;
+                Window.Dispatcher.BeginInvoke(new Action(()=>{
+                    if (closing || Editing || Window.OwnedWindows.Count!=0) return;
+                    bool active=Window.IsActive;
+                    Window.Show();
+                    if (Window.WindowState==WindowState.Minimized) Window.WindowState=WindowState.Normal;
+                    Window.Activate();
+                    if (!companion || active) ToggleCompanion();
+                    Prompt.Focus();
+                }));
+            }
+            return IntPtr.Zero;
+        }
+
+        void FullWindow() { if (companion) ToggleCompanion(); }
+
+        void ToggleCompanion()
+        {
+            if (!companion && (Editing || InGallery || InLibrary)) return;
+            if (!companion) {
+                previousState=Window.WindowState;
+                Window.WindowState=WindowState.Normal;
+                original=new Rect(Window.Left,Window.Top,Window.Width,Window.Height);
+                Window.MinWidth=500;
+                Window.MinHeight=440;
+                Window.Width=508;
+                Window.Height=490;
+            } else {
+                Window.WindowState=WindowState.Normal;
+                Window.MinWidth=860;
+                Window.MinHeight=620;
+                Window.Width=original.Width;
+                Window.Height=original.Height;
+                Window.Left=original.X;
+                Window.Top=original.Y;
+                Window.WindowState=previousState;
+            }
+            companion=!companion;
+            Window.Topmost=companion;
+            Get<Grid>("Workspace").ColumnDefinitions[0].Width=new GridLength(companion ? 0 : 240);
+            Get<Border>("Sidebar").Visibility=companion ? Visibility.Collapsed : Visibility.Visible;
+            Get<StackPanel>("Composer").Margin=new Thickness(companion ? 14 : 36,8,companion ? 14 : 36,14);
+            Get<StackPanel>("Messages").Margin=companion ? new Thickness(14) : new Thickness(36,26,36,26);
+            Label("WelcomeTitle").FontSize=companion ? 22 : 30;
+            Label("PinIcon").Text=companion ? "\uE77A" : "\uE718";
+            Button("Companion").ToolTip=companion ? "Return to full window" : "Keep a small chat above other apps (Ctrl+Alt+Space)";
+            Refresh(Busy ? Label("Status").Text : null);
+            Prompt.Focus();
+        }
+
+        void CompanionLayout()
+        {
+            Button("Companion").Visibility=InLibrary || InGallery ? Visibility.Collapsed : Visibility.Visible;
+            if (!companion) return;
+            Get<UniformGrid>("Starters").Visibility=Get<StackPanel>("Details").Visibility=Visibility.Collapsed;
+            Button("Quick").Visibility=Button("LocalTranscript").Visibility=Visibility.Collapsed;
+            Label("Usage").Visibility=Label("Inputs").Visibility=Visibility.Collapsed;
+            Label("Intro").Text="Type a message or use Voice.";
+            Label("Privacy").MaxWidth=368;
+        }
+    }
+}

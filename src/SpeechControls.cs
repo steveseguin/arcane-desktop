@@ -17,7 +17,8 @@ namespace ArcaneDesktop
             if (installing) return;
             if (System.Windows.MessageBox.Show(Window,
                 "Install " + name + " for this account? The model is about " + size +
-                " plus a separate Python environment. Setup uses the Python launcher (py -3), PyPI and Hugging Face. Keep Desktop open during setup.",
+                (pack==speech.Tiny ? " from Hugging Face. Uses your Whisper installation when faster English voice chat is selected. It may miss more words." :
+                " plus a separate Python environment. Setup uses the Python launcher (py -3), PyPI and Hugging Face.")+" Keep Desktop open during setup.",
                 "Optional speech pack",System.Windows.MessageBoxButton.YesNo,System.Windows.MessageBoxImage.Question)
                 != System.Windows.MessageBoxResult.Yes) return;
             installing = true;

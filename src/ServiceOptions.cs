@@ -11,10 +11,12 @@ namespace ArcaneDesktop
         public int Idle { get; set; } = 15;
         public string Voice { get; set; } = Speech.Auto;
         public bool ReadReplies { get; set; }
+        public bool EnglishVoice { get; set; }
         public string Native { get; set; } = "";
         public bool LoopbackApps { get; set; } = true;
         public string Origins { get; set; } = "";
         public bool Tray { get; set; }
+        public bool GlobalCompanion { get; set; }
         public bool LaunchServer { get; set; }
         public bool Updates { get; set; }
         internal string Address => "http://127.0.0.1:" + Port;

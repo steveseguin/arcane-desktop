@@ -93,6 +93,7 @@ internal static partial class Smoke
     sealed class Fixture : HttpMessageHandler
     {
         internal string Request, Session;
+        internal string Access;
         internal bool SingleModel, Daemon;
         internal string Checkpoint, Selector;
         internal bool Incomplete;
@@ -100,6 +101,7 @@ internal static partial class Smoke
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             string body;
+            Access=req.Headers.Authorization?.Scheme;
             if (req.RequestUri.AbsolutePath == "/ctxkeeper/status") {
                 return SingleModel ? new HttpResponseMessage(HttpStatusCode.NotFound) :
                     new HttpResponseMessage(HttpStatusCode.OK) {Content=new StringContent("{}",Encoding.UTF8,"application/json")};
@@ -215,6 +217,20 @@ internal static partial class Smoke
                 await host.Connect(token);
                 Check(host.Caps.Images,"local vision server");
                 chat.SwitchServer(host);
+                var sample=new System.Windows.Forms.Form { Text="Arcane capture test",Width=260,Height=180,
+                    ShowInTaskbar=false,Left=-9000,Top=-9000,StartPosition=System.Windows.Forms.FormStartPosition.Manual,
+                    BackColor=System.Drawing.Color.Red };
+                try {
+                    sample.Show();
+                    await Task.Delay(350,token);
+                    var view=new WindowView(sample.Handle,sample.Text);
+                    var shot=await view.Picture(token);
+                    var part=ChatWindow.GuideQuestion("test",shot,host.Caps).Files.Single();
+                    var pixels=new System.Windows.Media.Imaging.FormatConvertedBitmap(part.Preview,System.Windows.Media.PixelFormats.Rgb24,null,0);
+                    var rgb=new byte[3];
+                    pixels.CopyPixels(new Int32Rect(pixels.PixelWidth/2,pixels.PixelHeight/2,1,1),rgb,3,0);
+                    Check(part.Format=="jpeg" && rgb[0]>190 && rgb[1]<55 && rgb[2]<55,"selected red test window captured for guidance "+string.Join(",",rgb));
+                } finally {sample.Close();}
                 var cameras=await Task.Run(Camera.List);
                 if (cameras.Count==1 && cameras[0].Name=="OBS Virtual Camera") {
                     var take=(Button)chat.Window.FindName("Take");
@@ -227,6 +243,13 @@ internal static partial class Smoke
                     }
                     Click("CancelCamera");
                     Check(((Image)chat.Window.FindName("Viewfinder")).Source==null,"discard local preview");
+                    Click("Camera");
+                    var guide=(Button)chat.Window.FindName("CameraGuide");
+                    for (int n=0;!guide.IsEnabled && n<120;n++) await Task.Delay(100,token);
+                    Click("CameraGuide");
+                    Check(((Image)chat.Window.FindName("VoicePhoto")).Source!=null && chat.History.Count==0,"live guide shows camera consent before sharing");
+                    Click("EndVoice");
+                    Check(((Image)chat.Window.FindName("VoicePhoto")).Source==null,"ending guide clears the local preview");
                 } else Console.WriteLine("SKIPPED camera check requires OBS Virtual Camera as the sole device");
                 if (Microphone.HasOutput) {
                     using (var speaker=new Speaker(token)) {
@@ -256,6 +279,64 @@ internal static partial class Smoke
                 });
                 Click("EndVoice");
             } finally { chat.Window.Close(); }
+        }
+    }
+
+    static async Task LiveChecks()
+    {
+        var token=CancellationToken.None;
+        int calls=0;
+        var transcript=new LiveTranscript(b=>(++calls).ToString(),_=>{},token);
+        transcript.Start(new byte[1],3);
+        transcript.FinalWord=3;
+        Check(await transcript.Finish(new byte[1])=="1" && calls==1,"reuse early transcript if nothing followed the pause");
+        transcript.FinalWord=6;
+        Check(await transcript.Finish(new byte[1])=="2","more speech invalidates early transcript");
+        string words="";
+        var live=new LiveSpeech(part=>words+=part+" ",()=>{},token);
+        var turn=new Turn("assistant","");
+        var stream=new ReplyStream(turn,()=>live.Push(turn.Text,false));
+        stream.Push("<thi"); stream.Push("nk>secret</think>First.");
+        stream.Push(" Second");
+        await live.Complete;
+        Check(words=="First. ","the first visible sentence plays before the reply is complete");
+        stream.Push(" answer.");
+        stream.Finish();
+        live.Push(turn.Text,true);
+        await live.Complete;
+        Check(words=="First. Second answer. ","spoken answer drains once in order");
+    }
+
+    static async Task VoiceTiming(string engine,string model)
+    {
+        var token=CancellationToken.None;
+        using (var worker=new Worker(engine,model,0,2048,null))
+        using (var speech=new Speech()) {
+            await Task.Run(worker.Load);
+            var options=new Generation().ForVoice(worker.Caps);
+            foreach (string subject in new[]{"ice","snow","rain","wind","clouds","fog"}) {
+                var question=speech.Wave("Explain "+subject+" in two short sentences.",Speech.Neural,"",token);
+                var wave=Microphone.Wave(question.Skip(44).ToArray(),Speech.Rate);
+                var clock=System.Diagnostics.Stopwatch.StartNew();
+                string text=speech.LiveWords(wave,true,token);
+                long asr=clock.ElapsedMilliseconds, first=-1, audio=-1;
+                if (text.Length==0) throw new Exception("No words");
+                var voice=new LiveSpeech(part=>speech.Speak(part,Speech.Neural,"",(hz,b)=>{
+                    if (audio<0) audio=clock.ElapsedMilliseconds;
+                },token),()=>{},token);
+                var turn=new Turn("assistant","");
+                var stream=new ReplyStream(turn,()=>{
+                    if (first<0 && turn.Text.Length>0) first=clock.ElapsedMilliseconds;
+                    voice.Push(turn.Text,false);
+                });
+                await Task.Run(()=>worker.Generate(new[]{new Turn("user",text)},128,s=>stream.Push(s),options,()=>stream.Push("<think>")));
+                long done=clock.ElapsedMilliseconds;
+                stream.Finish();
+                voice.Push(turn.Text,true);
+                await voice.Complete;
+                if (audio<0) throw new Exception("No speech");
+                Console.WriteLine("{0} asr={1} first={2} generated={3} audio={4} ms, {5} chars",subject,asr,first,done,audio,turn.Text.Length);
+            }
         }
     }
 
@@ -345,6 +426,23 @@ internal static partial class Smoke
         Throws(() => new Generation { Thinking = "On" }.Validate(caps));
         Throws(() => new Attachment("a.png",new byte[]{1},caps));
         Throws(() => new ArcaneServer("file:///C:/"));
+        try {
+            WindowView.CheckPicture(System.Windows.Media.Imaging.BitmapSource.Create(20,20,96,96,
+                System.Windows.Media.PixelFormats.Gray8,null,new byte[400],20));
+            throw new Exception("Accepted blank capture");
+        } catch (IOException) { Check(true,"blank window captures stop sharing"); }
+        Throws(() => new ArcaneServer("http://example.test/v1",compatible:true,key:"fixture"));
+        var endpoint=new Fixture {Daemon=true};
+        using (var other=new ArcaneServer("https://example.test/v1",endpoint,true,"fixture",true)) {
+            await other.Connect(CancellationToken.None);
+            Check(other.Models.Length==3 && other.Model==null && endpoint.Access=="Bearer" && endpoint.Selector==null,
+                "optional compatible server lists models without Arcane health requests");
+            await other.Connect(CancellationToken.None,"camera+ctx");
+            var response=new Turn("assistant","");
+            await other.Generate(new[]{new Turn("user","hello")},64,new Generation(),response,(s,r)=>{},CancellationToken.None);
+            Check(other.Caps.Images && !other.UsesKeeper && !other.Caps.Audio && !endpoint.Request.Contains("stream_options") &&
+                endpoint.Session==null && endpoint.Checkpoint==null,"compatible endpoint sends only standard chat controls");
+        }
         var chat = FreshWindow();
         void Click(string id) => ((Button)chat.Window.FindName(id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check(Worker.RestoredCount("@@FED 17 0 2.3 restored=12 eval=5 restore_ms=0.4",17)==12 &&
@@ -474,6 +572,19 @@ internal static partial class Smoke
             fixture.Request.Contains("data:image/jpeg;base64,") && !fixture.Request.Contains("input_audio") &&
             ((Grid)chat.Window.FindName("VoiceOverlay")).Visibility==Visibility.Visible,
             "voice sends only the transcript and photo, excludes reasoning and skips speech without exiting");
+        Click("EndVoice");
+        int monitorStarts=0;
+        Click("Talk");
+        chat.ListeningControls(false);
+        var barge=chat.VoiceTurn("Answer once",CancellationToken.None,(answer,v,url,ct)=>{
+            if (!ct.WaitHandle.WaitOne(3000)) throw new Exception("Interrupt timed out.");
+            ct.ThrowIfCancellationRequested();
+        },()=>{
+            monitorStarts++;
+            chat.Window.Dispatcher.BeginInvoke(new Action(()=>Click("SkipVoice")));
+        });
+        await barge;
+        Check(monitorStarts==1 && chat.History.Last().Text=="Ready","headset listening begins once and interruption keeps the reply");
         Click("EndVoice");
         fixture.Incomplete = true;
         chat.Options = new Generation();
