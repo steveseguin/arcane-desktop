@@ -2,7 +2,7 @@
 
 A desktop app for the [Arcane inference engine](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane). The Windows app can run local GGUF models offline on Intel graphics. The native [Mac client](macos/README.md) uses a server for inference and macOS for speech. Both connect directly to Arcane Server. The optional Windows browser API is off by default.
 
-**[Download the experimental Windows preview](https://github.com/steveseguin/arcane-desktop/releases)** · [Windows guide](https://neural.download/windows/) · [Report GPU compatibility](https://github.com/steveseguin/arcane-desktop/issues/new?template=windows-compatibility.yml)
+**[Download the signed Windows 0.12.0 preview](https://github.com/steveseguin/arcane-desktop/releases/download/v0.12.0-preview.1/Arcane-Setup-x64-0.12.0.exe)** · [Release notes](https://github.com/steveseguin/arcane-desktop/releases/tag/v0.12.0-preview.1) · [Windows guide](https://neural.download/windows/) · [Report GPU compatibility](https://github.com/steveseguin/arcane-desktop/issues/new?template=windows-compatibility.yml)
 
 **Desktop 0.12 for Windows** makes it easier to start a local chat, interrupt a voice reply or attach a photo when a camera is unavailable. Try the [voice and camera guide](docs/guide.md), [resume a project](docs/creations.md) or ask “Remember that I prefer metric units.” You can [review or forget notes](docs/context.md#memory) on this PC.
 
@@ -14,7 +14,7 @@ For everyday chat, see [projects and creations](docs/creations.md), [voice chat]
 
 **Use Arcane from Codex or another AI client** with the [built-in MCP server](docs/mcp.md). Enable MCP and choose **Copy MCP Setup**. To let Arcane use SSNapp instead, open [Apps](docs/guide.md).
 
-**Optional [headless worker](agents/README.md)** · For an unattended Windows or Linux host, use the separate worker ZIP on the [releases page](https://github.com/steveseguin/arcane-desktop/releases). After acceptance a saved request can finish while your laptop is offline. [Back up a 0.10 worker](agents/README.md#upgrading-from-010) before upgrading. The new worker encrypts saved requests and replies in place. Keep the new key.
+**Optional [headless worker](agents/README.md)** · For an unattended Windows or Linux host, use the separate [worker ZIP](https://github.com/steveseguin/arcane-desktop/releases/download/v0.12.0-preview.1/Arcane-Worker-0.12.0.zip). After acceptance a saved request can finish while your laptop is offline. [Back up a 0.10 worker](agents/README.md#upgrading-from-010) before upgrading. The new worker encrypts saved requests and replies in place. Keep the new key.
 
 [Allow a local MCP client to delegate tasks](docs/mcp.md#delegate-a-task) to verified computers. The [Mac client](macos/README.md#pair-a-computer) also supports pairing, live text and manual replies.
 
