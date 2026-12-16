@@ -61,7 +61,7 @@ namespace ArcaneDesktop
         static string LocalFile(string value,string name)
         {
             if (!Regex.IsMatch(value,@"\A[A-Za-z]:[\\/]") || !string.Equals(Path.GetFileName(value),name,StringComparison.OrdinalIgnoreCase)
-                || !File.Exists(value)) throw new ArgumentException("Choose an installed local "+name+" file.");
+                || !File.Exists(value)) throw new FileNotFoundException("Choose an installed local "+name+" file.");
             return Path.GetFullPath(value);
         }
 

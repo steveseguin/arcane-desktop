@@ -78,7 +78,8 @@ internal static partial class Smoke
         Snapshot(setup,"apps-social",490,346);
         Click("AppsBack");
         Click("OpenAgents");
-        Snapshot(setup,"agents-setup",490,514);
+        Check(!((Expander)Find("AgentPaths")).IsExpanded,"first visit keeps optional connection paths folded");
+        Snapshot(setup,"agents-setup",490,360);
         Click("AppsBack");
         Check(Find("OpenAgents")!=null && chat.EnabledApp("Local notes")==null,"Apps navigation leaves unapproved setup disabled");
         setup.Close();
@@ -184,12 +185,14 @@ internal static partial class Smoke
             connect.TranslatePoint(new Point(0,connect.ActualHeight),pageRoot).Y<=pageRoot.ActualHeight+1,
             "compact Apps window keeps navigation pinned and Connect reachable");
         Snapshot(dialog,"agents-scrolled",(int)pageRoot.ActualWidth,(int)pageRoot.ActualHeight);
+        var paths=(Expander)LogicalTreeHelper.FindLogicalNode(dialog,"AgentPaths");
+        paths.IsExpanded=false;
         ((TextBox)LogicalTreeHelper.FindLogicalNode(dialog,"AgentNode")).Clear();
         Click("AgentConnect");
         await Task.Delay(40);
         dialog.UpdateLayout();
         var error=(TextBlock)LogicalTreeHelper.FindLogicalNode(dialog,"ConnectionError");
-        Check(error.IsVisible && error.Text.Contains("node.exe") && connect.IsEnabled &&
+        Check(paths.IsExpanded && error.IsVisible && error.Text.Contains("node.exe") && connect.IsEnabled &&
             error.TranslatePoint(new Point(0,error.ActualHeight),pageRoot).Y<=pageRoot.ActualHeight+1,
             "invalid setup explains which path to fix in the compact window");
         dialog.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,

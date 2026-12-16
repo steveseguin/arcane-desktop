@@ -424,23 +424,30 @@ class Worker {
 async function main(args) {
     const { values } = require('node:util').parseArgs({ args, options: {
         'state-dir': { type: 'string' }, 'data-dir': { type: 'string' }, 'key-dir': {type:'string'},
-        port: { type: 'string', default: '8123' },
+        port: { type: 'string', default: '8123' }, paths: { type: 'boolean' },
         model: { type: 'string' }, help: { type: 'boolean' } } });
     if (values.help) {
-        console.log('node worker.cjs --state-dir <dedicated Ninja folder> --model <local model ID> [--port 8123] [--data-dir <private folder>]');
+        console.log('node worker.cjs --state-dir <dedicated Ninja folder> --model <local model ID> [--port 8123] [--data-dir <private folder>] [--key-dir <private folder>]');
+        console.log('Use --paths with the same folder options to locate backups without opening or upgrading a journal.');
         return;
     }
     const model = values.model, port = Number(values.port);
-    check(values['state-dir'] && modelId(model) && Number.isInteger(port) && port > 0 && port <= 65535,
+    check(values['state-dir'] && (values.paths || (modelId(model) && Number.isInteger(port) && port > 0 && port <= 65535)),
         'Choose a sidecar folder, exact model ID and local port. Use --help for an example.');
     const directory = fs.realpathSync(values['state-dir']);
-    const api = await import('@vdoninja/ninja-p2p/agent-state');
     const folder = path.resolve(values['data-dir'] || path.join(process.env.LOCALAPPDATA || require('node:os').homedir(),
         'Arcane Worker', hash(directory).slice(0, 24)));
     check(!folder.startsWith(directory + path.sep) && folder !== directory, 'Keep the journal separate from Ninja.');
     const keys=path.resolve(values['key-dir'] || path.join(require('node:os').homedir(),'.arcane-worker-keys',hash(folder)));
     check(keys!==directory && !keys.startsWith(directory+path.sep) && keys!==folder && !keys.startsWith(folder+path.sep),
         'Keep the key directory separate from the journal and Ninja.');
+    if (values.paths) {
+        console.log('Worker data folder  ' + folder);
+        console.log('Key folder          ' + keys);
+        console.log('Back up both privately while the worker is stopped. The key is created on first use with 0.11.');
+        return;
+    }
+    const api = await import('@vdoninja/ninja-p2p/agent-state');
     const store = new Journal(folder, JSON.stringify([directory, model, port]),keys);
     const lines = require('node:readline').createInterface({ input: process.stdin, terminal: false });
     const commands = [];

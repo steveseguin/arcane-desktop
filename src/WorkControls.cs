@@ -38,6 +38,7 @@ namespace ArcaneDesktop
             var unclaimed=new HashSet<string>();
             string selected=null,reviewer=null,mode="send";
             int formatIndex=0;
+            var invitations=new Dictionary<string,int>();
             var chats=new Dictionary<string,WorkerChat>();
             var sessions=new StackPanel();
             stack.Children.Add(sessions);
@@ -191,7 +192,9 @@ namespace ArcaneDesktop
                 }
                 if (phase=="pending") {
                     var guide=new StackPanel();
-                    panel.Children.Add(new Expander {Name="WorkPairHelp",Header="Pairing a worker?",Content=guide});
+                    var help=new Expander {Name="WorkPairHelp",Header="Pairing a worker?",Content=guide,
+                        IsExpanded=invitations.ContainsKey(pair)};
+                    panel.Children.Add(help);
                     AppHint(guide,"Choose what to request. Paste the invite into the worker, then compare codes.");
                     var modes=new ComboBox {Name="WorkAccess",Padding=new Thickness(6)};
                     AutomationProperties.SetName(modes,"Worker permissions");
@@ -210,11 +213,14 @@ namespace ArcaneDesktop
                     line.Name="WorkPairCommand";
                     legacy.Children.Add(line);
                     modes.SelectionChanged+=(_,e)=>{
+                        if (help.IsExpanded) invitations[pair]=modes.SelectedIndex;
                         var suffix=(string)((ComboBoxItem)modes.SelectedItem).Tag;
                         line.Text="pair "+inbox.Sender+suffix;
                         link.Text="arcane:pair/"+pair.Substring(0,12)+suffix.Replace(' ','/');
                     };
-                    modes.SelectedIndex=0;
+                    modes.SelectedIndex=invitations.TryGetValue(pair,out int choice) ? choice : 0;
+                    help.Expanded+=(_,e)=>{ if (e.OriginalSource==help) invitations[pair]=modes.SelectedIndex; };
+                    help.Collapsed+=(_,e)=>{ if (e.OriginalSource==help) invitations.Remove(pair); };
                     AppAction(Row(legacy),"Copy command",()=>CopyText(line.Text));
                 }
                 AppHint(panel,(phase=="pending" ? "Waiting for "+S(item,"peer")+". " :
@@ -463,7 +469,7 @@ namespace ArcaneDesktop
                 var available=(object[])Json.Get(view,"available");
                 if (available.Length>0) {
                     Heading(computers,"Pair a computer");
-                    AppHint(computers,"Choose a device in your room. Open Paired work there or use the worker’s pairing command.");
+                    AppHint(computers,"Invite a computer in your room. Open Paired work there or paste the invite into its worker.");
                     var pick=new ComboBox {Name="WorkPeer",ItemsSource=available,Padding=new Thickness(7)};
                     AutomationProperties.SetName(pick,"Computer to invite");
                     computers.Children.Add(pick);

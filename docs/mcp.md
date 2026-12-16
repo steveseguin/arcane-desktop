@@ -2,9 +2,9 @@
 
 Use this when an AI client such as Codex should be able to ask your Arcane model a question or help with a project. For the opposite direction, where Arcane calls tools in SSNapp or another app, see [Use Apps in Arcane](guide.md).
 
-MCP is included in [Windows preview 0.8.1](../README.md#get-started) and the [Mac client](../macos/README.md).
+MCP is included in [Windows preview 0.11.0](../README.md#get-started) and the [Mac client](../macos/README.md).
 
-The MCP connection stays local. Windows 0.11 source builds can also [delegate a task](#delegate-a-task) to a computer you have paired.
+The MCP connection stays local. Windows 0.11 can also [delegate a task](#delegate-a-task) to a computer you have paired.
 
 ## Connect
 
@@ -41,7 +41,7 @@ Clients cannot use these tools to turn on the microphone or camera, capture the 
 
 ## Delegate a task
 
-Windows 0.11 source builds only. In **Apps → Agents**, [pair a computer](paired-work.md) and verify the code first. The tools use your last saved Ninja profile. Keep its sidecar running. In **Advanced → Local services → MCP**, enable workspace sharing and **Share paired tasks**. Allow changes only if you also want clients to send text to verified peers. Save settings. These choices apply to every local MCP client under your account. No additional send dialog appears.
+Windows 0.11 only. In **Apps → Agents**, [pair a computer](paired-work.md) and verify the code first. The tools use your last saved Ninja profile. Keep its sidecar running. In **Advanced → Local services → MCP**, enable workspace sharing and **Share paired tasks**. Allow changes only if you also want clients to send text to verified peers. Save settings. These choices apply to every local MCP client under your account. No additional send dialog appears.
 
 Try this in a client such as Codex or Antigravity after connecting it to Arcane. “List my paired computers. Ask Studio to suggest three names for my game. Send only that question. Tell me when the reply arrives.” The client must call the tools again to check progress.
 

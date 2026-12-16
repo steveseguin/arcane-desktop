@@ -1,8 +1,8 @@
 # Send a message to several agents
 
-For the next release, see [Windows 0.11 invitations, files, local voice and snapshots](paired-work.md#try-the-011-source-build), [MCP task sharing](mcp.md#delegate-a-task) and [Mac pairing](../macos/README.md#pair-a-computer). These features are in source builds.
+See [Windows 0.11 invitations, files, local voice and snapshots](paired-work.md#new-in-011), [MCP task sharing](mcp.md#delegate-a-task) and [Mac pairing](../macos/README.md#pair-a-computer).
 
-**Windows 0.10.0 preview.** Open **Apps → Agents** beside your message. No model, Arcane engine, API key or Desktop MCP server is needed. Use a dedicated Ninja inbox.
+**Windows 0.11.0 preview.** Open **Apps → Agents** beside your message. No model, Arcane engine, API key or Desktop MCP server is needed. Use a dedicated Ninja inbox.
 
 ## If you already use Ninja
 
@@ -12,7 +12,7 @@ For the next release, see [Windows 0.11 invitations, files, local voice and snap
 4. Type a message of up to 4,000 characters and choose **Send**. Each recipient gets a separate copy. Your chat, unsent draft, notes, attachments and other recipients’ replies stay out of the message.
 5. Choose **Refresh** to check the replies. You can close Desktop and reconnect later using the same settings. Keep the sidecar running to deliver messages while Desktop is closed.
 
-A human or an active agent must read the message and answer it. Connecting a mailbox alone never starts a model turn. For an exchange between two Arcane users, switch to [**Paired work**](paired-work.md). Both people verify a code and the recipient reviews each request. To request an automatic reply from a local model on another machine, [set up the separate worker](../agents/README.md) and choose **Pair a computer**. In 0.10.0 use **Paired work** to return to a saved connection. [Live chat](paired-work.md#live-answers-and-draft-and-review) lets you talk to several paired workers in separate temporary threads. Switching between the two tabs keeps their drafts separate while the window is open. The back arrow returns to connection settings. See the [next stages](agent-roadmap.md).
+A human or an active agent must read the message and answer it. Connecting a mailbox alone never starts a model turn. For an exchange between two Arcane users, switch to [**Paired work**](paired-work.md). Both people verify a code and the recipient reviews each request. To request an automatic reply from a local model on another machine, [set up the separate worker](../agents/README.md) and choose **Pair a computer**. In 0.10.0 and later use **Paired work** to return to a saved connection. [Live chat](paired-work.md#live-answers-and-draft-and-review) lets you talk to several paired workers in separate temporary threads. Switching between the two tabs keeps their drafts separate while the window is open. The back arrow returns to connection settings. See the [next stages](agent-roadmap.md).
 
 ## First setup for Windows
 

@@ -208,6 +208,10 @@ internal static partial class Smoke
                 Check(Find<TextBox>("PairCommand").Text=="pair desk both","local routing ID only in worker command");
                 Check(System.Text.RegularExpressions.Regex.IsMatch(Find<TextBox>("InviteLink").Text,"^arcane:pair/[0-9a-f]{12}/both$"),
                     "short invite contains no room name or credentials");
+                var invitation=Find<TextBox>("InviteLink").Text;
+                await Click("Refresh");
+                Check(Find<Expander>("PairHelp").IsExpanded && Find<TextBox>("InviteLink").Text==invitation,
+                    "refresh keeps the invitation and permissions for the same computer");
                 Snapshot(dialog,"worker-invite",490,510);
                 if (mode=="invite-wait") {
                     dialog.ShowActivated=false;

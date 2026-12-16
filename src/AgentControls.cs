@@ -49,7 +49,7 @@ namespace ArcaneDesktop
                 AutomationProperties.SetName(browse,"Find "+filename);
                 return field;
             }
-            AppHint(setup,"Start Ninja in a private room. No local model is needed.");
+            var guidance=AppHint(setup,"Use the same private Ninja room on both computers. This PC doesn’t need a model.");
             var folder=PathField(setup,"Your Ninja ID or session folder",inbox?.Folder,"AgentFolder","session.json");
             if (!File.Exists(file)) {
                 var ids=AgentInbox.LocalIds(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".ninja-p2p"));
@@ -66,7 +66,12 @@ namespace ArcaneDesktop
             setup.Children.Add(details);
             var node=PathField(paths,"Node.js 20 or later",inbox?.Node,"AgentNode","node.exe");
             var adapter=PathField(paths,"Ninja MCP adapter",inbox?.Adapter,"AgentAdapter","vdo-mcp-p2p.js");
-            details.IsExpanded=!File.Exists(file) && (!File.Exists(node.Text) || !File.Exists(adapter.Text));
+            if (!File.Exists(file)) {
+                if (!File.Exists(node.Text))
+                    guidance.Text="First, install Node.js and Ninja using the setup guide. Already installed? Check Connection settings.";
+                else if (!File.Exists(adapter.Text))
+                    guidance.Text="Use the setup guide to install Ninja and its MCP adapter. Already installed? Check Connection settings.";
+            }
             AppHint(setup,"Use a trusted adapter. It runs with your Windows permissions.");
             AppHint(paths,"Paths and the last 16 request references stay on this PC.");
             var actions=new StackPanel {Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
@@ -194,7 +199,8 @@ namespace ArcaneDesktop
                 try {
                     if (first) {
                         try { inbox.Configure(node.Text,adapter.Text,folder.Text); }
-                        catch (ArgumentException ex) { details.IsExpanded=true; ShowError(ex.Message); return; }
+                        catch (FileNotFoundException ex) { details.IsExpanded=true; ShowError(ex.Message); return; }
+                        catch (ArgumentException ex) { ShowError(ex.Message); return; }
                     }
                     using (var stop=CancellationTokenSource.CreateLinkedTokenSource(ui.Closed)) {
                         stop.CancelAfter(TimeSpan.FromSeconds(15));

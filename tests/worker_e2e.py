@@ -1,6 +1,7 @@
 """Pair Windows Desktop with a separate worker, then cut the entire relay before inference."""
 import asyncio
 import base64
+import hashlib
 import http.client
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
@@ -115,7 +117,7 @@ def direct_measurement(api, request):
         conn.close()
 
 
-async def check(directory, engine, model, shared=False, camera=False, measure=False):
+async def check(directory, engine, model, shared=False, camera=False, measure=False, upgrade=None):
     async def desk(action):
         result = await asyncio.to_thread(subprocess.run, [
             BUILD / "Smoke.exe", "--work", action, NODE, ADAPTER, directory / "desk"
@@ -145,9 +147,10 @@ async def check(directory, engine, model, shared=False, camera=False, measure=Fa
         child.stdin.write((line + "\n").encode())
         child.stdin.flush()
 
-    def worker(port, name="studio"):
+    def worker(port, name="studio", legacy=False):
+        keys = [] if legacy else ["--key-dir", directory / ("keys-" + name)]
         return process(NODE, scripts / "worker.cjs", "--state-dir", directory / name,
-                       "--data-dir", directory / ("private-" + name), "--key-dir", directory / ("keys-" + name),
+                       "--data-dir", directory / ("private-" + name), *keys,
                        "--model", Path(model).stem, "--port", str(port),
                        graceful=True)
 
@@ -155,10 +158,21 @@ async def check(directory, engine, model, shared=False, camera=False, measure=Fa
         command(child, "quit")
         assert child.wait(8) == 0
 
-    scripts = BUILD / "ninja-check" / "worker-test"
-    scripts.mkdir(exist_ok=True)
-    for file in ("work.cjs", "worker.cjs"):
-        shutil.copyfile(ROOT / "agents" / file, scripts / file)
+    scripts = directory / "scripts"
+    scripts.mkdir()
+    def install(archive=None):
+        for filename in ("work.cjs", "worker.cjs"):
+            if archive:
+                (scripts / filename).write_bytes(archive.read(filename))
+            else:
+                shutil.copyfile(ROOT / "agents" / filename, scripts / filename)
+    if upgrade:
+        assert not (shared or camera or measure)
+        assert hashlib.sha256(upgrade.read_bytes()).hexdigest() == "7a86112fc54087a660597166cbac15aa715a68b673f9cff1193a95e2c674bced"
+        with zipfile.ZipFile(upgrade) as previous:
+            install(previous)
+    else:
+        install()
     room = secrets.token_hex(16)
     started, allow, requests = Event(), Event(), []
     with process(BUILD / "Smoke.exe", "--worker-api", engine, model, graceful=True) as host:
@@ -236,7 +250,7 @@ async def check(directory, engine, model, shared=False, camera=False, measure=Fa
             # Start the real worker in the same private profile as this sidecar.
             async with peers(directory, room, None) as clients:
                 await desk("invite")
-                with worker(port) as child:
+                with worker(port, legacy=bool(upgrade)) as child:
                     await read(child, "desk invite")
                     command(child, "pair desk vision" if camera else "pair desk live" if measure else "pair desk")
                     code = (await read(child, "desk compare ")).split(" ", 2)[2]
@@ -271,11 +285,31 @@ async def check(directory, engine, model, shared=False, camera=False, measure=Fa
                     child.kill()
                     child.wait()
             print("PASS separate worker granted text inference, interrupted after durable start")
+            if upgrade:
+                journal = directory / "private-studio" / "worker.sqlite"
+                assert b"one-line party invitation" in journal.read_bytes()
+                with zipfile.ZipFile(BUILD / "Arcane-Worker-0.11.0.zip") as package:
+                    install(package)
+                for filename in ("work.cjs", "worker.cjs"):
+                    assert (scripts / filename).read_bytes() == (ROOT / "agents" / filename).read_bytes()
+                before = journal.read_bytes()
+                location = subprocess.check_output([
+                    NODE, scripts / "worker.cjs", "--paths", "--state-dir", directory / "studio",
+                    "--data-dir", journal.parent, "--key-dir", directory / "keys-studio"
+                ], encoding="utf-8", timeout=10)
+                assert str(journal.parent) in location and str(directory / "keys-studio") in location
+                assert before == journal.read_bytes() and not (directory / "keys-studio").exists()
+                print("PASS backup lookup leaves the previous journal and key directory untouched")
             with worker(port) as child:
                 allow.set()
                 await read(child, "finished")
                 close(child)
             assert len(requests) == 1
+            if upgrade:
+                assert (directory / "keys-studio" / "journal.key").is_file()
+                assert b"one-line party invitation" not in journal.read_bytes()
+                assert b"arcane-sealed-v1." in journal.read_bytes()
+                print("PASS published 0.10 worker to packaged 0.11 with original pairing, encrypted job and one model call")
             assert requests[0]["messages"][0]["content"].endswith("Return just the finished document in plain text, without commentary.")
             print("PASS remote document completed with controller, relay and both sidecars down")
     async with peers(directory, room, None):
@@ -291,6 +325,8 @@ async def check(directory, engine, model, shared=False, camera=False, measure=Fa
 if __name__ == "__main__":
     if not __debug__ or not NODE:
         raise SystemExit("Run with assertions enabled and Node on PATH.")
-    with tempfile.TemporaryDirectory(prefix="arcane worker ") as folder:
+    upgrade = Path(sys.argv[sys.argv.index("--upgrade")+1]) if "--upgrade" in sys.argv[3:] else None
+    with tempfile.TemporaryDirectory(prefix="arcane worker ", dir=BUILD / "ninja-check") as folder:
         asyncio.run(asyncio.wait_for(check(Path(folder), *sys.argv[1:3], shared="--collaborate" in sys.argv[3:],
-                                            camera="--photo" in sys.argv[3:], measure="--measure" in sys.argv[3:]), 140))
+                                            camera="--photo" in sys.argv[3:], measure="--measure" in sys.argv[3:],
+                                            upgrade=upgrade), 140))

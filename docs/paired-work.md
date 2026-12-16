@@ -1,10 +1,10 @@
 # Pair computers and exchange a task
 
-**Windows 0.10.0 preview.** Pair two people for a manual exchange, or [pair with an optional text worker](../agents/README.md) on Windows or Linux. Only the worker needs a model. An ordinary pairing always asks a person to review the request. Files and computer controls stay private.
+**Windows 0.11.0 preview.** Pair two people for a manual exchange, or [pair with an optional text worker](../agents/README.md) on Windows or Linux. Only the worker needs a model. An ordinary pairing always asks a person to review the request. Files and computer controls stay private.
 
-## Try the 0.11 source build
+## New in 0.11
 
-These additions require a [source build](../README.md#build). For the published Windows preview use the [0.10 worker guide](https://github.com/steveseguin/arcane-desktop/blob/v0.10.0-preview.1/agents/README.md). The [Mac client](../macos/README.md#pair-a-computer) supports pairing, saved tasks, draft and review, live text, dictation and reading aloud. The steps below describe Windows.
+[Back up the previous worker](../agents/README.md#upgrading-from-010) before starting 0.11. The [Mac client](../macos/README.md#pair-a-computer) supports pairing, saved tasks, draft and review, live text, dictation and reading aloud. The steps below describe Windows.
 
 - **Invite a worker.** Once Ninja is connected on both computers, choose **Invite → Pairing a worker?**. Pick what to allow and **Copy invite**. Paste it into the running 0.11 worker. Both owners must still check the computer, permissions and all four code groups. Confirm on Desktop and enter the four groups at the worker. For an older worker, expand **Use a pairing command**.
 - **Make a file.** Under **New request** select a worker, **Make a file** and Document, Web page or 3D design. Optionally use **Add text from a creation…** to put a copy in the editable request. The worker gets the visible text and a format instruction, up to 2,000 characters together. Wait for acceptance before disconnecting. Refresh on return, inspect the reply and choose **Save** to make a new file in Arcane Creations. Nothing opens automatically. A small model or the 256-token reply limit may leave a design incomplete. Replies without recognizable HTML or OpenSCAD save as text.
@@ -15,8 +15,8 @@ These additions require a [source build](../README.md#build). For the published 
 ## Pair once
 
 1. For two people, open Desktop 0.9.0 or later on both computers. Follow [Ninja setup](agents.md#first-setup-for-windows) on each. Use a separate Ninja ID and state folder for each participant in the same private room. Both need Node.js 20+, Ninja P2P and the Ninja MCP adapter. Keep the room name private.
-2. On each PC, open **Apps → Agents → Pair a computer**. On 0.10.0, choose **Paired work** if you’ve already saved a connection. Check the connection fields on the first visit.
-3. On one PC, select the other person's ID and choose **Invite**. On the other PC, choose **Refresh** and **Compare codes**. Refresh the first PC. In 0.10.0 a waiting invitation can update automatically while this page is open. Use **Refresh** if you have a draft, a live chat or no update. Look under **Manage computers** to invite more people.
+2. On each PC, open **Apps → Agents → Pair a computer**. On 0.10.0 and later, choose **Paired work** if you’ve already saved a connection. Check the connection fields on the first visit.
+3. On one PC, select the other person's ID and choose **Invite**. On the other PC, choose **Refresh** and **Compare codes**. Refresh the first PC. From 0.10.0 onward, a waiting invitation can update automatically while this page is open. Use **Refresh** if you have a draft, a live chat or no update. Look under **Manage computers** to invite more people.
 4. Compare **all four groups** on the screens in person or over a trusted call. Never rely on a code sent through the room itself. If the codes differ, cancel. When they match, choose **Codes match** on both computers and refresh. Invitations expire after ten minutes. Keep the PC clocks in sync.
 
 Pairing is specific to these profiles and this room. The confirmation compares keys generated for this pairing. A familiar ID alone cannot prove who is at the other end. A changed key requires a new pairing. The regular **Agents** message box continues to send ordinary Ninja text. Use **Paired work** for the verified exchange.
@@ -47,9 +47,9 @@ The worker can accept questions from multiple paired computers. It processes one
 
 These choices require the **0.10.0 preview or later** on the requesting PC and the corresponding [worker scripts](../agents/README.md#optional-modes). A 0.9.0 pairing keeps its original access. To enable a new mode, unpair after finishing current work and check a new code on each end. The owner chooses the allowed modes at the worker terminal.
 
-After **Invite**, open **Pairing a worker?** to see the command for your Ninja ID. It starts with saved requests only. Select the extra permissions you need and choose **Copy command**. The other owner reviews it and enters it at the running worker’s prompt. Both of you must still check the code and confirm. Never send a room password or a comparison code with the command.
+After **Invite**, open **Pairing a worker?**. It starts with saved requests only. Choose the extra permissions you need, then **Copy invite**. For 0.10 workers, expand **Use a pairing command** and choose **Copy command**. The other owner reviews it and enters it at the running worker’s prompt. Check the code privately and confirm on both devices.
 
-**Ask and come back later** is the default for a worker. The mode picker appears only when the selected worker has extra permissions. A person or an ordinary worker has the same controls as before.
+**Ask and come back later** is the default for a worker. Workers also offer **Make a file**. Live chat and review appear only with the corresponding permissions.
 
 **Live chat** works with an available worker that allows `live` or `both`. Choose the computer, then **Live chat → Open chat**. Check the name and model above your messages. Enter sends a question and Shift+Enter adds a line.
 
@@ -111,6 +111,8 @@ node.exe tests/collaboration.cjs
 py -3 -B -X utf8 tests/worker_e2e.py "C:\path\arcane.exe" "C:\models\qwen2.5-0.5b-instruct-q8_0.gguf"
 py -3 -B -X utf8 tests/worker_e2e.py "C:\path\arcane.exe" "C:\models\qwen2.5-0.5b-instruct-q8_0.gguf" --collaborate
 ```
+
+To test migration, run `.\build.ps1 -Test -Setup` and download the [0.10.0 worker](https://github.com/steveseguin/arcane-desktop/releases/download/v0.10.0-preview.1/Arcane-Worker-0.10.0.zip). Replace `--collaborate` with `--upgrade "C:\path\Arcane-Worker-0.10.0.zip"`. The test verifies the previous archive digest, interrupts a saved request and moves that isolated profile to the new ZIP. It checks backup discovery, encryption and recovery with one model call.
 
 Run the same Python command with `--photo` in place of `--collaborate` to exercise preview, discard, retake and one delivery to a simulated vision API. It requires OBS Virtual Camera as the sole camera. Use `--measure` for three unpaced live requests and direct API comparisons. To compare the installed Ninja package with a local build, repeat with `ARCANE_TEST_NINJA` set to the absolute path of the built Ninja P2P checkout. The change to wake Ninja when messages arrive in its outbox is [in source](https://github.com/steveseguin/ninja-p2p/commit/7a4c42d42c02a51fc47b9226942f793e74768a25). The setup instructions still install 0.3.1.
 
