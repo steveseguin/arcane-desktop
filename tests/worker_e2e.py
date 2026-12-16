@@ -288,7 +288,7 @@ async def check(directory, engine, model, shared=False, camera=False, measure=Fa
             if upgrade:
                 journal = directory / "private-studio" / "worker.sqlite"
                 assert b"one-line party invitation" in journal.read_bytes()
-                with zipfile.ZipFile(BUILD / "Arcane-Worker-0.11.0.zip") as package:
+                with zipfile.ZipFile(BUILD / "Arcane-Worker-0.12.0.zip") as package:
                     install(package)
                 for filename in ("work.cjs", "worker.cjs"):
                     assert (scripts / filename).read_bytes() == (ROOT / "agents" / filename).read_bytes()
@@ -309,7 +309,7 @@ async def check(directory, engine, model, shared=False, camera=False, measure=Fa
                 assert (directory / "keys-studio" / "journal.key").is_file()
                 assert b"one-line party invitation" not in journal.read_bytes()
                 assert b"arcane-sealed-v1." in journal.read_bytes()
-                print("PASS published 0.10 worker to packaged 0.11 with original pairing, encrypted job and one model call")
+                print("PASS published 0.10 worker to current package with original pairing, encrypted job and one model call")
             assert requests[0]["messages"][0]["content"].endswith("Return just the finished document in plain text, without commentary.")
             print("PASS remote document completed with controller, relay and both sidecars down")
     async with peers(directory, room, None):

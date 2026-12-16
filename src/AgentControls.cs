@@ -12,16 +12,20 @@ namespace ArcaneDesktop
 {
     internal sealed partial class ChatWindow
     {
+        internal PeerLink Connections;
+
         void AgentPage(AppPages ui,Action home)
         {
             var dialog=ui.Dialog;
+            var landing=new StackPanel();
             var setup=new StackPanel();
-            ui.Show("Agents",setup,home);
+            ui.Show("Agents",landing,home);
             string file=Path.ChangeExtension(settings.ServicePath,".agents");
+            if (Connections==null) Connections=new PeerLink(file);
             AgentInbox inbox;
             try { inbox=new AgentInbox(file); }
             catch (Exception) {
-                AppHint(setup,"Can’t read the saved connection. Choose Forget to reset it.");
+                AppHint(landing,"Can’t read the saved connection. Choose Forget to reset it.");
                 inbox=null;
             }
 
@@ -80,7 +84,7 @@ namespace ArcaneDesktop
             var page=new StackPanel();
             var jobs=new StackPanel();
             TextBox message=null;
-            var error=AppHint(setup,"");
+            var error=AppHint(landing,"");
             error.Visibility=Visibility.Collapsed;
             error.Foreground=System.Windows.Media.Brushes.Firebrick;
             error.Name="ConnectionError";
@@ -217,7 +221,8 @@ namespace ArcaneDesktop
                     if (ui.Closed.IsCancellationRequested) return;
                     if (first) {
                         details.IsExpanded=true;
-                        ShowError("Can’t connect. Check Node, the Ninja packages and your session.");
+                        ShowError(Connections.Running ? "Couldn’t open the room. Go back, open Agents and reconnect." :
+                            "Can’t connect. Check Node, the Ninja packages and your session.");
                     }
                     else {
                         ShowInbox();
@@ -232,13 +237,28 @@ namespace ArcaneDesktop
                 // tab between connecting and populating Paired work.
                 if (openWork && connected && !ui.Closed.IsCancellationRequested) await readWork();
             }
-            if (File.Exists(file)) {
-                AppAction(actions,"Forget",()=>{
-                    if (MessageBox.Show(dialog,"Remove all local agent connections, pairing keys, jobs and recent requests? Messages and work on other computers will remain.",
-                        "Forget agents",MessageBoxButton.OKCancel,MessageBoxImage.Question)!=MessageBoxResult.OK) return;
+            if (Connections.Saved || !File.Exists(file)) {
+                QuickSetup(ui,landing,setup,inbox,async ()=>{
+                    node.Text=inbox.Node;
+                    adapter.Text=inbox.Adapter;
+                    folder.Text=inbox.Folder;
+                    await RunAgents(false,openWork:true);
+                },()=>AgentPage(ui,home));
+            } else landing.Children.Insert(0,setup);
+            if (File.Exists(file) || Connections.Saved) {
+                AppAction(Connections.Saved ? (Panel)landing : actions,Connections.Saved ? "Forget this room…":"Forget",()=>{
+                    string question=Connections.Saved ?
+                        "Disconnect and remove this room’s inbox, pairing keys, jobs and recent requests from this PC? Connection tools stay installed." :
+                        "Remove all local agent connections, pairing keys, jobs and recent requests?";
+                    if (MessageBox.Show(dialog,question+" Messages and work on other computers will remain.",
+                        "Forget agents",MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)!=MessageBoxResult.OK) return;
                     try {
                         var path=Path.ChangeExtension(file,".jobs");
-                        using (AgentInbox.LockWork(path)) { File.Delete(path); File.Delete(file); }
+                        using (AgentInbox.LockWork(path)) {
+                            if (Connections.Saved) Connections.Forget();
+                            File.Delete(path);
+                            File.Delete(file);
+                        }
                         dialog.Close();
                     }
                     catch (Exception) { ShowError("Couldn’t remove the saved connection. Close any other Arcane window and try again."); }

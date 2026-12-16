@@ -6,6 +6,8 @@ A desktop app for the [Arcane inference engine](https://github.com/steveseguin/b
 
 **[Desktop 0.11.0 preview 1](https://github.com/steveseguin/arcane-desktop/releases/tag/v0.11.0-preview.1)** adds [short invitations, voice, snapshots and remote file requests](docs/paired-work.md#new-in-011) in **Apps → Agents**. [Ask several Ninja agents](docs/agents.md) or [pair two computers](docs/paired-work.md) to exchange a request and a reply. The requesting PC needs no model. Open **…** for voice settings, recordings and Windows shortcuts. [Resume a project](docs/creations.md) or ask “Remember that I prefer metric units.” You can [review or forget notes](docs/context.md#memory) on this PC.
 
+**Windows 0.12 source builds** let two people [connect their PCs by private invite](docs/agents.md#connect-two-windows-pcs) in **Apps → Agents**, without a terminal. The public 0.11 preview uses the manual Ninja setup.
+
 Try [visual guidance and Apps](docs/guide.md). Share one window or a camera view with each spoken question, request a tip when the view changes or ask “Tell me whenever someone asks a question” with local SSNapp enabled.
 
 For everyday chat, see [projects and creations](docs/creations.md), [voice chat](docs/services.md#voice-chat) and [context switching](docs/context.md).
@@ -119,7 +121,7 @@ Optionally pass an engine, a model, or both for this launch.
 .\build\ArcaneDesktop.exe --engine 'C:\Arcane\arcane.exe' --model 'C:\Models\chat.gguf'
 ```
 
-For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.11.0.exe`. It contains the app and uninstaller. The optional `build\Arcane-Worker-0.11.0.zip` contains only the two scripts and their setup guide. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
+For a per-user installer, install NSIS 3.10 or 3.11 and run `.\build.ps1 -Setup`. The unsigned output is `build\ArcaneDesktop-Setup-x64-0.12.0.exe`. It contains the app and uninstaller. The optional `build\Arcane-Worker-0.12.0.zip` contains only the two scripts and their setup guide. Close the app before upgrading. For a combined installer, build both 0.1.0 packages using the [engine packaging scripts](https://github.com/steveseguin/b70-optimization-lab/tree/main/arcane/windows/installer), then run the following from this repo.
 
 ```powershell
 .\build.ps1 -Test -EngineInstallers '..\b70-optimization-lab\arcane\build\installers'

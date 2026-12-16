@@ -1,0 +1,10 @@
+@roamhq/wrtc 0.10.0 yFqQQ0EV1ZUHaphh3tmjoxPi2wzhW2vjmzoAVNRRLUjXYd2e1nvwi9TKfE2w4WNvNws/hBkouvOt23Xo9FkXkQ==
+@roamhq/wrtc-win32-x64 0.10.0 wEVXMvLrBizdLyrd+Zc7zb7zpwUuHUBXwrdIvI69e3i/AA8YsVYI2xo/sxk6GoQ+o8a14ONc4SStDS35TCjg+w==
+@vdoninja/mcp 0.4.4 +vlkm4Z+JytKz3cDgJ8FEI3QN9vpT/npgcsatHcD0yCb67h1A6XoQmHDOsVECeflOsdhjz5UTF4ybonbNH4ukw==
+@vdoninja/ninja-p2p 0.3.1 95BizToFvA2uI6u/g7flSLVLQWSeW3EvA8BVbfcxrqi2ymwnWVYjzUxCHBBIebD9KhFfSEPPBT7g8SlLHZL89w==
+@vdoninja/sdk 1.6.2 PfD+nwPA467CVaJzsIu2k7eE0e28/XWcP0veioyGfZountD/k9ygioTgU035jNHchvTxPBLlC0zsjYI6jEAtkA==
+ws 8.23.2 k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==
+abort-controller 3.0.0 h8lQ8tacZYnR3vNQTgibj+tODHI5/+l06Au2Pcriv/Gmet0eaj4TwWH41sO9wnHDiQsEj19q0drzdWdeAHtweg==
+domexception 4.0.0 A2is4PLG+eeSfoTMA95/s4pvAoSo2mKtiM5jlHkAVewmiO8ISFTFKZjH7UAM1Atli/OT/7JHOrJRJiMKUZKYBw==
+event-target-shim 5.0.1 i/2XbnSz/uxRCU6+NdVJgKWDTM427+MqYbkQzD321DuCQJUqOuJKIA0IM2+W2xtYHdKOmZ4dR6fExsd4SXL+WQ==
+webidl-conversions 7.0.0 VwddBukDzu71offAQR975unBIGqfKZpM+8ZX6ySk8nYhVoo5CYaZyzt3YBvYtRtO+aoGlqxPg/B87NGVZ/fu6g==

@@ -8,6 +8,130 @@ using System.Windows.Controls;
 
 internal static partial class Smoke
 {
+    static async Task QuickPair(bool webRtc)
+    {
+        var pack=new PeerPack(Path.GetFullPath("build"));
+        var root=Path.Combine(Path.GetTempPath(),"Arcane pair "+Guid.NewGuid().ToString("N"));
+        int port=webRtc ? 0 : int.Parse(Environment.GetEnvironmentVariable("ARCANE_LOCAL_PORT"));
+        var dialogs=new System.Collections.Generic.List<Window>();
+        var users=new System.Collections.Generic.List<ChatWindow>();
+        ChatWindow User(string id) {
+            var prefs=new Preferences(Path.Combine(root,id,"prefs.txt"),@"Software\ArcaneNoInstallTest");
+            var chat=new ChatWindow(prefs);
+            users.Add(chat);
+            chat.Connections=new PeerLink(prefs.ServicePath,pack);
+            chat.Connections.ConfigureTransport=start=>{
+                if (start.EnvironmentVariables.ContainsKey("NINJA_SHARE") || start.EnvironmentVariables.ContainsKey("NINJA_ON_MESSAGE") ||
+                    start.Arguments.Contains(start.EnvironmentVariables["NINJA_PASSWORD"])) throw new Exception("Unexpected settings");
+                if (webRtc) return;
+                start.EnvironmentVariables["NINJA_TRANSPORT"]="http";
+                start.EnvironmentVariables["NINJA_RELAY_URL"]="http://127.0.0.1:"+port;
+                start.EnvironmentVariables["NINJA_RELAY_KEY"]=Environment.GetEnvironmentVariable("ARCANE_LOCAL_KEY");
+                start.EnvironmentVariables["NINJA_RELAY_TOKEN"]=Environment.GetEnvironmentVariable("ARCANE_LOCAL_TOKEN");
+            };
+            return chat;
+        }
+        T Find<T>(Window w,string name) where T:FrameworkElement => (T)LogicalTreeHelper.FindLogicalNode(w,name);
+        async Task Click(Window w,string name) {
+            var button=Find<Button>(w,name);
+            if (button==null || !button.IsEnabled) throw new Exception("Unavailable "+name);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for(int i=0;i<1100 && !((DockPanel)w.Content).IsEnabled;i++) await Task.Delay(30);
+            if (!((DockPanel)w.Content).IsEnabled) throw new Exception("Timeout "+name);
+            foreach(var field in new[]{"ConnectionError","QuickStatus"}) {
+                var problem=Find<TextBlock>(w,field);
+                if (problem?.IsVisible==true && problem.Text.Length>0) throw new Exception(name+": "+problem.Text);
+            }
+        }
+        async Task<Window> Open(ChatWindow chat) {
+            var w=chat.AppLibrary();
+            dialogs.Add(w);
+            w.ShowActivated=false;
+            w.Opacity=0;
+            w.Show();
+            await Click(w,"OpenAgents");
+            return w;
+        }
+        async Task Until(Window w,string name,bool refresh=false) {
+            for (int i=0;i<200;i++) {
+                if (((DockPanel)w.Content).IsEnabled) {
+                    if (Find<FrameworkElement>(w,name)!=null) return;
+                    if (refresh && i%8==0) await Click(w,"WorkRefresh");
+                }
+                await Task.Delay(100);
+            }
+            throw new Exception("Did not reach "+name);
+        }
+        try {
+            var interrupted=User("cancel");
+            var dialog=await Open(interrupted);
+            Find<Button>(dialog,"QuickCreate").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            dialog.Close();
+            for (int i=0;i<100 && !((DockPanel)dialog.Content).IsEnabled;i++) await Task.Delay(30);
+            Check(((DockPanel)dialog.Content).IsEnabled && !interrupted.Connections.Saved && !interrupted.Connections.Running,
+                "closing during setup cancels without leaving a connection");
+            interrupted.Window.Close();
+            var first=User("a");
+            var second=User("b");
+            var a=await Open(first);
+            var b=await Open(second);
+            await Click(a,"QuickCreate");
+            await Until(a,"QuickCopy");
+            Snapshot(a,"quick-share",490,325);
+            bool locked=false;
+            try { new PeerLink(Path.Combine(root,"a","prefs.txt"),pack).Forget(); }
+            catch (IOException) { locked=true; }
+            Check(locked && first.Connections.Saved,"another window cannot forget an active room");
+            var input=Find<PasswordBox>(b,"QuickInvite");
+            Find<Expander>(b,"QuickEnter").IsExpanded=true;
+            input.Password="arcane:pair/abcdef123456/vision";
+            Check(!Find<Button>(b,"QuickJoin").IsEnabled && !second.Connections.Running,
+                "worker shortcut cannot start a computer session");
+            input.Password=first.Connections.Invite;
+            Snapshot(b,"quick-join",490,422);
+            await Click(b,"QuickJoin");
+            await Until(a,"WorkCompare");
+            await Click(a,"WorkCompare");
+            await Until(b,"WorkConfirm");
+            Snapshot(a,"quick-confirm",490,440);
+            Check(Find<TextBlock>(a,"WorkCode").Text==Find<TextBlock>(b,"WorkCode").Text &&
+                Find<Button>(a,"WorkSend")==null && Find<Button>(b,"WorkSend")==null,"matching codes before any access");
+            await Click(a,"WorkConfirm");
+            Check(Find<Button>(a,"WorkSend")==null,"one confirmation never grants access");
+            await Click(b,"WorkConfirm");
+            await Until(a,"WorkSend",true);
+            await Until(b,"WorkSend",true);
+            Find<TextBox>(a,"WorkText").Text="Which day?";
+            await Click(a,"WorkSend");
+            await Until(b,"WorkAccept",true);
+            await Click(b,"WorkAccept");
+            Find<TextBox>(b,"WorkReply").Text="Tuesday";
+            await Click(b,"WorkFinish");
+            b.Close();
+            Check(second.Connections.Running,"connection stays available when leaving Agents");
+            a.Close();
+            a=await Open(first);
+            Snapshot(a,"quick-active",490,315);
+            await Click(a,"QuickDisconnect");
+            Snapshot(a,"quick-offline",490,315);
+            Check(!first.Connections.Running,"Disconnect stops the managed sidecar");
+            await Click(a,"QuickReconnect");
+            await Until(a,"WorkSave",true);
+            Check(Find<StackPanel>(a,"WorkContent").Children.OfType<TextBox>().Any(box=>box.Text=="Tuesday"),
+                "terminal-free pairing and reply survive reconnect");
+            first.Window.Close();
+            second.Window.Close();
+            Check(!first.Connections.Running && !second.Connections.Running,"closing Desktop stops both connection helpers");
+            first.Connections.Forget();
+            Check(!first.Connections.Saved && !Directory.Exists(first.Connections.Folder) && pack.Ready &&
+                second.Connections.Saved && Directory.Exists(second.Connections.Folder),"forget removes only the selected managed room and its inbox");
+        } finally {
+            foreach(var c in users) c.Connections.Dispose();
+            foreach(var w in dialogs) if(w.IsLoaded) w.Close();
+            if(Directory.Exists(root)) Directory.Delete(root,true);
+        }
+    }
+
     static async Task WorkWindow(string mode,string node,string adapter,string folder)
     {
         const string prompt="Which day works for the school fair?";

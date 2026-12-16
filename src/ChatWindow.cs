@@ -141,6 +141,7 @@ namespace ArcaneDesktop
                     }
                 }
             };
+            Window.Closed+=(_,e)=>Connections?.Dispose();
             Window.Closing += (_, e) => {
                 StopQuestions();
                 CloseCapture();

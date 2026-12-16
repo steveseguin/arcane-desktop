@@ -46,6 +46,7 @@ namespace ArcaneDesktop
             DateTime lastMail=DateTime.MinValue;
             bool waiting=false;
             long expiry=0;
+            DateTime watchUntil=DateTime.UtcNow.AddMinutes(10);
             stack.Unloaded+=(_,e)=>check.Stop();
             stack.Loaded+=(_,e)=>{ if (waiting) check.Start(); };
             void Back() {
@@ -107,6 +108,15 @@ namespace ArcaneDesktop
                     lastMail=inbox.MailChanged;
                     var view=await Task.Run(()=>inbox.Work(action,token));
                     if (token.IsCancellationRequested) return;
+                    if (reading && Connections?.Running==true && Connections.Folder==inbox.Folder &&
+                        Connections.Target is string peer && DateTime.UtcNow<watchUntil &&
+                        ((object[])Json.Get(view,"available")).Contains(peer)) {
+                        // Join requested a comparison with this exact sender.
+                        // It never confirms the match or accepts a job.
+                        Connections.Target=null;
+                        view=await Task.Run(()=>inbox.Work(new {type="invite",peer},token));
+                        if (token.IsCancellationRequested) return;
+                    }
                     string warning=S(view,"warning");
                     if (clear!=null && Json.Flag(view,"applied")) {
                         drafts.Remove(clear);
@@ -190,7 +200,7 @@ namespace ArcaneDesktop
                         (Json.Flag(item,"team") ? " You can share drafts and feedback with a second worker you choose." : "") :
                         "Pairing allows text requests for 30 days. You choose which to accept. Files and computer controls stay private.");
                 }
-                if (phase=="pending") {
+                if (phase=="pending" && Connections?.Running!=true) {
                     var guide=new StackPanel();
                     var help=new Expander {Name="WorkPairHelp",Header="Pairing a worker?",Content=guide,
                         IsExpanded=invitations.ContainsKey(pair)};
@@ -467,17 +477,52 @@ namespace ArcaneDesktop
                     Section("Manage computers",computers,manage,open=>manage=open);
                 else content.Children.Add(computers);
                 var available=(object[])Json.Get(view,"available");
-                if (available.Length>0) {
-                    Heading(computers,"Pair a computer");
-                    AppHint(computers,"Invite a computer in your room. Open Paired work there or paste the invite into its worker.");
+                bool own=Connections?.Running==true && Connections.Folder==inbox.Folder;
+                if (own && pairs.Length==paired.Length) {
+                    void Watch() {
+                        waiting=true;
+                        // Hosts only need to re-read when a message arrives.
+                        expiry=new DateTimeOffset(Connections.Target==null ? watchUntil : DateTime.UtcNow.AddSeconds(2)).ToUnixTimeMilliseconds();
+                    }
+                    if (DateTime.UtcNow>=watchUntil) Connections.Target=null;
+                    if (pairs.Length==0 && DateTime.UtcNow<watchUntil) Watch();
+                    if (Connections.Target!=null) {
+                        Heading(computers,"Looking for "+Connections.Target);
+                        AppHint(computers,"Keep both PCs online with Paired work open. To use a different invite, go back and choose Forget this room.");
+                        AppAction(computers,"Stop looking",async ()=>{
+                            Connections.Target=null;
+                            await Run(new {type="refresh"},reading:true);
+                        });
+                    } else {
+                        Heading(computers,"This computer · "+inbox.Sender);
+                        var info=AppHint(computers,"Send this private invite to someone you trust. On their PC, open Apps → Agents → Join with an invite.");
+                        AppAction(computers,"Copy private invite",()=>{
+                            try {
+                                Clipboard.SetText(Connections.Invite);
+                                info.Text="Invite copied. Anyone with it can join this room. Compare codes privately before pairing.";
+                                watchUntil=DateTime.UtcNow.AddMinutes(10);
+                                Watch();
+                                check.Start();
+                            } catch (Exception) { info.Text="Clipboard unavailable. Try again."; }
+                        },true).Name="QuickCopy";
+                    }
+                }
+                if (available.Length>0 && (!own || (pairs.Length==paired.Length && Connections.Target==null))) {
+                    var existing=new StackPanel();
+                    if (own) computers.Children.Add(new Expander {Header="Already in the room?",Content=existing,Margin=new Thickness(0,12,0,0)});
+                    else {
+                        Heading(computers,"Pair a computer");
+                        AppHint(computers,"Invite a computer in your room. Open Paired work there or paste the invite into its worker.");
+                        computers.Children.Add(existing);
+                    }
                     var pick=new ComboBox {Name="WorkPeer",ItemsSource=available,Padding=new Thickness(7)};
                     AutomationProperties.SetName(pick,"Computer to invite");
-                    computers.Children.Add(pick);
-                    var invite=AppAction(Row(computers),"Invite",async ()=>await Run(new {type="invite",peer=pick.SelectedItem}),true);
+                    existing.Children.Add(pick);
+                    var invite=AppAction(Row(existing),"Invite",async ()=>await Run(new {type="invite",peer=pick.SelectedItem}),true);
                     invite.Name="WorkInvite";
                     invite.IsEnabled=false;
                     pick.SelectionChanged+=(_,e)=>invite.IsEnabled=pick.SelectedItem!=null;
-                } else if (pairs.Length==0) AppHint(computers,"No other computers available. Connect both to the same private Ninja room.");
+                } else if (!own && pairs.Length==0) AppHint(computers,"No other computers available. Connect both to the same private Ninja room.");
                 foreach (var p in paired) PairCard(computers,p);
                 var visible=jobs.Where(j=>S(j,"role")!="reviewer").ToArray();
                 object Review(object j) => S(j,"role")=="writer" ? jobs.FirstOrDefault(r=>

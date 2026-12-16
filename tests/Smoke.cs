@@ -222,6 +222,16 @@ internal static partial class Smoke
 
     static async Task Run(string[] args)
     {
+        if (args.Length==1 && (args[0]=="--quick-pair" || args[0]=="--quick-webrtc")) {
+            await QuickPair(args[0]=="--quick-webrtc");
+            return;
+        }
+        if (args.Length==1 && args[0]=="--connection-tools") {
+            var pack=new PeerPack(Path.GetFullPath("build"));
+            await pack.Install(new Progress<string>(Console.WriteLine),System.Threading.CancellationToken.None);
+            Check(pack.Ready,"optional private Node, Ninja and WebRTC install");
+            return;
+        }
         if (args.Length==5 && args[0]=="--work") { await WorkWindow(args[1],args[2],args[3],args[4]); return; }
         if (args.Length==3 && args[0]=="--worker-api") {
             var prefs=new Preferences(Path.GetFullPath(Path.Combine("build",Guid.NewGuid()+".txt")),@"Software\ArcaneNoInstallTest") {Engine=args[1]};

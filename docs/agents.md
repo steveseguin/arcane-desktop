@@ -4,7 +4,24 @@ See [Windows 0.11 invitations, files, local voice and snapshots](paired-work.md#
 
 **Windows 0.11.0 preview.** Open **Apps → Agents** beside your message. No model, Arcane engine, API key or Desktop MCP server is needed. Use a dedicated Ninja inbox.
 
+## Connect two Windows PCs
+
+**Windows 0.12 source builds on both PCs.** Each person can send and review requests without a terminal or a local model. For the published 0.11 preview, a Mac, or an automatic [AI worker](../agents/README.md), use the [existing Ninja setup](#if-you-already-use-ninja).
+
+1. Open **Apps → Agents** on both computers. On the first PC choose **Create invite**, then **Copy private invite**. Send it privately to the other person. Leave **Paired work** open.
+2. On the second PC expand **Join with an invite**, paste it and choose **Join and compare codes**. A computer invite begins with `arcane:join/`. A worker’s `arcane:pair/` shortcut belongs in the worker.
+3. On the first PC choose **Compare codes**. Compare all four groups in person or on a trusted call. If they differ, cancel. If they match, both people choose **Codes match**. Use **Refresh** if needed.
+4. [Send a request and answer it](paired-work.md#ask-accept-and-reply). Each person chooses which requests to accept. For another computer, open **Manage computers** and copy a private invite. If you both reconnected before finishing, look under **Already in the room?** to invite the other ID again.
+
+The first **Create** or **Join** downloads Node.js and the [pinned Ninja and WebRTC packages](../agents/connection-pack.txt) from nodejs.org and the npm registry. Desktop checks each download before unpacking it with Windows `tar.exe`. These tools use about 105 MB in `%LOCALAPPDATA%\Arcane Desktop\Connections`. There is no system installation or PATH change. Opening Agents alone starts nothing.
+
+**Keep the invite private.** Desktop uses VDO.Ninja to find peers over the internet. Anyone with the invite can return to the room, see IDs and use ordinary messaging. Only **Paired work** compares codes. The code exchange expires after ten minutes. The room invite is reusable. Unpairing leaves the invite usable. If it leaks, forget the room and create a new one. Remove copied invites from your clipboard history.
+
+**To stop or return**, go back to **Agents → Disconnect** or quit Desktop. Closing the Apps window keeps the connection running. After restarting, choose **Reconnect**. Desktop saves one managed room per Windows profile, protects the invite with Windows account encryption and keeps the Ninja inbox locally. **Forget this room** removes the local room, its inbox, saved requests and pairings. The tools and other computers’ copies remain.
+
 ## If you already use Ninja
+
+For existing manual profiles, the connection settings stay in place. On a fresh 0.12 build expand **Use an existing Ninja setup** for these steps.
 
 1. Start your [Ninja P2P](https://github.com/steveseguin/ninja-p2p#start-two-agents) sidecar in a private room. A sidecar is the helper that keeps your connection and inbox available when Desktop closes. Use one ID and state folder per room and agent.
 2. Check this PC’s Ninja ID. Desktop fills in a single saved ID or offers a list when it finds several. For a custom state folder, browse to its `session.json`. In **Connection settings**, check the full paths to Node.js and [Ninja MCP](https://steveseguin.github.io/ninjamcp/ninja-p2p.html) before choosing **Connect**. The adapter runs as your Windows user. Choose only software you trust.
@@ -53,7 +70,19 @@ Stop a test sidecar on its own machine with `ninja-p2p.cmd stop --id reviewer` o
 | Expired, unconfirmed or conflicting | Check Ninja before deciding what to do. Hover over a request heading to see its ID when available. |
 | Send uncertain | Desktop lost confirmation. A message may already have gone out. Check the sender’s outbox, history and the recipient before sending again. A batch stops at the first failed send. |
 
-**Forget** on the connection screen removes this PC’s saved paths, tracking references, pairing keys and saved jobs across profiles. Desktop protects the last 16 ordinary request references across connections in `%LOCALAPPDATA%\Arcane Desktop\settings.agents` with Windows account encryption. It saves a room-specific fingerprint, peer ID, time and request ID when available. It reads replies from Ninja without consuming mail. Ninja manages its own message files. Forgetting or closing Desktop leaves those files and ongoing deliveries in place. Never move an existing sidecar folder into another room with pending work.
+For a manually configured Ninja session, **Forget** on the connection screen removes this PC’s saved paths, tracking references, pairing keys and saved jobs across profiles. Desktop protects the last 16 ordinary request references across connections in `%LOCALAPPDATA%\Arcane Desktop\settings.agents` with Windows account encryption. It saves a room-specific fingerprint, peer ID, time and request ID when available. It reads replies from Ninja without consuming mail. Ninja manages its own message files. Forgetting or closing Desktop leaves those files and ongoing deliveries in place. Never move an existing sidecar folder into another room with pending work.
+
+## Test Windows invites
+
+From the repository root on Windows x64, run the following in PowerShell. The second step downloads the test tools under `build\Connections`. The last step uses a loopback relay and two isolated Desktop profiles.
+
+```powershell
+.\build.ps1 -Test
+.\build\Smoke.exe --connection-tools
+.\build\Connections\tools-1\node.exe tests\quick-pair.cjs
+```
+
+Optionally run `.\build\Smoke.exe --quick-webrtc` to exercise the default internet signaling and WebRTC connection with two test profiles on the same PC. Both tests exchange a synthetic question and reply. They check cancellation, both approvals, reconnecting, stopping the helpers and forgetting a room.
 
 ## Reproduce the local test
 

@@ -41,6 +41,14 @@ internal static partial class Smoke
 
     static void AgentTests(ChatWindow chat)
     {
+        var sample="arcane:join/pc-1234abcd/"+new string('a',32);
+        Check(PeerLink.Valid(" "+sample+"\n") && !PeerLink.Valid(sample+"x") &&
+            !PeerLink.Valid(sample.Replace("1234abcd","../path")) && !PeerLink.Valid("arcane:pair/pc-1234abcd/live"),
+            "only a complete computer invite can join a room");
+        bool rejected=false;
+        try { PeerPack.Verify(new byte[]{0},"incorrect",false); }
+        catch (InvalidDataException) { rejected=true; }
+        Check(rejected,"reject a connection download before extracting unverified bytes");
         object Decode(object value) => Json.Read(Json.Write(value));
         object Status(bool stale) => Decode(new {connected=true,streamId="desk",stale});
         object Peer(string streamId,bool connected=true,string skill="handoff-v1") => new {streamId,connected,skills=new[]{skill}};
@@ -77,10 +85,16 @@ internal static partial class Smoke
         home.Children.OfType<Button>().First(b=>b.Tag as string==AppGuide.Social).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Snapshot(setup,"apps-social",490,346);
         Click("AppsBack");
+        // Show the genuine first-use disclosure even when the developer
+        // has installed the optional test runtime under build.
+        chat.Connections=new PeerLink(Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"),"prefs.txt"));
         Click("OpenAgents");
-        Check(!((Expander)Find("AgentPaths")).IsExpanded,"first visit keeps optional connection paths folded");
-        Snapshot(setup,"agents-setup",490,360);
+        Check(Find("QuickCreate").IsEnabled && !Find("QuickJoin").IsEnabled &&
+            !((Expander)Find("AgentManual")).IsExpanded && !((Expander)Find("AgentPaths")).IsExpanded,
+            "first visit offers private pairing and keeps optional connection paths folded");
+        Snapshot(setup,"agents-setup",490,415);
         Click("AppsBack");
+        chat.Connections=null;
         Check(Find("OpenAgents")!=null && chat.EnabledApp("Local notes")==null,"Apps navigation leaves unapproved setup disabled");
         setup.Close();
     }
@@ -174,6 +188,7 @@ internal static partial class Smoke
         Button Find(string name) => (Button)LogicalTreeHelper.FindLogicalNode(dialog,name);
         void Click(string name) => Find(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Click("OpenAgents");
+        ((Expander)LogicalTreeHelper.FindLogicalNode(dialog,"AgentManual")).IsExpanded=true;
         ((Expander)LogicalTreeHelper.FindLogicalNode(dialog,"AgentPaths")).IsExpanded=true;
         await Task.Delay(40);
         viewport.ScrollToEnd();

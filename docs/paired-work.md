@@ -2,6 +2,8 @@
 
 **Windows 0.11.0 preview.** Pair two people for a manual exchange, or [pair with an optional text worker](../agents/README.md) on Windows or Linux. Only the worker needs a model. An ordinary pairing always asks a person to review the request. Files and computer controls stay private.
 
+**Building Windows 0.12 from source?** On two Windows PCs you can [create and join a private room in Desktop](agents.md#connect-two-windows-pcs) without running commands. Once both people confirm the code, skip to [Ask, accept and reply](#ask-accept-and-reply). Automatic model replies still need a separately configured worker.
+
 ## New in 0.11
 
 [Back up the previous worker](../agents/README.md#upgrading-from-010) before starting 0.11. The [Mac client](../macos/README.md#pair-a-computer) supports pairing, saved tasks, draft and review, live text, dictation and reading aloud. The steps below describe Windows.
