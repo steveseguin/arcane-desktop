@@ -18,7 +18,7 @@ namespace ArcaneDesktop
         internal readonly string Name, Kind, Format;
         internal readonly byte[] Data;
         internal readonly BitmapSource Preview;
-        internal Attachment(string name, byte[] data, Features caps, bool audioWebm = false)
+        internal Attachment(string name, byte[] data, Features caps, bool audioWebm = false, Action<BitmapSource> review = null)
         {
             Name = Path.GetFileName(name);
             Format = Path.GetExtension(name).TrimStart('.').ToLowerInvariant();
@@ -31,17 +31,25 @@ namespace ArcaneDesktop
                 throw new ArgumentException("The current model cannot accept " + Kind + ". Check the server’s media helpers.");
             if (data.Length == 0 || data.Length > MaxBytes) throw new ArgumentException("Choose a nonempty file up to 32 MiB.");
             Data = data;
-            if (Kind == "image" && (Format == "png" || Format == "jpeg")) {
+            if (review!=null && (Kind!="image" || Format=="svg")) throw new ArgumentException("Choose a JPEG, PNG or WebP photo.");
+            if (Kind == "image" && (Format == "png" || Format == "jpeg" || review!=null)) {
                 using (var input = new MemoryStream(data,false)) {
                     var frame = BitmapDecoder.Create(input,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.None).Frames[0];
                     if ((long)frame.PixelWidth * frame.PixelHeight > 16000000) throw new ArgumentException("Choose an image of up to 16 megapixels.");
-                    double scale = Math.Min(1.0,160.0 / Math.Max(frame.PixelWidth,frame.PixelHeight));
-                    var thumbnail = new TransformedBitmap(frame, new System.Windows.Media.ScaleTransform(scale,scale));
-                    var copy = new WriteableBitmap(thumbnail);
-                    copy.Freeze();
-                    Preview = copy;
+                    // Only the review dialog needs the larger image. Keep the normal thumbnail in chat.
+                    var source = review==null ? frame : Scaled(frame,1024);
+                    review?.Invoke(source);
+                    Preview = Scaled(source,160);
                 }
             }
+        }
+
+        static BitmapSource Scaled(BitmapSource image,int edge)
+        {
+            double scale = Math.Min(1.0,(double)edge / Math.Max(image.PixelWidth,image.PixelHeight));
+            var copy = new WriteableBitmap(new TransformedBitmap(image, new System.Windows.Media.ScaleTransform(scale,scale)));
+            copy.Freeze();
+            return copy;
         }
 
         internal object Part()

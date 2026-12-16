@@ -36,7 +36,8 @@ Ordinary chat skips discovery. When named, each enabled app uses one [MCP connec
 
 Choose a vision model. With a text-only iGPU worker you can use a vision-enabled Arcane server. Install Whisper under **Advanced → Local services → Speech** for voice guidance.
 
-- For a still, open **Camera**, take a photo and review it. Or click the window icon, choose a window and inspect its preview. **Add to message** attaches a snapshot to the draft. Like other chat images, it can be sent again with later questions.
+- Open **Camera** to take a photo, or use the window icon to preview a snapshot. If the camera is unavailable, choose **Retry camera** or **Choose photo**. You can review the file, choose another or cancel before it reaches your draft.
+- **Add to message** attaches the image to your draft. With an empty prompt, **Ask by voice** opens voice setup with the photo attached. Check the destination before sending. Desktop sends a picked file in its original format, including any embedded metadata. Later questions in that chat can include the image again.
 - For a live guide, start with an empty draft. Choose **Guide by voice** in the camera or window preview. Check the model destination. Click **Start sharing** and ask “What should I click next?” Click **Stop sharing** or press Esc to finish. Minimizing Desktop also stops capture.
 - The preview updates locally. Each spoken turn sends one recent view, resized to at most 1,024 pixels on its longer side, along with the conversation. Guide images stay out of chat history. The question and answer can be saved according to your chat settings. The selected server may retain requests. App tools receive only the arguments you approve.
 

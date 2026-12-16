@@ -174,6 +174,9 @@ namespace ArcaneDesktop
             w.Write(rate); w.Write(rate*2); w.Write((short)2); w.Write((short)16);
             w.Write(Encoding.ASCII.GetBytes("data"));
             w.Write((int)stream.Length - 44);
+            // Microphone previews are sized exactly. Reuse that buffer without
+            // exposing any unused capacity from variable-length speech output.
+            if (stream.TryGetBuffer(out var bytes) && bytes.Array.Length==stream.Length) return bytes.Array;
             return stream.ToArray();
         }
 

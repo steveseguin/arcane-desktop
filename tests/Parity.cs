@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media.Imaging;
 using ArcaneDesktop;
 
 internal static partial class Smoke
@@ -508,10 +509,19 @@ internal static partial class Smoke
         chat.SelectChat(new List<Turn> {new Turn("user","private"), new Turn("assistant","private")});
         chat.Options.SystemPrompt = "private";
         chat.Prompt.Text = "private";
+        bool supportsImages=server.Caps.Images;
+        server.Caps.Images=false;
         chat.SwitchServer(server);
+        Check(chat.History.Count == 0 && chat.Prompt.Text == "" && chat.Options.SystemPrompt.Length == 0, "isolate server session");
+        Check(((Button)chat.Window.FindName("Camera")).Visibility==Visibility.Collapsed &&
+            ((Button)chat.Window.FindName("ShowWindow")).Visibility==Visibility.Collapsed,
+            "a server without vision offers no camera or window capture");
+        server.Caps.Images=supportsImages;
+        chat.SelectChat(new List<Turn>());
+        Check(((Button)chat.Window.FindName("Camera")).Visibility==Visibility.Visible,
+            "a vision model offers camera capture");
         Check(((CheckBox)chat.Window.FindName("SaveChats")).Visibility == Visibility.Collapsed &&
             ((WrapPanel)chat.Window.FindName("Features")).Children.Count == 8, "server badges and local history isolation");
-        Check(chat.History.Count == 0 && chat.Prompt.Text == "" && chat.Options.SystemPrompt.Length == 0, "isolate server session");
         var options=(Grid)chat.Window.FindName("OptionsOverlay");
         var sample=(Expander)chat.Window.FindName("Sampling");
         var topK=(TextBox)chat.Window.FindName("TopK");
@@ -634,7 +644,38 @@ internal static partial class Smoke
                 ((Button)chat.Window.FindName(name)).Visibility==Visibility.Collapsed),
             "camera failure offers a file on a vision model without a blank preview");
         Snapshot(chat.Window,"camera-unavailable",844,580);
-        Click("CancelCamera");
+        var photoPath=Path.Combine("build","review-"+Guid.NewGuid()+".png");
+        var originalPhoto=TestImage(server.Caps,512).Data;
+        try {
+            File.WriteAllBytes(photoPath,originalPhoto);
+            var review=chat.ReviewPhoto(photoPath);
+            Click("CancelCamera");
+            await review;
+            Check(frame.Source==null && attachments.Children.Count==0,"closing during file preview discards a late photo");
+            ((Grid)chat.Window.FindName("CameraOverlay")).Visibility=Visibility.Visible;
+            await chat.ReviewPhoto(photoPath);
+            Snapshot(chat.Window,"review-file",844,580);
+            Check(((BitmapSource)frame.Source).PixelWidth==512 && attachments.Children.Count==0 &&
+                ((Button)chat.Window.FindName("Retake")).Visibility==Visibility.Collapsed &&
+                ((Button)chat.Window.FindName("PickPhoto")).Visibility==Visibility.Visible,
+                "a picked photo has a large review and can be replaced before attachment");
+            File.WriteAllBytes(photoPath,bytes);
+            await chat.ReviewPhoto(photoPath);
+            Check(frame.Source==null && ((Button)chat.Window.FindName("UsePhoto")).Visibility==Visibility.Collapsed &&
+                ((Button)chat.Window.FindName("PickPhoto")).Visibility==Visibility.Visible,
+                "a failed replacement cannot attach the previous photo");
+            File.WriteAllBytes(photoPath,originalPhoto);
+            await chat.ReviewPhoto(photoPath);
+            Click("AskPhoto");
+            var voiceImage=(Image)chat.Window.FindName("VoicePhoto");
+            Check(((BitmapSource)voiceImage.Source).PixelWidth==160 && chat.History.Count==0 && attachments.Children.Count==1,
+                "asking by voice keeps only the draft thumbnail until the user confirms");
+            Click("EndVoice");
+            await chat.Send();
+            Check(chat.History.First().Files.Single().Data.SequenceEqual(originalPhoto) &&
+                fixture.Request.Contains("data:image/png;base64,"),"picked photos preserve the original file and format");
+            chat.SelectChat(new List<Turn>());
+        } finally { File.Delete(photoPath); }
         ((Grid)chat.Window.FindName("CameraOverlay")).Visibility=Visibility.Visible;
         frame.Source=TestImage(server.Caps).Preview;
         ((Button)chat.Window.FindName("Take")).IsEnabled=true;

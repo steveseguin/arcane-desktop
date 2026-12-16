@@ -42,7 +42,7 @@ namespace ArcaneDesktop
 
         internal sealed class Utterance
         {
-            int frames,voiced,quiet,consecutive;
+            int frames,voiced,quiet,consecutive,leading;
             internal int LastWord => frames-quiet;
             internal bool Interrupt => consecutive>=3;
             internal bool Preview => HasSpeech && (quiet==2 || (quiet==0 && voiced%24==0));
@@ -57,7 +57,7 @@ namespace ArcaneDesktop
                 if (!WaitForInterrupt) return false;
                 if (finished) WaitForInterrupt=false;
                 if (consecutive!=0 || !finished && quiet<3) return false;
-                frames=voiced=quiet=0;
+                frames=voiced=quiet=leading=0;
                 return true;
             }
             internal void Add(byte[] pcm)
@@ -70,16 +70,27 @@ namespace ArcaneDesktop
                 frames++;
                 Level=Math.Min(1,Math.Sqrt((double)energy/(pcm.Length/2))/4000);
                 if (energy>=350L*350*(pcm.Length/2)) { voiced++; consecutive++; quiet=0; }
-                else { consecutive=0; quiet++; }
+                else { consecutive=0; quiet++; if (voiced==0) leading++; }
+            }
+
+            internal byte[] RecognitionWave(MemoryStream audio)
+            {
+                // Keep half a second of soft speech before the first loud frame.
+                // Only trim recognition input. The listening clock includes the wait.
+                int skip=Math.Max(0,leading-5)*Chunk;
+                return Wave(audio.GetBuffer(),Rate,skip,(int)audio.Length-skip);
             }
         }
 
-        internal static byte[] Wave(byte[] pcm,int rate)
+        internal static byte[] Wave(byte[] pcm,int rate) => Wave(pcm,rate,0,pcm.Length);
+
+        static byte[] Wave(byte[] pcm,int rate,int offset,int count)
         {
             // Whisper can miss the first word of a question starting at sample zero.
-            using (var audio=new MemoryStream()) {
-                audio.Position=44+rate*2*3/10;
-                audio.Write(pcm,0,pcm.Length);
+            int start=44+rate*2*3/10;
+            using (var audio=new MemoryStream(start+count)) {
+                audio.Position=start;
+                audio.Write(pcm,offset,count);
                 return Speech.FinishWave(audio,rate);
             }
         }
@@ -128,11 +139,11 @@ namespace ArcaneDesktop
                         audio.Write(pcm,0,Chunk);
                         Check(waveInAddBuffer(input,h,size));
                         if (speech.Preview && transcript.Available)
-                            transcript.Start(Wave(audio.ToArray(),Rate),speech.LastWord);
+                            transcript.Start(speech.RecognitionWave(audio),speech.LastWord);
                         next=(next+1)%buffers.Length;
                     }
                     transcript.FinalWord=speech.LastWord;
-                    return speech.HasSpeech ? Wave(audio.ToArray(),Rate) : null;
+                    return speech.HasSpeech ? speech.RecognitionWave(audio) : null;
                 } finally {
                     waveInReset(input);
                     foreach (var h in buffers) if (h!=IntPtr.Zero) {

@@ -17,6 +17,7 @@ namespace ArcaneDesktop
             string.IsNullOrWhiteSpace(Prompt.Text) && pending.All(p=>p.Kind=="image" && Caps.Images) &&
             (History.Count==0 || History.Last().Calls.Count==0);
         Task preview = Task.CompletedTask;
+        Attachment pickedPhoto;
         bool frozen;
         bool recordingOnly, dictateOnly;
         Image Viewfinder => Get<Image>("Viewfinder");
@@ -26,11 +27,9 @@ namespace ArcaneDesktop
         {
             Button("Camera").Click += async (_,e) => await OpenCamera();
             Button("RetryCamera").Click += async (_,e) => { CloseCapture(); await OpenCamera(); };
-            Button("PickPhoto").Click += (_,e) => {
+            Button("PickPhoto").Click += async (_,e) => {
                 var pick=new Microsoft.Win32.OpenFileDialog { Title="Choose a photo to review",Filter="Images|*.png;*.jpg;*.jpeg;*.webp" };
-                if (pick.ShowDialog(Window)!=true) return;
-                CloseCapture();
-                ReadFiles(pick.FileNames);
+                if (pick.ShowDialog(Window)==true) await ReviewPhoto(pick.FileName);
             };
             Button("ShowWindow").Click+=(_,e)=>ChooseView();
             Button("CameraGuide").Click+=(_,e)=>StartGuide((Camera.Device)Cameras.SelectedItem,null,(BitmapSource)Viewfinder.Source);
@@ -81,6 +80,7 @@ namespace ArcaneDesktop
             Check("OfferTip").Visibility=Visibility.Collapsed;
             if (voiceStop!=null) { voiceStop.Cancel(); Stop(); }
             Cameras.ItemsSource=null;
+            pickedPhoto=null;
             Viewfinder.Source=null;
             Get<Image>("VoicePhoto").Source=null;
             Label("VoiceWords").Text="";
@@ -92,6 +92,7 @@ namespace ArcaneDesktop
 
         void PhotoActions(bool taken)
         {
+            Label("CameraTitle").Text=taken ? "Review photo" : "Camera";
             Get<Border>("PreviewFrame").Visibility=Visibility.Visible;
             Button("PickPhoto").Visibility=Button("RetryCamera").Visibility=Visibility.Collapsed;
             frozen=taken;
@@ -99,22 +100,57 @@ namespace ArcaneDesktop
             Button("Take").Visibility=taken ? Visibility.Collapsed : Visibility.Visible;
             Button("CameraGuide").Visibility=!taken && Caps.Images && CanTalk && pending.Count==0 ? Visibility.Visible : Visibility.Collapsed;
             Button("CameraGuide").IsEnabled=false;
-            Button("Retake").Visibility=taken ? Visibility.Visible : Visibility.Collapsed;
+            Button("Retake").Visibility=taken && pickedPhoto==null ? Visibility.Visible : Visibility.Collapsed;
             Button("UsePhoto").Visibility=taken && Caps.Images ? Visibility.Visible : Visibility.Collapsed;
             Button("AskPhoto").Visibility=taken && Caps.Images && CanTalk ? Visibility.Visible : Visibility.Collapsed;
-            Button("KeepPhoto").Visibility=taken && server==null ? Visibility.Visible : Visibility.Collapsed;
+            Button("KeepPhoto").Visibility=taken && server==null && pickedPhoto==null ? Visibility.Visible : Visibility.Collapsed;
             if (server==null) Button("KeepPhoto").Style=Caps.Images ? (Style)Window.FindResource(typeof(Button)) :
                 (Style)Window.FindResource("Primary");
         }
 
         internal void CameraUnavailable(string message) {
+            pickedPhoto=null;
             PhotoActions(false);
             Button("Take").IsEnabled=false;
             Viewfinder.Source=null;
             Get<Border>("PreviewFrame").Visibility=Button("Take").Visibility=Button("CameraGuide").Visibility=Visibility.Collapsed;
             Button("RetryCamera").Visibility=Visibility.Visible;
+            Button("PickPhoto").Content="Choose photo…";
             Button("PickPhoto").Visibility=Caps.Images ? Visibility.Visible : Visibility.Collapsed;
             Label("PhotoHint").Text=message;
+        }
+
+        internal async Task ReviewPhoto(string path)
+        {
+            if (!PanelOpen("CameraOverlay") || !Caps.Images) return;
+            cameraStop?.Cancel();
+            var current=cameraStop=new CancellationTokenSource();
+            Cameras.Visibility=Visibility.Collapsed;
+            CameraUnavailable("Opening photo…");
+            Button("PickPhoto").Visibility=Button("RetryCamera").Visibility=Visibility.Collapsed;
+            var caps=Caps;
+            try {
+                BitmapSource image=null;
+                var file=await Task.Run(()=>{
+                    if (new FileInfo(path).Length>Attachment.MaxBytes) throw new IOException("Choose a photo up to 32 MiB.");
+                    return new Attachment(path,File.ReadAllBytes(path),caps,review:frame=>image=frame);
+                },current.Token);
+                if (current.IsCancellationRequested) return;
+                pickedPhoto=file;
+                Viewfinder.Source=image;
+                PhotoActions(true);
+                Button("PickPhoto").Content="Choose another…";
+                Button("PickPhoto").Visibility=Visibility.Visible;
+                Label("PhotoHint").Text="Sending your message will share the original file with "+
+                    (server==null ? "the local model." : server.Address+".");
+                Button("UsePhoto").Focus();
+            } catch (Exception ex) {
+                if (!current.IsCancellationRequested) CameraUnavailable(ex is NotSupportedException || ex is FileFormatException ?
+                    "Can’t preview this photo. Try a JPEG or PNG, or attach the file in chat." : ex.Message);
+            } finally {
+                if (cameraStop==current) cameraStop=null;
+                current.Dispose();
+            }
         }
 
         async Task OpenCamera()
@@ -161,7 +197,9 @@ namespace ArcaneDesktop
                 await (preview=Task.Run(()=>Camera.Preview(device,frame=>{
                     Window.Dispatcher.Invoke(()=>{
                         if (current.IsCancellationRequested) return;
+                        bool first=Viewfinder.Source==null;
                         Viewfinder.Source=frame;
+                        if (!first) return;
                         Button("CameraGuide").IsEnabled=Button("Take").IsEnabled=true;
                         Label("PhotoHint").Text=Caps.Images ? "Live preview stays on this PC. Take a photo to review it." :
                             "You can save a photo here. To ask about it, choose a vision model.";
@@ -191,11 +229,13 @@ namespace ArcaneDesktop
         {
             if (!frozen || Viewfinder.Source==null) return;
             try {
-                var encoder=new JpegBitmapEncoder {QualityLevel=90};
-                encoder.Frames.Add(BitmapFrame.Create((BitmapSource)Viewfinder.Source));
-                byte[] data;
-                using (var output=new MemoryStream()) { encoder.Save(output); data=output.ToArray(); }
-                if (save && server==null) {
+                byte[] data=null;
+                if (pickedPhoto==null) {
+                    var encoder=new JpegBitmapEncoder {QualityLevel=90};
+                    encoder.Frames.Add(BitmapFrame.Create((BitmapSource)Viewfinder.Source));
+                    using (var output=new MemoryStream()) { encoder.Save(output); data=output.ToArray(); }
+                }
+                if (save && server==null && pickedPhoto==null) {
                     string file=creations.Save(Folder(History),"Photo",".jpg",data);
                     ParkDraft();
                     History.Add(new Turn("user","Keep a photo in Creations."));
@@ -203,7 +243,7 @@ namespace ArcaneDesktop
                     CloseCapture();
                     KeepChat(History);
                 } else {
-                    AddFiles(new[] {new Attachment("Photo.jpg",data,Caps)});
+                    AddFiles(new[] {pickedPhoto ?? new Attachment("Photo.jpg",data,Caps)});
                     CloseCapture();
                     if (ask) OpenVoice();
                 }

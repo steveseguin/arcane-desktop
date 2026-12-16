@@ -350,6 +350,8 @@ internal static partial class Smoke
                 (string)((Button)win.FindName("StartVoice")).Content=="Choose model","voice prompts for a model before listening");
             Click("EndVoice");
             chat.Prompt.Text="Please draw a kite";
+            Check((string)((Button)win.FindName("Talk")).ToolTip=="Dictate into this draft",
+                "typing a draft immediately changes the voice hint to dictation");
             chat.Prompt.Select(12,1);
             Click("Talk");
             Check(Label("VoiceTitle").Text=="Dictate a message","voice with a draft offers dictation only");
@@ -390,6 +392,28 @@ internal static partial class Smoke
             Check(!boundary.TrimPlayback(true),"preserve a word starting across the playback boundary");
             boundary.Add(sound);
             Check(boundary.HasSpeech,"the first word can overlap the end of a reply");
+            using (var captured=new MemoryStream()) {
+                var waiting=new Microphone.Utterance();
+                void Frame(byte[] samples) {
+                    waiting.Add(samples);
+                    captured.Write(samples,0,samples.Length);
+                }
+                for (int i=0;i<125;i++) Frame(silence);
+                var soft=Enumerable.Repeat((byte)1,3200).ToArray();
+                for (int i=0;i<5;i++) Frame(soft);
+                Frame(sound); Frame(sound); Frame(silence); Frame(silence);
+                var early=waiting.RecognitionWave(captured);
+                Check(early.Length==44+9600+9*3200 && early[9644]==1 && early[9644+5*3200]==8 &&
+                    waiting.Preview && waiting.LastWord==132,
+                    "a 13 second wait keeps half a second of soft speech and the original preview timing");
+                Frame(sound);
+                for (int i=0;i<11;i++) Frame(silence);
+                var completeWave=waiting.RecognitionWave(captured);
+                Check(waiting.Complete && waiting.LastWord==135 && completeWave.Length==early.Length+12*3200 &&
+                    completeWave[early.Length]==8 && BitConverter.ToInt32(completeWave,40)==completeWave.Length-44 &&
+                    completeWave.Skip(44).Take(early.Length-44).SequenceEqual(early.Skip(44)),
+                    "final recognition preserves interior pauses, new speech and the trimmed preview audio");
+            }
             await LiveChecks();
             detector=new Microphone.Utterance();
             for (int i=0;i<150;i++) detector.Add(silence);

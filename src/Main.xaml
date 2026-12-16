@@ -351,20 +351,20 @@
         <DockPanel>
           <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
             <ComboBox x:Name="Cameras" Visibility="Collapsed" DockPanel.Dock="Right" MaxWidth="300" Padding="8,5" AutomationProperties.Name="Camera"/>
-            <TextBlock Text="Camera" FontSize="22" FontWeight="SemiBold"/>
+            <TextBlock x:Name="CameraTitle" Text="Camera" FontSize="22" FontWeight="SemiBold"/>
           </DockPanel>
           <StackPanel DockPanel.Dock="Bottom">
             <TextBlock x:Name="PhotoHint" TextWrapping="Wrap" Margin="0,12" Foreground="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite"/>
             <DockPanel>
               <Button x:Name="CancelCamera" DockPanel.Dock="Left" Content="Cancel"/>
               <Button x:Name="Take" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Take photo"/>
-              <Button x:Name="RetryCamera" DockPanel.Dock="Right" Visibility="Collapsed" Style="{StaticResource Primary}" Content="Try again"/>
-              <Button x:Name="PickPhoto" DockPanel.Dock="Right" Visibility="Collapsed" Content="Choose photo…"/>
+              <Button x:Name="RetryCamera" DockPanel.Dock="Right" Visibility="Collapsed" Style="{StaticResource Primary}" Content="Retry camera"/>
               <Button x:Name="CameraGuide" DockPanel.Dock="Right" Foreground="{StaticResource Violet}" Content="Guide by voice"/>
               <Button x:Name="UsePhoto" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Add to message"/>
               <Button x:Name="AskPhoto" DockPanel.Dock="Right" Foreground="{StaticResource Violet}" Content="Ask by voice" ToolTip="Review the photo before turning on the microphone"/>
               <Button x:Name="KeepPhoto" DockPanel.Dock="Right" Content="Save to Creations"/>
               <Button x:Name="Retake" DockPanel.Dock="Right" Content="Retake"/>
+              <Button x:Name="PickPhoto" DockPanel.Dock="Right" Visibility="Collapsed" Content="Choose photo…"/>
               <Grid/>
             </DockPanel>
           </StackPanel>

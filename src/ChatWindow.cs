@@ -234,6 +234,7 @@ namespace ArcaneDesktop
             Label("Hint").Visibility = Prompt.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             Button("Send").IsEnabled = Busy || pending.Count > 0 || !string.IsNullOrWhiteSpace(Prompt.Text);
             Button("Send").ToolTip = Busy ? "Stop (Esc)" : "Send (Enter)";
+            Button("Talk").ToolTip=CanTalk ? "Talk to Arcane or dictate a draft" : "Dictate into this draft";
             System.Windows.Automation.AutomationProperties.SetName(Button("Send"), Busy ? "Stop" : "Send");
             Label("SendGlyph").Text = Busy ? "\uE71A" : "\uE74A";
             UpdateDestination();
@@ -292,9 +293,9 @@ namespace ArcaneDesktop
             Button("Camera").IsEnabled = Button("Talk").IsEnabled = !Busy;
             Button("ShowWindow").Visibility=!Options.Raw && Caps.Images ? Visibility.Visible : Visibility.Collapsed;
             Button("ShowWindow").IsEnabled=!Busy;
-            Button("Camera").Visibility = Options.Raw ? Visibility.Collapsed : Visibility.Visible;
+            Button("Camera").Visibility = !Options.Raw && (!connected || Caps.Images) ? Visibility.Visible : Visibility.Collapsed;
+            Button("Camera").ToolTip = Caps.Images ? "Take a photo or start a camera guide" : "Save a photo to Creations";
             Button("Talk").Visibility = Options.Raw ? Visibility.Collapsed : Visibility.Visible;
-            Button("Talk").ToolTip=CanTalk ? "Talk to Arcane or dictate a draft" : "Dictate into this draft";
             Button("Model").IsEnabled = !connected && !Busy;
             Button("Settings").Visibility = Button("LibraryButton").Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
             Label("ServerLabel").Text = connected ? "Disconnect" : "Connect to server";
