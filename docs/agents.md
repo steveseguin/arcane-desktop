@@ -2,18 +2,18 @@
 
 See [Windows 0.11 invitations, files, local voice and snapshots](paired-work.md#new-in-011), [MCP task sharing](mcp.md#delegate-a-task) and [Mac pairing](../macos/README.md#pair-a-computer).
 
-**Windows 0.11.0 preview.** Open **Apps → Agents** beside your message. No model, Arcane engine, API key or Desktop MCP server is needed. Use a dedicated Ninja inbox.
+Open **Apps → Agents** beside your message. The requesting PC needs no model, engine or API key.
 
 ## Connect two Windows PCs
 
-**Windows 0.12 source builds on both PCs.** For automatic answers, go to [Share this PC’s AI](#share-this-pcs-ai). For two people reviewing requests, follow the steps below. Neither needs a model. For the published 0.11 preview, a Mac or a separate [headless worker](../agents/README.md), use the [existing Ninja setup](#if-you-already-use-ninja).
+**Use Desktop 0.12 on both Windows PCs.** For automatic answers, go to [Share this PC’s AI](#share-this-pcs-ai). For two people reviewing requests, follow the steps below. Neither needs a model. For the older 0.11 preview, a Mac or a separate [headless worker](../agents/README.md), use the [existing Ninja setup](#if-you-already-use-ninja).
 
 1. Open **Apps → Agents** on both computers. On the first PC choose **Create invite**, then **Copy private invite**. Send it privately to the other person. Leave **Paired work** open.
 2. On the second PC expand **Join with an invite**, paste it and choose **Join and compare codes**. A computer invite begins with `arcane:join/`. A worker’s `arcane:pair/` shortcut belongs in the worker.
 3. On the first PC choose **Compare codes**. Compare all four groups in person or on a trusted call. If they differ, cancel. If they match, both people choose **Codes match**. Use **Refresh** if needed.
 4. [Send a request and answer it](paired-work.md#ask-accept-and-reply). Each person chooses which requests to accept. For another computer, open **Manage computers** and copy a private invite. If you both reconnected before finishing, look under **Already in the room?** to invite the other ID again.
 
-The first **Create** or **Join** downloads Node.js and the [pinned Ninja and WebRTC packages](../agents/connection-pack.txt) from nodejs.org and the npm registry. Desktop checks each download before unpacking it with Windows `tar.exe`. These tools use about 105 MB in `%LOCALAPPDATA%\Arcane Desktop\Connections`. There is no system installation or PATH change. Opening Agents alone starts nothing.
+The first **Create invite**, **Join and compare codes** or **Start sharing** action downloads Node.js and the [pinned Ninja and WebRTC packages](../agents/connection-pack.txt) from nodejs.org and the npm registry. Desktop checks each download before unpacking it with Windows `tar.exe`. These tools use about 105 MB in `%LOCALAPPDATA%\Arcane Desktop\Connections`. There is no system installation or PATH change. Opening Agents alone starts nothing.
 
 **Keep the invite private.** Desktop uses VDO.Ninja to find peers over the internet. Anyone with the invite can return to the room, see IDs and use ordinary messaging. Only **Paired work** compares codes. The code exchange expires after ten minutes. The room invite is reusable. Unpairing leaves the invite usable. If it leaks, forget the room and create a new one. Remove copied invites from your clipboard history.
 
@@ -21,7 +21,7 @@ The first **Create** or **Join** downloads Node.js and the [pinned Ninja and Web
 
 ## Share this PC’s AI
 
-Use the **Windows 0.12 source build** on both PCs. Only the host needs the Arcane engine and a local GGUF chat model. The host must stay awake with Desktop running. Sharing starts off. No terminal, worker ZIP, browser API, port forwarding or separate model server is required.
+Use **Desktop 0.12 for Windows** on both PCs. Only the host needs the Arcane engine and a local GGUF chat model. The host must stay awake with Desktop running. Sharing starts off. No terminal, worker ZIP, browser API, port forwarding or separate model server is required.
 
 1. **On the host**, open **Apps → Agents → Share this PC’s AI**. Check the selected model or choose a local one. Select **Start sharing**, then **Copy private invite**. Send it privately to the other person. The invite is reusable and gives room access, so treat it like a password.
 2. **On the other PC**, choose **Apps → Agents → Join with an invite**. Paste the invite and choose **Join and compare codes**. Already in the same room? Open **Paired work → Manage computers → Already in the room?**, select the host’s `ai-` ID and choose **Invite**. With no existing pairings, look directly under **Paired work**.

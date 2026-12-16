@@ -25,6 +25,13 @@ namespace ArcaneDesktop
         void InitializeCapture()
         {
             Button("Camera").Click += async (_,e) => await OpenCamera();
+            Button("RetryCamera").Click += async (_,e) => { CloseCapture(); await OpenCamera(); };
+            Button("PickPhoto").Click += (_,e) => {
+                var pick=new Microsoft.Win32.OpenFileDialog { Title="Choose a photo to review",Filter="Images|*.png;*.jpg;*.jpeg;*.webp" };
+                if (pick.ShowDialog(Window)!=true) return;
+                CloseCapture();
+                ReadFiles(pick.FileNames);
+            };
             Button("ShowWindow").Click+=(_,e)=>ChooseView();
             Button("CameraGuide").Click+=(_,e)=>StartGuide((Camera.Device)Cameras.SelectedItem,null,(BitmapSource)Viewfinder.Source);
             Cameras.SelectionChanged += (_,e) => { if (Cameras.SelectedItem!=null) StartPreview(); };
@@ -38,7 +45,10 @@ namespace ArcaneDesktop
                 if (recordingOnly) { CloseCapture(); await LocalTranscript(); }
                 else await BeginVoice(dictateOnly);
             };
-            Button("Dictate").Click += async (_,e) => await BeginVoice(true);
+            Button("Dictate").Click += async (_,e) => {
+                if (!Microphone.HasInput && speech.Whisper.Ready) { CloseCapture(); await LocalTranscript(); }
+                else await BeginVoice(true);
+            };
             Button("SkipVoice").Click += (_,e) => InterruptReply();
             Button("CancelCamera").Click += (_,e) => CloseCapture();
             Button("EndVoice").Click += (_,e) => CloseCapture();
@@ -82,6 +92,8 @@ namespace ArcaneDesktop
 
         void PhotoActions(bool taken)
         {
+            Get<Border>("PreviewFrame").Visibility=Visibility.Visible;
+            Button("PickPhoto").Visibility=Button("RetryCamera").Visibility=Visibility.Collapsed;
             frozen=taken;
             Cameras.IsEnabled=!taken;
             Button("Take").Visibility=taken ? Visibility.Collapsed : Visibility.Visible;
@@ -93,6 +105,16 @@ namespace ArcaneDesktop
             Button("KeepPhoto").Visibility=taken && server==null ? Visibility.Visible : Visibility.Collapsed;
             if (server==null) Button("KeepPhoto").Style=Caps.Images ? (Style)Window.FindResource(typeof(Button)) :
                 (Style)Window.FindResource("Primary");
+        }
+
+        internal void CameraUnavailable(string message) {
+            PhotoActions(false);
+            Button("Take").IsEnabled=false;
+            Viewfinder.Source=null;
+            Get<Border>("PreviewFrame").Visibility=Button("Take").Visibility=Button("CameraGuide").Visibility=Visibility.Collapsed;
+            Button("RetryCamera").Visibility=Visibility.Visible;
+            Button("PickPhoto").Visibility=Caps.Images ? Visibility.Visible : Visibility.Collapsed;
+            Label("PhotoHint").Text=message;
         }
 
         async Task OpenCamera()
@@ -116,7 +138,7 @@ namespace ArcaneDesktop
                 Cameras.Visibility=devices.Count>1 ? Visibility.Visible : Visibility.Collapsed;
                 Cameras.SelectedIndex=0;
             } catch (Exception ex) {
-                if (!current.IsCancellationRequested) Label("PhotoHint").Text=ex.Message;
+                if (!current.IsCancellationRequested) CameraUnavailable(ex.Message);
             } finally {
                 if (cameraStop==current) cameraStop=null;
                 current.Dispose();
@@ -147,10 +169,8 @@ namespace ArcaneDesktop
                 },current.Token)));
             } catch (Exception ex) {
                 if (!current.IsCancellationRequested) {
-                    Viewfinder.Source=null;
-                    Button("Take").IsEnabled=false;
-                    Label("PhotoHint").Text=ex is IOException ? ex.Message :
-                        "Can’t open this camera. Check Windows camera permissions and close other camera apps.";
+                    CameraUnavailable(ex is IOException ? ex.Message :
+                        "Can’t open this camera. Check Windows camera permissions and close other camera apps.");
                 }
             } finally {
                 if (cameraStop==current) cameraStop=null;
@@ -206,7 +226,10 @@ namespace ArcaneDesktop
             recordingOnly=!needsModel && speech.Whisper.Ready && !Microphone.HasInput;
             bool silent=!needsModel && speech.Whisper.Ready && !Microphone.HasOutput;
             dictateOnly=!talk || silent;
-            Label("VoiceHint").Text=needsModel ? "Choose a model to talk with, or dictate a draft on this PC." :
+            bool recordingDraft=needsModel && speech.Whisper.Ready && !Microphone.HasInput;
+            Label("VoiceHint").Text=recordingDraft ? "No microphone found. Open a recording to make a draft, or choose a model for chat." :
+                needsModel ? (speech.Whisper.Ready ? "Choose a model to talk with, or dictate a draft on this PC." :
+                "Choose a model for chat. You can set up speech after it loads.") :
                 !speech.Whisper.Ready ? "Install Whisper in Speech settings to hear you on this PC." :
                 recordingOnly ? "No microphone found. Connect one and reopen Voice, or transcribe a recording on this PC. You can review the draft before sending." :
                 silent && talk ? "Connect speakers or headphones for voice chat. You can still dictate a draft for review." :
@@ -215,7 +238,8 @@ namespace ArcaneDesktop
                 (server!=null ? "Microphone audio stays on this PC. " : saved.Enabled ? "Text chats may be saved. " : "")+
                 "Dictate adds words to your draft without sending.";
             Get<ProgressBar>("VoiceLevel").Visibility=Visibility.Collapsed;
-            Button("Dictate").Visibility=talk && speech.Whisper.Ready && Microphone.HasInput && !silent ? Visibility.Visible : Visibility.Collapsed;
+            Button("Dictate").Content=recordingDraft ? "Open recording" : "Dictate";
+            Button("Dictate").Visibility=recordingDraft || talk && speech.Whisper.Ready && Microphone.HasInput && !silent ? Visibility.Visible : Visibility.Collapsed;
             Check("InterruptVoice").IsChecked=false;
             Check("InterruptVoice").Visibility=needsModel ? Visibility.Collapsed : Button("Dictate").Visibility;
             Button("SkipVoice").Visibility=Visibility.Collapsed;
@@ -285,8 +309,9 @@ namespace ArcaneDesktop
                         Listening();
                     }));
                     var detector=duringReply ? null : tip;
+                    var reply=duringReply ? replyAudio.Token : CancellationToken.None;
                     var audio=await Task.Run(()=>Microphone.Listen(token,level.Report,dictate,transcript,interrupt,
-                        ()=>detector?.Ready==true),token);
+                        ()=>detector?.Ready==true,reply),token);
                     listening=false;
                     token.ThrowIfCancellationRequested();
                     meter.Visibility=Visibility.Collapsed;
@@ -391,10 +416,10 @@ namespace ArcaneDesktop
             var opt=services;
             using (var audio=CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 replyAudio=audio;
+                Button("SkipVoice").Visibility=Visibility.Visible;
                 liveSpeech=new LiveSpeech(part=>play(part,opt.Voice,opt.Native,audio.Token),()=>{
                     Label("VoiceTitle").Text="Speaking…";
                     Label("VoiceHint").Text=monitor==null ? "The microphone is off until the reply ends." : "Microphone on. Speak to interrupt.";
-                    Button("SkipVoice").Visibility=Visibility.Visible;
                     monitor?.Invoke();
                 },audio.Token);
                 try {

@@ -627,6 +627,15 @@ internal static partial class Smoke
         chat.Options = new Generation();
         var frame=(Image)chat.Window.FindName("Viewfinder");
         ((Grid)chat.Window.FindName("CameraOverlay")).Visibility=Visibility.Visible;
+        chat.CameraUnavailable("No camera found. Connect a camera and try again.");
+        Check(((Button)chat.Window.FindName("PickPhoto")).Visibility==Visibility.Visible &&
+            ((Border)chat.Window.FindName("PreviewFrame")).Visibility==Visibility.Collapsed &&
+            new[]{"Take","UsePhoto","KeepPhoto","Retake","AskPhoto"}.All(name=>
+                ((Button)chat.Window.FindName(name)).Visibility==Visibility.Collapsed),
+            "camera failure offers a file on a vision model without a blank preview");
+        Snapshot(chat.Window,"camera-unavailable",844,580);
+        Click("CancelCamera");
+        ((Grid)chat.Window.FindName("CameraOverlay")).Visibility=Visibility.Visible;
         frame.Source=TestImage(server.Caps).Preview;
         ((Button)chat.Window.FindName("Take")).IsEnabled=true;
         Click("Take");
@@ -663,7 +672,8 @@ internal static partial class Smoke
             ct.ThrowIfCancellationRequested();
         });
         var skip=(Button)chat.Window.FindName("SkipVoice");
-        for (int i=0;i<100 && skip.Visibility!=Visibility.Visible;i++) await Task.Delay(10);
+        Check(skip.Visibility==Visibility.Visible,"voice can skip while waiting for the first word");
+        for (int i=0;i<100 && spoken==null;i++) await Task.Delay(10);
         Snapshot(chat.Window,"voice-answer",844,580);
         Click("SkipVoice");
         await speaking;
@@ -684,6 +694,14 @@ internal static partial class Smoke
         });
         await barge;
         Check(monitorStarts==1 && chat.History.Last().Text=="Ready","headset listening begins once and interruption keeps the reply");
+        fixture.WaitForStop=true;
+        int prior=chat.History.Count;
+        var thinking=chat.VoiceTurn("Skip before playback",CancellationToken.None,(a,v,url,ct)=>{});
+        Click("SkipVoice");
+        await thinking;
+        fixture.WaitForStop=false;
+        Check(chat.Prompt.Text=="" && chat.History.Count==prior && skip.Visibility==Visibility.Collapsed,
+            "skipping before speech leaves the next voice turn ready and the draft empty");
         Click("EndVoice");
         chat.SelectChat(new List<Turn>());
         chat.SaveNote("*","Private test preference");

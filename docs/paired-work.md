@@ -1,8 +1,8 @@
 # Pair computers and exchange a task
 
-**Windows 0.11.0 preview.** Pair two people for a manual exchange, or [pair with an optional text worker](../agents/README.md) on Windows or Linux. Only the worker needs a model. An ordinary pairing always asks a person to review the request. Files and computer controls stay private.
+**Windows preview.** Pair two people for a manual exchange, or [pair with an optional text worker](../agents/README.md) on Windows or Linux. Only the worker needs a model. An ordinary pairing always asks a person to review the request. Files and computer controls stay private.
 
-**Building Windows 0.12 from source?** On two Windows PCs you can [share a local model for automatic answers](agents.md#share-this-pcs-ai) or [pair two people for manual review](agents.md#connect-two-windows-pcs) without running commands. For a manual exchange, confirm the code and skip to [Ask, accept and reply](#ask-accept-and-reply).
+**Using Desktop 0.12?** On two Windows PCs you can [share a local model for automatic answers](agents.md#share-this-pcs-ai) or [pair two people for manual review](agents.md#connect-two-windows-pcs) without running commands. For a manual exchange, confirm the code and skip to [Ask, accept and reply](#ask-accept-and-reply).
 
 ## New in 0.11
 

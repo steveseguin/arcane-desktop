@@ -29,7 +29,7 @@ namespace ArcaneDesktop
                 Button("Browse").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             };
             Button("Releases").Click += (_, e) => {
-                try { Process.Start(new ProcessStartInfo("https://github.com/steveseguin/arcane-desktop/releases") { UseShellExecute = true }); }
+                try { Process.Start(new ProcessStartInfo("https://neural.download/windows/") { UseShellExecute = true }); }
                 catch (Exception ex) { Notice(ex.Message); }
             };
             Button("TestGpu").Click += async (_, e) => { ShowLibrary(false); await Run(null, true); };
@@ -86,13 +86,18 @@ namespace ArcaneDesktop
                 var adapters = await Task.Run(Hardware.Discover);
                 if (closing || current != scan) return;
                 bool installed = Preferences.IsEngine(settings.Engine);
-                Label("EngineSummary").Text = !installed ? "Set up the Arcane engine"
-                    : (settings.Engine == settings.Installed ? settings.Description : "Portable engine") + "  ·  GPU index " + settings.Card;
+                Label("EngineSummary").Text = !installed ? "Install the engine to chat on this PC" : "Choose a model to start chatting";
                 Label("EngineSummary").ToolTip = settings.Engine;
-                Label("Adapters").Text = string.Join("\n", adapters.Select(d => d.Details +
+                var details=Get<Expander>("GpuDetails");
+                details.Visibility=adapters.Count>0 || installed ? Visibility.Visible : Visibility.Collapsed;
+                details.IsExpanded=adapters.Count>1;
+                Label("Adapters").Text = (installed ? (settings.Engine == settings.Installed ? settings.Description : "Portable engine") +
+                    "  ·  GPU index "+settings.Card+"\n" : "")+string.Join("\n", adapters.Select(d => d.Details +
                     (adapters.Count > 1 ? "\n" + d.Advice : "")));
-                Label("Advice").Text = Hardware.Guide(adapters, edition) +
-                    (installed ? "" : " Install the matching engine, then click Refresh.");
+                Label("Advice").Text = installed && edition=="xe-lpg" && adapters.Count==1 && adapters[0].Tested &&
+                    File.Exists(Path.Combine(Environment.SystemDirectory,"ze_loader.dll")) ?
+                    "Start with a small chat model. You can switch later without losing your draft." :
+                    Hardware.Guide(adapters, edition)+(installed ? "" : " After installing, choose Refresh.");
                 Get<WrapPanel>("GetEngine").Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
                 var target=settings.ModelTarget;
                 var local = await Task.Run(() => Gguf.Find(Gguf.Roots()).Select(p => new Local(p, target))
@@ -108,19 +113,22 @@ namespace ArcaneDesktop
                 bool First(Local m)=>pick!=null && !m.Warning && pick.Size==m.Length &&
                     pick.FileName.Equals(Path.GetFileName(m.Path),StringComparison.OrdinalIgnoreCase);
                 foreach (var item in local.OrderByDescending(First)) {
-                    var action = Row(rows, Path.GetFileNameWithoutExtension(item.Path), Size(item.Length) + "  ·  " + item.Detail,
-                        item.Warning ? "Review" : "Load", item.Path, item.Warning,First(item));
-                    action.Click += async (_, e) => await OpenModel(item.Path);
+                    bool recommended=installed && First(item);
+                    var action = Row(rows, First(item) ? pick.Name : Path.GetFileNameWithoutExtension(item.Path),
+                        Size(item.Length) + "  ·  " + item.Detail,
+                        item.Warning ? "Review" : "Load", item.Path, item.Warning,recommended);
+                    if (!installed) action.Visibility=Visibility.Collapsed;
+                    else action.Click += async (_, e) => await OpenModel(item.Path);
                 }
                 foreach (var option in Catalog.Choices) {
                     var match = local.FirstOrDefault(m => m.Length == option.Size &&
                         option.FileName.Equals(Path.GetFileName(m.Path), StringComparison.OrdinalIgnoreCase));
+                    bool start=installed && match==null && pick==null && (suggestion==1 || suggestion==2) && option==Catalog.Choices[0];
                     var action = Row(choices, option.Name, Size(option.Size) + "  ·  " + option.Source.Split('/')[0],
-                        match == null ? "Download" : "Found locally", option.FileName, false,
-                        pick==null && (suggestion==1 || suggestion==2) && option==Catalog.Choices[0]);
+                        match!=null ? "Found locally" : start ? "Download and open" : "Download", option.FileName, false,start);
                     AutomationProperties.SetAutomationId(action, "Fetch-" + option.FileName);
                     if (match != null) action.IsEnabled = false;
-                    else action.Click += async (_, e) => await Download(option, action);
+                    else action.Click += async (_, e) => await Download(option, action,start);
                 }
             } catch (Exception ex) {
                 if (!closing && current == scan) Notice("Library scan failed. You can choose a GGUF directly. " + ex.Message);
@@ -139,6 +147,11 @@ namespace ArcaneDesktop
                 FontSize = 13, Margin = new Thickness(12,0,0,0), VerticalAlignment = VerticalAlignment.Center,
                 Foreground = Brush("Violet"), Background = new SolidColorBrush(Color.FromRgb(242,239,255)) };
             AutomationProperties.SetName(button, action + " " + name);
+            if (first) {
+                button.Style=(Style)Window.FindResource("Primary");
+                button.ClearValue(Control.ForegroundProperty);
+                button.ClearValue(Control.BackgroundProperty);
+            }
             DockPanel.SetDock(button, Dock.Right);
             row.Children.Add(button);
             var details = new StackPanel();
@@ -152,7 +165,7 @@ namespace ArcaneDesktop
             return button;
         }
 
-        async Task Download(Catalog option, Button action)
+        async Task Download(Catalog option, Button action,bool start)
         {
             if (Busy) return;
             if (File.Exists(Path.Combine(Catalog.Folder, option.FileName))) {
@@ -170,8 +183,9 @@ namespace ArcaneDesktop
             var progress = new Progress<int>(n => {
                 if (cancel == active) Label("Status").Text = n == 100 ? "Verifying…" : "Downloading " + n + "%";
             });
+            string verified=null;
             try {
-                await Task.Run(() => option.Fetch(Catalog.Folder, progress, active.Token));
+                verified=await Task.Run(() => option.Fetch(Catalog.Folder, progress, active.Token));
                 Notice("Verified " + option.Name + ". Choose Load to start.", true);
             } catch (Exception ex) {
                 Notice(active.IsCancellationRequested ? "Download cancelled." : "Download failed. " + ex.Message);
@@ -183,6 +197,7 @@ namespace ArcaneDesktop
                 Get<StackPanel>("CatalogRows").IsEnabled = true;
                 Refresh();
                 if (closing) Window.Close();
+                else if (start && verified!=null && InLibrary && !active.IsCancellationRequested) await OpenModel(verified);
                 else {
                     Get<ScrollViewer>("Library").ScrollToTop();
                     await Scan();

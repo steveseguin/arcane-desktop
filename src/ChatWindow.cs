@@ -317,15 +317,17 @@ namespace ArcaneDesktop
             Get<ScrollViewer>("WelcomeScroll").Visibility = Get<StackPanel>("Welcome").Visibility =
                 !InLibrary && !InGallery && History.Count == 0 && !Busy ? Visibility.Visible : Visibility.Collapsed;
             Get<System.Windows.Controls.Primitives.UniformGrid>("Starters").Visibility = LocalChat ? Visibility.Visible : Visibility.Collapsed;
-            Button("Explore").Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
+            bool selected = connected || model!=null && browserModel!=null;
+            Button("Explore").Visibility = selected ? Visibility.Collapsed : Visibility.Visible;
+            Button("Explore").Content = string.IsNullOrEmpty(settings.Engine) ? "Set up chat" : "Choose a model";
             Label("Intro").Text = !LocalChat ? "Send a message to get started." :
-                ready ? "Ask a question or start a project." : "These projects work offline, even without a model.";
+                selected ? "Type a question, use Voice or start a project." : "Chat on this PC or try an offline project right away.";
             Label("ModelName").Text = connected ? server.Model : model == null ? "Choose model" : Path.GetFileNameWithoutExtension(model);
             if (!advanced && (connected || model != null))
                 Label("ModelName").Text = System.Text.RegularExpressions.Regex.Replace(Label("ModelName").Text,
                     @"(?i)(?:[-_.](?:instruct|it|chat))?(?:[-_.](?:i?q\d[\w]*|f16|bf16))?(?:\.gguf)?$", "").Replace('-',' ');
             Button("Model").ToolTip = connected ? server.Model : model ?? "Open a GGUF model (Ctrl+O)";
-            Label("Status").Text = status ?? (Sharing?.Stopped==false ? "Sharing AI" : ready ? "Ready" : "Idle");
+            Label("Status").Text = status ?? (Sharing?.Stopped==false ? "Sharing AI" : ready ? "Ready" : selected ? "Standby" : "Idle");
             Get<System.Windows.Shapes.Ellipse>("Dot").Fill = Busy ? Brush("Violet")
                 : ready ? Brushes.SeaGreen : Brushes.SlateGray;
             Label("Runtime").Text = connected ? server.Address : ready ? Engine.Device
@@ -667,7 +669,10 @@ namespace ArcaneDesktop
                             if (History.Count == 0) chats.Remove(History);
                             Recents();
                             if (submitted!=null) RestoreDraft(submitted);
-                            else { Draft(prompt); AddFiles(question.Files); }
+                            else if (!(spoken && replyAudio?.IsCancellationRequested==true && PanelOpen("VoiceOverlay"))) {
+                                Draft(prompt);
+                                AddFiles(question.Files);
+                            }
                         }
                     } else reply.Notice = token.IsCancellationRequested ? "Stopped before completion." : "Response interrupted.";
                 }

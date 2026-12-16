@@ -50,7 +50,16 @@ namespace ArcaneDesktop
             internal bool HasSpeech => !WaitForInterrupt && voiced>=2;
             internal bool CanOfferTip => voiced==0 && quiet>=35;
             internal double Level { get; private set; }
-            internal bool Complete => HasSpeech ? quiet>=(voiced>=12 ? 7 : 11) || frames>=450 : frames>=150;
+            internal bool Complete => !WaitForInterrupt && (HasSpeech ? quiet>=(voiced>=12 ? 7 : 11) || frames>=450 : frames>=150);
+            // Waiting through a spoken answer must not consume the user's
+            // listening time or feed a long silent prefix to recognition.
+            internal bool TrimPlayback(bool finished) {
+                if (!WaitForInterrupt) return false;
+                if (finished) WaitForInterrupt=false;
+                if (consecutive!=0 || !finished && quiet<3) return false;
+                frames=voiced=quiet=0;
+                return true;
+            }
             internal void Add(byte[] pcm)
             {
                 long energy=0;
@@ -76,7 +85,7 @@ namespace ArcaneDesktop
         }
 
         internal static byte[] Listen(CancellationToken token,Action<double> level,bool dictate,LiveTranscript transcript,Action interrupt=null,
-            Func<bool> tipReady=null)
+            Func<bool> tipReady=null,CancellationToken reply=default(CancellationToken))
         {
             token.ThrowIfCancellationRequested();
             if (!dictate && !HasOutput) throw new IOException("Connect speakers or headphones, or use Dictate.");
@@ -109,6 +118,8 @@ namespace ArcaneDesktop
                         }
                         if (info.Recorded!=Chunk) throw new IOException("The microphone disconnected.");
                         Marshal.Copy(info.Data,pcm,0,Chunk);
+                        if (speech.TrimPlayback(reply.IsCancellationRequested)) audio.SetLength(0);
+                        if (!speech.WaitForInterrupt) interrupt=null;
                         speech.Add(pcm);
                         // Empty audio signals an opted-in tip. Null still means a quiet timeout.
                         if (speech.CanOfferTip && tipReady?.Invoke()==true) return Array.Empty<byte>();

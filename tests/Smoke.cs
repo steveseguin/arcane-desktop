@@ -220,8 +220,38 @@ internal static partial class Smoke
         }
     }
 
+    static async Task FirstChat(string path)
+    {
+        var prefs=new Preferences(Path.GetFullPath(Path.Combine("build",Guid.NewGuid()+".txt")));
+        var chat=new ChatWindow(prefs);
+        var window=chat.Window;
+        Button ButtonFor(string id) => (Button)window.FindName(id);
+        try {
+            Check(prefs.Installed!=null && prefs.Engine==prefs.Installed,"fresh profile detects installed engine");
+            Snapshot(window,"first-start",844,580);
+            const string question="What is 2 plus 2? Reply with one number.";
+            chat.Prompt.Text=question;
+            ButtonFor("Explore").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var rows=(StackPanel)window.FindName("LocalRows");
+            for(int i=0;i<400 && rows.Children.Count==0;i++) await Task.Delay(50);
+            Snapshot(window,"first-model",844,580);
+            var selected=rows.Children.OfType<Border>().First(item=>string.Equals((string)item.ToolTip,
+                Path.GetFullPath(path),StringComparison.OrdinalIgnoreCase));
+            var load=((DockPanel)selected.Child).Children.OfType<Button>().Single();
+            Check(load.Visibility==Visibility.Visible && (string)load.Content=="Load","library model offers Load");
+            load.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for(int i=0;i<900 && ((TextBlock)window.FindName("Status")).Text!="Ready";i++) await Task.Delay(100);
+            Check(chat.Engine?.Alive==true && chat.Prompt.Text==question && chat.History.Count==0,
+                "selecting a model keeps the first question unsent");
+            await chat.Send();
+            Check(chat.History.Count==2 && chat.History.Last().Text.Contains("4"),"first chat gets the answer from "+chat.Engine.Device);
+            Snapshot(window,"first-answer",844,580);
+        } finally { chat.Unload(); window.Close(); }
+    }
+
     static async Task Run(string[] args)
     {
+        if (args.Length==2 && args[0]=="--first-chat") { await FirstChat(args[1]); return; }
         if ((args.Length==3 || args.Length==4) && (args[0]=="--host" || args[0]=="--host-webrtc")) {
             await QuickPair(args[0]=="--host-webrtc",args[1],args[2],args.Length==4 ? args[3] : null);
             return;
@@ -348,6 +378,18 @@ internal static partial class Smoke
             Check(detector.Interrupt,"sustained speech can interrupt a headphones session");
             for (int i=0;i<7;i++) detector.Add(silence);
             Check(detector.Complete && detector.LastWord==14,"longer speech commits after 700 ms with a reusable preview");
+            var headset=new Microphone.Utterance {WaitForInterrupt=true};
+            for (int i=0;i<240;i++) { headset.TrimPlayback(false); headset.Add(silence); }
+            Check(!headset.Complete && !headset.HasSpeech,"a 24 second answer does not time out the microphone");
+            headset.TrimPlayback(true);
+            headset.Add(sound);
+            headset.Add(sound);
+            Check(headset.HasSpeech && !headset.Interrupt && headset.LastWord==2,"short follow-up after playback uses normal speech detection");
+            var boundary=new Microphone.Utterance {WaitForInterrupt=true};
+            boundary.Add(sound);
+            Check(!boundary.TrimPlayback(true),"preserve a word starting across the playback boundary");
+            boundary.Add(sound);
+            Check(boundary.HasSpeech,"the first word can overlap the end of a reply");
             await LiveChecks();
             detector=new Microphone.Utterance();
             for (int i=0;i<150;i++) detector.Add(silence);

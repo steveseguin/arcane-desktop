@@ -225,7 +225,8 @@
           <Image Source="{StaticResource Mark}" x:Name="WelcomeMark" Width="54" Height="54"/>
           <TextBlock x:Name="WelcomeTitle" Text="What would you like to do?" FontSize="30" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,12,0,6"/>
           <TextBlock x:Name="Intro" TextAlignment="Center" TextWrapping="Wrap" HorizontalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="15"/>
-          <UniformGrid x:Name="Starters" Columns="3" Margin="0,24,0,0">
+          <Button x:Name="Explore" Content="Choose a model" Style="{StaticResource Primary}" HorizontalAlignment="Center" Margin="0,15,0,0" Padding="20,9"/>
+          <UniformGrid x:Name="Starters" Columns="3" Margin="0,20,0,0">
             <Button x:Name="Game" Style="{StaticResource Tile}" Margin="0,0,6,0">
               <StackPanel>
                 <TextBlock Style="{StaticResource Glyph}" FontSize="21" Text="&#xE734;" Foreground="#7156DA" Margin="0,0,0,11"/>
@@ -249,7 +250,6 @@
               </StackPanel>
             </Button>
           </UniformGrid>
-          <Button x:Name="Explore" Content="Choose a model to chat" HorizontalAlignment="Center" Foreground="{StaticResource Violet}" Margin="0,10,0,0" Padding="8,5"/>
         </StackPanel>
         </ScrollViewer>
 
@@ -321,8 +321,10 @@
                   <Button x:Name="Configure" DockPanel.Dock="Right" Content="Engine settings" Padding="9,4" Foreground="{StaticResource Violet}"/>
                   <TextBlock x:Name="EngineSummary" Text="Checking this PC…" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
                 </DockPanel>
-                <TextBlock x:Name="Adapters" TextWrapping="Wrap" Margin="0,5,0,0" Foreground="#483989"/>
                 <TextBlock x:Name="Advice" TextWrapping="Wrap" FontSize="13" Margin="0,4,0,0" Foreground="#545271"/>
+                <Expander x:Name="GpuDetails" Header="Graphics details" Margin="0,7,0,0" FontSize="13">
+                  <TextBlock x:Name="Adapters" TextWrapping="Wrap" Margin="20,5,0,0" Foreground="#483989"/>
+                </Expander>
                 <WrapPanel x:Name="GetEngine" Margin="0,11,0,0" Visibility="Collapsed">
                   <Button x:Name="Releases" Content="Windows downloads ↗" Style="{StaticResource Primary}" Padding="11,6"/>
                   <Button x:Name="UsePortable" Content="Choose arcane.exe…" Padding="11,6" Margin="5,0,0,0"/>
@@ -356,6 +358,8 @@
             <DockPanel>
               <Button x:Name="CancelCamera" DockPanel.Dock="Left" Content="Cancel"/>
               <Button x:Name="Take" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Take photo"/>
+              <Button x:Name="RetryCamera" DockPanel.Dock="Right" Visibility="Collapsed" Style="{StaticResource Primary}" Content="Try again"/>
+              <Button x:Name="PickPhoto" DockPanel.Dock="Right" Visibility="Collapsed" Content="Choose photo…"/>
               <Button x:Name="CameraGuide" DockPanel.Dock="Right" Foreground="{StaticResource Violet}" Content="Guide by voice"/>
               <Button x:Name="UsePhoto" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Add to message"/>
               <Button x:Name="AskPhoto" DockPanel.Dock="Right" Foreground="{StaticResource Violet}" Content="Ask by voice" ToolTip="Review the photo before turning on the microphone"/>
@@ -364,7 +368,7 @@
               <Grid/>
             </DockPanel>
           </StackPanel>
-          <Border Height="Auto" MinHeight="168" MaxHeight="350" Background="#17162B" CornerRadius="8">
+          <Border x:Name="PreviewFrame" Height="Auto" MinHeight="168" MaxHeight="350" Background="#17162B" CornerRadius="8">
             <Image x:Name="Viewfinder" Stretch="Uniform" AutomationProperties.Name="Camera preview"/>
           </Border>
         </DockPanel>
