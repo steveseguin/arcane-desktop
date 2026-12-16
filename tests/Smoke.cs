@@ -222,6 +222,10 @@ internal static partial class Smoke
 
     static async Task Run(string[] args)
     {
+        if ((args.Length==3 || args.Length==4) && (args[0]=="--host" || args[0]=="--host-webrtc")) {
+            await QuickPair(args[0]=="--host-webrtc",args[1],args[2],args.Length==4 ? args[3] : null);
+            return;
+        }
         if (args.Length==1 && (args[0]=="--quick-pair" || args[0]=="--quick-webrtc")) {
             await QuickPair(args[0]=="--quick-webrtc");
             return;

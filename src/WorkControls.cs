@@ -106,6 +106,8 @@ namespace ArcaneDesktop
                 try {
                     var token=ui.Closed;
                     lastMail=inbox.MailChanged;
+                    if (reading && Connections?.Running==true && Connections.Folder==inbox.Folder)
+                        action=new {type="refresh",reconnected=Connections.Reconnected};
                     var view=await Task.Run(()=>inbox.Work(action,token));
                     if (token.IsCancellationRequested) return;
                     if (reading && Connections?.Running==true && Connections.Folder==inbox.Folder &&
@@ -123,7 +125,7 @@ namespace ArcaneDesktop
                         if (clear=="send") composeOpen=false;
                     }
                     Render(view);
-                    notice.Text=string.IsNullOrEmpty(warning) ? waiting ? "Checking for pairing updates while this page is open." :
+                    notice.Text=string.IsNullOrEmpty(warning) ? waiting ? "Checking for updates while this page is open." :
                         "Refresh to check for invitations and replies." : warning;
                     notice.Foreground=string.IsNullOrEmpty(warning) ? Brush("Muted") : System.Windows.Media.Brushes.Firebrick;
                     if (!string.IsNullOrEmpty(warning)) notice.BringIntoView();
@@ -528,6 +530,13 @@ namespace ArcaneDesktop
                 object Review(object j) => S(j,"role")=="writer" ? jobs.FirstOrDefault(r=>
                     S(r,"role")=="reviewer" && S(r,"project")==S(j,"project") && S(r,"job")==S(j,"job")) : null;
                 var active=visible.Where(j=>!Json.Flag(j,"ended")).OrderByDescending(j=>Json.Flag(j,"incoming")).ToArray();
+                // Peer discovery can finish after the first read. Check briefly
+                // while reconnecting, leaving drafts and open editors alone.
+                if (own && !waiting && active.Any(j=>!Json.Flag(j,"incoming")) &&
+                    DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-Connections.Reconnected<30000) {
+                    waiting=true;
+                    expiry=DateTimeOffset.UtcNow.AddSeconds(3).ToUnixTimeMilliseconds();
+                }
                 foreach (var job in active) JobCard(content,job,paired,Review(job));
                 // A refresh can retire a request or remove a pairing while someone
                 // is typing. Keep the text accessible, outside any send action.

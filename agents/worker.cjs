@@ -325,7 +325,7 @@ class Worker {
             turn.until = now+6500;
             this.lastLive = turn.pair;
             const signal = AbortSignal.any([turn.controller.signal, AbortSignal.timeout(120000)]);
-            void generate(this.config, prompt, signal, value => {
+            void (this.config.generate || generate)(this.config, prompt, signal, value => {
                 if (!turn.part) this.wire.wake?.();
                 turn.part=value;
             },visual && frame.value.image).then(value => { turn.answer=value; }, () => { turn.failed=true; })
@@ -402,6 +402,7 @@ class Worker {
             ...view.jobs.map(j => j.job + ' ' + j.peer + ' ' + j.status +
                 (j.role ? ' · ' + j.role + ' with ' + j.partner : '')), view.warning].filter(Boolean).join('\n');
         if (status !== this.last) { this.last = status; this.write(status); }
+        return view;
     }
     start(job) {
         const task = this.current = { id: job.digest, controller: new AbortController(),
@@ -411,7 +412,7 @@ class Worker {
                 const runId = job.role ? job.digest + '/' + task.output : job.digest;
                 const remaining = this.store.begin({ digest: runId, deadline: job.deadline });
                 const signal = AbortSignal.any([task.controller.signal, AbortSignal.timeout(remaining)]);
-                const answer = await generate(this.config, taskPrompt(job), signal);
+                const answer = await (this.config.generate || generate)(this.config, taskPrompt(job), signal);
                 if (!signal.aborted) task.answer = answer;
             } catch { if (!task.controller.signal.aborted) this.write('No complete reply. Check the local model, port and time limit.'); }
             finally { task.done = true; }

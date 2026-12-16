@@ -8,7 +8,7 @@ using System.Windows.Controls;
 
 internal static partial class Smoke
 {
-    static async Task QuickPair(bool webRtc)
+    static async Task QuickPair(bool webRtc,string engine=null,string model=null,string other=null)
     {
         var pack=new PeerPack(Path.GetFullPath("build"));
         var root=Path.Combine(Path.GetTempPath(),"Arcane pair "+Guid.NewGuid().ToString("N"));
@@ -17,6 +17,7 @@ internal static partial class Smoke
         var users=new System.Collections.Generic.List<ChatWindow>();
         ChatWindow User(string id) {
             var prefs=new Preferences(Path.Combine(root,id,"prefs.txt"),@"Software\ArcaneNoInstallTest");
+            if (engine!=null && id=="a") prefs.Engine=engine;
             var chat=new ChatWindow(prefs);
             users.Add(chat);
             chat.Connections=new PeerLink(prefs.ServicePath,pack);
@@ -60,7 +61,8 @@ internal static partial class Smoke
                 }
                 await Task.Delay(100);
             }
-            throw new Exception("Did not reach "+name);
+            Snapshot(w,"quick-timeout",490,600);
+            throw new Exception("Did not reach "+name+" "+Find<TextBlock>(w,"ShareStatus")?.Text);
         }
         try {
             var interrupted=User("cancel");
@@ -75,6 +77,113 @@ internal static partial class Smoke
             var second=User("b");
             var a=await Open(first);
             var b=await Open(second);
+            if (model!=null) {
+                await Click(a,"OpenShare");
+                Check(!Find<Button>(a,"ShareStart").IsEnabled,"sharing requires a local model");
+                await Click(a,"AppsBack");
+                await first.OpenModel(model);
+                Check(first.Engine?.Alive==true,"host loads a local model");
+                first.Prompt.Text="Private local draft";
+                await Click(a,"OpenShare");
+                Snapshot(a,"share-start",490,370);
+                await Click(a,"ShareStart");
+                if (Find<Button>(a,"ShareCopy")==null) throw new Exception("Start failed "+Find<TextBlock>(a,"ShareStatus")?.Text);
+                Check(first.Sharing.Link.Running && first.api==null && first.Sharing.Link.Id!=first.Connections.Id,
+                    "dedicated AI inbox without the browser API");
+                var invite=first.Sharing.Link.Invite;
+                Snapshot(a,"share-ready",490,390);
+                a.Close();
+                a=await Open(first);
+                await Click(a,"OpenShare");
+                Find<Expander>(b,"QuickEnter").IsExpanded=true;
+                Find<PasswordBox>(b,"QuickInvite").Password=invite;
+                await Click(b,"QuickJoin");
+                await Until(a,"ShareCompare");
+                await Click(a,"ShareCompare");
+                await Until(b,"WorkConfirm");
+                await Until(a,"ShareConfirm");
+                Snapshot(a,"share-confirm",490,540);
+                Check(Find<TextBlock>(a,"ShareCode").Text==Find<TextBlock>(b,"WorkCode").Text,"shared model comparison matches");
+                await Click(b,"WorkConfirm");
+                Check(Find<Button>(b,"WorkSend")==null,"requester cannot grant itself model access");
+                await Click(a,"ShareConfirm");
+                await Until(a,"ShareRemove");
+                await Until(b,"WorkSend",true);
+                Snapshot(a,"share-paired",490,410);
+                Find<ComboBox>(b,"WorkMode").SelectedIndex=1;
+                await Click(b,"WorkSend");
+                Find<TextBox>(b,"WorkChatInput").Text="What is 2 plus 2? Reply with just the number.";
+                await Click(b,"WorkChatSend");
+                for(int i=0;i<900 && (string)Find<Button>(b,"WorkChatSend").Content=="Stop";i++) await Task.Delay(40);
+                Check(Find<TextBlock>(b,"WorkLiveStatus").Text=="" && Find<TextBox>(b,"WorkLiveText").Text.Length>0,
+                    "live model reply "+Find<TextBlock>(b,"WorkLiveStatus").Text);
+                await Click(b,"AppsBack");
+                Find<ComboBox>(b,"WorkMode").SelectedIndex=0;
+                first.Unload(); // Same selected model after idle unload.
+                bool disconnected=false;
+                void Offline() {
+                    if (disconnected || Convert.ToInt32(Json.Get(first.Sharing.State,"pending"))<1) return;
+                    disconnected=true;
+                    second.Connections.Dispose();
+                }
+                first.Sharing.Changed+=Offline;
+                Find<TextBox>(b,"WorkText").Text="What is the capital of France? Reply in one word.";
+                await Click(b,"WorkSend");
+                for (int i=0;i<600 && (!disconnected || Convert.ToInt32(Json.Get(first.Sharing.State,"pending"))>0);i++)
+                    await Task.Delay(60);
+                first.Sharing.Changed-=Offline;
+                Check(disconnected && !second.Connections.Running && first.Engine?.Alive==true,
+                    "shared model reloads and works with the requester offline");
+                b.Close();
+                b=await Open(second);
+                var clock=System.Diagnostics.Stopwatch.StartNew();
+                await Click(b,"QuickReconnect");
+                await Until(b,"WorkSave");
+                Console.WriteLine("Saved reply visible "+clock.ElapsedMilliseconds+" ms after Reconnect");
+                Check(Find<StackPanel>(b,"WorkContent").Children.OfType<TextBox>().Any(box=>box.Text.IndexOf("Paris",StringComparison.OrdinalIgnoreCase)>=0),
+                    "requester receives the saved model answer on return");
+                Check(first.Prompt.Text=="Private local draft" && first.History.Count==0 && first.api==null,
+                    "saved job finishes without accessing the local conversation or enabling HTTP");
+                await Click(a,"ShareStop");
+                Check(first.Sharing.Stopped && !first.Sharing.Link.Running && first.Connections.Running,
+                    "stop sharing leaves the personal connection open");
+                await Click(a,"ShareStart");
+                await Until(a,"ShareRemove");
+                Check(first.Sharing.Link.Invite==invite,"explicit restart resumes approved access");
+                var pair=Json.Str(((object[])Json.Get(first.Sharing.State,"pairs")).Single(),"id");
+                first.Sharing.Send(new {type="remove",pair});
+                for (int i=0;i<200 && Find<Button>(a,"ShareRemove")!=null;i++) await Task.Delay(30);
+                for (int i=0;i<18 && Find<Button>(b,"WorkSend")!=null;i++) {
+                    await Task.Delay(220);
+                    await Click(b,"WorkRefresh");
+                }
+                Check(Find<Button>(a,"ShareRemove")==null && Find<Button>(b,"WorkSend")==null,"removing access revokes both ends");
+                if (other!=null) {
+                    await first.OpenModel(other);
+                    Check(first.Sharing.Stopped && first.Engine?.Alive==true,"changing models stops sharing");
+                    await Click(a,"ShareStart");
+                    Check(first.Sharing.Stopped && Find<TextBlock>(a,"ShareStatus").Text.Contains("tied to"),
+                        "a new model cannot inherit existing permission");
+                    await first.OpenModel(model);
+                    await Click(a,"ShareStart");
+                    await Until(a,"ShareCopy");
+                }
+                var child=first.Sharing.Link;
+                var savedHome=child.Home;
+                await Click(a,"ShareStop");
+                child.Forget();
+                Check(!child.Saved && !Directory.Exists(savedHome) && first.Connections.Saved &&
+                    first.Connections.Running,"resetting AI access only clears the worker profile");
+                await Click(a,"ShareStart");
+                await Until(a,"ShareCopy");
+                Check(first.Sharing.Link.Invite!=invite,"new AI access gets a different identity");
+                await Click(a,"AppsBack");
+                await Click(a,"QuickDisconnect");
+                Check(first.Sharing.Stopped && !first.Connections.Running,"disconnect closes the AI worker too");
+                first.Window.Close();
+                second.Window.Close();
+                return;
+            }
             await Click(a,"QuickCreate");
             await Until(a,"QuickCopy");
             Snapshot(a,"quick-share",490,325);
@@ -126,7 +235,7 @@ internal static partial class Smoke
             Check(!first.Connections.Saved && !Directory.Exists(first.Connections.Folder) && pack.Ready &&
                 second.Connections.Saved && Directory.Exists(second.Connections.Folder),"forget removes only the selected managed room and its inbox");
         } finally {
-            foreach(var c in users) c.Connections.Dispose();
+            foreach(var c in users) { c.Sharing?.Dispose(); c.Connections.Dispose(); c.Unload(); }
             foreach(var w in dialogs) if(w.IsLoaded) w.Close();
             if(Directory.Exists(root)) Directory.Delete(root,true);
         }
@@ -174,7 +283,7 @@ internal static partial class Smoke
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             for (int i=0;!stack.IsEnabled && i<800;i++) await Task.Delay(25);
             var notice=Find<TextBlock>("Notice").Text;
-            if (!stack.IsEnabled || !(notice.StartsWith("Refresh to check") || notice.StartsWith("Checking for pairing")))
+            if (!stack.IsEnabled || !(notice.StartsWith("Refresh to check") || notice.StartsWith("Checking for updates")))
                 throw new Exception(name+" failed. "+notice);
         }
         Check(Find<StackPanel>("Content")?.IsEnabled==true,"open paired work from the same window");

@@ -31,6 +31,7 @@ $flags = @('/nologo','/langversion:7.3','/platform:x64','/optimize+','/utf8outpu
     "/r:$wpf\System.Speech.dll", '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll',
     '/resource:speech\worker.py,worker.py', '/resource:speech\install.py,install.py', '/resource:agents\work.cjs,work.cjs',
     '/resource:agents\connection-pack.txt,connection-pack.txt',
+    '/resource:agents\worker.cjs,worker.cjs', '/resource:agents\host.cjs,host.cjs',
     '/resource:web\index.html,index.html', '/resource:web\arcane.js,arcane.js', '/resource:web\demo.js,demo.js',
     '/resource:web\creations\game.html,game.html', '/resource:web\creations\calendar.html,calendar.html',
     '/resource:web\creations\tray.html,tray.html',

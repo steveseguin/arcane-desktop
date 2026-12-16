@@ -141,7 +141,7 @@ namespace ArcaneDesktop
                     }
                 }
             };
-            Window.Closed+=(_,e)=>Connections?.Dispose();
+            Window.Closed+=(_,e)=>{ Sharing?.Dispose(); Connections?.Dispose(); };
             Window.Closing += (_, e) => {
                 StopQuestions();
                 CloseCapture();
@@ -268,6 +268,8 @@ namespace ArcaneDesktop
 
         void Refresh(string status = null)
         {
+            if (Sharing!=null && (server!=null || Sharing.Model!=browserModel || model==null || !AppsAllowed))
+                Sharing.Dispose();
             bool connected = server != null;
             bool ready = connected || (Engine != null && Engine.Alive);
             foreach (string name in new[] {"NewChat", "Model", "Unload", "Settings", "TestGpu", "LibraryButton",
@@ -323,7 +325,7 @@ namespace ArcaneDesktop
                 Label("ModelName").Text = System.Text.RegularExpressions.Regex.Replace(Label("ModelName").Text,
                     @"(?i)(?:[-_.](?:instruct|it|chat))?(?:[-_.](?:i?q\d[\w]*|f16|bf16))?(?:\.gguf)?$", "").Replace('-',' ');
             Button("Model").ToolTip = connected ? server.Model : model ?? "Open a GGUF model (Ctrl+O)";
-            Label("Status").Text = status ?? (ready ? "Ready" : "Idle");
+            Label("Status").Text = status ?? (Sharing?.Stopped==false ? "Sharing AI" : ready ? "Ready" : "Idle");
             Get<System.Windows.Shapes.Ellipse>("Dot").Fill = Busy ? Brush("Violet")
                 : ready ? Brushes.SeaGreen : Brushes.SlateGray;
             Label("Runtime").Text = connected ? server.Address : ready ? Engine.Device

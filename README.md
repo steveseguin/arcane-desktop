@@ -6,7 +6,7 @@ A desktop app for the [Arcane inference engine](https://github.com/steveseguin/b
 
 **[Desktop 0.11.0 preview 1](https://github.com/steveseguin/arcane-desktop/releases/tag/v0.11.0-preview.1)** adds [short invitations, voice, snapshots and remote file requests](docs/paired-work.md#new-in-011) in **Apps → Agents**. [Ask several Ninja agents](docs/agents.md) or [pair two computers](docs/paired-work.md) to exchange a request and a reply. The requesting PC needs no model. Open **…** for voice settings, recordings and Windows shortcuts. [Resume a project](docs/creations.md) or ask “Remember that I prefer metric units.” You can [review or forget notes](docs/context.md#memory) on this PC.
 
-**Windows 0.12 source builds** let two people [connect their PCs by private invite](docs/agents.md#connect-two-windows-pcs) in **Apps → Agents**, without a terminal. The public 0.11 preview uses the manual Ninja setup.
+**Windows 0.12 source builds** let you [share a local Arcane model](docs/agents.md#share-this-pcs-ai) or [pair two people](docs/agents.md#connect-two-windows-pcs) from **Apps → Agents** without a terminal. The public 0.11 preview uses the manual Ninja setup.
 
 Try [visual guidance and Apps](docs/guide.md). Share one window or a camera view with each spoken question, request a tip when the view changes or ask “Tell me whenever someone asks a question” with local SSNapp enabled.
 

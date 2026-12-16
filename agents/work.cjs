@@ -314,7 +314,13 @@ class Work {
         const p = this.pair(action.pair);
         if (type === 'refresh') {
             for (const j of this.db.jobs) {
-                if (!j.disconnected && !j.incoming && !done(j.status) && this.now - j.checked >= minute) this.request(j);
+                if (!j.disconnected && !j.incoming && !done(j.status)) {
+                    // One early state check after a local reconnect. request()
+                    // keeps the job ID and advances checked before publication.
+                    const resumed = Number.isSafeInteger(action.reconnected) && action.reconnected <= this.now &&
+                        j.checked < action.reconnected && this.now - j.checked >= 3000 && available.includes(j.spec.to);
+                    if (resumed || this.now - j.checked >= minute) this.request(j);
+                }
                 if (j.incoming && !j.disconnected && !done(j.status) && j.spec.team && this.now - j.lastDirect >= minute) {
                     if (j.spec.team.writer === this.self && j.draft && !j.feedback) this.direct(j, 'draft', j.draft);
                     if (j.spec.team.reviewer === this.self && !j.draft) this.direct(j, 'ready');

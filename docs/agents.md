@@ -6,7 +6,7 @@ See [Windows 0.11 invitations, files, local voice and snapshots](paired-work.md#
 
 ## Connect two Windows PCs
 
-**Windows 0.12 source builds on both PCs.** Each person can send and review requests without a terminal or a local model. For the published 0.11 preview, a Mac, or an automatic [AI worker](../agents/README.md), use the [existing Ninja setup](#if-you-already-use-ninja).
+**Windows 0.12 source builds on both PCs.** For automatic answers, go to [Share this PC’s AI](#share-this-pcs-ai). For two people reviewing requests, follow the steps below. Neither needs a model. For the published 0.11 preview, a Mac or a separate [headless worker](../agents/README.md), use the [existing Ninja setup](#if-you-already-use-ninja).
 
 1. Open **Apps → Agents** on both computers. On the first PC choose **Create invite**, then **Copy private invite**. Send it privately to the other person. Leave **Paired work** open.
 2. On the second PC expand **Join with an invite**, paste it and choose **Join and compare codes**. A computer invite begins with `arcane:join/`. A worker’s `arcane:pair/` shortcut belongs in the worker.
@@ -18,6 +18,21 @@ The first **Create** or **Join** downloads Node.js and the [pinned Ninja and Web
 **Keep the invite private.** Desktop uses VDO.Ninja to find peers over the internet. Anyone with the invite can return to the room, see IDs and use ordinary messaging. Only **Paired work** compares codes. The code exchange expires after ten minutes. The room invite is reusable. Unpairing leaves the invite usable. If it leaks, forget the room and create a new one. Remove copied invites from your clipboard history.
 
 **To stop or return**, go back to **Agents → Disconnect** or quit Desktop. Closing the Apps window keeps the connection running. After restarting, choose **Reconnect**. Desktop saves one managed room per Windows profile, protects the invite with Windows account encryption and keeps the Ninja inbox locally. **Forget this room** removes the local room, its inbox, saved requests and pairings. The tools and other computers’ copies remain.
+
+## Share this PC’s AI
+
+Use the **Windows 0.12 source build** on both PCs. Only the host needs the Arcane engine and a local GGUF chat model. The host must stay awake with Desktop running. Sharing starts off. No terminal, worker ZIP, browser API, port forwarding or separate model server is required.
+
+1. **On the host**, open **Apps → Agents → Share this PC’s AI**. Check the selected model or choose a local one. Select **Start sharing**, then **Copy private invite**. Send it privately to the other person. The invite is reusable and gives room access, so treat it like a password.
+2. **On the other PC**, choose **Apps → Agents → Join with an invite**. Paste the invite and choose **Join and compare codes**. Already in the same room? Open **Paired work → Manage computers → Already in the room?**, select the host’s `ai-` ID and choose **Invite**. With no existing pairings, look directly under **Paired work**.
+3. On the host select **Compare codes**. Compare all four groups on a trusted call or in person. Choose **Codes match** on both screens only if they match. This grants automatic text answers and live text chat for 30 days while sharing is on. The host’s ordinary `pc-` pairing stays separate.
+4. **On the requesting PC**, open **New request**. Use **Ask and come back later** for a saved answer, **Make a file** for a text-based creation or **Live chat** for streaming replies. Wait for acceptance before disconnecting from a saved task. Choose **Reconnect** and **Refresh** on return. Live chat needs both PCs online.
+
+Desktop passes just the request to the selected local model through a private pipe. The host’s chats, memory, files, camera, microphone, apps and system controls stay out of the request. Each turn gets up to 2,000 characters of input, 256 generated tokens and two minutes. Incomplete answers can fail. The host processes one turn at a time. Live chat with photos, multi-worker review and headless hosting still use the [separate worker](../agents/README.md).
+
+**Manage sharing** in **Apps → Agents → Manage shared AI**. **Remove access** revokes one computer. **Stop sharing** ends automatic replies and leaves the ordinary room connected. **Disconnect** or quit Desktop to stop both. Minimizing to the tray keeps Desktop running. Switching models stops sharing. On restart, select the same model file and choose **Start sharing** to resume previous approvals and queued work.
+
+**To switch the shared model**, stop sharing, choose **Forget AI access** and pair again with the new model. This removes the dedicated AI inbox, approvals and saved worker jobs on this PC. Ordinary pairings stay in place. Desktop keeps the worker’s encrypted journal and Windows account-protected key inside the managed room’s local folder. **Forget this room** removes both profiles. Other computers keep their own copies.
 
 ## If you already use Ninja
 
@@ -83,6 +98,13 @@ From the repository root on Windows x64, run the following in PowerShell. The se
 ```
 
 Optionally run `.\build\Smoke.exe --quick-webrtc` to exercise the default internet signaling and WebRTC connection with two test profiles on the same PC. Both tests exchange a synthetic question and reply. They check cancellation, both approvals, reconnecting, stopping the helpers and forgetting a room.
+
+To exercise hosting after installing the test tools, supply an Arcane engine and a small chat GGUF. The test asks for the capital of France and expects the answer to include Paris. A second optional GGUF checks the model switch. The first command uses a loopback relay. The second opts in to the default internet signaling.
+
+```powershell
+.\build\Connections\tools-1\node.exe tests\quick-pair.cjs $engine $model $secondModel
+.\build\Smoke.exe --host-webrtc $engine $model $secondModel
+```
 
 ## Reproduce the local test
 

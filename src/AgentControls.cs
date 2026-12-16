@@ -243,19 +243,19 @@ namespace ArcaneDesktop
                     adapter.Text=inbox.Adapter;
                     folder.Text=inbox.Folder;
                     await RunAgents(false,openWork:true);
-                },()=>AgentPage(ui,home));
+                },()=>AgentPage(ui,home),()=>SharePage(ui,inbox,()=>AgentPage(ui,home)));
             } else landing.Children.Insert(0,setup);
             if (File.Exists(file) || Connections.Saved) {
                 AppAction(Connections.Saved ? (Panel)landing : actions,Connections.Saved ? "Forget this room…":"Forget",()=>{
                     string question=Connections.Saved ?
-                        "Disconnect and remove this room’s inbox, pairing keys, jobs and recent requests from this PC? Connection tools stay installed." :
+                        "Stop sharing and remove this room’s inbox, pairing keys, AI permissions, jobs and recent requests from this PC? Connection tools stay installed." :
                         "Remove all local agent connections, pairing keys, jobs and recent requests?";
                     if (MessageBox.Show(dialog,question+" Messages and work on other computers will remain.",
                         "Forget agents",MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)!=MessageBoxResult.OK) return;
                     try {
                         var path=Path.ChangeExtension(file,".jobs");
                         using (AgentInbox.LockWork(path)) {
-                            if (Connections.Saved) Connections.Forget();
+                            if (Connections.Saved) { Sharing?.Dispose(); Connections.Forget(); }
                             File.Delete(path);
                             File.Delete(file);
                         }

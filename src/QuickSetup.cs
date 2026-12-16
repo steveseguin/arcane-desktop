@@ -9,18 +9,24 @@ namespace ArcaneDesktop
     internal sealed partial class ChatWindow
     {
         void QuickSetup(AppPages ui,StackPanel landing,StackPanel manual,AgentInbox inbox,
-            Func<Task> open,Action reload)
+            Func<Task> open,Action reload,Action share)
         {
             if (inbox==null) return;
             var link=Connections;
             var panel=new StackPanel();
             landing.Children.Insert(0,panel);
+            void OfferSharing() {
+                var shareButton=AppEntry(panel,Sharing?.Stopped==false ? "Manage shared AI" : "Share this PC’s AI",
+                    null,"\uE839",share,Sharing?.Stopped==false ? "On" : null);
+                shareButton.Name="OpenShare";
+                shareButton.Margin=new Thickness(0,10,0,6);
+            }
             panel.Children.Add(new TextBlock {Text=link.Saved ? "Your computers":"Connect two computers",
                 FontSize=17,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,8,0,0)});
             AppHint(panel,link.Saved ?
                 (link.Running ? "Connected as "+link.Id+". Disconnect here or quit Desktop to stop." :
                  "Reconnect to check requests and replies. No connection starts when Desktop opens.") :
-                "Create an invite here, then paste it into Arcane Desktop on the other PC. Compare codes on both screens.");
+                "Send a private invite, then compare codes on both PCs.");
             var status=AppHint(panel,"");
             status.Name="QuickStatus";
             status.Visibility=Visibility.Collapsed;
@@ -46,13 +52,14 @@ namespace ArcaneDesktop
                 }
             }
             if (!link.Installed)
-                AppHint(panel,"First use downloads Node.js, Ninja and WebRTC for this Windows account (about 105 MB installed).");
+                AppHint(panel,"First use installs Node.js, Ninja and WebRTC for you (about 105 MB).");
             if (link.Saved) {
                 AppAction(panel,link.Running ? "Open paired work":"Reconnect",async ()=>await Start(null),true).Name="QuickReconnect";
-                if (link.Running) AppAction(panel,"Disconnect",()=>{ link.Dispose(); reload(); }).Name="QuickDisconnect";
+                OfferSharing();
+                if (link.Running) AppAction(panel,"Disconnect",()=>{ Sharing?.Dispose(); link.Dispose(); reload(); }).Name="QuickDisconnect";
                 return;
             }
-            AppHint(panel,"Uses VDO.Ninja to find peers over the internet. Only share invites privately. People in the room can see computer IDs.");
+            AppHint(panel,"VDO.Ninja connects over the internet. Anyone with an invite can enter the room and see computer IDs.");
             AppAction(panel,"Create invite",async ()=>await Start(null),true).Name="QuickCreate";
             var join=new StackPanel();
             var expander=new Expander {Name="QuickEnter",Header="Join with an invite",Content=join,Margin=new Thickness(0,14,0,0)};
@@ -77,6 +84,7 @@ namespace ArcaneDesktop
                     "That invite is for a worker. Ask for a private computer invite instead." :
                     "Copy the complete invite beginning with arcane:join/.";
             };
+            OfferSharing();
             landing.Children.Insert(1,new Expander {Header="Use an existing Ninja setup",Content=manual,Name="AgentManual",
                 Margin=new Thickness(0,12,0,0)});
         }

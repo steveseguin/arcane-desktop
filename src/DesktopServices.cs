@@ -127,6 +127,7 @@ namespace ArcaneDesktop
         {
             browserModel = Engine.SupportsChat ? new BrowserModel(Path.GetFileNameWithoutExtension(model),
                 Engine.Architecture, Engine.Caps) : null;
+            SelectedModelChanged?.Invoke();
         }
 
         void RefreshServices()
@@ -141,7 +142,9 @@ namespace ArcaneDesktop
             if (trayIcon != null) trayIcon.Text = running ? "Arcane Desktop · " + api.Address : "Arcane Desktop";
         }
 
-        async Task ServeChat(ChatRequest job, CancellationToken token)
+        Task ServeChat(ChatRequest job,CancellationToken token) => ServeChat(job,token,"API request…");
+
+        async Task ServeChat(ChatRequest job, CancellationToken token,string status)
         {
             token.ThrowIfCancellationRequested();
             // A follow-up can beat the previous stream's disconnect notification.
@@ -158,7 +161,7 @@ namespace ArcaneDesktop
             cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
             var ct = cancel.Token;
             try {
-                Refresh("API request…");
+                Refresh(status);
                 if (Engine == null || !Engine.Alive) {
                     Unload();
                     Engine = new Worker(settings.Engine,model,settings.Card,settings.Context,projector);

@@ -76,6 +76,30 @@ async function pair() {
 }
 
 async function run() {
+    {
+        const [desk, host] = await pair();
+        await desk.run('send', {text:'Which day?'});
+        desk.deliver(host);
+        await host.run();
+        await host.run('accept', host.job);
+        await host.run('finish', {...host.job,text:'Tuesday'});
+        host.outgoing.length = 0; // Lost all responses while disconnected.
+        const reconnected = ++now;
+        await desk.run('refresh',{reconnected});
+        assert.equal(desk.outgoing.length,0);
+        now += 3100;
+        await desk.run('refresh',{reconnected});
+        await desk.run('refresh',{reconnected});
+        assert.equal(desk.outgoing.length,1);
+        desk.deliver(host);
+        await host.run();
+        assert.equal(host.view.jobs.length,1);
+        host.deliver(desk);
+        await desk.run('refresh',{reconnected});
+        assert.equal(desk.job.result,'Tuesday');
+        assert.equal(desk.outgoing.length,0);
+        console.log('PASS one reconnect check recovers a lost reply without a second job');
+    }
     const [a, b] = await pair();
     assert.throws(() => new Work(a.state, 'other', room, now));
     assert.throws(() => new Work(a.state, 'desk', hash('other'), now));

@@ -12,7 +12,8 @@ async function test() {
     const relay=await startRelayServer({host:"127.0.0.1",port:0,token});
     try {
         const env={...process.env,ARCANE_LOCAL_PORT:String(relay.port),ARCANE_LOCAL_KEY:secret(),ARCANE_LOCAL_TOKEN:token};
-        const child=spawn(path.join(root,"build/Smoke.exe"),["--quick-pair"],
+        const args=process.argv.length>2 ? ["--host",...process.argv.slice(2)] : ["--quick-pair"];
+        const child=spawn(path.join(root,"build/Smoke.exe"),args,
             {cwd:root,env,stdio:"inherit",windowsHide:true,timeout:125000});
         const [code]=await once(child,"exit");
         if (code!==0) throw Error("Desktop test failed");
