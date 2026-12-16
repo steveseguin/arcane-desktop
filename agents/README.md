@@ -36,12 +36,14 @@ Use the exact model ID including case. It must start with a letter or digit and 
 
 ## Pair once, then ask
 
+**0.11 source build.** In **Pairing a worker?** choose the permissions, then **Copy invite**. On the Mac client use **Apps → Paired computers**. Paste the short invitation into the running worker after it sees the invite. Check the requester and permissions on the worker. Compare all four groups over a trusted call or in person. If they match, choose **Codes match** in Desktop and enter the four groups on the worker. If several confirmations are pending, use the full confirmation command below. The invitation only selects a pending request in the same room. Never send the comparison code through Ninja.
+
 1. In Desktop 0.9.0 or later open **Apps → Agents → Pair a computer**. If **Paired work** appears instead, use it. Select **studio** and choose **Invite**. In 0.10.0, **Pairing a worker?** shows the exact command for the requester’s Ninja ID. The worker owner chooses permissions.
 2. At the worker terminal wait for `arcane invite`, then type `pair arcane`. On Desktop choose **Refresh**. Compare all four groups in person or by a trusted call. Check the model name. Cancel on a mismatch.
 3. Within ten minutes click **Codes match** in Desktop. At the worker type `confirm arcane` followed by a space and the four matching groups. Refresh Desktop. The paired PC can now request automatic text answers from this model for up to 30 days. Each new computer needs its own confirmation.
 4. Under **New request**, select **studio · AI worker**, enter a short question and choose **Ask worker**. Use **Refresh** to check progress. A connected Ninja peer can still have its worker paused or closed. Wait for **Accepted** or **In progress** before disconnecting. When you reconnect, refresh again to collect the reply.
 
-The worker receives one prompt and returns plain text. It has no file, shell, camera, microphone, browser or tool access through this protocol. An ordinary pairing with a person still requires manual review. A message in **Messages** never starts this worker.
+Saved requests contain text, including any creation text the requester chooses to add. The worker returns text. Only a live pairing with the separate `vision` permission can receive a photo. It needs a local streaming model that understands inline JPEG images. The worker has no direct file, shell, camera, microphone, browser or tool access through this protocol. An ordinary pairing with a person still requires manual review. A message in **Messages** never starts this worker.
 
 ## Optional modes
 

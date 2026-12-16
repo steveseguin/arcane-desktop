@@ -21,6 +21,7 @@ namespace ArcaneDesktop
         public bool McpWorkspace { get; set; }
         public bool McpControl { get; set; }
         public bool McpServer { get; set; }
+        public bool McpAgents { get; set; }
         public bool LaunchServer { get; set; }
         public bool Updates { get; set; }
         internal string Address => "http://127.0.0.1:" + Port;

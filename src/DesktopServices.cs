@@ -230,6 +230,7 @@ namespace ArcaneDesktop
             Check("McpControl").IsChecked=services.McpControl;
             Check("McpWorkspace").IsChecked=services.McpWorkspace;
             Check("McpServer").IsChecked=services.McpServer;
+            Check("McpAgents").IsChecked=services.McpAgents;
             Check("LaunchServer").IsChecked = services.LaunchServer;
             Check("UpdateChecks").IsChecked = services.Updates;
             try {
@@ -289,6 +290,7 @@ namespace ArcaneDesktop
                 GlobalCompanion=Check("GlobalCompanion").IsChecked==true,
                 Mcp=Check("Mcp").IsChecked==true, McpControl=Check("McpControl").IsChecked==true,
                 McpWorkspace=Check("McpWorkspace").IsChecked==true, McpServer=Check("McpServer").IsChecked==true,
+                McpAgents=Check("McpAgents").IsChecked==true,
                 LaunchServer=Check("LaunchServer").IsChecked==true, Updates=Check("UpdateChecks").IsChecked==true
             };
             opt.Validate();
@@ -314,7 +316,7 @@ namespace ArcaneDesktop
                 throw;
             }
             if ((!next.Mcp || (!next.McpControl && services.McpControl) || (!next.McpWorkspace && services.McpWorkspace) ||
-                (!next.McpServer && services.McpServer))) mcpWork?.Cancel();
+                (!next.McpServer && services.McpServer) || (!next.McpAgents && services.McpAgents))) mcpWork?.Cancel();
             services = next;
             UpdateCompanionKey();
             if (next.Tray) ShowTray(); else RemoveTray();

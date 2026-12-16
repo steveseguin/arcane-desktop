@@ -1,5 +1,6 @@
 """Pair Windows Desktop with a separate worker, then cut the entire relay before inference."""
 import asyncio
+import base64
 import http.client
 import json
 from pathlib import Path
@@ -18,7 +19,7 @@ from peer_handoff import NODE, ADAPTER, BUILD, ROOT, peers, process, until, onli
 
 
 @contextmanager
-def model_gate(api, started, allow, requests):
+def model_gate(api, started, allow, requests, camera=False, measure=False):
     # Block just the model check until the requester, both sidecars and the relay exit.
     class Gate(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -40,6 +41,18 @@ def model_gate(api, started, allow, requests):
                 assert set(data) == {"model", "stream", "max_tokens", "messages"}
                 assert len(data["messages"]) == 1 and data["messages"][0]["role"] == "user"
                 requests.append(data)
+                if camera:
+                    text, image = data["messages"][0]["content"]
+                    assert text == {"type": "text", "text": "Describe my photo."}
+                    assert image["type"] == "image_url"
+                    prefix, payload = image["image_url"]["url"].split(",", 1)
+                    raw = base64.b64decode(payload, validate=True)
+                    assert prefix == "data:image/jpeg;base64" and len(raw)<=9600
+                    assert raw.startswith(b"\xff\xd8") and raw.endswith(b"\xff\xd9")
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'data: {"choices":[{"delta":{"content":"Photo received."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+                    return
             conn = http.client.HTTPConnection("127.0.0.1", api.port, timeout=30)
             try:
                 conn.request(self.command, self.path, body or None, {"Content-Type": "application/json"})
@@ -51,7 +64,7 @@ def model_gate(api, started, allow, requests):
                     # The two worker processes share a single-slot model. Finish
                     # generation before holding back the first parallel stream.
                     hold = len(requests)==8
-                    paced = hold or len(requests) in (1,4)
+                    paced = not measure and (hold or len(requests) in (1,4))
                     try:
                         for line in (list(reply) if hold else reply):
                             self.wfile.write(line)
@@ -102,7 +115,7 @@ def direct_measurement(api, request):
         conn.close()
 
 
-async def check(directory, engine, model, shared=False):
+async def check(directory, engine, model, shared=False, camera=False, measure=False):
     async def desk(action):
         result = await asyncio.to_thread(subprocess.run, [
             BUILD / "Smoke.exe", "--work", action, NODE, ADAPTER, directory / "desk"
@@ -150,7 +163,7 @@ async def check(directory, engine, model, shared=False):
     started, allow, requests = Event(), Event(), []
     with process(BUILD / "Smoke.exe", "--worker-api", engine, model, graceful=True) as host:
         address = urlsplit((await read(host, "API "))[4:])
-        with model_gate(address, started, allow, requests) as port:
+        with model_gate(address, started, allow, requests, camera, measure) as port:
             if shared:
                 started.set()
                 allow.set()
@@ -225,7 +238,7 @@ async def check(directory, engine, model, shared=False):
                 await desk("invite")
                 with worker(port) as child:
                     await read(child, "desk invite")
-                    command(child, "pair desk")
+                    command(child, "pair desk vision" if camera else "pair desk live" if measure else "pair desk")
                     code = (await read(child, "desk compare ")).split(" ", 2)[2]
                     await delivered(clients[0], 1)
                     assert code == await desk("worker-code")
@@ -233,6 +246,23 @@ async def check(directory, engine, model, shared=False):
                     command(child, "confirm desk " + code)
                     await read(child, "desk paired")
                     await delivered(clients[0], 2)
+                    if measure:
+                        started.set()
+                        allow.set()
+                        for _ in range(3):
+                            await desk("worker-speed")
+                            await asyncio.to_thread(direct_measurement, address, requests[-1])
+                        assert len(requests)==3
+                        close(child)
+                        return
+                    if camera:
+                        started.set()
+                        allow.set()
+                        await desk("worker-photo")
+                        assert len(requests)==1
+                        close(child)
+                        print("PASS OBS preview, discard, retake and encrypted JPEG to simulated vision endpoint")
+                        return
                     await desk("worker-send")
                     await read(child, "running")
                     assert await asyncio.to_thread(started.wait, 8)
@@ -246,7 +276,8 @@ async def check(directory, engine, model, shared=False):
                 await read(child, "finished")
                 close(child)
             assert len(requests) == 1
-            print("PASS worker recovered and completed with controller, relay and both sidecars down")
+            assert requests[0]["messages"][0]["content"].endswith("Return just the finished document in plain text, without commentary.")
+            print("PASS remote document completed with controller, relay and both sidecars down")
     async with peers(directory, room, None):
         with worker(port) as child:
             await read(child, "finished")
@@ -261,4 +292,5 @@ if __name__ == "__main__":
     if not __debug__ or not NODE:
         raise SystemExit("Run with assertions enabled and Node on PATH.")
     with tempfile.TemporaryDirectory(prefix="arcane worker ") as folder:
-        asyncio.run(asyncio.wait_for(check(Path(folder), *sys.argv[1:3], shared="--collaborate" in sys.argv[3:]), 140))
+        asyncio.run(asyncio.wait_for(check(Path(folder), *sys.argv[1:3], shared="--collaborate" in sys.argv[3:],
+                                            camera="--photo" in sys.argv[3:], measure="--measure" in sys.argv[3:]), 140))

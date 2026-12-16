@@ -58,6 +58,10 @@ async def check(directory):
         await received(studio, 4)
         await drive("studio", "writing")
         print("PASS remote stop while composing, local draft retained without Send")
+        await drive("desk", "mcp-assign")
+        await drive("studio", "mcp-reply")
+        await drive("desk", "mcp-result")
+        print("PASS MCP delegation, human approval, agent reply and reconnect")
 
 
 if __name__ == "__main__":

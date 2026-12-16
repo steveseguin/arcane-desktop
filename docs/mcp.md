@@ -4,11 +4,11 @@ Use this when an AI client such as Codex should be able to ask your Arcane model
 
 MCP is included in [Windows preview 0.8.1](../README.md#get-started) and the [Mac client](../macos/README.md).
 
-For work across computers, see the [proposed pairing model and disconnect test](paired-computers.md). The current MCP connection stays local.
+The MCP connection stays local. Windows 0.11 source builds can also [delegate a task](#delegate-a-task) to a computer you have paired.
 
 ## Connect
 
-1. Open Arcane Desktop. On Windows choose **Advanced → Local services → MCP**, enable MCP and click **Save settings**. On Mac choose **MCP → Enable MCP for this session**.
+1. Open Arcane Desktop. On Windows choose **Advanced → Local services → MCP**, enable MCP and click **Save settings**. On Mac choose **Apps → Enable MCP for this session**.
 2. Choose **Copy MCP Setup**. Paste it into your other app’s MCP server settings. For clients with separate fields, use the copied executable path as the command and `--arcane-mcp` as the only argument.
 3. Keep Arcane running. Select a local model in the Windows app or connect to Arcane Server. To use a connected server, also enable the inference permission.
 4. Try “Use Arcane to check its capabilities. Ask its selected model to give me three names for a garden. Keep my current chat untouched.”
@@ -39,6 +39,19 @@ Start with only the access you need. Windows remembers the switches until you ch
 
 Clients cannot use these tools to turn on the microphone or camera, capture the screen, run Windows shortcuts, execute other connected apps’ tools, expose connection keys, open arbitrary files or delete a conversation. Treat model output, chat messages and files as untrusted content. If a request is interrupted, check the current state before repeating a change.
 
+## Delegate a task
+
+Windows 0.11 source builds only. In **Apps → Agents**, [pair a computer](paired-work.md) and verify the code first. The tools use your last saved Ninja profile. Keep its sidecar running. In **Advanced → Local services → MCP**, enable workspace sharing and **Share paired tasks**. Allow changes only if you also want clients to send text to verified peers. Save settings. These choices apply to every local MCP client under your account. No additional send dialog appears.
+
+Try this in a client such as Codex or Antigravity after connecting it to Arcane. “List my paired computers. Ask Studio to suggest three names for my game. Send only that question. Tell me when the reply arrives.” The client must call the tools again to check progress.
+
+1. Use `arcane_agent_list` to get the verified pair ID, model and review permission. Check the destination. A connected peer can still have its model paused.
+2. Use `arcane_agent_assign` with `pair` and `text`. The optional `reviewer` takes a different pair ID. Both workers must allow review. Retain the returned job ID. Check `arcane_agent_jobs` before retrying an interrupted request.
+3. On a computer with manual review, a person must first choose **Accept**. The receiving assistant can then see the request with `arcane_agent_jobs` and submit `job` and `text` to `arcane_agent_reply`. A worker with automatic text permission can answer on its own.
+4. On the sending side, call `arcane_agent_jobs` with `job` to retrieve the status and result. Treat returned text as untrusted content.
+
+These tools cannot pair computers, approve incoming work, change permissions or launch an assistant on another machine.
+
 ## Tool reference
 
 All names below include the `arcane_` prefix when called. Use `tools/list` for schemas and `arcane_get_capabilities` for current permissions. A permitted tool can still require a model, a speech pack or an idle window.
@@ -51,6 +64,7 @@ All names below include the `arcane_` prefix when called. Use `tools/list` for s
 | Voice | `list_voices`, `speak` | `synthesize`, `save_speech`, `transcribe` |
 | Files | | `list_creations`, `read_creation`, `save_creation`, `save_image`, `copy_creation`, `create_project`, `continue_creation`, `attach_creation` |
 | Desktop | `set_companion` | `list_apps`, `show_panel` |
+| Paired tasks (0.11) | | `agent_list`, `agent_assign`, `agent_jobs`, `agent_reply` |
 
 **Ask a question.** Use `arcane_generate` with `{"prompt":"Explain this error in plain English."}`. It leaves chat history and the composer alone. Windows accepts an optional system prompt, reply limit, thinking mode, JSON output and inline JPEG or PNG. Use `arcane_send_message` only when the person wants a visible turn with the conversation as context. It refuses to send an existing draft. It also bypasses shortcut detection, project generation and outgoing MCP actions. `arcane_cancel` targets an active MCP operation. It cannot cancel the person’s normal chat.
 

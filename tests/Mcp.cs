@@ -88,6 +88,9 @@ internal static partial class Smoke
             await Run("set_draft",new {text="my café"});
             Check(Failed(await Call("set_draft",new {text="replacement"})) && chat.Prompt.Text=="my café","never replace a live draft");
             Enable(true,true,true);
+            Check(Failed(await Call("agent_list")) && Failed(await Call("agent_jobs")) &&
+                Failed(await Call("agent_assign",new {pair="desk",text="hello"})),
+                "workspace and control cannot enable paired tasks");
             var first=Json.Str(await Run("get_status"),"chat");
             await Run("new_chat");
             await Run("select_chat",new {id=first});

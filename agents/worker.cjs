@@ -251,6 +251,12 @@ class Worker {
             Date.now(), (work, mail) => { this.mailbox={work,mail}; });
     }
     command(view, line) {
+        const entered=line.trim().toUpperCase().replaceAll(' ','');
+        if (/^[0-9A-F]{16}$/.test(entered)) {
+            const matches=view.pairs.filter(p=>p.phase==='compare' && p.code.replaceAll(' ','')===entered);
+            if (matches.length!==1) { this.write('Code mismatch. Check both screens.'); return; }
+            line='confirm '+matches[0].peer+' '+entered;
+        }
         // A link selects an outstanding invitation only. The owner still
         // verifies the full comparison code before granting access.
         const link=/^arcane:pair\/([a-f0-9]{12})(?:\/(live|team|both|vision))?$/.exec(line.trim());
@@ -390,7 +396,7 @@ class Worker {
         const status = [this.paused ? 'Paused' : 'Ready',
             this.live && 'Live · ' + view.pairs.find(p => p.id === this.live.pair)?.peer + ' · stop live',
             ...view.pairs.map(p => p.peer + ' ' + p.phase +
-            (p.phase === 'compare' ? ' ' + p.code + '\nCompare all groups privately. Confirm grants automatic text answers for 30 days.' : '') +
+            (p.phase === 'compare' ? ' ' + p.code + '\nCheck both screens privately. Enter the matching code here to allow automatic replies for 30 days.' : '') +
             (p.team ? '\nAllows drafts and feedback with a second worker selected by ' + p.peer + '.' : '') +
             (p.vision ? '\nAllows live chat and one photo per question.' : p.live ? '\nAllows live text streaming.' : '')),
             ...view.jobs.map(j => j.job + ' ' + j.peer + ' ' + j.status +

@@ -1,5 +1,7 @@
 # Send a message to several agents
 
+For the next release, see [Windows 0.11 invitations, files, local voice and snapshots](paired-work.md#try-the-011-source-build), [MCP task sharing](mcp.md#delegate-a-task) and [Mac pairing](../macos/README.md#pair-a-computer). These features are in source builds.
+
 **Windows 0.10.0 preview.** Open **Apps → Agents** beside your message. No model, Arcane engine, API key or Desktop MCP server is needed. Use a dedicated Ninja inbox.
 
 ## If you already use Ninja

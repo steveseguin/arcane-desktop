@@ -7,6 +7,20 @@ const {Worker,Journal}=require('../agents/worker.cjs');
 const {dispatch}=require('../agents/desktop.cjs');
 const {photo}=require('../agents/work.cjs');
 async function main(folder) {
+    const dist=path.join(folder,'Library','Application Support','Arcane','Agents','node_modules','@vdoninja','ninja-p2p','dist');
+    fs.mkdirSync(dist,{recursive:true});
+    fs.writeFileSync(path.join(dist,'agent-state.js'),`
+        exports.readAgentSession=()=>({streamId:"mac",room:"fixture",connected:true,updatedAt:Date.now()});
+        exports.readPeersSnapshot=()=>[];
+        exports.listInboxMessages=()=>[];
+    `);
+    const bridge=require('node:child_process').spawnSync(process.execPath,[require.resolve('../agents/desktop.cjs')],{
+        env:{...process.env,HOME:folder,USERPROFILE:folder},encoding:'utf8',timeout:20000,
+        input:JSON.stringify({self:'mac',action:{type:'refresh'}})+'\n'
+    });
+    assert.equal(bridge.status,0,bridge.error?.message || bridge.stderr);
+    assert.deepEqual(JSON.parse(bridge.stdout).view.pairs,[]);
+    console.log('PASS Mac helper startup, module discovery and response over stdio');
     const dbPath=path.join(folder,'original'), keys=path.join(folder,'keys');
     const secret=JSON.stringify({pairs:[],jobs:[{question:'test-only-private-entry'}]});
     let db=new Journal(dbPath,'owner',keys);
@@ -59,7 +73,9 @@ async function main(folder) {
         assert(pair.vision && pair.live && !pair.team);
         assert.equal(pair.phase,'compare');
         await run({type:'confirm',pair:id,code:pair.code});
-        await worker.tick('confirm mac '+pair.code);
+        await worker.tick('0000 0000 0000 0000');
+        assert.notEqual((await refresh()).pairs[0].phase,'paired');
+        await worker.tick(pair.code);
         assert.equal((await refresh()).pairs[0].phase,'paired');
         const image=Buffer.from([255,216,255,224,0,1,255,217]).toString('base64');
         assert(photo(image) && !photo('https://invalid') && !photo(image.repeat(3000)));

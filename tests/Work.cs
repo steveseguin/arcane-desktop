@@ -13,7 +13,16 @@ internal static partial class Smoke
         const string prompt="Which day works for the school fair?";
         const string reply="Saturday works for us. 🎈";
         var prefs=new Preferences(Path.Combine(folder,"work.txt"),@"Software\ArcaneNoInstallTest");
+        prefs.CreationsRoot=Path.Combine(folder,"test-creations");
+        if (mode.StartsWith("mcp-"))
+            new ServiceOptions {Mcp=true,McpControl=true,McpWorkspace=true,McpAgents=true}.Save(prefs.ServicePath);
         var chat=new ChatWindow(prefs);
+        async Task<object> Tool(string name,object args=null) {
+            var response=Json.Read(Json.Write(await chat.McpCall("arcane_agent_"+name,Json.Read(Json.Write(args ?? new {})),
+                System.Threading.CancellationToken.None)));
+            if (Json.Flag(response,"isError")) throw new Exception(name+" "+Json.Write(response));
+            return Json.Get(response,"structuredContent");
+        }
         var dialog=chat.AppLibrary();
         var stack=(DockPanel)dialog.Content;
         T Control<T>(string name) where T:FrameworkElement => (T)LogicalTreeHelper.FindLogicalNode(dialog,name);
@@ -52,6 +61,28 @@ internal static partial class Smoke
             options.SelectedItem=options.Items.OfType<ComboBoxItem>().First(i=>(string)i.Tag==choice);
         }
         switch (mode) {
+            case "mcp-assign":
+                var listed=(object[])Json.Get(await Tool("list"),"pairs");
+                var pair=Json.Str(listed.Single(),"pair");
+                var assignment=await Tool("assign",new {pair,text="Suggest a picnic snack."});
+                Check(!Json.Write(assignment).Contains("Unsent ordinary") && Json.Write(assignment).Contains("picnic snack"),
+                    "MCP sends only the directed task");
+                break;
+            case "mcp-reply":
+                for(int i=0;i<15 && !Heading("Needs your review");i++) {await Task.Delay(200);await Click("Refresh");}
+                Check(!Json.Write(await Tool("jobs")).Contains("picnic snack"),"MCP cannot read unapproved requests");
+                await Click("Accept");
+                var accepted=((object[])Json.Get(await Tool("jobs"),"jobs")).Single(j=>Json.Str(j,"text")=="Suggest a picnic snack.");
+                await Tool("reply",new {job=Json.Str(accepted,"job"),text="Fruit salad."});
+                break;
+            case "mcp-result":
+                bool found=false;
+                for(int i=0;i<8 && !found;i++) {
+                    found=Json.Write(await Tool("jobs")).Contains("Fruit salad.");
+                    if (!found) await Task.Delay(200);
+                }
+                Check(found,"MCP collected a reply after restart");
+                break;
             case "worker-editor":
                 Find<ComboBox>("Peer").SelectedItem="editor";
                 await Click("Invite");
@@ -84,12 +115,14 @@ internal static partial class Smoke
                 Snapshot(dialog,"team-result",490,535);
                 break;
             case "worker-live":
+            case "worker-speed":
             case "worker-drop":
             case "worker-parallel":
             case "worker-cancel":
                 SelectMode("live");
                 Find<TextBox>("Text").Text="private saved request";
                 await Press("WorkSend");
+                Check(Find<Button>("Camera").Visibility==Visibility.Collapsed,"live text grant cannot share photos");
                 Check(Find<TextBlock>("Identity").Text.StartsWith("studio") &&
                     Find<TextBox>("ChatInput").Text=="" && Find<CheckBox>("Context").Visibility==Visibility.Collapsed,
                     "live chat starts empty with correct destination");
@@ -141,7 +174,7 @@ internal static partial class Smoke
                 string expected=mode=="worker-cancel" ? "Stopped" : mode=="worker-drop" ? "Connection lost" : "";
                 var liveStatus=Find<TextBlock>("LiveStatus").Text;
                 Check((expected=="" ? liveStatus=="" : liveStatus.StartsWith(expected)) &&
-                    Find<TextBox>("ChatInput").Text==(mode=="worker-live" ? "" : question),
+                    Find<TextBox>("ChatInput").Text==(expected=="" ? "" : question),
                     "live result and draft after "+mode+" · "+liveStatus);
                 Snapshot(dialog,mode=="worker-live" ? "worker-done" : mode,490,610);
                 if (mode=="worker-live") {
@@ -173,6 +206,8 @@ internal static partial class Smoke
                 Check(Find<TextBox>("PairCommand").Text=="pair desk","worker starts with saved requests only");
                 Find<ComboBox>("Access").SelectedIndex=3;
                 Check(Find<TextBox>("PairCommand").Text=="pair desk both","local routing ID only in worker command");
+                Check(System.Text.RegularExpressions.Regex.IsMatch(Find<TextBox>("InviteLink").Text,"^arcane:pair/[0-9a-f]{12}/both$"),
+                    "short invite contains no room name or credentials");
                 Snapshot(dialog,"worker-invite",490,510);
                 if (mode=="invite-wait") {
                     dialog.ShowActivated=false;
@@ -200,18 +235,70 @@ internal static partial class Smoke
             case "worker-code":
                 Snapshot(dialog,"worker-code",490,476);
                 goto case "code";
+            case "worker-photo":
+                var cameras=await Task.Run(Camera.List);
+                Check(cameras.Count==1 && cameras[0].Name=="OBS Virtual Camera","only use the virtual fixture camera");
+                dialog.ShowActivated=false;
+                dialog.Opacity=0;
+                dialog.Show();
+                SelectMode("live");
+                await Press("WorkSend");
+                Check(Find<Button>("Camera").Visibility==Visibility.Visible,"photo permission enables camera");
+                async Task TakeFrame() {
+                    for (int i=0;i<120;i++) {
+                        await Task.Delay(100);
+                        var child=dialog.OwnedWindows.Cast<Window>().FirstOrDefault();
+                        if (child==null) continue;
+                        child.Opacity=0;
+                        var button=LogicalTreeHelper.FindLogicalNode(child,"PeerTake") as Button;
+                        if (button?.IsEnabled!=true) continue;
+                        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        return;
+                    }
+                    foreach (Window window in dialog.OwnedWindows.Cast<Window>().ToArray()) window.Close();
+                    throw new Exception("Timed out waiting for the virtual camera");
+                }
+                for (int i=0;i<2;i++) {
+                    var captured=TakeFrame();
+                    await Press("WorkCamera");
+                    await captured;
+                    Check(Find<Image>("Photo").Source!=null,"photo available to review");
+                    if (i==0) {
+                        await Press("WorkRemovePhoto");
+                        Check(Find<Image>("Photo").Source==null,"remove unsent photo");
+                    }
+                }
+                Find<TextBox>("ChatInput").Text="Describe my photo.";
+                await Press("WorkChatSend");
+                await CompleteChat();
+                Check(Find<Image>("Photo").Source==null && Find<TextBox>("LiveText").Text=="Photo received.",
+                    "private photo arrived once at the local vision fixture");
+                break;
             case "worker-send":
                 Check(Find<TextBlock>("Destination").Text.Contains("Automatic reply") &&
                     (string)Find<Button>("Send").Content=="Ask worker","model and action disclosed before sending");
-                Find<TextBox>("Text").Text="What is two plus two? Answer briefly.";
                 Snapshot(dialog,"worker-send",490,475);
+                SelectMode("project");
+                Find<TextBox>("Text").Text="Write a one-line party invitation.";
+                Find<ComboBox>("Format").SelectedIndex=1;
+                await Click("Refresh");
+                Check(Find<ComboBox>("Format").SelectedIndex==1 && Find<TextBox>("Text").Text=="Write a one-line party invitation.",
+                    "refresh keeps the selected file type and request");
+                Find<ComboBox>("Format").SelectedIndex=0;
+                Check((string)Find<Button>("Send").Content=="Request file","project is explicit");
+                Snapshot(dialog,"worker-project",490,575);
                 await Click("Send");
                 break;
             case "worker-result":
                 for (int i=0;i<8 && !Heading("Finished");i++) { await Task.Delay(200); await Click("Refresh"); }
                 Check(Heading("Finished") && Heading("Reply from ") && Find<StackPanel>("Content").Children.OfType<TextBox>()
                     .Count(b=>b.IsReadOnly && b.Text.Length>0)==2,"one worker result after offline inference");
-                Snapshot(dialog,"worker-result",490,460);
+                Snapshot(dialog,"worker-result",490,548);
+                if (!Directory.Exists(prefs.CreationsRoot)) {
+                    await Press("WorkSave");
+                    Check(Directory.GetFiles(prefs.CreationsRoot,"*.txt",SearchOption.AllDirectories).Length==1,
+                        "returned work saves a text creation on explicit request");
+                }
                 break;
             case "confirm":
                 await Click("Confirm");

@@ -2,6 +2,16 @@
 
 **Windows 0.10.0 preview.** Pair two people for a manual exchange, or [pair with an optional text worker](../agents/README.md) on Windows or Linux. Only the worker needs a model. An ordinary pairing always asks a person to review the request. Files and computer controls stay private.
 
+## Try the 0.11 source build
+
+These additions require a [source build](../README.md#build). For the published Windows preview use the [0.10 worker guide](https://github.com/steveseguin/arcane-desktop/blob/v0.10.0-preview.1/agents/README.md). The [Mac client](../macos/README.md#pair-a-computer) supports pairing, saved tasks, draft and review, live text, dictation and reading aloud. The steps below describe Windows.
+
+- **Invite a worker.** Once Ninja is connected on both computers, choose **Invite → Pairing a worker?**. Pick what to allow and **Copy invite**. Paste it into the running 0.11 worker. Both owners must still check the computer, permissions and all four code groups. Confirm on Desktop and enter the four groups at the worker. For an older worker, expand **Use a pairing command**.
+- **Make a file.** Under **New request** select a worker, **Make a file** and Document, Web page or 3D design. Optionally use **Add text from a creation…** to put a copy in the editable request. The worker gets the visible text and a format instruction, up to 2,000 characters together. Wait for acceptance before disconnecting. Refresh on return, inspect the reply and choose **Save** to make a new file in Arcane Creations. Nothing opens automatically. A small model or the 256-token reply limit may leave a design incomplete. Replies without recognizable HTML or OpenSCAD save as text.
+- **Talk in Live chat.** Choose **Dictate** to prepare a draft with local Whisper, edit it and send. **Read replies** uses local speech on this computer. Audio stays here. No voice session runs in the background.
+- **Show a photo.** Invite with **Also allow live chat with photos** and use a local model server on the worker that accepts JPEG input in streaming chat. The bundled Xe-LPG text model path cannot interpret photos. Choose **Camera**, review a snapshot, add a question and choose **Send photo**. You can remove it or retake it before sending. Only one small JPEG goes with that turn, up to 320 pixels on its longest side. The next turn can include previous text only. Earlier grants including `both` never enable photos.
+- **Use another assistant.** Optionally [allow a local MCP client to delegate saved text tasks](mcp.md#delegate-a-task). This permission starts off.
+
 ## Pair once
 
 1. For two people, open Desktop 0.9.0 or later on both computers. Follow [Ninja setup](agents.md#first-setup-for-windows) on each. Use a separate Ninja ID and state folder for each participant in the same private room. Both need Node.js 20+, Ninja P2P and the Ninja MCP adapter. Keep the room name private.
@@ -31,7 +41,7 @@ Active requests appear first. Expand **Past requests** to read earlier replies. 
 
 [Start the separate worker](../agents/README.md) on the machine with the model and confirm the code on both ends. Check the computer and model in **New request**, then choose **Ask worker**. **Received by worker** means the prompt is saved. Wait for **Accepted** or **In progress** before closing the requesting laptop. Keep the other computer awake with the worker and its local model running. Use **Refresh** on return to collect its answer. If the generation fails, check the local model and try a shorter request.
 
-The worker can accept questions from multiple paired computers. It processes one at a time, with up to three more accepted. The 0.9.0 download supports saved questions. Live chat and Draft and review require 0.10.0 or later. The worker’s private journal is **unencrypted**. Use test data only.
+The worker can accept questions from multiple paired computers. It processes one at a time, with up to three more accepted. The 0.9.0 download supports saved questions. Live chat and Draft and review require 0.10.0 or later. The published 0.10.0 worker journal is **unencrypted**. The 0.11 worker migrates it on first use. [Back up the previous journal and keep the new key](../agents/README.md#limits-and-privacy). Use test data only.
 
 ## Live answers and draft and review
 
@@ -96,9 +106,12 @@ The test launches separate WPF test processes for the two profiles, compares the
 
 ```powershell
 node.exe tests/worker.cjs
+node.exe tests/paired-client.cjs
 node.exe tests/collaboration.cjs
 py -3 -B -X utf8 tests/worker_e2e.py "C:\path\arcane.exe" "C:\models\qwen2.5-0.5b-instruct-q8_0.gguf"
 py -3 -B -X utf8 tests/worker_e2e.py "C:\path\arcane.exe" "C:\models\qwen2.5-0.5b-instruct-q8_0.gguf" --collaborate
 ```
+
+Run the same Python command with `--photo` in place of `--collaborate` to exercise preview, discard, retake and one delivery to a simulated vision API. It requires OBS Virtual Camera as the sole camera. Use `--measure` for three unpaced live requests and direct API comparisons. To compare the installed Ninja package with a local build, repeat with `ARCANE_TEST_NINJA` set to the absolute path of the built Ninja P2P checkout. The change to wake Ninja when messages arrive in its outbox is [in source](https://github.com/steveseguin/ninja-p2p/commit/7a4c42d42c02a51fc47b9226942f793e74768a25). The setup instructions still install 0.3.1.
 
 The first Python worker test uses a real local Desktop API and a controlled loopback connection. It terminates the worker at the first model readiness check, stops the controller, both Ninja processes and the relay, then restarts the worker. It checks for one inference request and retrieves the result twice after the model stops. The `--collaborate` test pairs two independent worker processes to a Windows controller using an isolated Ninja relay and one real model. It checks live completion, opt-in context, a mid-answer stop, loss of the controller connection and no replay. It reports elapsed time to the first visible text, completion and local stop. The direct comparison sends the same prompt to the warm loopback API. Only the uninterrupted single question is timed without pacing. It then disconnects the controller sidecar between acceptance and inference and verifies that exactly three model calls produce one revision with feedback. Finally it holds back one generated reply so the second worker can answer before the first stream ends. That checks overlapping conversations on one model slot. These tests use one physical PC. Cross-network use and an independent security review remain open.

@@ -14,7 +14,7 @@ For everyday chat, see [projects and creations](docs/creations.md), [voice chat]
 
 **Optional [text worker](https://github.com/steveseguin/arcane-desktop/blob/v0.10.0-preview.1/agents/README.md)** · Ask a local Arcane model on another Windows or Linux computer. Once accepted, a question can finish while your laptop is offline. Return to **Paired work → Refresh** for the answer. The [worker ZIP](https://github.com/steveseguin/arcane-desktop/releases/download/v0.10.0-preview.1/Arcane-Worker-0.10.0.zip) is separate. Pairing requires Ninja and verification on both devices. Use non-sensitive test data. The worker stores its journal unencrypted.
 
-**[Source build](#build)** · The next Windows preview and Mac client add [encrypted worker storage](agents/README.md#limits-and-privacy) and [Mac pairing](macos/README.md#pair-a-computer). Back up the previous worker before migrating its journal.
+**[Source build](#build)** · Windows 0.11 adds [short invitations, local voice, camera snapshots and files in Creations](docs/paired-work.md#try-the-011-source-build) and [paired tasks for MCP clients](docs/mcp.md#delegate-a-task). The [Mac client](macos/README.md#pair-a-computer) can now pair and chat with workers. Back up the previous worker before migrating to [encrypted storage](agents/README.md#limits-and-privacy).
 
 ![Making a game in Arcane Desktop](docs/creation.png)
 

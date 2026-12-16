@@ -42,6 +42,7 @@ namespace ArcaneDesktop
         }
 
         bool Permitted(McpTools.Tool tool) =>
+            (!tool.Paired || services.McpAgents) &&
             services.Mcp && (!tool.Read || services.McpWorkspace) && (!tool.Control || services.McpControl) &&
             (server==null || services.McpServer || (tool.Name!="arcane_generate" && tool.Name!="arcane_send_message"));
 
@@ -54,7 +55,7 @@ namespace ArcaneDesktop
                 if (closing || !Permitted(tool))
                     return McpTools.Failure("permission_denied","Check the permissions in Arcane Desktop under Advanced → Local services → MCP.");
                 if (name=="arcane_get_capabilities") return McpTools.Success(new {
-                    version=McpTools.Version,workspace=services.McpWorkspace,control=services.McpControl,
+                    version=McpTools.Version,workspace=services.McpWorkspace,control=services.McpControl,paired_tasks=services.McpAgents,
                     connected_server_allowed=services.McpServer,images=Caps.Images,audio=Caps.Audio,video=Caps.Video,
                     thinking=Caps.Thinking,sampling=Caps.Sampling,json=Caps.Json,context=Caps.Context,
                     permitted_tools=McpTools.Catalog.Values.Where(Permitted).Select(t=>t.Name).ToArray()
@@ -253,6 +254,11 @@ namespace ArcaneDesktop
                     return Ok(new {text=await Task.Run(()=>speech.Transcribe(Convert.FromBase64String(Text("audio")),token),token)});
                 case "arcane_list_apps":
                     return Ok(new {apps=profiles.Keys.Select(k=>new {name=k,enabled=enabledApps.Any(a=>a.Name==k)}).ToArray()});
+                case "arcane_agent_list":
+                case "arcane_agent_assign":
+                case "arcane_agent_jobs":
+                case "arcane_agent_reply":
+                    return await Task.Run(()=>PairedTool(name,args,token),token);
                 case "arcane_show_panel":
                     var panel=Text("panel");
                     if (server!=null && (panel=="models" || panel=="creations" || panel=="settings"))

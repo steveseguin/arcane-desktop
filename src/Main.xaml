@@ -611,8 +611,9 @@
                     <CheckBox x:Name="McpWorkspace" Content="Share chats, drafts, creations and connected app names"/>
                     <CheckBox x:Name="McpControl" Content="Allow changes, model loading and audio playback"/>
                     <CheckBox x:Name="McpServer" Content="Allow requests to the connected inference server"/>
+                    <CheckBox x:Name="McpAgents" Content="Share paired tasks with MCP clients" IsEnabled="{Binding IsChecked, ElementName=McpWorkspace}"/>
                   </StackPanel>
-                  <TextBlock Text="Permissions apply to all local MCP clients. Sending to a chat and creating files require both sharing and changes." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,10,0,9"/>
+                  <TextBlock Text="Permissions apply to all local MCP clients. Sharing and changes together allow sending to chats and creating files. With paired tasks enabled, clients can also send text to paired computers." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,10,0,9"/>
                   <DockPanel>
                     <Button x:Name="CopyMcp" Style="{StaticResource Tile}" Content="Copy MCP Setup" DockPanel.Dock="Left"/>
                     <TextBlock x:Name="McpState" Foreground="{StaticResource Muted}" Margin="12,0,0,0" TextWrapping="Wrap" VerticalAlignment="Center"/>
