@@ -75,8 +75,11 @@ async function exercise(folder, server, calls) {
         await editor.tick();
         send();
         assert(jobs().every(j => j.status === 'accepted'));
-        for (let i=0; i<80 && calls.length<1; i++) { await pen.tick(); await wait(10); }
-        await pen.tick();
+        // Restart after the draft is committed. A model request alone can
+        // still be in flight, in which case recovery may retry that step.
+        const savedDraft = () => JSON.parse(pen.store.read().journal).jobs[0]?.draft;
+        for (let i=0; i<200 && !savedDraft(); i++) { await pen.tick(); await wait(10); }
+        assert.equal(savedDraft(),'penguin draft');
         assert.equal(calls.length,1);
         pen.stop();
         pen.store.close();
@@ -188,6 +191,7 @@ async function run() {
             await wait(350);
             return res.end(event(' penguin')+event('','stop')+'data: [DONE]\n\n');
         }
+        if (calls.length===1) await wait(60); // Force request arrival and draft persistence into different ticks.
         const content = ['penguin draft','penguin feedback','penguin final'][calls.length-1];
         res.end(JSON.stringify({choices:[{finish_reason:'stop',message:{content}}]}));
     });
