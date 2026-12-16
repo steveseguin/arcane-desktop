@@ -5,6 +5,8 @@ swift test
 swift build -c release
 app=.build/Arcane.app
 mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/Resources"
+cp ../agents/{desktop,work,worker}.cjs "$app/Contents/Resources/"
 cp Info.plist "$app/Contents/"
 cp "$(swift build -c release --show-bin-path)/ArcaneDesktop" "$app/Contents/MacOS/"
 plutil -lint "$app/Contents/Info.plist"

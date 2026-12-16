@@ -3,7 +3,7 @@ const {spawn} = require("node:child_process");
 const {once} = require("node:events");
 const path = require("node:path");
 const readline = require("node:readline");
-const ninja = path.resolve("build/ninja-check/node_modules/@vdoninja/ninja-p2p");
+const ninja = path.resolve(process.env.ARCANE_TEST_NINJA || "build/ninja-check/node_modules/@vdoninja/ninja-p2p");
 const {startRelayServer} = require(path.join(ninja, "runtime/relay-server.cjs"));
 
 async function run() {

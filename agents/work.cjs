@@ -15,8 +15,12 @@ const modelId = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._+
 const text = value => typeof value === 'string' && value.trim() && !value.includes('\0') &&
     value.length <= 2000 && Buffer.byteLength(JSON.stringify(value)) <= 8000;
 const done = status => ['finished', 'failed', 'stopped'].includes(status);
-const permits = (p, mode) => !!p?.model && (p.access === mode || p.access === 'both');
-const access = value => ['team', 'live', 'both'].includes(value);
+const permits = (p, mode) => !!p?.model && (p.access === mode ||
+    (mode==='live' && p.access==='vision') || (p.access==='both' && ['live','team'].includes(mode)));
+const access = value => ['team', 'live', 'both', 'vision'].includes(value);
+// One compact JPEG per live turn. Never accept a URL, file path or markup.
+const photo = value => typeof value==='string' && value.length<=14000 && /^\/9j\/[a-zA-Z0-9+/]+={0,2}$/.test(value) &&
+    Buffer.from(value,'base64').subarray(-2).equals(Buffer.from([255,217]));
 const key = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{43}$/.test(value) && encode(decode(value)) === value;
 const newKey = () => crypto.generateKeyPairSync('x25519').privateKey.export({ format: 'jwk' });
 const requireValid = test => { if (!test) throw new Error('Invalid work record'); };
@@ -413,7 +417,7 @@ class Work {
             const active = !!this.ready(p);
             const phase = active ? 'paired' : !p.local ? 'invite' : !p.other ? 'pending' : !p.mine ? 'compare' : 'confirming';
             return { id: p.id, peer: this.peer(p), label: p.label, phase, model: p.model,
-                team: permits(p, 'team'), live: permits(p, 'live'),
+                team: permits(p, 'team'), live: permits(p, 'live'), vision: permits(p,'vision'),
                 online: available.includes(this.peer(p)),
                 expires: p.created + (active ? lifetime : invitation),
                 code: phase === 'compare' || phase === 'confirming' ? code(p, this.room) : undefined };
@@ -521,7 +525,7 @@ class LiveWire {
         const packet = fresh(), at = Date.now();
         const data = seal(derive(p, work.room, 'live/' + work.self), packet + at, { ...frame, permit:p.theirs });
         const request = livePrefix + JSON.stringify({pair:p.id, packet, at, data});
-        requireValid(request.length <= 16000);
+        requireValid(request.length <= 31000);
         this.api.queueAgentAction(this.directory, { kind:'handoff', target:work.peer(p), request });
     }
     read(work, mail, incoming) {
@@ -529,7 +533,7 @@ class LiveWire {
         for (const { envelope:e } of mail) {
             const value = e?.payload?.request;
             if (e?.type !== 'handoff' || e.to !== work.self || typeof value !== 'string' ||
-                !value.startsWith(livePrefix) || value.length > 16000) continue;
+                !value.startsWith(livePrefix) || value.length > 31000) continue;
             try {
                 const {pair,packet,at,data} = JSON.parse(value.slice(livePrefix.length));
                 const p = work.pair(pair);
@@ -552,6 +556,7 @@ async function liveAsk(input, api, update, signal) {
     const work = new Work(JSON.parse(journal), self, room);
     const p = work.pair(action.pair);
     requireValid(permits(p,'live') && !p.incoming && work.ready(p) && text(action.text));
+    if (action.image!=null) requireValid(permits(p,'vision') && photo(action.image));
     const wire = new LiveWire(api,directory);
     const call = fresh(), end = Date.now()+130000;
     let last = Date.now(), sent = 0, challenge, answer = '', closed = false;
@@ -571,7 +576,7 @@ async function liveAsk(input, api, update, signal) {
                 if (frame.type === 'busy') { closed=true; return 'busy'; }
                 if (frame.type === 'offer' && !challenge && id(frame.challenge)) {
                     challenge = frame.challenge;
-                    send('ask',action.text);
+                    send('ask',action.image==null ? action.text : {text:action.text,image:action.image});
                     sent=last=work.now;
                     continue;
                 }
@@ -619,4 +624,4 @@ async function main(api) {
     process.stdin.pause();
 }
 
-module.exports = { Work, prefix, hash, interact, modelId, text, LiveWire, liveAsk, main };
+module.exports = { Work, prefix, hash, interact, modelId, text, photo, LiveWire, liveAsk, main };

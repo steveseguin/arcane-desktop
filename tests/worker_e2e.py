@@ -134,7 +134,8 @@ async def check(directory, engine, model, shared=False):
 
     def worker(port, name="studio"):
         return process(NODE, scripts / "worker.cjs", "--state-dir", directory / name,
-                       "--data-dir", directory / ("private-" + name), "--model", Path(model).stem, "--port", str(port),
+                       "--data-dir", directory / ("private-" + name), "--key-dir", directory / ("keys-" + name),
+                       "--model", Path(model).stem, "--port", str(port),
                        graceful=True)
 
     def close(child):

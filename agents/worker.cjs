@@ -1,8 +1,8 @@
 // Optional Arcane text worker. Only the owner chooses the local model and port.
 // The remote interface is the existing paired job protocol, never a shell.
 'use strict';
-const { Work, hash, interact, modelId, text, LiveWire } = require('./work.cjs');
-const { randomBytes } = require('node:crypto');
+const { Work, hash, interact, modelId, text, photo, LiveWire } = require('./work.cjs');
+const { randomBytes, createCipheriv, createDecipheriv } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
@@ -84,11 +84,12 @@ function local(port, route, signal, body, stream) {
     });
 }
 
-async function generate({ port, model }, prompt, signal, update) {
+async function generate({ port, model }, prompt, signal, update, image) {
     const models = await local(port, 'models', signal);
     check(models.data?.some(entry => entry.id === model), 'Select the configured model on the local API.');
+    const content=image ? [{type:'text',text:prompt},{type:'image_url',image_url:{url:'data:image/jpeg;base64,'+image}}] : prompt;
     const response = await local(port, 'chat/completions', signal, { model, stream: !!update, max_tokens: 256,
-        messages: [{ role: 'user', content: prompt }] }, update && chatStream(update));
+        messages: [{ role: 'user', content }] }, update && chatStream(update));
     if (update) return response;
     const choice = response.choices?.[0];
     check(choice?.finish_reason === 'stop' && !choice.message?.tool_calls &&
@@ -122,8 +123,42 @@ function runnable(j) {
     return j.role !== 'reviewer' || !!j.draft;
 }
 
+// Keep the random wrapping key out of SQLite. Windows additionally binds
+// the file to the signed-in user. No key material in argv or logs.
+function storageKey(folder, required) {
+    fs.mkdirSync(folder,{ recursive:true, mode:0o700 });
+    const file=path.join(folder,'journal.key');
+    const windows=process.platform==='win32';
+    function protect(bytes, method) {
+        if (!windows) return bytes;
+        const ps=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+        const script="$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; "+
+            "$b=[Convert]::FromBase64String([Console]::In.ReadToEnd()); "+
+            "[Console]::Write([Convert]::ToBase64String([Security.Cryptography.ProtectedData]::"+method+"($b,$null,'CurrentUser')))";
+        const r=require('node:child_process').spawnSync(ps,['-NoProfile','-NonInteractive','-Command',script],
+            {input:bytes.toString('base64'),windowsHide:true,timeout:10000});
+        check(r.status===0,'Windows could not protect or unlock this profile. Use the original account.');
+        return Buffer.from(r.stdout.toString(),'base64');
+    }
+    const privateToMe = stat => windows || (stat.uid===process.getuid() && !(stat.mode & 0o077));
+    const dir=fs.lstatSync(folder);
+    check(dir.isDirectory() && privateToMe(dir),'Choose a private key directory.');
+    if (!fs.existsSync(file)) {
+        check(!required,'Missing journal key. Restore the original key to resume.');
+        const bytes=randomBytes(32);
+        fs.writeFileSync(file,protect(bytes,'Protect'),{flag:'wx',mode:0o600,flush:true});
+        return bytes;
+    }
+    const stat=fs.lstatSync(file);
+    check(stat.isFile() && privateToMe(stat) && stat.size<=4096,'Invalid key file or permissions.');
+    const bytes=protect(fs.readFileSync(file),'Unprotect');
+    check(bytes.length===32,'Invalid journal key.');
+    return bytes;
+}
+
+const encrypted='arcane-sealed-v1.';
 class Journal {
-    constructor(folder, profile) {
+    constructor(folder, profile, keyFolder=folder) {
         const { DatabaseSync } = require('node:sqlite');
         fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
         const stat = fs.lstatSync(folder);
@@ -139,10 +174,36 @@ class Journal {
             db.prepare('INSERT OR IGNORE INTO state VALUES(1,?,NULL,0)').run(profile);
             check(db.prepare('SELECT profile FROM state').get().profile === profile,
                 'This journal belongs to a different sidecar, port or model. Use the original configuration.');
+            const previous=db.prepare('SELECT journal FROM state WHERE id=1').get().journal;
+            const sealed=previous?.startsWith(encrypted);
+            this.secret=storageKey(keyFolder,sealed);
+            this.binding=Buffer.from(profile);
+            if (sealed) this.read();
+            else if (previous!=null) {
+                check(JSON.parse(previous)?.pairs instanceof Array,'Invalid previous worker journal.');
+                this.save(previous);
+                db.exec('VACUUM');
+            }
         } catch (error) { db.close(); throw error; }
     }
-    read() { return this.db.prepare('SELECT journal,paused FROM state WHERE id=1').get(); }
-    save(journal) { this.db.prepare('UPDATE state SET journal=? WHERE id=1').run(journal); }
+    read() {
+        const row=this.db.prepare('SELECT journal,paused FROM state WHERE id=1').get();
+        if (row.journal===null) return row;
+        check(row.journal.startsWith(encrypted),'Unreadable worker journal.');
+        const data=Buffer.from(row.journal.slice(encrypted.length),'base64');
+        const cipher=createDecipheriv('aes-256-gcm',this.secret,data.subarray(0,12));
+        cipher.setAAD(this.binding);
+        cipher.setAuthTag(data.subarray(-16));
+        row.journal=Buffer.concat([cipher.update(data.subarray(12,-16)),cipher.final()]).toString('utf8');
+        return row;
+    }
+    save(journal) {
+        const nonce=randomBytes(12);
+        const cipher=createCipheriv('aes-256-gcm',this.secret,nonce);
+        cipher.setAAD(this.binding);
+        const data=Buffer.concat([nonce,cipher.update(journal,'utf8'),cipher.final(),cipher.getAuthTag()]);
+        this.db.prepare('UPDATE state SET journal=? WHERE id=1').run(encrypted+data.toString('base64'));
+    }
     pause(yes) { this.db.prepare('UPDATE state SET paused=? WHERE id=1').run(yes ? 1 : 0); }
     begin(job) {
         // Allow one recovery of interrupted local inference, within the original clock.
@@ -153,7 +214,7 @@ class Journal {
         check(run.attempts <= 2 && run.until_ms > now, 'Job time or attempt limit reached.');
         return run.until_ms - now;
     }
-    close() { this.db.close(); }
+    close() { this.db.close(); this.secret.fill(0); }
 }
 
 class Worker {
@@ -190,6 +251,14 @@ class Worker {
             Date.now(), (work, mail) => { this.mailbox={work,mail}; });
     }
     command(view, line) {
+        // A link selects an outstanding invitation only. The owner still
+        // verifies the full comparison code before granting access.
+        const link=/^arcane:pair\/([a-f0-9]{12})(?:\/(live|team|both|vision))?$/.exec(line.trim());
+        if (link) {
+            const matches=view.pairs.filter(p=>p.phase==='invite' && p.id.startsWith(link[1]));
+            if (matches.length!==1) { this.write('Invitation missing or expired. Check your room.'); return; }
+            line='pair '+matches[0].peer+' '+(link[2] || '');
+        }
         const [cmd, name, ...rest] = line.trim().split(/\s+/);
         const pair = view.pairs.find(p => p.peer === name);
         const job = view.jobs.find(j => !j.ended && j.incoming && j.job === name);
@@ -241,16 +310,19 @@ class Worker {
             if (frame.type === 'cancel') { this.endLive(); continue; }
             if (frame.challenge !== turn.challenge || now >= turn.until) continue;
             if (frame.type === 'ping' && turn.started) turn.until = now+6500;
-            if (frame.type !== 'ask' || turn.started || !text(frame.value)) continue;
+            if (frame.type !== 'ask' || turn.started) continue;
+            const visual=pair(frame.pair).vision && photo(frame.value?.image);
+            const prompt=visual ? frame.value.text : frame.value;
+            if (!text(prompt)) continue;
             if (this.paused) { send(turn,'busy'); this.endLive(); continue; }
             turn.started = true;
             turn.until = now+6500;
             this.lastLive = turn.pair;
             const signal = AbortSignal.any([turn.controller.signal, AbortSignal.timeout(120000)]);
-            void generate(this.config, frame.value, signal, value => {
+            void generate(this.config, prompt, signal, value => {
                 if (!turn.part) this.wire.wake?.();
                 turn.part=value;
-            }).then(value => { turn.answer=value; }, () => { turn.failed=true; })
+            },visual && frame.value.image).then(value => { turn.answer=value; }, () => { turn.failed=true; })
                 .finally(()=>this.wire.wake?.());
         }
         const t = this.live;
@@ -320,7 +392,7 @@ class Worker {
             ...view.pairs.map(p => p.peer + ' ' + p.phase +
             (p.phase === 'compare' ? ' ' + p.code + '\nCompare all groups privately. Confirm grants automatic text answers for 30 days.' : '') +
             (p.team ? '\nAllows drafts and feedback with a second worker selected by ' + p.peer + '.' : '') +
-            (p.live ? '\nAllows live text streaming.' : '')),
+            (p.vision ? '\nAllows live chat and one photo per question.' : p.live ? '\nAllows live text streaming.' : '')),
             ...view.jobs.map(j => j.job + ' ' + j.peer + ' ' + j.status +
                 (j.role ? ' · ' + j.role + ' with ' + j.partner : '')), view.warning].filter(Boolean).join('\n');
         if (status !== this.last) { this.last = status; this.write(status); }
@@ -345,7 +417,8 @@ class Worker {
 
 async function main(args) {
     const { values } = require('node:util').parseArgs({ args, options: {
-        'state-dir': { type: 'string' }, 'data-dir': { type: 'string' }, port: { type: 'string', default: '8123' },
+        'state-dir': { type: 'string' }, 'data-dir': { type: 'string' }, 'key-dir': {type:'string'},
+        port: { type: 'string', default: '8123' },
         model: { type: 'string' }, help: { type: 'boolean' } } });
     if (values.help) {
         console.log('node worker.cjs --state-dir <dedicated Ninja folder> --model <local model ID> [--port 8123] [--data-dir <private folder>]');
@@ -359,7 +432,10 @@ async function main(args) {
     const folder = path.resolve(values['data-dir'] || path.join(process.env.LOCALAPPDATA || require('node:os').homedir(),
         'Arcane Worker', hash(directory).slice(0, 24)));
     check(!folder.startsWith(directory + path.sep) && folder !== directory, 'Keep the journal separate from Ninja.');
-    const store = new Journal(folder, JSON.stringify([directory, model, port]));
+    const keys=path.resolve(values['key-dir'] || path.join(require('node:os').homedir(),'.arcane-worker-keys',hash(folder)));
+    check(keys!==directory && !keys.startsWith(directory+path.sep) && keys!==folder && !keys.startsWith(folder+path.sep),
+        'Keep the key directory separate from the journal and Ninja.');
+    const store = new Journal(folder, JSON.stringify([directory, model, port]),keys);
     const lines = require('node:readline').createInterface({ input: process.stdin, terminal: false });
     const commands = [];
     let done = false;
@@ -370,7 +446,7 @@ async function main(args) {
     try {
         const worker = new Worker({ directory, port, model }, api, store);
         console.log('Arcane text worker · ' + worker.self + ' · ' + model + ' · 127.0.0.1:' + port);
-        console.log('status | pair ID [team|live|both] | confirm ID CODE | pause | resume | stop JOB | unpair ID | quit');
+        console.log('Paste an Arcane invite | pair ID [team|live|both|vision] | confirm ID CODE | pause | resume | stop JOB | unpair ID | quit');
         try {
             while (!done) {
                 await worker.tick(commands.shift());

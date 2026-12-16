@@ -17,7 +17,7 @@ from mcp.client.stdio import stdio_client
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 PACKAGES = BUILD / "ninja-check/node_modules/@vdoninja"
-NINJA = PACKAGES / "ninja-p2p"
+NINJA = Path(os.environ.get("ARCANE_TEST_NINJA", PACKAGES / "ninja-p2p")).resolve()
 ADAPTER = PACKAGES / "mcp/scripts/vdo-mcp-p2p.js"
 NODE = shutil.which("node")
 PROMPT = "What is two plus two? Answer briefly."

@@ -1,6 +1,6 @@
 # Pair computers and exchange a task
 
-**Windows 0.9.0 preview.** Pair two people for a manual exchange, or [pair with an optional text worker](../agents/README.md) on Windows or Linux. Only the worker needs a model. An ordinary pairing always asks a person to review the request. Files and computer controls stay private.
+**Windows 0.10.0 preview.** Pair two people for a manual exchange, or [pair with an optional text worker](../agents/README.md) on Windows or Linux. Only the worker needs a model. An ordinary pairing always asks a person to review the request. Files and computer controls stay private.
 
 ## Pair once
 
@@ -31,11 +31,11 @@ Active requests appear first. Expand **Past requests** to read earlier replies. 
 
 [Start the separate worker](../agents/README.md) on the machine with the model and confirm the code on both ends. Check the computer and model in **New request**, then choose **Ask worker**. **Received by worker** means the prompt is saved. Wait for **Accepted** or **In progress** before closing the requesting laptop. Keep the other computer awake with the worker and its local model running. Use **Refresh** on return to collect its answer. If the generation fails, check the local model and try a shorter request.
 
-The worker can accept questions from multiple paired computers. It processes one at a time, with up to three more accepted. The 0.9.0 download supports saved questions. For additional modes use [the source build](../README.md#build). The worker’s private journal is **unencrypted**. Use test data only.
+The worker can accept questions from multiple paired computers. It processes one at a time, with up to three more accepted. The 0.9.0 download supports saved questions. Live chat and Draft and review require 0.10.0 or later. The worker’s private journal is **unencrypted**. Use test data only.
 
 ## Live answers and draft and review
 
-These choices require the **0.10.0 source build** on the requesting PC and the corresponding [worker scripts](../agents/README.md#optional-modes-in-the-0100-source-build). A 0.9.0 pairing keeps its original access. To enable a new mode, unpair after finishing current work and check a new code on each end. The owner chooses the allowed modes at the worker terminal.
+These choices require the **0.10.0 preview or later** on the requesting PC and the corresponding [worker scripts](../agents/README.md#optional-modes). A 0.9.0 pairing keeps its original access. To enable a new mode, unpair after finishing current work and check a new code on each end. The owner chooses the allowed modes at the worker terminal.
 
 After **Invite**, open **Pairing a worker?** to see the command for your Ninja ID. It starts with saved requests only. Select the extra permissions you need and choose **Copy command**. The other owner reviews it and enters it at the running worker’s prompt. Both of you must still check the code and confirm. Never send a room password or a comparison code with the command.
 

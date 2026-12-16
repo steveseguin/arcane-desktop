@@ -27,6 +27,8 @@ jobs:
           node.exe tests/worker.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node.exe tests/collaboration.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node.exe tests/paired-client.cjs
       - name: Build and exercise WPF and the isolated installer
         run: .\build.ps1 -Test -Setup
       - name: Test per-user setup on a clean runner without oneAPI

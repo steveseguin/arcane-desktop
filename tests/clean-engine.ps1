@@ -31,14 +31,14 @@ if ($Combined) {
     foreach ($path in $desktop,$desktopKey,$prefs) {
         if (Test-Path -LiteralPath $path) { throw "Existing Desktop state at $path" }
     }
-    $old = Join-Path $env:RUNNER_TEMP 'ArcaneDesktop-Setup-x64-0.9.0.exe'
-    $url = 'https://github.com/steveseguin/arcane-desktop/releases/download/v0.9.0-preview.1/ArcaneDesktop-Setup-x64-0.9.0.exe'
+    $old = Join-Path $env:RUNNER_TEMP 'ArcaneDesktop-Setup-x64-0.10.0.exe'
+    $url = 'https://github.com/steveseguin/arcane-desktop/releases/download/v0.10.0-preview.1/ArcaneDesktop-Setup-x64-0.10.0.exe'
     Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $old
-    if ((Get-FileHash -LiteralPath $old).Hash -ne 'f1c2359f50e6a9a2d87d067d465e3811063afa180bec7bbebbe020d4dfa876f7') {
+    if ((Get-FileHash -LiteralPath $old).Hash -ne 'd943ea3710e79929fa67cd38a3bc366ad4e9edbdb7683de490363140ad9e06ca') {
         throw 'Unexpected previous release installer'
     }
     Invoke-EngineSetup $old
-    if ((Get-ItemProperty -LiteralPath $desktopKey).DisplayVersion -ne '0.9.0') { throw 'Previous setup failed' }
+    if ((Get-ItemProperty -LiteralPath $desktopKey).DisplayVersion -ne '0.10.0') { throw 'Previous setup failed' }
     [IO.Directory]::CreateDirectory((Split-Path -Parent $prefs)) | Out-Null
     Set-Content -LiteralPath $prefs -Encoding ascii -Value '{"Idle":7,"Updates":false,"Tray":false}'
     $prefsHash = (Get-FileHash -LiteralPath $prefs).Hash
@@ -47,10 +47,10 @@ Invoke-EngineSetup $setup
 if ($Combined) {
     $version = (Get-Item -LiteralPath $setup).VersionInfo.FileVersion
     $appVersion = ([version](Get-Item -LiteralPath "$desktop\ArcaneDesktop.exe").VersionInfo.FileVersion).ToString(3)
-    if ([version]$version -le [version]'0.9.0' -or $appVersion -ne $version -or
+    if ([version]$version -le [version]'0.10.0' -or $appVersion -ne $version -or
         (Get-ItemProperty -LiteralPath $desktopKey).DisplayVersion -ne $version -or
         (Get-FileHash -LiteralPath $prefs).Hash -ne $prefsHash) { throw 'Desktop upgrade failed' }
-    Write-Host "PASS Desktop 0.9.0 to $version with saved preferences"
+    Write-Host "PASS Desktop 0.10.0 to $version with saved preferences"
 }
 $installed = Get-ItemProperty -LiteralPath $key
 $expected = if ($before) { "$before;$dir" } else { $dir }

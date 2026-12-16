@@ -2,7 +2,7 @@
 
 To give another AI client access to Arcane itself, see [Arcane’s MCP server](mcp.md).
 
-On Windows 0.9.0, **Apps** opens a directory. **Agents** lets you [message an agent](agents.md) or [pair computers](paired-work.md) without loading a model. **Use in chat** shows which integrations are on. Select one to review its setup. Use the back arrow or Esc to return.
+On Windows 0.9.0 and later, **Apps** opens a directory. **Agents** lets you [message an agent](agents.md) or [pair computers](paired-work.md) without loading a model. **Use in chat** shows which integrations are on. Select one to review its setup. Use the back arrow or Esc to return.
 
 In Windows preview 0.9.0, keep your Arcane conversation beside your work with the pin at the top right. Pinning keeps the same model, chat and draft. Click the pin again to return. Ctrl+Alt+Space works inside Desktop. To bring it forward from another app, enable the shortcut in **Advanced → Local services → Desktop** and save.
 

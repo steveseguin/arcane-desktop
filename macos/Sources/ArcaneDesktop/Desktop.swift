@@ -39,6 +39,7 @@ struct Conversation: View {
     @State private var job: Task<Void, Never>?
     @State private var active = UUID()
     @State private var disconnect = false
+    @State private var pairing = false
     @State private var window: NSWindow?
     @State private var link: MacLink?
     @State private var shareWorkspace=false
@@ -122,6 +123,7 @@ struct Conversation: View {
             }
         }
         .padding(18).background(WindowReader { window=$0 })
+        .sheet(isPresented:$pairing) { PairedComputers() }
         .onDisappear { stop(); link?.stop();link=nil }
         .confirmationDialog("Start voice chat?",isPresented:$confirmTalk) {
             Button("Start listening") { talk() }
@@ -283,7 +285,10 @@ struct Conversation: View {
 
 extension Conversation {
     private var mcpMenu:some View {
-        Menu(link==nil ? "MCP":"MCP · On") {
+        Menu(link==nil ? "Apps":"Apps · MCP on") {
+            Button("Paired computers…") { voice.stop(); pairing=true }
+                .disabled(busy || talking || voice.listening)
+            Divider()
             Button(link==nil ? "Enable MCP for this session":"Turn off MCP") {
                 if let link {
                     mcpJob?.cancel()

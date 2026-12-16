@@ -2,6 +2,20 @@
 
 This experimental SwiftUI client runs on macOS 14 or later. It connects to an Arcane server on your network or the same machine. The server runs the model. This build includes no Intel GPU runtime, model download or Metal inference engine. It uses the Mac’s built-in voices and on-device speech recognition.
 
+## Pair a computer
+
+Build the app as described below. On macOS 14+, choose **Apps → Paired computers** even if no server is connected. The optional helper expects Node.js 22.19 or later in the usual Homebrew or /usr/local/bin location. Install Ninja locally for this user and start a dedicated session in the same private room as the worker.
+
+```sh
+base="$HOME/Library/Application Support/Arcane/Agents"
+npm install --prefix "$base" --no-save --ignore-scripts --no-audit --no-fund @vdoninja/ninja-p2p@0.3.1 @roamhq/wrtc@0.10.0
+"$base/node_modules/.bin/ninja-p2p" agent --id arcane --room "$PRIVATE_ROOM"
+```
+
+Set `PRIVATE_ROOM` privately before running this example. Leave the terminal open. Enter **arcane**, connect, choose **Pair** and invite the worker. Paste the short invitation into the 0.11 worker, or have its owner use [the pairing commands](../agents/README.md). Refresh and privately compare all four groups before both parties confirm. Choose a worker for Live chat, a saved request, or two-worker Draft and review. **Refresh** retrieves saved work. Use Dictate to prepare a message locally or Read replies for Mac speech. Only text goes through this Mac view. Leave it open during a live turn.
+
+The helper encrypts saved job content in the per-user Agents folder. Keep both the profiles and keys subfolders private. They live under the same account. Live chats and drafts clear on leaving the sheet. Use non-sensitive test data.
+
 ## Build and run
 
 Use Xcode with Swift 5.9 or newer. From the repository root on a Mac, run the following commands.

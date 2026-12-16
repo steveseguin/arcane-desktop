@@ -1,6 +1,6 @@
 # Send a message to several agents
 
-**Windows 0.9.0 preview.** Open **Apps → Agents** beside your message. No model, Arcane engine, API key or Desktop MCP server is needed. Use a dedicated Ninja inbox.
+**Windows 0.10.0 preview.** Open **Apps → Agents** beside your message. No model, Arcane engine, API key or Desktop MCP server is needed. Use a dedicated Ninja inbox.
 
 ## If you already use Ninja
 
