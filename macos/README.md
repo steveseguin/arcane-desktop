@@ -12,7 +12,11 @@ npm install --prefix "$base" --no-save --ignore-scripts --no-audit --no-fund @vd
 "$base/node_modules/.bin/ninja-p2p" agent --id arcane --room "$PRIVATE_ROOM"
 ```
 
-Set `PRIVATE_ROOM` privately before running this example. Leave the terminal open. Enter **arcane**, connect, choose **Pair** and invite the worker. Paste the short invitation into the 0.11 worker, or have its owner use [the pairing commands](../agents/README.md). Refresh and privately compare all four groups before both parties confirm. Choose a worker for Live chat, a saved request, or two-worker Draft and review. **Refresh** retrieves saved work. Use Dictate to prepare a message locally or Read replies for Mac speech. Only text goes through this Mac view. Leave it open during a live turn.
+Set `PRIVATE_ROOM` privately before running this example. Leave the terminal open. Enter **arcane**, connect, choose **Pair** and invite the other computer. For a worker, choose permissions under **Copy invite** and paste the invitation into the 0.11 worker, or have its owner use [the pairing commands](../agents/README.md). For another person, ask them to refresh and choose **Compare codes**. Refresh and privately compare all four groups before both parties confirm.
+
+- **Ask for later** sends a short text request. Choose **Refresh** to collect results. If someone sends you a request, review the text and choose **Decline** or **Accept**. Each accepted request has its own reply box.
+- **Live chat** requires an online worker with live permission. Leave this view open during a turn. Use **Dictate** to prepare a draft locally or **Read replies** for Mac speech. Only text goes through this Mac view.
+- **Draft and review** requires two workers with the review permission. The second worker sees the request and draft. Refresh to check both workers have accepted before leaving.
 
 The helper encrypts saved job content in the per-user Agents folder. Keep both the profiles and keys subfolders private. They live under the same account. Live chats and drafts clear on leaving the sheet. Use non-sensitive test data.
 
@@ -45,4 +49,4 @@ Microphone audio stays on the Mac. Sending a message shares the transcript, chat
 
 ## Use Arcane in another AI app
 
-Open **MCP → Enable MCP for this session**, choose permissions and click **Copy MCP Setup**. Keep Arcane open. Mac clients can check the selected server model, ask questions, read or prepare a draft, attach an image, work in the current conversation, use system speech and pin the window. [Setup, permissions and tool reference](../docs/mcp.md).
+Open **Apps → Enable MCP for this session**, choose permissions and click **Copy MCP Setup**. Keep Arcane open. Mac clients can check the selected server model, ask questions, read or prepare a draft, attach an image, work in the current conversation, use system speech and pin the window. [Setup, permissions and tool reference](../docs/mcp.md).

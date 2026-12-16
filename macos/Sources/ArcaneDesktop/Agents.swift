@@ -1,5 +1,6 @@
 import SwiftUI
 import Foundation
+import AppKit
 
 struct Peer: Decodable, Identifiable {
     let id, peer, phase: String
@@ -7,14 +8,24 @@ struct Peer: Decodable, Identifiable {
     let live, team, online, vision: Bool
 }
 struct Assignment: Decodable {
-    let job, pair, prompt, status: String
+    let job, pair, prompt, status, project, digest: String
+    let seq: Int
+    let incoming, ended: Bool
     let result, role: String?
+    var replyKey: String { pair+"/"+job }
+    var acceptsReply: Bool { incoming && !ended && (status=="accepted" || status=="running") }
+    func action(_ type:String, text:String?=nil) -> Object {
+        var request:Object=["type":type,"pair":pair,"job":job,"seq":seq,"digest":digest,"project":project]
+        if let text { request["text"]=text }
+        return request
+    }
 }
 struct PeerView: Decodable {
     let pairs: [Peer]
     let available: [String]
     let jobs: [Assignment]
     let warning: String?
+    let applied: Bool
 }
 
 // The same helper and comparison transcript as Windows. A live turn owns
@@ -87,7 +98,7 @@ struct PairedComputers: View {
         return "Previous question: "+complete[complete.count-2].text+"\nPrevious answer: "+reply.text+"\nFollow-up: "
     }
     private var prompt:String { (include && mode=="live" ? context : "")+draft.wrappedValue }
-    private func perform(_ action:Object) {
+    private func perform(_ action:Object, clearing replyKey:String?=nil) {
         if client.working { return }
         voice.stop()
         let key=selected, question=draft.wrappedValue
@@ -111,7 +122,7 @@ struct PairedComputers: View {
                     } else { client.error=status=="busy" ? "Worker busy. Try again later." : "No complete answer. Your draft is here." }
                 } else if let view=client.snapshot {
                     client.error=view.warning ?? ""
-                    if view.warning==nil && action["text"] != nil { drafts[key]="" }
+                    if view.applied && action["text"] != nil { drafts[replyKey ?? key]="" }
                     if target==nil { select(view.pairs.first { $0.phase=="paired" }) }
                 }
             } catch { client.error=error.localizedDescription }
@@ -173,12 +184,52 @@ struct PairedComputers: View {
                         Button("Codes match") { perform(["type":"confirm","pair":p.id,"code":code]) }
                     } else {
                         Text("Waiting for confirmation. Refresh to check.")
-                        if p.phase=="pending" { Text("arcane:pair/"+String(p.id.prefix(12))+"/live").textSelection(.enabled) }
+                        if p.phase=="pending" {
+                            Menu("Copy invite") {
+                                Button("Saved requests") { copyInvite(p,"") }
+                                Button("Also allow live chat") { copyInvite(p,"/live") }
+                                Button("Also allow draft and review") { copyInvite(p,"/team") }
+                                Button("Live chat and draft review") { copyInvite(p,"/both") }
+                            }
+                        }
                     }
                     Button("Cancel") { perform(["type":"remove","pair":p.id]) }
                 }
             }.disabled(client.working)
         }
+    }
+    private func copyInvite(_ peer:Peer, _ mode:String) {
+        let board=NSPasteboard.general
+        board.clearContents()
+        board.setString("arcane:pair/"+String(peer.id.prefix(12))+mode,forType:.string)
+    }
+    @ViewBuilder private func assignment(_ job:Assignment) -> some View {
+        let key=job.replyKey
+        let reply=Binding<String>(get:{drafts[key] ?? ""},set:{drafts[key]=$0})
+        VStack(alignment:.leading,spacing:6) {
+            Text((job.incoming ? "Received" : "Sent")+" · "+(job.status=="review" ? "Needs review":job.status)).font(.caption)
+            Text(job.prompt).textSelection(.enabled)
+            if let result=job.result, !result.isEmpty { Text(result).textSelection(.enabled) }
+            if !job.ended && job.incoming && job.status=="review" {
+                HStack {
+                    Button("Decline") { perform(job.action("stop")) }
+                    Button("Accept") { perform(job.action("accept")) }
+                }
+            } else if job.acceptsReply {
+                TextField("Your reply",text:reply,axis:.vertical).lineLimit(2...5).textFieldStyle(.roundedBorder)
+                HStack {
+                    Text("\(reply.wrappedValue.utf16.count)/2000").font(.caption)
+                    Button("Send reply") { perform(job.action("finish",text:reply.wrappedValue),clearing:key) }
+                        .disabled(reply.wrappedValue.utf16.count>2000 ||
+                            reply.wrappedValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                }
+            } else if let unsent=drafts[key], !unsent.isEmpty {
+                Text("Unsent reply · "+unsent).textSelection(.enabled)
+            } else if !job.ended && !job.incoming && job.status != "stopping" {
+                Button("Request stop") { perform(job.action("stop")) }
+            }
+            Divider()
+        }.disabled(client.working)
     }
     @ViewBuilder private func composer(_ peer:Peer, _ view:PeerView) -> some View {
         Text(peer.peer+" · "+(peer.model ?? "Manual reply")+(peer.online ? "":" · Offline")).font(.headline)
@@ -236,8 +287,7 @@ struct PairedComputers: View {
                             if !client.partial.isEmpty { Text(client.partial).textSelection(.enabled) }
                         } else {
                             ForEach(view.jobs.filter{$0.pair==selected},id:\.job) { job in
-                                Text(job.prompt+" · "+job.status).bold()
-                                if let result=job.result { Text(result).textSelection(.enabled) }
+                                assignment(job)
                             }
                         }
                     }.frame(maxWidth:.infinity,alignment:.leading)

@@ -2,6 +2,29 @@ import XCTest
 @testable import ArcaneDesktop
 
 final class ServerTests: XCTestCase {
+    func testPairedReview() throws {
+        var job:Object=["job":"j","pair":"peer","prompt":"Question","status":"review","seq":0,
+                        "incoming":true,"ended":false,"project":"p","digest":"digest"]
+        func decode() throws -> Assignment {
+            let view:Object=["jobs":[job],"pairs":[],"available":[],"applied":true]
+            let data=try JSONSerialization.data(withJSONObject:view)
+            return try XCTUnwrap(JSONDecoder().decode(PeerView.self,from:data).jobs.first)
+        }
+        let pending=try decode()
+        XCTAssertFalse(pending.acceptsReply)
+        XCTAssertNil(pending.action("accept")["text"])
+        job["status"]="accepted"
+        job["seq"]=1
+        let accepted=try decode()
+        XCTAssertTrue(accepted.acceptsReply)
+        let reply=accepted.action("finish",text:"Answer")
+        XCTAssertEqual(reply["text"] as? String,"Answer")
+        XCTAssertEqual(reply["seq"] as? Int,1)
+        XCTAssertEqual(reply["digest"] as? String,"digest")
+        XCTAssertNil(reply["prompt"])
+        job["ended"]=true
+        XCTAssertFalse(try decode().acceptsReply)
+    }
     func testMcp() async throws {
         let path=NSTemporaryDirectory()+"arcane-"+UUID().uuidString.prefix(8)+".sock"
         let link=try MacLink(path:path) { name,args in
