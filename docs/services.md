@@ -20,7 +20,11 @@ Choose a model and click **Voice** in regular chat. Open **… → Voice setting
 
 The [MCP server](mcp.md) is a separate opt-in feature. Browser origins and CORS settings do not grant MCP access.
 
-Choose **Local services → Browser API → Start server** and then **Open demo**. By default the demo runs at [127.0.0.1:8123](http://127.0.0.1:8123/). No Python, GPU or GGUF is needed to try a Windows voice. Use **Desktop only** during setup for speech alone.
+Choose **Local services → Browser API → Start server**, then **Open demo**. Use **Copy address** for the running server’s address. By default the demo runs at [127.0.0.1:8123](http://127.0.0.1:8123/). No Python, GPU or GGUF is needed to try a Windows voice. Use **Desktop only** during setup for speech alone.
+
+The demo keeps drafts, the last chat reply and the last transcript in the open page as you switch tabs. **Use in Speech** asks before replacing your edited speech draft. If Desktop disconnects, restart the server and select the tab again to reconnect.
+
+Saving desktop preferences leaves active streams running. Changing the port, allowed origins, default voice or Arcane speech endpoint restarts the browser API and can interrupt a request.
 
 ![Browser demo with live playback, WAV export and the downloadable SDK](studio.png)
 

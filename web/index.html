@@ -20,7 +20,9 @@ textarea{width:100%;display:block;resize:vertical;font-size:17px;line-height:1.5
 label{font-weight:600;font-size:13px}select{min-width:184px}#stop{color:#aa304b;background:#faebef}#status{margin:18px 0 0;font-size:14px}
 #output{white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px;border-top:1px solid #e8e7f0;padding:16px 0;margin-top:16px}
 #output:empty{display:none}footer{font-size:13px;margin:18px 0 28px;justify-content:space-between}#voiceRow{margin-bottom:16px}
-#address:before{content:"";background:#20986c;width:8px;height:8px;display:inline-block;border-radius:50%;margin-right:7px}
+#status{overflow-wrap:anywhere}
+#address:before{content:"";background:#87899c;width:8px;height:8px;display:inline-block;border-radius:50%;margin-right:7px}
+#address.online:before{background:#20986c}
 #recording{width:100%;margin:6px 0 16px}button:focus-visible,textarea:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #a99df9;outline-offset:3px}
 [hidden]{display:none!important}@media(max-width:520px){main,header{padding-inline:15px}button{padding:10px 12px}nav{gap:0}header{padding-block:16px}h1{margin-top:8px}}
 </style>
@@ -39,10 +41,10 @@ label{font-weight:600;font-size:13px}select{min-width:184px}#stop{color:#aa304b;
 <section>
 <div class="row" id="voiceRow"><label for="voice">Voice</label><select id="voice"><option value="default">Desktop default</option></select></div>
 <div id="editor"><label for="text" id="caption">Text to read</label>
-<textarea id="text" rows="4" maxlength="8192">Welcome to Arcane. This voice is running on your computer. You can start listening before the entire message is ready.</textarea></div>
+<textarea id="text" rows="4" maxlength="8192">Welcome to Arcane. Listen as I speak, or save this message as a WAV file.</textarea></div>
 <div id="upload" hidden><label for="recording">Audio file · up to 16 MiB</label><input id="recording" type="file" accept="audio/*"></div>
 <div class="row">
-<button class="primary" id="start">Stream audio</button><button id="save">Save WAV</button>
+<button class="primary" id="start" disabled>Stream audio</button><button id="save" disabled>Save WAV</button>
 <button id="stop" hidden>Stop</button><button id="read" hidden>Use in Speech</button>
 </div>
 <div id="output"></div>

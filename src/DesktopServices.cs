@@ -58,6 +58,14 @@ namespace ArcaneDesktop
                 } catch (Exception ex) { Feedback(ex.Message); }
             };
             Button("OpenDemo").Click += (_,e) => { if (api != null) Browse(api.Address + "/"); };
+            Button("CopyAddress").Click += (_,e) => {
+                if (api==null) return;
+                try { Clipboard.SetText(api.Address); Feedback("Server address copied."); }
+                catch (Exception) { Feedback("Clipboard unavailable."); }
+            };
+            Get<TabControl>("ServiceTabs").SelectionChanged += (sender,e) => {
+                if (e.OriginalSource==sender && Get<TabItem>("DiagnosticsTab").IsSelected) ReadDiagnostics();
+            };
             Button("InstallPiper").Click += async (_,e) => await InstallPack(speech.Piper,"Piper","64 MB");
             Button("InstallWhisper").Click += async (_,e) => await InstallPack(speech.Whisper,"Whisper Small","486 MB");
             Button("InstallTiny").Click += async (_,e) => await InstallPack(speech.Tiny,"Whisper Tiny English","78 MB");
@@ -138,6 +146,7 @@ namespace ArcaneDesktop
             Label("ServicesLabel").Text = running || mcp!=null ? "Local services  ·  On" : "Local services";
             Button("ServerToggle").Content = running ? "Stop server" : "Start server";
             Button("OpenDemo").IsEnabled = running;
+            Button("CopyAddress").Visibility = running ? Visibility.Visible : Visibility.Collapsed;
             Label("ListenerStatus").Text = running ? "Browser API · " + api.Address : "Browser API off";
             if (trayIcon != null) trayIcon.Text = running ? "Arcane Desktop · " + api.Address : "Arcane Desktop";
         }
@@ -210,7 +219,7 @@ namespace ArcaneDesktop
             }
         }
 
-        internal async void ServicesPanel(bool show)
+        internal void ServicesPanel(bool show)
         {
             if (show) FullWindow();
             Get<Grid>("ServicesPanel").Visibility = show ? Visibility.Visible : Visibility.Collapsed;
@@ -242,6 +251,13 @@ namespace ArcaneDesktop
             } catch (Exception) { Check("Login").IsEnabled = false; }
             RefreshServices();
             PopulateVoices(services.Voice);
+            if (Get<TabItem>("DiagnosticsTab").IsSelected) ReadDiagnostics();
+        }
+
+        async void ReadDiagnostics()
+        {
+            if (closing || !Button("CopyReport").IsEnabled) return;
+            Button("CopyReport").IsEnabled=false;
             Field("DiagnosticReport").Text = "Reading hardware…";
             try {
                 var devices = await Task.Run(Hardware.Discover);
@@ -253,6 +269,7 @@ namespace ArcaneDesktop
                     "\nPiper " + PackState(speech.Piper) + " · Whisper " + PackState(speech.Whisper) +
                     "\n" + Label("ListenerStatus").Text;
             } catch (Exception) { Field("DiagnosticReport").Text = "Hardware details unavailable."; }
+            finally { Button("CopyReport").IsEnabled=true; }
         }
 
         static string PackState(SpeechPack pack) => pack.Loaded ? "loaded" : pack.Ready ? "installed" : "optional";
@@ -303,17 +320,19 @@ namespace ArcaneDesktop
         void ApplyServices(bool run)
         {
             var next = FormOptions();
-            if (run && api != null && Busy) throw new ArgumentException("Finish the active request before restarting the server.");
-            bool restart = api != null;
+            // Saving unrelated preferences must leave active speech and chat requests alone.
+            bool restart = api != null && !api.Uses(next);
+            if (restart && Busy) throw new ArgumentException("Finish the active request before restarting the server.");
+            bool start = run && (api == null || restart);
             bool hadMcp=mcp!=null;
             if (restart) StopApi();
             try {
                 ConfigureMcp(next.Mcp);
-                if (run) StartApi(next);
+                if (start) StartApi(next);
                 next.Save(settings.ServicePath);
             } catch {
                 ConfigureMcp(hadMcp);
-                StopApi();
+                if (start) StopApi();
                 if (restart) StartApi(services);
                 RefreshServices();
                 throw;

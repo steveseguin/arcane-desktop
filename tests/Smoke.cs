@@ -475,6 +475,20 @@ internal static partial class Smoke
             ((ComboBox)win.FindName("Limit")).SelectedItem = 128;
             await chat.SaveSettings();
             Check(chat.Engine != null && chat.Engine.Alive, "load via settings " + Label("Notice").Text);
+            var selectedEngine=chat.Engine;
+            chat.Prompt.Text="Keep this draft.";
+            chat.ShowLibrary(true);
+            await chat.Scan();
+            var selectedRow=((StackPanel)win.FindName("LocalRows")).Children.OfType<Border>().First();
+            var useSelected=((DockPanel)selectedRow.Child).Children.OfType<Button>().Single();
+            Snapshot(win,"library-active",844,580);
+            Check((string)useSelected.Content=="Chat" && string.Equals((string)selectedRow.ToolTip,Path.GetFullPath(args[1]),
+                StringComparison.OrdinalIgnoreCase),"the selected model comes first in the library");
+            useSelected.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(chat.Engine==selectedEngine && chat.Engine.Alive && chat.Prompt.Text=="Keep this draft." &&
+                ((DockPanel)win.FindName("LibraryPage")).Visibility==Visibility.Collapsed,
+                "returning to the selected model keeps the worker and draft");
+            chat.Prompt.Clear();
             await CheckApiModel(chat);
             Check(new Preferences(file).Limit == 128, "preferences round-trip");
             Console.WriteLine(chat.Engine.Device + " " + chat.Engine.Architecture);

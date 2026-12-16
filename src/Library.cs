@@ -61,6 +61,7 @@ namespace ArcaneDesktop
             internal string Path, Detail;
             internal long Length;
             internal bool Warning;
+            internal readonly Catalog Match;
             internal Local(string path, string edition)
             {
                 Path = path;
@@ -68,6 +69,8 @@ namespace ArcaneDesktop
                 try { Length = new FileInfo(path).Length; }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
+                var name=System.IO.Path.GetFileName(path);
+                Match=Catalog.Choices.FirstOrDefault(c=>c.Size==Length && c.FileName.Equals(name,StringComparison.OrdinalIgnoreCase));
             }
         }
 
@@ -83,10 +86,24 @@ namespace ArcaneDesktop
             try {
                 settings.RefreshInstallation();
                 var edition = settings.Edition;
-                var adapters = await Task.Run(Hardware.Discover);
+                var target=settings.ModelTarget;
+                var selected=model!=null && (browserModel!=null || Engine?.Alive==true) ? model : null;
+                bool Selected(Local item) => string.Equals(item.Path,selected,StringComparison.OrdinalIgnoreCase);
+                var graphics=Task.Run(Hardware.Discover);
+                var files=Task.Run(() => {
+                    var paths=Gguf.Find(Gguf.Roots());
+                    if (selected!=null && File.Exists(selected))
+                        paths=paths.Concat(new[]{selected}).Distinct(StringComparer.OrdinalIgnoreCase);
+                    return paths.TakeWhile(_=>Volatile.Read(ref scan)==current).Select(p=>new Local(p,target))
+                        .OrderByDescending(Selected).ThenBy(m=>m.Warning).ThenBy(m=>m.Length).ToArray();
+                });
+                await Task.WhenAll(graphics,files);
                 if (closing || current != scan) return;
+                var adapters=await graphics;
+                var local=await files;
                 bool installed = Preferences.IsEngine(settings.Engine);
-                Label("EngineSummary").Text = !installed ? "Install the engine to chat on this PC" : "Choose a model to start chatting";
+                Label("EngineSummary").Text = !installed ? "Install the engine to chat on this PC" :
+                    selected!=null ? "Choose a model" : "Choose a model to start chatting";
                 Label("EngineSummary").ToolTip = settings.Engine;
                 var details=Get<Expander>("GpuDetails");
                 details.Visibility=adapters.Count>0 || installed ? Visibility.Visible : Visibility.Collapsed;
@@ -99,31 +116,27 @@ namespace ArcaneDesktop
                     "Start with a small chat model. You can switch later without losing your draft." :
                     Hardware.Guide(adapters, edition)+(installed ? "" : " After installing, choose Refresh.");
                 Get<WrapPanel>("GetEngine").Visibility = installed ? Visibility.Collapsed : Visibility.Visible;
-                var target=settings.ModelTarget;
-                var local = await Task.Run(() => Gguf.Find(Gguf.Roots()).Select(p => new Local(p, target))
-                    .OrderBy(m => m.Warning).ThenBy(m => m.Length).ToArray());
-                if (closing || current != scan) return;
                 Label("LocalCount").Text = local.Length == 0 ? "No local models found" : "On this PC  ·  " + local.Length;
                 if (local.Length == 0)
                     rows.Children.Add(new TextBlock { Text = "Choose a GGUF file above or download a small model below.",
                         TextWrapping = TextWrapping.Wrap, Foreground = Brush("Muted") });
                 var suggestion=Hardware.Recommendation(adapters);
-                var pick=suggestion==1 || suggestion==2 ? Catalog.Choices.FirstOrDefault(c=>local.Any(m=>
-                    !m.Warning && m.Length==c.Size && c.FileName.Equals(Path.GetFileName(m.Path),StringComparison.OrdinalIgnoreCase))) : null;
-                bool First(Local m)=>pick!=null && !m.Warning && pick.Size==m.Length &&
-                    pick.FileName.Equals(Path.GetFileName(m.Path),StringComparison.OrdinalIgnoreCase);
+                bool starting=selected==null && (suggestion==1 || suggestion==2);
+                var pick=starting ? Catalog.Choices.FirstOrDefault(c=>local.Any(m=>!m.Warning && m.Match==c)) : null;
+                bool First(Local m)=>pick!=null && !m.Warning && m.Match==pick;
                 foreach (var item in local.OrderByDescending(First)) {
                     bool recommended=installed && First(item);
-                    var action = Row(rows, First(item) ? pick.Name : Path.GetFileNameWithoutExtension(item.Path),
-                        Size(item.Length) + "  ·  " + item.Detail,
-                        item.Warning ? "Review" : "Load", item.Path, item.Warning,recommended);
+                    bool active=installed && Selected(item);
+                    var action = Row(rows, item.Match?.Name ?? Path.GetFileNameWithoutExtension(item.Path),
+                        (active ? "Selected  ·  " : "") + Size(item.Length) + "  ·  " + item.Detail,
+                        active ? "Chat" : item.Warning ? "Review" : "Load", item.Path, item.Warning,recommended);
                     if (!installed) action.Visibility=Visibility.Collapsed;
+                    else if (active) action.Click += (_,e) => ShowLibrary(false);
                     else action.Click += async (_, e) => await OpenModel(item.Path);
                 }
                 foreach (var option in Catalog.Choices) {
-                    var match = local.FirstOrDefault(m => m.Length == option.Size &&
-                        option.FileName.Equals(Path.GetFileName(m.Path), StringComparison.OrdinalIgnoreCase));
-                    bool start=installed && match==null && pick==null && (suggestion==1 || suggestion==2) && option==Catalog.Choices[0];
+                    var match = local.FirstOrDefault(m => m.Match==option);
+                    bool start=installed && starting && match==null && pick==null && option==Catalog.Choices[0];
                     var action = Row(choices, option.Name, Size(option.Size) + "  ·  " + option.Source.Split('/')[0],
                         match!=null ? "Found locally" : start ? "Download and open" : "Download", option.FileName, false,start);
                     AutomationProperties.SetAutomationId(action, "Fetch-" + option.FileName);

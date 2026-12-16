@@ -136,6 +136,9 @@ namespace ArcaneDesktop
         readonly ServiceOptions options;
         internal volatile BrowserModel Selected;
         internal string Address => options.Address;
+        internal bool Uses(ServiceOptions next) =>
+            options.Port==next.Port && options.LoopbackApps==next.LoopbackApps && options.Origins==next.Origins &&
+            options.Voice==next.Voice && options.Native==next.Native;
         readonly SemaphoreSlim slots = new SemaphoreSlim(8);
         internal LocalApi(ServiceOptions config,Speech speech,Action<ChatRequest,CancellationToken> generate)
         {

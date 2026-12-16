@@ -497,7 +497,10 @@
             <TextBlock x:Name="ServiceStatus" Foreground="{StaticResource Violet}" TextWrapping="Wrap" Margin="0,8,0,0" MaxHeight="56"/>
             <DockPanel Margin="0,12,0,0">
               <Button x:Name="SaveServices" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Save settings"/>
-              <TextBlock x:Name="ListenerStatus" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+              <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="ListenerStatus" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+                <Button x:Name="CopyAddress" Content="Copy address" Visibility="Collapsed" Foreground="{StaticResource Violet}" Padding="9,4" Margin="4,0,0,0" FontSize="13" ToolTip="Copy the running server address"/>
+              </StackPanel>
             </DockPanel>
           </StackPanel>
           <TabControl x:Name="ServiceTabs" BorderThickness="0" Background="White" Padding="0,14,0,0">
@@ -625,7 +628,7 @@
                 </StackPanel>
               </ScrollViewer>
             </TabItem>
-            <TabItem Header="Diagnostics">
+            <TabItem x:Name="DiagnosticsTab" Header="Diagnostics">
               <StackPanel>
                 <TextBlock Text="Compatibility report" FontSize="17" FontWeight="SemiBold"/>
                 <TextBox x:Name="DiagnosticReport" AutomationProperties.Name="Compatibility report" IsReadOnly="True" BorderThickness="0" Background="#F6F5FC" FontSize="13" Padding="10" TextWrapping="Wrap" Height="188" VerticalScrollBarVisibility="Auto" Margin="0,8,0,10"/>

@@ -53,6 +53,7 @@ internal static partial class Smoke
             new Version(0,4,0,0)) == "v0.4.0","stable release supersedes same-version previews");
         await CheckNativeRoute(chat.speech,false);
         await CheckNativeRoute(chat.speech,true);
+        await CheckSaveDuringSpeech();
         Check(!Speech.OffersPcm(new { }) && !Speech.OffersPcm(Json.Read("{\"tts\":{\"enabled\":false}}")) &&
             !Speech.OffersPcm(Json.Read("{\"tts\":{\"enabled\":true,\"formats\":[\"wav\"]}}")) &&
             !Speech.OffersPcm(Json.Read("{\"desktop_gateway\":true,\"tts\":true}")) &&
@@ -62,10 +63,19 @@ internal static partial class Smoke
         chat.StartApi(cfg);
         try {
             chat.ServicesPanel(true);
+            ((TextBox)chat.Window.FindName("ApiPort")).Text=cfg.Port.ToString();
+            ((TextBox)chat.Window.FindName("Origins")).Text=cfg.Origins;
+            ((CheckBox)chat.Window.FindName("LoopbackApps")).IsChecked=cfg.LoopbackApps;
             var tabs = (TabControl)chat.Window.FindName("ServiceTabs");
+            var report=(TextBox)chat.Window.FindName("DiagnosticReport");
+            Check(report.Text=="","opening services does not scan graphics hardware");
             for (int i=0; i<tabs.Items.Count; ++i) {
                 tabs.SelectedIndex = i;
                 await Task.Delay(50);
+                if (((TabItem)chat.Window.FindName("DiagnosticsTab")).IsSelected) {
+                    for (int n=0;n<100 && report.Text=="Reading hardware…";n++) await Task.Delay(50);
+                    Check(report.Text.Contains(cfg.Address),"diagnostics report the running browser API");
+                }
                 Snapshot(chat.Window,"services-" + i,844,580);
             }
             tabs.SelectedIndex = 0;
@@ -123,6 +133,50 @@ internal static partial class Smoke
         chat.StartApi(cfg);
         chat.StopApi();
         Check(chat.api==null,"stop and rebind on the same port");
+    }
+
+    static async Task CheckSaveDuringSpeech()
+    {
+        var prefs=new Preferences(Path.GetFullPath(Path.Combine("build",Guid.NewGuid()+".txt")));
+        using (var mock=new HttpListener()) {
+            var endpoint="http://127.0.0.1:"+FreePort();
+            mock.Prefixes.Add(endpoint+"/");
+            mock.Start();
+            var config=new ServiceOptions { Port=FreePort(), Voice=Speech.Native, Native=endpoint };
+            config.Save(prefs.ServicePath);
+            var chat=new ChatWindow(prefs);
+            void Click(string id) => ((Button)chat.Window.FindName(id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            try {
+                chat.ServicesPanel(true);
+                ((CheckBox)chat.Window.FindName("Login")).IsEnabled=false;
+                Click("ServerToggle");
+                var listener=chat.api;
+                using (var client=Browser(listener)) {
+                    var pending=mock.GetContextAsync();
+                    var call=client.PostAsync("v1/audio/speech",Post(new {input="Test",stream=true}));
+                    if (await Task.WhenAny(pending,call,Task.Delay(10000))!=pending)
+                        throw new Exception("Speech request did not reach the local voice.");
+                    using (var reply=(await pending).Response) {
+                        reply.Headers["X-Audio-Sample-Rate"]="24000";
+                        reply.SendChunked=true;
+                        reply.OutputStream.Write(new byte[1200],0,1200);
+                        ((TextBox)chat.Window.FindName("IdleMinutes")).Text="19";
+                        Click("SaveServices");
+                        Check(listener==chat.api && ServiceOptions.Read(prefs.ServicePath).Idle==19,
+                            "saving desktop preferences keeps the active listener");
+                        reply.OutputStream.Write(new byte[1200],0,1200);
+                    }
+                    using (var audio=await call)
+                        Check(audio.IsSuccessStatusCode && (await audio.Content.ReadAsByteArrayAsync()).Length==2400,
+                            "a streaming browser voice request survives a settings save");
+                    ((CheckBox)chat.Window.FindName("LoopbackApps")).IsChecked=false;
+                    Click("SaveServices");
+                    client.DefaultRequestHeaders.Add("Origin","http://localhost:9001");
+                    Check(chat.api!=null && listener!=chat.api && (await client.GetAsync("health")).StatusCode==HttpStatusCode.Forbidden,
+                        "changing browser origin permissions takes effect immediately");
+                }
+            } finally { chat.Window.Close(); File.Delete(prefs.ServicePath); }
+        }
     }
 
     static async Task CheckNativeRoute(Speech speech,bool v2)

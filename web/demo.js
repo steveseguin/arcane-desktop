@@ -4,17 +4,21 @@ const api = new Arcane(location.origin)
 const el = id => document.getElementById(id)
 const tabs = [...document.querySelectorAll('[data-tab]')]
 const drafts = { speech: el('text').value, chat: '' }
+const results = {}
 let tab = 'speech'
 let active
-let info
+let check = 0
 
 function status(text) { el('status').textContent = text }
 async function refresh() {
-  const current = tab
+  const attempt = ++check
+  el('start').disabled = el('save').disabled = true
+  status('Checking Desktop…')
   try {
-    info = await api.health()
-    if (current !== tab || active) return
+    const info = await api.health()
+    if (attempt !== check) return
     el('address').textContent = location.host
+    el('address').classList.add('online')
     const selected = el('voice').value
     el('voice').replaceChildren(new Option('Default · ' + info.voice, 'default'))
     for (const name of info.voices) el('voice').add(new Option(name, name))
@@ -23,13 +27,19 @@ async function refresh() {
     status(tab === 'chat' ? (info.model || 'Load a local model in Desktop and refresh this tab.') :
       tab === 'transcribe' ? (ready ? 'Whisper Small · CPU' : 'Install Whisper in Local services → Speech and refresh this tab.') :
       ready ? 'Ready · ' + info.voices.length + ' voice options' : 'Choose a voice in Local services → Speech.')
-    el('start').disabled = !ready
-  } catch { status('Cannot reach Desktop. Check Local services and reload.') }
+    el('start').disabled = el('save').disabled = !ready
+  } catch {
+    if (attempt !== check) return
+    el('address').classList.remove('online')
+    el('address').textContent = 'Disconnected'
+    status('Cannot reach Desktop. Start the server in Local services, then select this tab to retry.')
+  }
 }
 
 function select(next) {
   if (active) return
-  drafts[tab] = el('text').value
+  if (tab !== 'transcribe') drafts[tab] = el('text').value
+  results[tab] = el('output').textContent
   tab = next
   for (const button of tabs) button.setAttribute('aria-pressed', String(button.dataset.tab === tab))
   el('intro').textContent = {
@@ -43,8 +53,8 @@ function select(next) {
   el('text').value = drafts[tab] || ''
   el('caption').textContent = tab === 'chat' ? 'Message' : 'Text to read'
   el('start').textContent = { speech: 'Stream audio', chat: 'Send message', transcribe: 'Transcribe' }[tab]
-  el('output').textContent = ''
-  el('read').hidden = true
+  el('output').textContent = results[tab] || ''
+  el('read').hidden = !results[tab]
   refresh()
 }
 
@@ -65,7 +75,8 @@ async function run(download) {
     if (tab === 'transcribe') {
       output.textContent = await api.transcribe(file, options)
     } else if (tab === 'chat') {
-      for await (const delta of api.streamChat([{ role: 'user', content: input }], {signal: active.signal})) output.textContent += delta
+      const answer = output.appendChild(document.createTextNode(''))
+      for await (const delta of api.streamChat([{ role: 'user', content: input }], {signal: active.signal})) answer.appendData(delta)
     } else if (download) {
       const blob = await api.wav(input, options)
       const link = document.createElement('a')
@@ -98,6 +109,8 @@ el('start').onclick = () => run(false)
 el('save').onclick = () => run(true)
 el('stop').onclick = () => active?.abort()
 el('read').onclick = () => {
+  if (drafts.speech.trim() && drafts.speech !== el('text').defaultValue && drafts.speech !== el('output').textContent &&
+      !confirm('Replace your text in Speech with this result?')) return
   drafts.speech = el('output').textContent
   select('speech')
 }
