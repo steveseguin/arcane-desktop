@@ -1,0 +1,175 @@
+name: Build and sign Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      verify_run:
+        description: 'Optional previous signing run ID. Leave empty to build and sign.'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ inputs.verify_run && github.run_id || 'windows-signing' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: inputs.verify_run == '' && github.repository == 'steveseguin/arcane-desktop' && github.ref == 'refs/heads/main' && github.actor == 'steveseguin'
+    runs-on: windows-2022
+    timeout-minutes: 60
+    outputs:
+      digest: ${{ steps.review.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build desktop and GPU probe against the released engine editions
+        shell: powershell
+        run: |
+          $hashes = @{
+            b70 = '47be71bd81bb2bb82124860a73eb4d084b8a9e326beaf6d81cab6b9fac650e7f'
+            'xe-lpg' = '4b5e4b66e34ab2eb0d22dc6cb42bfbf2fb203045d52a01e5482733f69fe582ca'
+          }
+          New-Item -ItemType Directory inputs | Out-Null
+          foreach ($target in $hashes.Keys) {
+            $name = "Arcane-Setup-x64-$target-0.1.0.exe"
+            Invoke-WebRequest "https://github.com/steveseguin/arcane-desktop/releases/download/v0.11.0-preview.1/$name" -UseBasicParsing -OutFile "inputs/$name"
+            if ((Get-FileHash "inputs/$name").Hash -ne $hashes[$target]) { throw 'Unexpected engine archive' }
+          }
+          Invoke-WebRequest "https://raw.githubusercontent.com/steveseguin/b70-optimization-lab/b26cea0ab5f76a2ae7848d88fbff94e66ec6ae64/arcane/windows/installer/Arcane.nsi" -UseBasicParsing -OutFile inputs/Arcane.nsi
+          ./build.ps1 -EngineInstallers inputs -Test
+          Copy-Item build/ArcaneDesktop.exe,build/DetectGpu.exe,build/Arcane.ico,build/Arcane-Worker-*.zip inputs
+          Compress-Archive inputs/* "$env:RUNNER_TEMP/input.zip"
+      - name: Record exact signing input
+        id: review
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash "$env:RUNNER_TEMP/input.zip").Hash
+          "digest=$hash" >> $env:GITHUB_OUTPUT
+          "Review commit $env:GITHUB_SHA and input.zip SHA-256 $hash before approving signing." >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signing-input
+          path: ${{ runner.temp }}/input.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  sign:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 40
+    environment: windows-signing
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signing-input
+          path: ${{ runner.temp }}
+      - name: Verify approved input
+        shell: pwsh
+        env:
+          EXPECTED: ${{ needs.build.outputs.digest }}
+        run: |
+          if ((Get-FileHash "$env:RUNNER_TEMP/input.zip").Hash -cne $env:EXPECTED) { throw 'Signing input changed' }
+          Expand-Archive "$env:RUNNER_TEMP/input.zip" build
+      - uses: steveseguin/desktop-studio-mixer/.github/actions/windows-signing@36e8c862566de2345bfc3932cd85f486183bb085
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign Arcane binaries, both engines and the combined and standalone installers
+        shell: pwsh
+        run: ./tools/sign-packages.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-windows
+          path: |
+            downloads/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    needs: sign
+    if: >-
+      always() && !cancelled() && github.repository == 'steveseguin/arcane-desktop' &&
+      github.ref == 'refs/heads/main' && github.actor == 'steveseguin' &&
+      (needs.sign.result == 'success' || (inputs.verify_run != '' && needs.sign.result == 'skipped'))
+    permissions:
+      actions: read
+      contents: read
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require a signing run from this repository and branch
+        if: inputs.verify_run != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.verify_run }}
+        run: |
+          if ($env:RUN_ID -notmatch '^[1-9][0-9]{0,18}$') { throw 'Invalid run ID' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN_ID" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $run.path -ne '.github/workflows/windows-sign.yml' -or $run.event -ne 'workflow_dispatch' -or
+              $run.head_branch -ne 'main' -or $run.actor.login -ne 'steveseguin' -or $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY) {
+            throw 'Only owner-initiated Windows signing runs on main can be verified'
+          }
+          "Rechecking signed downloads from commit $($run.head_sha) in run $env:RUN_ID" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-windows
+          path: signed
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.verify_run || github.run_id }}
+      - name: Check final downloads
+        shell: pwsh
+        run: |
+          $exes = @(Get-ChildItem signed -Recurse -Filter *.exe -File)
+          if (!$exes.Count) { throw 'No signed executables' }
+          foreach ($file in $exes) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'Steve Seguin') {
+              throw "Missing trusted signature on $file"
+            }
+            "$($file.Name) SHA-256 $((Get-FileHash $file.FullName).Hash)" >> $env:GITHUB_STEP_SUMMARY
+          }
+      - name: Check hashes, install Desktop and exercise both engine choices
+        shell: powershell
+        run: |
+          foreach ($line in Get-Content signed/SHA256SUMS.txt) {
+            $hash, $file = $line -split '\s+', 2
+            if ((Get-FileHash "signed/$file").Hash -ne $hash) { throw "Digest mismatch for $file" }
+          }
+          Copy-Item signed build -Recurse
+          ./tests/clean-windows.ps1
+          $desktop = "$env:LOCALAPPDATA/Programs/Arcane Desktop"
+          $engine = "$env:LOCALAPPDATA/Programs/Arcane"
+          $version = ([version](Get-Item build/ArcaneDesktop.exe).VersionInfo.FileVersion).ToString(3)
+          foreach ($target in 'b70','xe-lpg') {
+            $run = Start-Process "build/Arcane-Setup-x64-$version.exe" -ArgumentList "/S /ENGINE=$target" -PassThru -Wait -WindowStyle Hidden
+            if ($run.ExitCode) { throw "Combined setup failed for $target" }
+            foreach ($exe in "$desktop/ArcaneDesktop.exe","$desktop/Uninstall.exe","$engine/arcane.exe","$engine/arcane_tokenizer.exe","$engine/ArcaneSetupHelper.exe","$engine/Uninstall.exe") {
+              $sig = Get-AuthenticodeSignature -LiteralPath $exe
+              if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'Steve Seguin') { throw "Invalid signature for $exe" }
+            }
+            $help = @(& "$engine/arcane.exe" --help)
+            $edition = if ($target -eq 'b70') { 'Xe2 SYCL' } else { 'Xe-LPG SIMD' }
+            if ($LASTEXITCODE -or $help[0] -notmatch $edition) { throw "Wrong installed engine for $target" }
+            foreach ($dir in $desktop,$engine) {
+              $remove = Start-Process "$dir/Uninstall.exe" -ArgumentList '/S' -PassThru -Wait -WindowStyle Hidden
+              if ($remove.ExitCode) { throw "Removal failed for $dir" }
+            }
+          }
