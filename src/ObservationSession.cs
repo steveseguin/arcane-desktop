@@ -117,6 +117,31 @@ namespace ArcaneDesktop
         internal Task<IReadOnlyList<ObservedControl>> SceneAsync(CancellationToken token) =>
             Request(token,requestId=>new {requestId,op="scene"},AcceptScene);
 
+        internal CancellationToken Closed => lifetime.Token;
+
+        internal IReadOnlyList<ObservedControl> DraftScene(bool source)
+        {
+            if (kind!=(source ? "browser" : "window") || assisted==source || !serial.Wait(0)) return null;
+            try { return lifetime.IsCancellationRequested ? null : controls.Values.ToArray(); }
+            finally { serial.Release(); }
+        }
+
+        // Recheck the full scene so a newly ambiguous name also invalidates review.
+        // Only an identical response can retain the original approved references.
+        internal Task<bool> RecheckDraftAsync(ObservedControl selected,CancellationToken token) =>
+            Request(token,requestId=>new {requestId,op="scene"},result=>{
+                var before=controls;
+                int number=revision;
+                if (!before.TryGetValue(selected.Id,out var node) || node!=selected) return false;
+                var scene=AcceptScene(result);
+                if (revision!=number || before.Count!=scene.Count ||
+                    scene.Any(item=>!before.TryGetValue(item.Id,out var old) || item.Name!=old.Name ||
+                        item.Role!=old.Role || item.Disabled!=old.Disabled || item.Checked!=old.Checked ||
+                        item.Selected!=old.Selected)) return false;
+                controls=before;
+                return true;
+            });
+
         IReadOnlyList<ObservedControl> AcceptScene(IDictionary<string,object> result)
         {
             string next=Json.Str(result,"document");

@@ -17,7 +17,7 @@ namespace ArcaneDesktop
         internal string ObserverProgram;
         internal Task ObserverShutdown { get; private set; }=Task.CompletedTask;
 
-        sealed class ControlRow
+        internal sealed class ControlRow
         {
             internal readonly int Id;
             internal readonly ObservedControl Node;
@@ -125,14 +125,19 @@ namespace ArcaneDesktop
             ObservationSession current=null;
             ControlPanel commands=null;
             ControlSuggestions suggestions=null;
+            ControlDraftPanel draft=null;
             WindowView selectedWindow=null;
             bool detached=false;
-            void Reading(bool busy) {
+            void LockSource(bool busy) {
                 controls.IsEnabled=refresh.IsEnabled=!busy;
                 read.IsEnabled=!busy && controls.SelectedIndex>=0;
                 if (busy) commands?.Discard();
                 if (commands!=null) commands.Body.IsEnabled=!busy;
                 if (suggestions!=null) suggestions.View.IsEnabled=!busy;
+            }
+            void Reading(bool busy) {
+                LockSource(busy);
+                if (draft!=null) draft.View.IsEnabled=!busy;
             }
             controls.SelectionChanged+=(_,e)=>{
                 read.IsEnabled=controls.IsEnabled && controls.SelectedIndex>=0;
@@ -149,6 +154,13 @@ namespace ArcaneDesktop
                 var previous=current;
                 if (previous==null) return;
                 current=null; // Invalidate pending results before awaiting shutdown.
+                Task closingDraft=Task.CompletedTask;
+                if (draft!=null) {
+                    if (draft.Pending) message="Stopped during a draft. Check the destination before doing anything else.";
+                    closingDraft=draft.CloseAsync();
+                    live.Children.Remove(draft.View);
+                    draft=null;
+                }
                 if (suggestions!=null) {
                     suggestions.Close();
                     live.Children.Remove(suggestions.View);
@@ -167,7 +179,7 @@ namespace ArcaneDesktop
                 windows.ItemsSource=null;
                 status.Text="Closing observer…";
                 try {
-                    ObserverShutdown=previous.CloseAsync();
+                    ObserverShutdown=Task.WhenAll(previous.CloseAsync(),closingDraft);
                     await ObserverShutdown;
                 }
                 catch (IOException) { message="Could not confirm shutdown. Check the observer before restarting."; }
@@ -219,6 +231,10 @@ namespace ArcaneDesktop
                             suggestions=new ControlSuggestions(this,ui,session,controls,Reading,
                                 ()=>selectedWindow?.VerifyObservation(),Stop);
                             live.Children.Add(suggestions.View);
+                            if (openBrowser) {
+                                draft=new ControlDraftPanel(this,ui,session,controls,LockSource,suggestions.Clear,Publish,Stop);
+                                live.Children.Add(draft.View);
+                            }
                         }
                         live.Visibility=Visibility.Visible;
                         if (openBrowser) {
@@ -259,7 +275,7 @@ namespace ArcaneDesktop
             stop.Click+=async (_,e)=>await Stop(stopped);
             // Revoke on Back and close before a waiting StartAsync can continue.
             ui.PageLeaving=()=>{
-                if (commands?.Pending==true) Notice("A change was interrupted. Check the target before trying again.");
+                if (commands?.Pending==true || draft?.Pending==true) Notice("A change was interrupted. Check the target before trying again.");
                 detached=true;
                 _=Stop("");
             };

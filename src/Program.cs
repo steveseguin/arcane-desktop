@@ -16,6 +16,8 @@ namespace ArcaneDesktop
         [STAThread]
         static int Main(string[] args)
         {
+            if (args.Length>0 && args[0].StartsWith("chrome-extension://",StringComparison.Ordinal))
+                return TabInspector.Run(args);
             if (args.Length==1 && args[0]=="--arcane-mcp") return McpAdapter.MainLoop(McpPipe.Name);
             try {
                 var app = new Application();

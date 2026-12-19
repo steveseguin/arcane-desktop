@@ -7,6 +7,7 @@ using System.Net;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Interop;
 
@@ -123,7 +124,45 @@ internal static partial class Smoke
                     (browser ? rows.SelectedItem.ToString()==original.ToString() :
                      rows.SelectedItem.ToString().Contains(" checked") && Item("Notifications")?.ToString().Contains(" unchecked")==true),
                     "targeted reread updates only the selected row");
-                if (!browser) {
+                var draft=Find<Expander>("ControlDraftPanel");
+                if (browser) {
+                    Check(draft!=null && draft.IsVisible,"the read-only browser offers draft review");
+                    draft.IsExpanded=true;
+                    // Offer only our own empty destination. The introductory heading
+                    // contains an instruction and must fail before field discovery.
+                    var field=new TextBox {Name="Address",Height=30,Margin=new Thickness(12)};
+                    AutomationProperties.SetName(field,"Address");
+                    fixture=new Window {
+                        Owner=dialog,Title="Draft fixture",ShowActivated=false,ShowInTaskbar=false,
+                        WindowStyle=WindowStyle.None,Left=-22000,Top=-22000,Width=240,Height=96,Content=field
+                    };
+                    fixture.PreviewKeyDown+=(_,e)=>input=true;
+                    fixture.PreviewMouseDown+=(_,e)=>input=true;
+                    fixture.GotKeyboardFocus+=(_,e)=>input=true;
+                    field.TextChanged+=(_,e)=>input=true;
+                    DataObject.AddPastingHandler(field,(_,e)=>{ input=true; e.CancelCommand(); });
+                    DataObject.AddCopyingHandler(field,(_,e)=>{ input=true; e.CancelCommand(); });
+                    fixture.Show();
+                    fixture.UpdateLayout();
+                    var destinations=Find<ComboBox>("DraftWindows");
+                    destinations.ItemsSource=new[]{new WindowView(new WindowInteropHelper(fixture).Handle,fixture.Title)};
+                    destinations.SelectedIndex=0;
+                    var fields=Find<ComboBox>("DraftFields");
+                    var approve=Find<Button>("DraftApprove");
+                    var note=Find<TextBlock>("DraftResult");
+                    var source=rows.SelectedItem;
+                    bool offered=approve.IsEnabled;
+                    approve.IsEnabledChanged+=(_,e)=>offered|=approve.IsEnabled;
+                    Click("DraftRead");
+                    await Wait(()=>setup.IsVisible || rows.IsEnabled || fields.Items.Count>0);
+                    Check(stop.IsVisible && rows.SelectedItem!=null && rows.SelectedItem!=source &&
+                        rows.SelectedItem.ToString()==original.ToString(),"draft preparation rechecks the selected browser heading");
+                    Check(note.Text.StartsWith("Choose a short") && fields.Items.Count==0 && destinations.Items.Count==0 &&
+                        !Find<Button>("DraftReview").IsEnabled && !Find<Button>("DraftDiscard").IsEnabled &&
+                        !offered && field.Text=="" && !input,
+                        "an instruction heading is refused without offering approval or changing the Address field");
+                } else {
+                    Check(draft==null,"window inspection does not offer browser drafts");
                     var preview=Find<Expander>("ControlSuggestions");
                     var send=Find<Button>("PreviewSend");
                     var result=Find<TextBlock>("PreviewResult");
@@ -191,6 +230,7 @@ internal static partial class Smoke
                 "Back returns to Apps and clears a live view immediately");
             await chat.ObserverShutdown;
             if (!browser) {
+                await chat.DraftPanelCheck();
                 Click("OpenInspector");
                 windows=Find<ComboBox>("InspectWindows");
                 windows.ItemsSource=new[]{new WindowView(new WindowInteropHelper(fixture).Handle,fixture.Title)};

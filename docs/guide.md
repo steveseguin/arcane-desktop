@@ -31,6 +31,16 @@ The optional development checks are `.\build\Smoke.exe --assist-window <path-to-
 
 When a chat answer is in progress, **Inspect** opens a separate window. Chat Stop and inspector Stop are independent. This route leaves chat settings and app configuration alone.
 
+### Draft text in a Windows app
+
+Leave **Review individual changes** off for the browser. Open the temporary browser, read the page, and select a short text label, heading or status. Expand **Draft in a Windows app**, list the destination windows, and choose one you trust. **Read fields** starts a separate observer for that window. Select a uniquely named text box, choose **Review draft**, then check the window, field and exact text. Choose **Approve draft once** within 30 seconds or **Discard draft**.
+
+The two observations are checked again before the edit. An occupied field keeps its existing text. Only simple English labels are supported. This path does not use a model or the clipboard. Arcane never presses Send or Save. Editing a field can still trigger app behavior. If the app changes its window name or rewrites the text, check the result yourself. Arcane does not retry. Stop ends both sessions and closes the temporary browser.
+
+### Inspect a tab already open in Chrome
+
+The separate [development extension](https://github.com/steveseguin/cylon/tree/main/tools/tab_link) needs a registered Windows native messaging host. It starts a separate read-only inspector for the active tab. Check the site shown in the inspector before you choose **Read visible controls**. The inspector can refresh the full list or recheck one selection. It has no model, command or drafting controls. Choose **Stop** or click the extension again to disconnect. This leaves your existing browser open.
+
 ### Ask a local model for a suggestion
 
 In a read-only session, expand **Find a control with a local model**. Supply the address of a trusted local Arcane service (`http://127.0.0.1:PORT`) and its loaded model or slot name. Enter a question, select a control and choose **Add selected** for each candidate. Review the list before sending. The service receives the question, candidate descriptions and matching instructions. It could log or relay that information. Do not include sensitive text.

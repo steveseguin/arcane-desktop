@@ -321,6 +321,8 @@ internal static partial class Smoke
         if (args.Length == 1 && args[0]=="--voice-check") { await VoiceCheck(); return; }
         await ObservationSessionTests.Run();
         ControlRequestTests.Run();
+        await ControlDraftTests.Run();
+        await ControlTabTests.Run();
         ControlSpeakerTests.Run();
         await ControlBusyTests();
         await ControlPreviewTests.Run();
