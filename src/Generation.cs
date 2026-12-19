@@ -74,6 +74,17 @@ namespace ArcaneDesktop
             internal InvalidSampling(string field,string message) : base(message) { Field=field; }
         }
         internal Generation Copy() => (Generation)MemberwiseClone();
+        internal Turn ForLocalChat(Turn request)
+        {
+            // The constraint limits token choices, but the model can still emit only whitespace.
+            if (!Structured || Raw || request.Role!="user" ||
+                SystemPrompt.IndexOf("json",StringComparison.OrdinalIgnoreCase)>=0 ||
+                request.Text.IndexOf("json",StringComparison.OrdinalIgnoreCase)>=0) return request;
+            var hint = new Turn("user",request.Text+"\n\nReturn a JSON object.");
+            hint.Files.AddRange(request.Files);
+            return hint;
+        }
+
         internal Generation ForVoice(Features caps)
         {
             var opt=(Generation)MemberwiseClone();

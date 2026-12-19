@@ -598,6 +598,8 @@ namespace ArcaneDesktop
                 string create = !external.CanBeCanceled && appData==null && !spoken && LocalChat && question != null && question.Files.Count == 0 ?
                     Creations.Intent(question.Text,CurrentFile(History)) : null;
                 if (create != null) turns[turns.Length-1] = new Turn("user",question.Text + Creations.Guide(create));
+                if (server == null && !external.CanBeCanceled && question != null && Options.Structured && !Options.Raw)
+                    turns[turns.Length-1] = Options.ForLocalChat(turns[turns.Length-1]);
                 Redraw();
                 reply = new Turn("assistant", "") { Raw = Options.Raw, Spoken=spoken, Building=create==".html" || create==".scad" };
                 reply.ReadOnce=appData!=null && !spoken && AppStep.ReadAloud(prompt);
@@ -635,6 +637,8 @@ namespace ArcaneDesktop
                 if (server?.Restored!=null && server.Restored.Value<=Caps.PromptTokens)
                     reply.Metrics += "   ·   " + server.Restored.Value.ToString("N0") + " prompt tokens reused";
                 stream.Finish();
+                if (server == null && generation.Structured && reply.Text.Length == 0 && reply.Reasoning.Length == 0)
+                    throw new ArgumentException("The model returned no JSON. Ask for a JSON object and name the fields you need.");
                 if (retry!=null && string.IsNullOrWhiteSpace(reply.Text) && reply.Calls.Count==0)
                     throw new InvalidDataException(reply.Notice ?? "The model returned no answer.");
                 if (reply.Text.Length == 0 && reply.Reasoning.Length == 0 && reply.Calls.Count == 0)

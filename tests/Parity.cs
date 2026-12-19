@@ -62,6 +62,16 @@ internal static partial class Smoke
         Check(ids == "10 11 12","explicit raw token IDs");
         Throws(() => chat.Engine.Format(new[] {new Turn("user","10,-1")},out _,new Generation { Input="Token IDs" }));
         chat.SelectChat(new List<Turn>());
+        const string question = "What is 2 + 2?";
+        chat.EditOptions(new Generation { Format="JSON schema" },128);
+        chat.ApplyOptions();
+        chat.Prompt.Text=question;
+        var worker=chat.Engine;
+        await chat.Send();
+        Check(chat.Engine==worker && worker.Alive && chat.History.Count==2 && chat.History[0].Text==question &&
+            Json.Str(Json.Read(chat.History[1].Text),"answer")!=null,
+            "default schema without a JSON request keeps the original chat text and worker");
+        chat.SelectChat(new List<Turn>());
         var gen = new Generation { SystemPrompt = "Return a JSON object with an integer answer.", Temperature = .25,
             Seed = 42, TopP = .9, TopK = 40, MinP = .05, Penalty = 1.05, Format = "JSON schema", SchemaText = schema };
         chat.EditOptions(gen,256);
@@ -440,6 +450,16 @@ internal static partial class Smoke
         run.Finish();
         Check(shortTurn.Notice != null && shortTurn.Text == "", "no answer when limit cuts off thinking");
         var caps = new Features();
+        var structured = new Generation {Format="JSON object"};
+        var request = new Turn("user","Name the capital of France.");
+        var explicitJson = new Turn("user","Return JSON.");
+        Check(structured.ForLocalChat(request).Text.EndsWith("Return a JSON object.") &&
+            request.Text=="Name the capital of France." && structured.ForLocalChat(explicitJson)==explicitJson,
+            "add a format hint only to an unprompted structured request");
+        structured.SystemPrompt="Use json for every answer.";
+        Check(structured.ForLocalChat(request)==request &&
+            new Generation {Format="JSON object",Input="Raw prompt"}.ForLocalChat(request)==request,
+            "leave explicit system instructions and raw input unchanged");
         Throws(() => new Generation { Temperature = .5 }.Validate(caps));
         Throws(() => new Generation { Format = "JSON object" }.Validate(caps));
         Throws(() => new Generation { Thinking = "On" }.Validate(caps));
