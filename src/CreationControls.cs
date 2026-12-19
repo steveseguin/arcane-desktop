@@ -159,9 +159,11 @@ namespace ArcaneDesktop
         internal void SaveReply(Turn reply,string ext,bool manual)
         {
             // Keep standalone refusals as ordinary chat replies. A document can still start with an apology.
-            if (!manual && ext == ".txt" && Regex.IsMatch(reply.Text.Trim(),
-                @"^(?:(?:i['’]m |i am )?sorry[,.]? (?:but )?)?i (?:can['’]t|cannot) (?:help|assist) " +
-                @"with (?:(?:this|that)(?: request)?|your request)[.!]?$",
+            const string refusal = @"^(?:(?:i['’]m |i am )?sorry[,.]? (?:but )?)?" +
+                @"i(?: can['’]t| cannot|(?:['’]m| am) (?:unable|not able) to) " +
+                @"(?:(?:help|assist)(?: you)? with|do|write|create|generate|provide|fulfill|comply with) " +
+                @"(?:(?:this|that)(?: (?:request|story|poem|letter|document))?|your request)[.!]?$";
+            if (!manual && ext == ".txt" && Regex.IsMatch(reply.Text.Trim(),refusal,
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return;
             Attempt(() => {
                 reply.Creation = creations.SaveAnswer(Folder(History),reply.Text,ext);

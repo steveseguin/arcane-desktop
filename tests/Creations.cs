@@ -136,8 +136,11 @@ internal static partial class Smoke
             chat.SelectChat(new List<Turn>());
             await Send("Plan February 2027");
             var february = Starter.Read(files,Current());
-            Check(february.kind == "calendar" && february.month == 2 && february.year == 2027 &&
-                Starter.Match("Plan February 2027 travel",()=>null)==null,"plan a named month offline and leave other planning requests in chat");
+            Check(february.kind == "calendar" && february.month == 2 && february.year == 2027,"plan a named month and year offline");
+            Check(new[] {"Plan next month","Plan March","Plan March 27","Plan travel 2027","Plan February 2027 travel"}
+                .All(text=>Starter.Match(text,()=>february)==null),"leave other planning requests in chat even with an open calendar");
+            Check(Starter.Match("Make a calendar for next month",()=>null)?.kind=="calendar" &&
+                Starter.Match("Make a calendar for March",()=>null)?.month==3,"explicit calendar requests still accept relative or yearless dates");
             chat.SelectChat(new List<Turn>());
             await Send("Make a calendar for February 2028");
             Check(Starter.Read(files,Current()).month == 2,"calendar uses requested month");
@@ -201,17 +204,24 @@ internal static partial class Smoke
             Check(Creations.Intent("Explain how a game works",null)==null && Creations.Intent("Make a racing game",null)==".html" &&
                 Creations.Intent("Write me a story about music",null)==".txt" && Creations.Source("<html>unfinished",".html")==null,
                 "only complete responses to creation requests are saved");
-            var refusal = new Turn("assistant","I'm sorry, but I can't assist with that.");
-            chat.SelectChat(new List<Turn> { new Turn("user","Write me a story"), refusal });
             int filesBefore = files.Recent().Count();
-            chat.SaveReply(refusal,".txt",false);
-            Check(Current()==null && refusal.Notice==null && files.Recent().Count()==filesBefore,
-                "a refusal stays in chat without a creation or an incomplete-reply warning");
+            foreach (string text in new[] { "I can't write that story.", "I'm unable to assist with that.",
+                "Sorry, I cannot help with your request.", "I’m not able to write that poem.", "I'm sorry, but I can't assist with that." }) {
+                var answer = new Turn("assistant",text);
+                chat.SelectChat(new List<Turn> { new Turn("user","Write me a story"), answer });
+                chat.SaveReply(answer,".txt",false);
+                Check(Current()==null && answer.Notice==null && files.Recent().Count()==filesBefore,
+                    "standalone refusal stays in chat (" + text + ")");
+            }
+            var refusal = chat.History.Last();
             chat.SaveReply(refusal,".txt",true);
             Check(File.ReadAllText(files.Resolve(Current()))==refusal.Text,"manual document saves keep any answer");
             var letter = new Turn("assistant",refusal.Text + "\nSincerely, Ada");
             chat.SaveReply(letter,".txt",false);
             Check(File.ReadAllText(files.Resolve(letter.Creation))==letter.Text,"a letter can begin with a refusal");
+            var story = new Turn("assistant","I can't write that story without a pen.");
+            chat.SaveReply(story,".txt",false);
+            Check(File.ReadAllText(files.Resolve(story.Creation))==story.Text,"a short story can use the same opening words");
             chat.SelectChat(new List<Turn>());
             string doc=files.SaveAnswer(null,"NUL",".txt");
             Check(File.ReadAllText(files.Resolve(doc))=="NUL","reserved Windows device names replaced");
