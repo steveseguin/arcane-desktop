@@ -59,6 +59,18 @@ Function .onInit
 FunctionEnd
 
 Section "Arcane Desktop"
+  ; A running copy keeps its program file locked, also when it only sits in
+  ; the notification area. Ask for it to be closed before installing anything.
+  running:
+  IfFileExists "$INSTDIR\ArcaneDesktop.exe" 0 closed
+  ClearErrors
+  FileOpen $0 "$INSTDIR\ArcaneDesktop.exe" a
+  IfErrors 0 unlocked
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Arcane Desktop is still open. Close it, including from the notification area, then choose Retry." /SD IDCANCEL IDRETRY running
+  Abort "Close Arcane Desktop, then run Setup again."
+  unlocked:
+  FileClose $0
+  closed:
   !ifdef BUNDLE
     Call InstallEngine
   !endif
