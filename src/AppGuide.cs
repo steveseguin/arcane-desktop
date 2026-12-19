@@ -216,6 +216,8 @@ namespace ArcaneDesktop
             var connection=new Expander {Header="Connection settings",Content=fields};
             stack.Children.Add(connection);
             var status=AppHint(stack,"");
+            status.Name="AppStatus";
+            var normalColor=status.Foreground;
             void ShowError(string reason) {
                 status.Text=reason;
                 status.Foreground=System.Windows.Media.Brushes.Firebrick;
@@ -289,12 +291,16 @@ namespace ArcaneDesktop
                 add ? "Paste one MCP server below. Leave out keys and passwords." :
                 key=="Microsoft Learn" || key=="OpenAI Docs" ? "Try “Ask "+key+" about microphone settings.”" :
                 "Mention "+key+" by name in your request.";
-            status.Text=active ? (current.Remember ? "On · Remembered" : "On · This session")+
+            string normalStatus=active ? (current.Remember ? "On · Remembered" : "On · This session")+
                 (current.TrustedReads ? " · Trusted reads" : " · Ask every time") :
                 detected ? "Found on this PC · Off until you enable it" : "Only enable apps you trust.";
             enable.Content=active ? "Update" : "Enable";
             enable.Name="EnableApp";
-            void Ready() => enable.IsEnabled=!string.IsNullOrWhiteSpace(name.Text) && !string.IsNullOrWhiteSpace(config.Text);
+            void Ready() {
+                status.Text=normalStatus;
+                status.Foreground=normalColor;
+                enable.IsEnabled=!string.IsNullOrWhiteSpace(name.Text) && !string.IsNullOrWhiteSpace(config.Text);
+            }
             name.TextChanged+=(_,e)=>Ready();
             config.TextChanged+=(_,e)=>Ready();
             Ready();

@@ -96,7 +96,10 @@ namespace ArcaneDesktop
             if (!(Penalty>0) || double.IsInfinity(Penalty)) throw new InvalidSampling(nameof(Penalty),"Repeat penalty must be greater than 0.");
             if (Seed<0 || Seed>9007199254740991) throw new InvalidSampling(nameof(Seed),"Enter a seed from 0 to 9007199254740991 or leave it blank.");
             if (Format == "JSON schema") {
-                Schema = Json.Map(Json.Read(SchemaText));
+                try { Schema = Json.Read(SchemaText); }
+                catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException || ex is FormatException) {
+                    throw new ArgumentException("Enter a valid JSON schema. Check the quotes, commas and braces.");
+                }
                 if (Json.Str(Schema, "type") != "object") throw new ArgumentException("The schema must describe an object.");
             }
             if (ToolText.Length > 0) {

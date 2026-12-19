@@ -545,6 +545,13 @@ internal static partial class Smoke
         chat.ApplyOptions();
         Check(((Expander)chat.Window.FindName("ToolArea")).IsExpanded && optionError.Text.Contains("function"),
             "invalid tools reopen their section");
+        chat.EditOptions(new Generation {Format="JSON schema", SchemaText="not json"},256);
+        chat.ApplyOptions();
+        var schemaField=(TextBox)chat.Window.FindName("Schema");
+        Check(optionError.Text.StartsWith("Enter a valid JSON schema") && schemaField.BorderBrush==optionError.Foreground &&
+            !chat.Options.Structured,"malformed schema shows guidance on the field without applying it");
+        schemaField.Text=schema;
+        Check(optionError.Text=="","editing the invalid schema clears its warning");
         Click("CloseOptions");
         var bytes = new byte[]{1,2,3};
         var audio = new Attachment("clip.ogg",bytes,server.Caps);
