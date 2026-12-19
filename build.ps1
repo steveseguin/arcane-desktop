@@ -48,6 +48,7 @@ try {
     $version = ([version]$exe.VersionInfo.FileVersion).ToString(3)
     Write-Host "Built $exe"
     if ($Test) {
+        $flags += "/r:$wpf\UIAutomationProvider.dll"
         & $csc @flags /target:exe /out:build\Smoke.exe /win32manifest:src\app.manifest /main:Smoke src\*.cs tests\Smoke.cs tests\Parity.cs tests\Services.cs tests\Creations.cs tests\Apps.cs tests\Mcp.cs tests\Work.cs tests\Observation*.cs tests\Control*.cs
         if ($LASTEXITCODE) { throw 'Test build failed.' }
         & .\build\Smoke.exe @inputs

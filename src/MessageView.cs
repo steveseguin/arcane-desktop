@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -21,10 +22,25 @@ namespace ArcaneDesktop
             return button;
         }
 
+        const string CopyFailed = "Clipboard unavailable. Try again.";
+        static bool TryCopyText(string text) => TryCopyText(text, Clipboard.SetText, Clipboard.GetText);
+
+        internal static bool TryCopyText(string text, Action<string> write, Func<string> read)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            try { write(text); return true; }
+            catch (ExternalException) {
+                // WPF can report a flush error after the text is already available.
+                try { return read() == text; }
+                catch (ExternalException) { return false; }
+            }
+        }
+
         void CopyText(string text)
         {
-            try { if (!string.IsNullOrEmpty(text)) Clipboard.SetText(text); }
-            catch (System.Runtime.InteropServices.ExternalException) { Notice("Clipboard unavailable. Try again."); }
+            if (string.IsNullOrEmpty(text)) return;
+            if (!TryCopyText(text)) Notice(CopyFailed);
+            else if (Label("Notice").Text == CopyFailed) Notice("");
         }
 
         TextBox Plain(string text)

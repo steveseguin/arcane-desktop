@@ -140,8 +140,7 @@ namespace ArcaneDesktop
                 else page.Children.Add(new Expander {Header="Add another computer",Content=invite,Margin=new Thickness(0,10,0,4)});
                 var info=AppHint(invite,"On the other PC, open Apps → Agents → Join with an invite. Already in this room? Invite "+host.Link.Id+" from Paired work.");
                 AppAction(invite,"Copy private invite",()=>{
-                    try { Clipboard.SetText(host.Link.Invite); info.Text="Invite copied. Share it privately. Anyone with it can enter this room."; }
-                    catch (Exception) { info.Text="Clipboard unavailable. Try again."; }
+                    info.Text=TryCopyText(host.Link.Invite) ? "Invite copied. Share it privately. Anyone with it can enter this room." : CopyFailed;
                 },true).Name="ShareCopy";
                 AppHint(page,"Stop sharing ends automatic replies. To leave the room too, go back and choose Disconnect or quit Desktop.");
             }

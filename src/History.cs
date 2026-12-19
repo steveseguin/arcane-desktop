@@ -112,6 +112,7 @@ namespace ArcaneDesktop
     {
         SavedChats saved;
         bool historyError;
+        internal Func<string,bool> ConfirmHistoryChange;
         void InitializeHistory()
         {
             var toggle = Get<CheckBox>("SaveChats");
@@ -125,17 +126,21 @@ namespace ArcaneDesktop
                 return;
             }
             toggle.IsChecked = saved.Enabled;
-            toggle.Click += (_, e) => {
+            ConfirmHistoryChange = text => MessageBox.Show(Window,text,"Save local chats", MessageBoxButton.YesNo,
+                MessageBoxImage.Question,MessageBoxResult.No) == MessageBoxResult.Yes;
+            // UI Automation changes IsChecked without raising Click.
+            toggle.Checked += ChangeHistory;
+            toggle.Unchecked += ChangeHistory;
+            void ChangeHistory(object sender, RoutedEventArgs e) {
                 bool enable = toggle.IsChecked == true;
+                if (enable == saved.Enabled) return; // Restoring the state after a cancellation or failed write.
                 string text = enable
                     ? "Save up to 30 recent local text chats, including this session, protected by your Windows account? Server chats, media chats, raw prompts and reasoning are excluded."
                     : "Delete saved chats from this PC and stop saving? Open chats stay in memory until you exit. Your creations stay in Documents.";
-                if (MessageBox.Show(Window,text,"Save local chats", MessageBoxButton.YesNo,
-                    MessageBoxImage.Question,MessageBoxResult.No) == MessageBoxResult.Yes)
-                    StoreHistory(enable ? localChats : null);
+                if (ConfirmHistoryChange(text)) StoreHistory(enable ? localChats : null);
                 toggle.IsChecked = saved.Enabled;
                 Refresh();
-            };
+            }
         }
 
         bool StoreHistory(List<List<Turn>> list)

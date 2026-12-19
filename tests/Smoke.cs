@@ -6,6 +6,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -161,6 +163,14 @@ internal static partial class Smoke
 
     static void DesktopChecks()
     {
+        string copied = null;
+        void BusyClipboard(string text) => throw new System.Runtime.InteropServices.ExternalException();
+        Check(ChatWindow.TryCopyText("hello", text => copied = text, () => throw new Exception("Unexpected read")) &&
+            copied == "hello", "successful copy does not read the clipboard");
+        Check(ChatWindow.TryCopyText("hello", BusyClipboard, () => copied), "verify text after a late clipboard error");
+        Check(!ChatWindow.TryCopyText("different", BusyClipboard, () => copied) &&
+            !ChatWindow.TryCopyText("hello", BusyClipboard, () => throw new System.Runtime.InteropServices.ExternalException()),
+            "report a failed copy when clipboard text differs or cannot be verified");
         var gpu = new Hardware("Intel Arc Pro B70", "", "0000");
         var lpg = new Hardware("Intel Graphics", "", "7D67");
         var arc = new Hardware("Intel Arc 140V", "", "0000");
@@ -214,6 +224,31 @@ internal static partial class Smoke
             try { second.Save(chats); throw new Exception("stale write accepted"); } catch (IOException) { }
             store.Save(null);
             Check(!File.Exists(file) && !store.Enabled,"remove saved chats on opt out");
+            var profile = new ChatWindow(new Preferences(Path.Combine(dir,"settings.txt"), @"Software\ArcaneNoInstallTest"));
+            try {
+                profile.SelectChat(chats[0]);
+                profile.Branch(answer);
+                var toggle = (CheckBox)profile.Window.FindName("SaveChats");
+                var provider = (IToggleProvider)new CheckBoxAutomationPeer(toggle).GetPattern(PatternInterface.Toggle);
+                int prompts = 0;
+                bool accept = false;
+                profile.ConfirmHistoryChange = text => { prompts++; return accept; };
+                provider.Toggle();
+                Check(prompts == 1 && toggle.IsChecked == false && !File.Exists(file),"cancel accessible history opt-in");
+                accept = true;
+                provider.Toggle();
+                Check(prompts == 2 && toggle.IsChecked == true && new SavedChats(file).Load().Single()[0].Text == question.Text,
+                    "accessible history opt-in saves the current chat");
+                accept = false;
+                provider.Toggle();
+                Check(prompts == 3 && toggle.IsChecked == true && File.Exists(file),"cancel accessible history opt-out");
+                accept = true;
+                using (File.Open(file,FileMode.Open,FileAccess.Read,FileShare.None)) provider.Toggle();
+                Check(prompts == 4 && toggle.IsChecked == true && File.Exists(file),"failed history deletion restores the checkbox");
+                provider.Toggle();
+                profile.Branch(profile.History.Last());
+                Check(prompts == 5 && toggle.IsChecked == false && !File.Exists(file),"accessible opt-out deletes saved chats");
+            } finally { profile.Window.Close(); }
         } finally {
             foreach (string name in new[] {file,f16,other,exact,Path.Combine(dir,"arcane.exe"),
                 Path.Combine(dir,"arcane-build-provenance.json")}) File.Delete(name);
