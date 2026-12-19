@@ -233,12 +233,26 @@ internal static class ControlTabTests
                 rows.Items[1].ToString().Contains(" checked"),"only the selected checkbox is refreshed");
             Click(read);
             await Reply(Json.Write(new {requestId=4,op="scene"}),Json.Write(new {requestId=4,
-                result=new {document="doc",revision=2,nodes=new[]{heading}}}));
+                result=new {document="doc",revision=2,nodes=new[]{heading,Captions(false)}}}));
+            await Wait(()=>read.IsEnabled,"changed row");
+            Check(rows.Items[0]==unchanged && rows.SelectedIndex<0 && !selected.IsEnabled &&
+                rows.Items[1].ToString().Contains(" unchecked"),"refresh replaces a state change and drops selection");
+            var previous=rows.Items[1];
+            Click(read);
+            var replacement=new {id=9,role="checkbox",name="Captions",@checked=false};
+            await Reply(Json.Write(new {requestId=5,op="scene"}),Json.Write(new {requestId=5,
+                result=new {document="doc",revision=3,nodes=new object[]{heading,replacement}}}));
+            await Wait(()=>read.IsEnabled,"replacement with identical label");
+            Check(rows.Items[1]!=previous && ((ChatWindow.ControlRow)rows.Items[1]).Id==9,
+                "a replacement never inherits a matching row's old ID");
+            Click(read);
+            await Reply(Json.Write(new {requestId=6,op="scene"}),Json.Write(new {requestId=6,
+                result=new {document="doc",revision=4,nodes=new[]{heading}}}));
             await Wait(()=>read.IsEnabled && rows.Items.Count==1,"scene refresh");
-            Check(rows.Items[0].ToString().Contains(heading.name) && output.Writes==4,"refresh sends only scene");
+            Check(rows.Items[0].ToString().Contains(heading.name) && output.Writes==6,"refresh sends only scene");
             input.Eof();
             await Wait(()=>closed,"tab disconnect");
-            Check(rows.Items.Count==0 && origin.Text=="" && status.Text=="" && output.Writes==4,
+            Check(rows.Items.Count==0 && origin.Text=="" && status.Text=="" && output.Writes==6,
                 "disconnect clears the view without another request");
         } finally {
             if (!closed) window.Close();

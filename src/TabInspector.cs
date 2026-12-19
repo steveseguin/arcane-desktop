@@ -1,7 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
-using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -108,6 +108,25 @@ namespace ArcaneDesktop
 
         void End() { if (!lifetime.IsCancellationRequested) Close(); }
 
+        void Publish(IReadOnlyList<ObservedControl> scene)
+        {
+            // Always observe the complete scene. Avoid invalidating every WPF
+            // container and accessibility peer when only a few labels changed.
+            list.SelectedIndex=-1;
+            if (rows.Count==scene.Count) {
+                const int limit=16;
+                var changes=new List<int>();
+                for (int i=0;i<scene.Count && changes.Count<=limit;i++)
+                    if (!scene[i].SameObservation(rows[i].Node)) changes.Add(i);
+                if (changes.Count<=limit) {
+                    foreach (int index in changes) rows[index]=new ControlRow(scene[index]);
+                    return;
+                }
+            }
+            rows.Clear();
+            foreach (var node in scene) rows.Add(new ControlRow(node));
+        }
+
         async Task Observe(ControlRow item)
         {
             if (lifetime.IsCancellationRequested || loading) return;
@@ -125,8 +144,7 @@ namespace ArcaneDesktop
                 if (item==null) {
                     var scene=await browser.SceneAsync(token);
                     token.ThrowIfCancellationRequested();
-                    rows.Clear();
-                    foreach (var row in scene.Select(node=>new ControlRow(node))) rows.Add(row);
+                    Publish(scene);
                 } else {
                     int index=rows.IndexOf(item);
                     var fresh=await browser.ReadAsync(item.Id,token);

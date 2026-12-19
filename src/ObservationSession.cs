@@ -19,6 +19,10 @@ namespace ArcaneDesktop
         internal bool Disabled {get;}
         internal bool? Selected {get;}
 
+        internal bool SameObservation(ObservedControl other) =>
+            other!=null && Id==other.Id && Role==other.Role && Name==other.Name &&
+            Checked==other.Checked && Disabled==other.Disabled && Selected==other.Selected;
+
         internal ObservedControl(IDictionary<string,object> node)
         {
             Name=Json.Str(node,"name");
@@ -135,9 +139,7 @@ namespace ArcaneDesktop
                 if (!before.TryGetValue(selected.Id,out var node) || node!=selected) return false;
                 var scene=AcceptScene(result);
                 if (revision!=number || before.Count!=scene.Count ||
-                    scene.Any(item=>!before.TryGetValue(item.Id,out var old) || item.Name!=old.Name ||
-                        item.Role!=old.Role || item.Disabled!=old.Disabled || item.Checked!=old.Checked ||
-                        item.Selected!=old.Selected)) return false;
+                    scene.Any(item=>!before.TryGetValue(item.Id,out var old) || !item.SameObservation(old))) return false;
                 controls=before;
                 return true;
             });
