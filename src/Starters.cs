@@ -78,7 +78,8 @@ namespace ArcaneDesktop
             if (prompt.Length > 140) return null;
             string s = prompt.Trim().TrimEnd('.','!','?').ToLowerInvariant();
             s = Regex.Replace(s,@"^(?:(?:can|could|would) you )?(?:please )?","");
-            string topic = Regex.Replace(s,@"^(?:make|build|create|design) (?:me )?(?:a |an |my )?","");
+            string topic = s.StartsWith("plan ",StringComparison.Ordinal) ? "calendar for " + s.Substring(5) :
+                Regex.Replace(s,@"^(?:make|build|create|design) (?:me )?(?:a |an |my )?","");
             var now = DateTime.Today;
             var item = new Starter { year=now.Year, month=now.Month };
             const string size = @"([0-9]{1,3})\s*(?:x|×|by)\s*([0-9]{1,3})\s*(?:x|×|by)\s*([0-9]{1,3})(?: ?mm)?";

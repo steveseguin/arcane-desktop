@@ -156,8 +156,13 @@ namespace ArcaneDesktop
             if (saved.Enabled) StoreHistory(chats);
         }
 
-        void SaveReply(Turn reply,string ext,bool manual)
+        internal void SaveReply(Turn reply,string ext,bool manual)
         {
+            // Keep standalone refusals as ordinary chat replies. A document can still start with an apology.
+            if (!manual && ext == ".txt" && Regex.IsMatch(reply.Text.Trim(),
+                @"^(?:(?:i['’]m |i am )?sorry[,.]? (?:but )?)?i (?:can['’]t|cannot) (?:help|assist) " +
+                @"with (?:(?:this|that)(?: request)?|your request)[.!]?$",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return;
             Attempt(() => {
                 reply.Creation = creations.SaveAnswer(Folder(History),reply.Text,ext);
                 Recents();

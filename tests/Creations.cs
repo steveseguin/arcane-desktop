@@ -134,6 +134,11 @@ internal static partial class Smoke
                 chat.Prompt.Text=="An idea for later" && chat.Prompt.CaretIndex==5,"edit game and preserve draft and older file");
             chat.Prompt.Clear();
             chat.SelectChat(new List<Turn>());
+            await Send("Plan February 2027");
+            var february = Starter.Read(files,Current());
+            Check(february.kind == "calendar" && february.month == 2 && february.year == 2027 &&
+                Starter.Match("Plan February 2027 travel",()=>null)==null,"plan a named month offline and leave other planning requests in chat");
+            chat.SelectChat(new List<Turn>());
             await Send("Make a calendar for February 2028");
             Check(Starter.Read(files,Current()).month == 2,"calendar uses requested month");
             await Send("Add Skating on the 29th");
@@ -196,6 +201,18 @@ internal static partial class Smoke
             Check(Creations.Intent("Explain how a game works",null)==null && Creations.Intent("Make a racing game",null)==".html" &&
                 Creations.Intent("Write me a story about music",null)==".txt" && Creations.Source("<html>unfinished",".html")==null,
                 "only complete responses to creation requests are saved");
+            var refusal = new Turn("assistant","I'm sorry, but I can't assist with that.");
+            chat.SelectChat(new List<Turn> { new Turn("user","Write me a story"), refusal });
+            int filesBefore = files.Recent().Count();
+            chat.SaveReply(refusal,".txt",false);
+            Check(Current()==null && refusal.Notice==null && files.Recent().Count()==filesBefore,
+                "a refusal stays in chat without a creation or an incomplete-reply warning");
+            chat.SaveReply(refusal,".txt",true);
+            Check(File.ReadAllText(files.Resolve(Current()))==refusal.Text,"manual document saves keep any answer");
+            var letter = new Turn("assistant",refusal.Text + "\nSincerely, Ada");
+            chat.SaveReply(letter,".txt",false);
+            Check(File.ReadAllText(files.Resolve(letter.Creation))==letter.Text,"a letter can begin with a refusal");
+            chat.SelectChat(new List<Turn>());
             string doc=files.SaveAnswer(null,"NUL",".txt");
             Check(File.ReadAllText(files.Resolve(doc))=="NUL","reserved Windows device names replaced");
             chat.EditProject(doc);
