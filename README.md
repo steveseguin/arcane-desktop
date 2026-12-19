@@ -115,6 +115,8 @@ Use 64-bit Windows PowerShell 5.1 and Visual Studio 2022 or Build Tools with the
 .\build\ArcaneDesktop.exe
 ```
 
+If the window stays blank, run `.\build\ArcaneDesktop.exe --software-rendering`. This uses software rendering for the window for this launch only. The model still uses the selected GPU.
+
 Optionally pass an engine, a model, or both for this launch.
 
 ```powershell

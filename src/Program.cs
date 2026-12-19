@@ -20,6 +20,10 @@ namespace ArcaneDesktop
                 return TabInspector.Run(args);
             if (args.Length==1 && args[0]=="--arcane-mcp") return McpAdapter.MainLoop(McpPipe.Name);
             try {
+                if (Array.IndexOf(args, "--software-rendering") >= 0) {
+                    System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+                    args = Array.FindAll(args, arg => arg != "--software-rendering");
+                }
                 var app = new Application();
                 var settings = new Preferences(Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -28,7 +32,7 @@ namespace ArcaneDesktop
                 bool tray = args.Length == 1 && args[0] == "--tray";
                 for (int i = 0; !tray && i < args.Length; i += 2) {
                     if (i + 1 >= args.Length || (args[i] != "--engine" && args[i] != "--model"))
-                        throw new ArgumentException("Usage: ArcaneDesktop.exe [--engine arcane.exe] [--model model.gguf] or ArcaneDesktop.exe --tray");
+                        throw new ArgumentException("Usage: ArcaneDesktop.exe [--software-rendering] [--engine arcane.exe] [--model model.gguf] or ArcaneDesktop.exe [--software-rendering] --tray");
                     var path = Path.GetFullPath(args[i + 1]);
                     if (args[i] == "--engine") settings.Engine = path;
                     else model = path;
