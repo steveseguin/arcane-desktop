@@ -499,7 +499,7 @@ namespace ArcaneDesktop
                         Heading(computers,"This computer · "+inbox.Sender);
                         var info=AppHint(computers,"Send this private invite to someone you trust. On their PC, open Apps → Agents → Join with an invite.");
                         AppAction(computers,"Copy private invite",()=>{
-                            if (!TryCopyText(Connections?.Invite)) { info.Text=CopyFailed; return; }
+                            if (!TryCopyText(() => Connections?.Running==true ? Connections.Invite : null)) { info.Text=CopyFailed; return; }
                             info.Text="Invite copied. Anyone with it can join this room. Compare codes privately before pairing.";
                             watchUntil=DateTime.UtcNow.AddMinutes(10);
                             Watch();

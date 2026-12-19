@@ -40,7 +40,7 @@ namespace ArcaneDesktop
             catch { services = new ServiceOptions(); Notice("Could not read Local services settings. Using defaults."); }
             Button("Services").Click += (_,e) => ServicesPanel(true);
             Button("CopyMcp").Click+=(_,e)=>{
-                Feedback(TryCopyText(McpSetup()) ? "MCP setup copied. Paste it into your other app." : CopyFailed);
+                Feedback(TryCopyText(McpSetup) ? "MCP setup copied. Paste it into your other app." : CopyFailed);
             };
             Button("ServicesClose").Click += (_,e) => ServicesPanel(false);
             Button("SaveServices").Click += (_,e) => {
@@ -59,7 +59,7 @@ namespace ArcaneDesktop
             Button("OpenDemo").Click += (_,e) => { if (api != null) Browse(api.Address + "/"); };
             Button("CopyAddress").Click += (_,e) => {
                 if (api==null) return;
-                Feedback(TryCopyText(api.Address) ? "Server address copied." : CopyFailed);
+                Feedback(TryCopyText(() => api.Address) ? "Server address copied." : CopyFailed);
             };
             Get<TabControl>("ServiceTabs").SelectionChanged += (sender,e) => {
                 if (e.OriginalSource==sender && Get<TabItem>("DiagnosticsTab").IsSelected) ReadDiagnostics();
@@ -76,7 +76,7 @@ namespace ArcaneDesktop
                 } catch (Exception ex) { Feedback(ex.Message); }
             };
             Button("CopyReport").Click += (_,e) => {
-                Feedback(TryCopyText(Field("DiagnosticReport").Text) ? "Report copied." : CopyFailed);
+                Feedback(TryCopyText(() => Field("DiagnosticReport").Text) ? "Report copied." : CopyFailed);
             };
             Button("ReportIssue").Click += (_,e) => Browse("https://github.com/steveseguin/arcane-desktop/issues/new?template=windows-compatibility.yml");
             Button("DesktopReleases").Click += (_,e) => Browse(ReleaseUrl);

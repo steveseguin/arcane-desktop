@@ -129,17 +129,29 @@ namespace ArcaneDesktop
             ConfirmHistoryChange = text => MessageBox.Show(Window,text,"Save local chats", MessageBoxButton.YesNo,
                 MessageBoxImage.Question,MessageBoxResult.No) == MessageBoxResult.Yes;
             // UI Automation changes IsChecked without raising Click.
+            bool confirming = false;
             toggle.Checked += ChangeHistory;
             toggle.Unchecked += ChangeHistory;
+            bool CanChange() => !closing && !Window.Dispatcher.HasShutdownStarted && server == null && toggle.IsEnabled;
             void ChangeHistory(object sender, RoutedEventArgs e) {
                 bool enable = toggle.IsChecked == true;
-                if (enable == saved.Enabled) return; // Restoring the state after a cancellation or failed write.
+                if (enable == saved.Enabled) return;
+                // Keep the committed state visible and let UI Automation return before opening a modal dialog.
+                toggle.IsChecked = saved.Enabled;
+                if (confirming || !CanChange()) return;
+                confirming = true;
                 string text = enable
                     ? "Save up to 30 recent local text chats, including this session, protected by your Windows account? Server chats, media chats, raw prompts and reasoning are excluded."
                     : "Delete saved chats from this PC and stop saving? Open chats stay in memory until you exit. Your creations stay in Documents.";
-                if (ConfirmHistoryChange(text)) StoreHistory(enable ? localChats : null);
-                toggle.IsChecked = saved.Enabled;
-                Refresh();
+                Window.Dispatcher.BeginInvoke(new Action(() => {
+                    try {
+                        if (!CanChange() || !ConfirmHistoryChange(text) || !CanChange()) return;
+                        if (StoreHistory(enable ? localChats : null)) {
+                            toggle.IsChecked = saved.Enabled;
+                            Refresh();
+                        }
+                    } finally { confirming = false; }
+                }));
             }
         }
 

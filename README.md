@@ -184,6 +184,8 @@ $test = @{
 
 The [installed test](tests/installed.ps1) uses Windows UI Automation to drive the app targeted by the Start menu shortcut. It opens the file picker, invokes **Test GPU**, sends two messages per GGUF, checks for nonempty answers, unloads each model and checks shutdown. It uses your current engine selection. Windows may remember the most recent model folder.
 
+The optional `.\build\Smoke.exe --clipboard` test **replaces your clipboard contents** with sample text. Run it with your remote desktop client connected to check ten real copies, their exact Unicode contents and how long the Copy button takes. The default suite leaves the clipboard alone.
+
 The [local services tests](tests/Services.cs) start a temporary loopback listener. They check origins, speech, a simulated future native adapter and optional real speech packs when present. With a worker they also check model unloading, automatic reload, streaming and isolation from Desktop drafts.
 
 The [Creations tests](tests/Creations.cs) use a temporary folder in `build`, simulate chats, copies and deletion, check Windows command recognition and write four sample pages. After `.\build.ps1 -Test`, run `node tests/creations.cjs` with Playwright, Chromium and Firefox available to check gameplay, calendar edits, print layout, STL mesh geometry and a framed web page. Playwright is only used for testing.

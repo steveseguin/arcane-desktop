@@ -161,16 +161,16 @@ internal static partial class Smoke
         }
     }
 
-    static void DesktopChecks()
+    static async Task DesktopChecks()
     {
-        string copied = null;
-        void BusyClipboard(string text) => throw new System.Runtime.InteropServices.ExternalException();
-        Check(ChatWindow.TryCopyText("hello", text => copied = text, () => throw new Exception("Unexpected read")) &&
-            copied == "hello", "successful copy does not read the clipboard");
-        Check(ChatWindow.TryCopyText("hello", BusyClipboard, () => copied), "verify text after a late clipboard error");
-        Check(!ChatWindow.TryCopyText("different", BusyClipboard, () => copied) &&
-            !ChatWindow.TryCopyText("hello", BusyClipboard, () => throw new System.Runtime.InteropServices.ExternalException()),
-            "report a failed copy when clipboard text differs or cannot be verified");
+        var owner = new Window();
+        try {
+            Check(!TextClipboard.TryCopy(owner, () => throw new ObjectDisposedException("share")) &&
+                !TextClipboard.TryCopy(owner, () => null), "unavailable copy sources fail without throwing");
+            Check(!TextClipboard.TryCopy(owner, () => "text"), "never empty the clipboard without an owner window");
+            new System.Windows.Interop.WindowInteropHelper(owner).EnsureHandle();
+            Check(!TextClipboard.TryCopy(owner, () => "partial\0text"), "reject embedded nulls instead of copying truncated text");
+        } finally { owner.Close(); }
         var gpu = new Hardware("Intel Arc Pro B70", "", "0000");
         var lpg = new Hardware("Intel Graphics", "", "7D67");
         var arc = new Hardware("Intel Arc 140V", "", "0000");
@@ -225,30 +225,43 @@ internal static partial class Smoke
             store.Save(null);
             Check(!File.Exists(file) && !store.Enabled,"remove saved chats on opt out");
             var profile = new ChatWindow(new Preferences(Path.Combine(dir,"settings.txt"), @"Software\ArcaneNoInstallTest"));
+            int prompts = 0;
             try {
                 profile.SelectChat(chats[0]);
                 profile.Branch(answer);
                 var toggle = (CheckBox)profile.Window.FindName("SaveChats");
                 var provider = (IToggleProvider)new CheckBoxAutomationPeer(toggle).GetPattern(PatternInterface.Toggle);
-                int prompts = 0;
                 bool accept = false;
                 profile.ConfirmHistoryChange = text => { prompts++; return accept; };
+                async Task Toggle() {
+                    provider.Toggle();
+                    await System.Windows.Threading.Dispatcher.Yield();
+                }
                 provider.Toggle();
-                Check(prompts == 1 && toggle.IsChecked == false && !File.Exists(file),"cancel accessible history opt-in");
+                Check(prompts == 0 && toggle.IsChecked == false && !File.Exists(file),
+                    "accessible opt-in returns before prompting and stays off until confirmed");
+                await Toggle();
+                Check(prompts == 1 && toggle.IsChecked == false && !File.Exists(file),"cancel repeated opt-in with a single prompt");
                 accept = true;
-                provider.Toggle();
+                await Toggle();
                 Check(prompts == 2 && toggle.IsChecked == true && new SavedChats(file).Load().Single()[0].Text == question.Text,
                     "accessible history opt-in saves the current chat");
                 accept = false;
                 provider.Toggle();
+                Check(prompts == 2 && toggle.IsChecked == true && File.Exists(file),
+                    "accessible opt-out returns before prompting and stays on until confirmed");
+                await System.Windows.Threading.Dispatcher.Yield();
                 Check(prompts == 3 && toggle.IsChecked == true && File.Exists(file),"cancel accessible history opt-out");
                 accept = true;
-                using (File.Open(file,FileMode.Open,FileAccess.Read,FileShare.None)) provider.Toggle();
+                using (File.Open(file,FileMode.Open,FileAccess.Read,FileShare.None)) await Toggle();
                 Check(prompts == 4 && toggle.IsChecked == true && File.Exists(file),"failed history deletion restores the checkbox");
-                provider.Toggle();
+                await Toggle();
                 profile.Branch(profile.History.Last());
                 Check(prompts == 5 && toggle.IsChecked == false && !File.Exists(file),"accessible opt-out deletes saved chats");
+                provider.Toggle();
             } finally { profile.Window.Close(); }
+            await System.Windows.Threading.Dispatcher.Yield();
+            Check(prompts == 5 && !File.Exists(file),"closing before history confirmation prevents a prompt or write");
         } finally {
             foreach (string name in new[] {file,f16,other,exact,Path.Combine(dir,"arcane.exe"),
                 Path.Combine(dir,"arcane-build-provenance.json")}) File.Delete(name);
@@ -287,6 +300,27 @@ internal static partial class Smoke
 
     static async Task Run(string[] args)
     {
+        // Explicit live test only. The regular suite leaves the user's clipboard alone.
+        if (args.Length==1 && args[0]=="--clipboard") {
+            var clipboardWindow=FreshWindow().Window;
+            try {
+                new System.Windows.Interop.WindowInteropHelper(clipboardWindow).EnsureHandle();
+                var report=(TextBox)clipboardWindow.FindName("DiagnosticReport");
+                var copy=(Button)clipboardWindow.FindName("CopyReport");
+                var status=(TextBlock)clipboardWindow.FindName("ServiceStatus");
+                for (int i=0;i<10;i++) {
+                    report.Text="Arcane copy test "+i+"\r\nCafé · 中文 · 🌟";
+                    status.Text="";
+                    var timer=Stopwatch.StartNew();
+                    copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    timer.Stop();
+                    await Task.Delay(100);
+                    Check(status.Text=="Report copied." && Clipboard.GetText()==report.Text && timer.ElapsedMilliseconds<500,
+                        "live Unicode report copy "+i+" in "+timer.ElapsedMilliseconds+" ms");
+                }
+            } finally { clipboardWindow.Close(); }
+            return;
+        }
         if (args.Length==2 && args[0]=="--assist-window") {
             await ControlPanelUi(Path.GetFullPath(args[1]));
             return;
@@ -365,7 +399,7 @@ internal static partial class Smoke
         await CheckFeatures();
         CheckEscape();
         await CheckMcp();
-        DesktopChecks();
+        await DesktopChecks();
         await CreationChecks();
         string file = Path.GetFullPath("build/test-" + Guid.NewGuid() + ".txt");
         await CheckDownloads();
