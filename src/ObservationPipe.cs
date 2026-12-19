@@ -151,9 +151,7 @@ namespace ArcaneDesktop
             }
             start.EnvironmentVariables["PATH"]=Environment.SystemDirectory+";"+Environment.GetFolderPath(Environment.SpecialFolder.Windows);
             if (browser) PrepareBrowserTemp();
-            // As in Worker, avoid the implicit BOM on redirected Framework stdin.
-            if (Console.InputEncoding.CodePage==65001 && Console.InputEncoding.GetPreamble().Length!=0)
-                Console.InputEncoding=new UTF8Encoding(false);
+            AppConnection.PlainInput();
             job=CreateJobObject(IntPtr.Zero,null);
             var limits=new JobLimits {LimitFlags=KillOnJobClose};
             if (job.IsInvalid || !SetInformationJobObject(job,ExtendedLimitInformation,ref limits,Marshal.SizeOf(limits)))

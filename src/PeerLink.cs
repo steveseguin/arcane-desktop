@@ -117,6 +117,7 @@ namespace ArcaneDesktop
                 start.EnvironmentVariables["NINJA_ROOM"]=room;
                 start.EnvironmentVariables["NINJA_PASSWORD"]=secret;
                 ConfigureTransport?.Invoke(start);
+                AppConnection.PlainInput();
                 child=Process.Start(start);
                 child.BeginOutputReadLine();
                 child.BeginErrorReadLine();

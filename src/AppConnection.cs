@@ -89,6 +89,15 @@ namespace ArcaneDesktop
         internal static string Quote(string value) => "\""+Regex.Replace(value,@"(\\*)(""|$)",m=>
             new string('\\',m.Groups[1].Length*2)+(m.Groups[2].Length==0 ? "" : "\\\""))+"\"";
 
+        // .NET Framework writes the console encoding's byte order mark to a child
+        // as soon as Process.Start redirects its input. In a UTF-8 console that
+        // mark would arrive in front of the first line. Call before every start.
+        internal static void PlainInput()
+        {
+            if (Console.InputEncoding.CodePage==65001 && Console.InputEncoding.GetPreamble().Length!=0)
+                Console.InputEncoding=new UTF8Encoding(false);
+        }
+
         internal async Task Discover(CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
@@ -100,6 +109,7 @@ namespace ArcaneDesktop
                     StandardOutputEncoding=Encoding.UTF8
                 };
                 if (profile.Control!=null) start.EnvironmentVariables["SSAPP_CONTROL_URL"]=profile.Control;
+                PlainInput();
                 child=Process.Start(start);
                 child.BeginErrorReadLine();
             }

@@ -53,6 +53,7 @@ namespace ArcaneDesktop
                     UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
                     RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8
                 };
+                AppConnection.PlainInput();
                 using (var child=Process.Start(start)) {
                     void Stop() {
                         try { if (!child.HasExited) child.Kill(); }

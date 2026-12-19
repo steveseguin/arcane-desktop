@@ -60,6 +60,7 @@ namespace ArcaneDesktop
                 RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8
             };
             PeerLink.CleanEnvironment(start);
+            AppConnection.PlainInput();
             worker=Process.Start(start);
             worker.BeginErrorReadLine();
             pipe=new StreamWriter(worker.StandardInput.BaseStream,new UTF8Encoding(false)) {AutoFlush=true};

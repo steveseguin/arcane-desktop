@@ -39,9 +39,7 @@ namespace ArcaneDesktop
         Process Start(bool install)
         {
             var script = Convert.ToBase64String(Resource(install ? "install.py" : "worker.py"));
-            // Keep redirected input binary, including in a UTF-8 console.
-            if (Console.InputEncoding.CodePage == 65001 && Console.InputEncoding.GetPreamble().Length != 0)
-                Console.InputEncoding = new UTF8Encoding(false);
+            AppConnection.PlainInput();
             var info = new ProcessStartInfo {
                 FileName = install ? "py.exe" : python,
                 Arguments = (install ? "-3 " : "") + "-I -u -c \"import base64;exec(base64.b64decode('" + script + "'))\" " + name,

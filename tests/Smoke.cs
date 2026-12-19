@@ -79,6 +79,34 @@ internal static partial class Smoke
         } finally { win.Close(); }
     }
 
+    // Needs a console. A byte order mark in front of the first line breaks any
+    // helper that reads JSON from its input, as paired work does.
+    static void CheckPlainInput()
+    {
+        System.Text.Encoding before;
+        try {
+            before=Console.InputEncoding;
+            Console.InputEncoding=new System.Text.UTF8Encoding(true);
+        } catch (IOException) {
+            Console.WriteLine("SKIPPED helper input check: no console");
+            return;
+        }
+        try {
+            AppConnection.PlainInput();
+            var start=new ProcessStartInfo {
+                FileName=Path.Combine(Environment.SystemDirectory,"findstr.exe"),Arguments="\"^\"",
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true
+            };
+            using (var child=Process.Start(start)) {
+                child.StandardInput.BaseStream.Write(new byte[]{(byte)'o',(byte)'k',10},0,3);
+                child.StandardInput.Close();
+                int first=child.StandardOutput.BaseStream.ReadByte();
+                child.WaitForExit();
+                Check(first=='o',"a helper's first input line has no byte order mark in a UTF-8 console");
+            }
+        } finally { Console.InputEncoding=before; }
+    }
+
     static void CheckRenderFallback()
     {
         // A 64 x 64 window. The page has two bands of dark content on a pale background.
@@ -467,6 +495,7 @@ internal static partial class Smoke
         await CheckFeatures();
         CheckEscape();
         CheckRenderFallback();
+        CheckPlainInput();
         await CheckMcp();
         await DesktopChecks();
         await CreationChecks();

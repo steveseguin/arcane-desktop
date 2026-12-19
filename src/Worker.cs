@@ -68,11 +68,7 @@ namespace ArcaneDesktop
             };
             Device = "Intel GPU " + card;
             try {
-                // .NET Framework flushes the console encoding's preamble as soon as
-                // Process.Start redirects stdin. Keep code page 65001, without a BOM
-                // that the worker would see as part of its first command.
-                if (Console.InputEncoding.CodePage == 65001 && Console.InputEncoding.GetPreamble().Length != 0)
-                    Console.InputEncoding = new UTF8Encoding(false);
+                AppConnection.PlainInput();
                 child.Start();
                 child.BeginErrorReadLine();
                 output = child.StandardOutput;
