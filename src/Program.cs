@@ -38,6 +38,7 @@ namespace ArcaneDesktop
                     else model = path;
                 }
                 var chat = new ChatWindow(settings);
+                RenderFallback.Watch(chat.Window);
                 bool initialized = false;
                 chat.Window.Loaded += async (_, e) => {
                     if (initialized) return;

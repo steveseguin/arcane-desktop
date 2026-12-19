@@ -260,6 +260,7 @@ namespace ArcaneDesktop
                 var devices = await Task.Run(Hardware.Discover);
                 Field("DiagnosticReport").Text = "Desktop " + Version.ToString(3) + " · " + Environment.OSVersion.VersionString +
                     "\nEngine " + (settings.Edition ?? "portable or unselected") + " · GPU index " + settings.Card +
+                    "\nWindow rendering " + RenderFallback.Mode +
                     "\nLevel Zero loader " + (File.Exists(Path.Combine(Environment.SystemDirectory,"ze_loader.dll")) ? "present" : "missing") +
                     "\n" + string.Join("\n",devices.Select(g => g.Details)) + "\n" + Hardware.Guide(devices,settings.Edition) +
                     "\nWorker " + (Engine?.Device ?? "idle") + " " + Engine?.Architecture + " " + Engine?.Memory +

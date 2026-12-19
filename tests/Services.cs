@@ -75,6 +75,7 @@ internal static partial class Smoke
                 if (((TabItem)chat.Window.FindName("DiagnosticsTab")).IsSelected) {
                     for (int n=0;n<100 && report.Text=="Reading hardware…";n++) await Task.Delay(50);
                     Check(report.Text.Contains(cfg.Address),"diagnostics report the running browser API");
+                    Check(report.Text.Contains("\nWindow rendering "+RenderFallback.Mode+"\n"),"diagnostics report how the window is drawn");
                 }
                 Snapshot(chat.Window,"services-" + i,844,580);
             }

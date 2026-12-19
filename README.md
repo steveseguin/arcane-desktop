@@ -115,7 +115,7 @@ Use 64-bit Windows PowerShell 5.1 and Visual Studio 2022 or Build Tools with the
 .\build\ArcaneDesktop.exe
 ```
 
-If the window stays blank, run `.\build\ArcaneDesktop.exe --software-rendering`. This uses software rendering for the window for this launch only. The model still uses the selected GPU.
+Arcane Desktop checks its own window shortly after it opens. If the window is blank, which can happen on a PC with no monitor attached that is used through a remote desktop client, it switches to software rendering for that launch within about two seconds. **Services > Diagnostics** shows which one is in use. To use software rendering from the start, run `.\build\ArcaneDesktop.exe --software-rendering`. Either way the model still uses the selected GPU.
 
 Optionally pass an engine, a model, or both for this launch.
 
@@ -185,6 +185,8 @@ $test = @{
 The [installed test](tests/installed.ps1) uses Windows UI Automation to drive the app targeted by the Start menu shortcut. It opens the file picker, invokes **Test GPU**, sends two messages per GGUF, checks for nonempty answers, unloads each model and checks shutdown. It uses your current engine selection. Windows may remember the most recent model folder.
 
 The optional `.\build\Smoke.exe --clipboard` test **replaces your clipboard contents** with sample text. Run it with your remote desktop client connected to check ten real copies, their exact Unicode contents and how long the Copy button takes. The default suite leaves the clipboard alone.
+
+The optional `.\build\Smoke.exe --render-fallback` test briefly shows a real window on top of your other windows. It checks that the window's content reaches the screen, with or without the automatic switch to software rendering, and prints which renderer was used. The default suite checks the decision rules without showing a window.
 
 The [local services tests](tests/Services.cs) start a temporary loopback listener. They check origins, speech, a simulated future native adapter and optional real speech packs when present. With a worker they also check model unloading, automatic reload, streaming and isolation from Desktop drafts.
 

@@ -79,6 +79,55 @@ internal static partial class Smoke
         } finally { win.Close(); }
     }
 
+    static void CheckRenderFallback()
+    {
+        // A 64 x 64 window. The page has two bands of dark content on a pale background.
+        const int size=4096, wide=64, white=0x00FFFFFF, paper=unchecked((int)0xFFF7F5FF), ink=unchecked((int)0xFF2B2350);
+        var Drawn=RenderFallback.Verdict.Drawn; var Blank=RenderFallback.Verdict.Blank; var Unknown=RenderFallback.Verdict.Unknown;
+        int[] Fill(int colour) { var pixels=new int[size]; for (int i=0;i<size;i++) pixels[i]=colour; return pixels; }
+        int[] Mark(int[] pixels,int from,int count,int colour) { for (int i=from;i<from+count;i++) pixels[i]=colour; return pixels; }
+        int[] Cover(int[] pixels,int count) { for (int i=0;i<count;i++) pixels[i]=0x00204060+i%7; return pixels; }
+        int[] Page() => Mark(Mark(Fill(paper),1024,600,ink),2560,600,ink);
+        bool[] Parts(int from,int count) { var parts=new bool[RenderFallback.Cells*RenderFallback.Cells]; for (int i=from;i<from+count;i++) parts[i]=true; return parts; }
+        var all=Parts(0,36); var lower=Parts(18,18);
+        Check(RenderFallback.Judge(Fill(white),Page(),wide,all)==Blank && RenderFallback.Judge(Fill(0),Fill(paper),wide,all)==Blank,
+            "a flat white or black window that should show content is blank");
+        Check(RenderFallback.Judge(Page(),Page(),wide,all)==Drawn, "a window showing its content is drawn");
+        Check(RenderFallback.Judge(Cover(Fill(white),1224),Page(),wide,all)==Blank,
+            "a popup over one corner does not hide a blank window");
+        Check(RenderFallback.Judge(Cover(Fill(white),2048),Page(),wide,lower)==Blank &&
+            RenderFallback.Judge(Cover(Page(),2048),Page(),wide,lower)==Drawn,
+            "a window half under another program is judged by the half on top");
+        Check(RenderFallback.Judge(Fill(white),Page(),wide,Parts(0,17))==Unknown,
+            "a window mostly under another program is left alone");
+        Check(RenderFallback.Judge(Mark(Fill(white),1024,600,ink),Page(),wide,all)==Unknown,
+            "a half-drawn window is looked at again");
+        Check(RenderFallback.Judge(Fill(white),Mark(Fill(paper),1024,199,ink),wide,all)==Unknown &&
+            RenderFallback.Judge(Fill(white),Mark(Fill(paper),1024,1200,ink&0xFFFFFF),wide,all)==Unknown &&
+            RenderFallback.Judge(Fill(ink&0xFFFFFF),Fill(ink),wide,all)==Unknown,
+            "nearly empty, transparent and same-colour content is not called blank");
+        Check(RenderFallback.Judge(null,Page(),wide,all)==Unknown && RenderFallback.Judge(Fill(white),null,wide,all)==Unknown &&
+            RenderFallback.Judge(Fill(white),new int[8],wide,all)==Unknown && RenderFallback.Judge(Fill(white),Page(),63,all)==Unknown &&
+            RenderFallback.Judge(Fill(white),Page(),wide,new bool[4])==Unknown,
+            "missing or mismatched captures decide nothing");
+        var tracker=new RenderFallback.Tracker();
+        Check(!tracker.Next(Blank) && !tracker.Next(Blank) && !tracker.Next(Unknown) && !tracker.Next(Blank) && !tracker.Next(Blank) &&
+            tracker.Next(Blank) && tracker.Done && !tracker.Next(Blank),
+            "three blank looks in a row switch to software rendering once");
+        tracker=new RenderFallback.Tracker();
+        Check(!tracker.Next(Blank) && !tracker.Next(Blank) && !tracker.Next(Drawn) && tracker.Done &&
+            !tracker.Next(Blank) && !tracker.Next(Blank) && !tracker.Next(Blank),
+            "a slow first frame keeps hardware rendering");
+        tracker=new RenderFallback.Tracker();
+        for (int i=1;i<RenderFallback.Tracker.MaxLooks;i++) tracker.Next(Unknown);
+        Check(!tracker.Resting && !tracker.Next(Unknown) && tracker.Resting && !tracker.Done &&
+            !tracker.Next(Blank) && !tracker.Next(Blank) && !tracker.Next(Blank),
+            "a window that stays covered stops being checked after a minute");
+        tracker.Renew();
+        Check(!tracker.Resting && !tracker.Next(Blank) && !tracker.Next(Blank) && tracker.Next(Blank) && tracker.Done,
+            "a covered window is checked again when it is next used");
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -321,6 +370,25 @@ internal static partial class Smoke
             } finally { clipboardWindow.Close(); }
             return;
         }
+        // Explicit live test only. It needs a real window on top of the desktop.
+        if (args.Length==1 && args[0]=="--render-fallback") {
+            var shown=FreshWindow().Window;
+            shown.Topmost=true;
+            shown.ShowActivated=false;
+            try {
+                RenderFallback.Watch(shown);
+                shown.Show();
+                var verdict=RenderFallback.Verdict.Unknown;
+                var timer=Stopwatch.StartNew();
+                while (verdict!=RenderFallback.Verdict.Drawn && timer.ElapsedMilliseconds<8000) {
+                    await Task.Delay(100);
+                    verdict=RenderFallback.Look(shown);
+                }
+                Check(verdict==RenderFallback.Verdict.Drawn,"live window content on screen after "+timer.ElapsedMilliseconds+
+                    " ms with "+RenderFallback.Mode+" rendering ("+RenderFallback.Detail+")");
+            } finally { shown.Close(); }
+            return;
+        }
         if (args.Length==2 && args[0]=="--assist-window") {
             await ControlPanelUi(Path.GetFullPath(args[1]));
             return;
@@ -398,6 +466,7 @@ internal static partial class Smoke
         await ObservationPipeTests.Run();
         await CheckFeatures();
         CheckEscape();
+        CheckRenderFallback();
         await CheckMcp();
         await DesktopChecks();
         await CreationChecks();
