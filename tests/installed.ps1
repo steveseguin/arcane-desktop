@@ -7,6 +7,19 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+# The Windows file picker is driven with window messages. UI Automation does not always expose its controls.
+Add-Type -Namespace Arcane -Name Picker -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string title);
+[DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, string l);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+public static IntPtr FileName(IntPtr dialog) {
+    IntPtr box = GetDlgItem(dialog, 1148);
+    if (box == IntPtr.Zero) return IntPtr.Zero;
+    IntPtr combo = FindWindowEx(box, IntPtr.Zero, "ComboBox", null);
+    return combo == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(combo, IntPtr.Zero, "Edit", null);
+}
+'@
 $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Arcane Desktop.lnk'
 $app = (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath
 if ($app -ne "$env:LOCALAPPDATA\Programs\Arcane Desktop\ArcaneDesktop.exe") {
@@ -86,11 +99,13 @@ try {
         Invoke-ArcaneButton 'Model'
         $picker = Wait-ArcaneControl {
             $d = $window.FindFirst([TreeScope]::Descendants, $dialogFilter)
-            if ($d -and (Find-ArcaneElement '1148' $d ([ControlType]::Edit))) { $d }
+            if ($d) {
+                $h = [IntPtr]$d.Current.NativeWindowHandle
+                if ([Arcane.Picker]::FileName($h) -ne [IntPtr]::Zero -and [Arcane.Picker]::GetDlgItem($h, 1) -ne [IntPtr]::Zero) { $h }
+            }
         } 'GGUF file picker' 15
-        $file = Find-ArcaneElement '1148' $picker ([ControlType]::Edit)
-        $file.GetCurrentPattern([ValuePattern]::Pattern).SetValue($path)
-        Invoke-ArcaneButton '1' $picker
+        $null = [Arcane.Picker]::SendMessage([Arcane.Picker]::FileName($picker), 0x000C, [IntPtr]::Zero, $path)   # WM_SETTEXT
+        $null = [Arcane.Picker]::PostMessage([Arcane.Picker]::GetDlgItem($picker, 1), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)   # BM_CLICK on Open
         $null = Wait-ArcaneControl {
             (Find-ArcaneElement 'Status').Current.Name -eq 'Ready' -and
                 (Find-ArcaneElement 'ModelName').Current.Name -eq [IO.Path]::GetFileNameWithoutExtension($path)
