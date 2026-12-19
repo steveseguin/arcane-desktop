@@ -82,6 +82,7 @@ internal static partial class Smoke
     {
         if (args.Length > 1 && args[0] == "--model") return VisionFixture(args);
         if (args.Length==2 && args[0]=="--mcp-test-adapter") return McpAdapter.MainLoop(args[1]);
+        if (args.Length>0 && args[0]=="--observation-pipe-child") return ObservationPipeTests.Child(args);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         int result = 1;
         app.Dispatcher.InvokeAsync(async () => {
@@ -251,6 +252,10 @@ internal static partial class Smoke
 
     static async Task Run(string[] args)
     {
+        if (args.Length==2 && (args[0]=="--observe-window" || args[0]=="--observe-browser")) {
+            await ObservationUi(Path.GetFullPath(args[1]),args[0]=="--observe-browser");
+            return;
+        }
         if (args.Length==2 && args[0]=="--first-chat") { await FirstChat(args[1]); return; }
         if ((args.Length==3 || args.Length==4) && (args[0]=="--host" || args[0]=="--host-webrtc")) {
             await QuickPair(args[0]=="--host-webrtc",args[1],args[2],args.Length==4 ? args[3] : null);
@@ -307,6 +312,8 @@ internal static partial class Smoke
         if (args.Length==5 && args[0]=="--ssapp") { await SocialApp(args[1],args[2],args[3],args[4]); return; }
         if (args.Length == 2 && args[0] == "--server") { await ServerCheck(args[1]); return; }
         if (args.Length == 1 && args[0]=="--voice-check") { await VoiceCheck(); return; }
+        await ObservationSessionTests.Run();
+        await ObservationPipeTests.Run();
         await CheckFeatures();
         CheckEscape();
         await CheckMcp();

@@ -45,7 +45,7 @@ namespace ArcaneDesktop
             var list=new List<WindowView>();
             EnumWindows((h,d)=>{
                 if (IsWindowVisible(h) && !IsIconic(h)) {
-                    var name=new StringBuilder(200);
+                    var name=new StringBuilder(4096);
                     if (GetWindowText(h,name,name.Capacity)>0) {
                         var view=new WindowView(h,name.ToString());
                         if (view.owner!=self && view.title!="Program Manager") list.Add(view);
@@ -60,6 +60,23 @@ namespace ArcaneDesktop
         {
             if (owner==0 || GetWindowThreadProcessId(handle,out uint current)==0 || owner!=current ||
                 !IsWindowVisible(handle) || IsIconic(handle)) throw new IOException("The selected window is closed or minimized.");
+        }
+
+        public string ObservationLabel => $"#{handle.ToInt64():X}  {title}";
+
+        internal void VerifyObservation()
+        {
+            Verify();
+            var current=new StringBuilder(4096);
+            if (GetWindowText(handle,current,current.Capacity)==0 || current.ToString()!=title)
+                throw new IOException("The selected window changed. List windows again.");
+        }
+
+        internal string[] ObservationArguments()
+        {
+            VerifyObservation();
+            return new[]{"--hwnd",unchecked((uint)handle.ToInt64()).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "--pid",owner.ToString(System.Globalization.CultureInfo.InvariantCulture)};
         }
 
         internal BitmapSource Capture()

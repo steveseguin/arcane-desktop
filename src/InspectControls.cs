@@ -1,0 +1,217 @@
+using System;
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+
+namespace ArcaneDesktop
+{
+    internal sealed partial class ChatWindow
+    {
+        // An explicit choice for this Desktop instance only. No PATH lookup or auto-start.
+        internal string ObserverProgram;
+        internal Task ObserverShutdown { get; private set; }=Task.CompletedTask;
+
+        sealed class ControlRow
+        {
+            internal readonly int Id;
+            readonly string label;
+            internal ControlRow(ObservedControl item)
+            {
+                Id=item.Id;
+                string state=item.Checked=="true" ? " · checked" : item.Checked=="false" ? " · unchecked" :
+                    item.Checked=="mixed" ? " · mixed" : "";
+                if (item.Selected.HasValue) state+=item.Selected.Value ? " · selected" : " · unselected";
+                if (item.Disabled) state+=" · disabled";
+                // Treat window labels as plain text, never UI markup or instructions.
+                label=Regex.Replace(item.Role+state+"   "+item.Name,@"[\p{Cc}\p{Cf}]"," ");
+            }
+            public override string ToString() => label;
+        }
+
+        void InspectControls(AppPages ui,Action home)
+        {
+            var page=new StackPanel {Name="InspectControls"};
+            ui.Show("Inspect controls",page,home);
+            var status=AppHint(page,"");
+            status.Name="ObservationStatus";
+            status.Visibility=Visibility.Collapsed;
+            status.IsVisibleChanged+=(_,e)=>{ if (status.IsVisible) status.BringIntoView(); };
+            var setup=new StackPanel();
+            page.Children.Add(setup);
+            setup.Children.Add(new TextBlock {Text="Read a window or browser tab",FontSize=16,
+                FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,12,0,0)});
+            AppHint(setup,"Inspect visible labels and states on this PC. Labels may contain personal information. Nothing goes to chat or a model.");
+            var path=AppHint(setup,ObserverProgram ?? "Select ArcaneObserver.exe from a trusted observer pack. It runs with your Windows permissions.");
+            var choose=AppAction(setup,"Choose observer…",primary:ObserverProgram==null);
+            choose.Name="ChooseObserver";
+            var targets=new StackPanel {IsEnabled=ObserverProgram!=null,Margin=new Thickness(0,12,0,0),
+                Visibility=ObserverProgram==null ? Visibility.Collapsed : Visibility.Visible};
+            setup.Children.Add(targets);
+            choose.Click+=(_,e)=>{
+                var picker=new Microsoft.Win32.OpenFileDialog {
+                    Title="Choose a trusted local observer",Filter="Arcane observer|ArcaneObserver.exe",
+                    CheckFileExists=true,Multiselect=false
+                };
+                if (picker.ShowDialog(ui.Dialog)!=true) return;
+                if (!string.Equals(Path.GetFileName(picker.FileName),"ArcaneObserver.exe",StringComparison.OrdinalIgnoreCase)) {
+                    targets.IsEnabled=false;
+                    targets.Visibility=Visibility.Collapsed;
+                    ObserverProgram=null;
+                    path.Text="Choose the ArcaneObserver.exe application.";
+                    return;
+                }
+                path.Text=ObserverProgram=picker.FileName;
+                choose.Style=(Style)Window.FindResource(typeof(Button));
+                targets.IsEnabled=true;
+                targets.Visibility=Visibility.Visible;
+            };
+
+            var browser=AppAction(targets,"Open temporary browser");
+            browser.Name="InspectBrowser";
+            AppHint(targets,"Or list open windows and select one to read.");
+            var windows=new ComboBox {Name="InspectWindows",Height=34,Padding=new Thickness(6),
+                DisplayMemberPath=nameof(WindowView.ObservationLabel)};
+            AutomationProperties.SetName(windows,"Window to inspect");
+            targets.Children.Add(windows);
+            var windowButtons=new WrapPanel();
+            targets.Children.Add(windowButtons);
+            var list=AppAction(windowButtons,"List windows");
+            list.Name="ListWindows";
+            var inspect=AppAction(windowButtons,"Read window",primary:true);
+            inspect.Name="InspectWindow";
+            inspect.IsEnabled=false;
+            windows.SelectionChanged+=(_,e)=>inspect.IsEnabled=windows.SelectedItem is WindowView;
+            list.Click+=(_,e)=>{
+                windows.SelectedIndex=-1;
+                windows.ItemsSource=WindowView.Choices();
+                windows.IsDropDownOpen=windows.Items.Count>0;
+                if (windows.Items.Count==0) {
+                    status.Visibility=Visibility.Visible;
+                    status.Text="No other windows found. Open or restore a window, then list again.";
+                }
+            };
+
+            var live=new StackPanel {Visibility=Visibility.Collapsed};
+            page.Children.Add(live);
+            var scope=AppHint(live,"");
+            var buttons=new WrapPanel();
+            live.Children.Add(buttons);
+            var refresh=AppAction(buttons,"Read controls",primary:true);
+            refresh.Name="ReadControls";
+            var read=AppAction(buttons,"Read selected");
+            read.Name="ReadSelected";
+            var rows=new ObservableCollection<ControlRow>();
+            var controls=new ListBox {Name="ControlRows",ItemsSource=rows,Height=238,Margin=new Thickness(0,9,0,0)};
+            AutomationProperties.SetName(controls,"Observed controls");
+            live.Children.Add(controls);
+            var stop=AppAction(ui.Actions,"Stop");
+            stop.Name="StopInspector";
+            stop.Visibility=Visibility.Collapsed;
+
+            ObservationSession current=null;
+            WindowView selectedWindow=null;
+            bool detached=false;
+            void Reading(bool busy) {
+                controls.IsEnabled=refresh.IsEnabled=!busy;
+                read.IsEnabled=!busy && controls.SelectedIndex>=0;
+            }
+            controls.SelectionChanged+=(_,e)=>read.IsEnabled=controls.IsEnabled && controls.SelectedIndex>=0;
+
+            const string stopped="Stopped. The observed labels have been cleared.";
+            async Task Stop(string message) {
+                var previous=current;
+                if (previous==null) return;
+                current=null; // Invalidate pending results before awaiting shutdown.
+                rows.Clear();
+                scope.Text="";
+                selectedWindow=null;
+                live.Visibility=stop.Visibility=Visibility.Collapsed;
+                windows.ItemsSource=null;
+                status.Text="Closing observer…";
+                try {
+                    ObserverShutdown=previous.CloseAsync();
+                    await ObserverShutdown;
+                }
+                catch (IOException) { message="Could not confirm shutdown. Check the observer before restarting."; }
+                if (detached) return;
+                setup.Visibility=Visibility.Visible;
+                status.Text=message;
+                ui.Interrupt=null;
+            }
+
+            async Task Observe(bool start,bool openBrowser=false,ControlRow selected=null) {
+                if (detached || (start && current!=null) || (!start && current==null)) return;
+                var session=current;
+                try {
+                    status.Visibility=Visibility.Visible;
+                    Reading(true);
+                    var timer=Stopwatch.StartNew();
+                    if (start) {
+                        if (!ObserverShutdown.IsCompleted) {
+                            status.Text="The previous observer is closing. Please try again in a moment.";
+                            return;
+                        }
+                        var window=windows.SelectedItem as WindowView;
+                        if (!openBrowser && window==null) return;
+                        var args=openBrowser ? new[]{"--browser"} : window.ObservationArguments();
+                        var pipe=new ObservationPipe(ObserverProgram,args);
+                        session=current=new ObservationSession(openBrowser ? "browser" : "window",pipe.ExchangeAsync,pipe.CloseAsync);
+                        selectedWindow=openBrowser ? null : window;
+                        pipe.Disconnected+=()=>ui.Dialog.Dispatcher.InvokeAsync(async ()=>{
+                            if (current==session) await Stop("The observer disconnected. Start a new session.");
+                        });
+                        ui.Interrupt=async ()=>await Stop(stopped);
+                        stop.Visibility=Visibility.Visible;
+                        setup.Visibility=Visibility.Collapsed;
+                        status.Text="Starting observer…";
+                        scope.Text=openBrowser ? "Temporary browser · Stopping, leaving this page or a failed read closes the browser. Save your work first." :
+                            "Window · "+window.ObservationLabel;
+                        await session.StartAsync(ui.Closed);
+                        if (current!=session) return;
+                        live.Visibility=Visibility.Visible;
+                        if (openBrowser) {
+                            status.Text="Open a site in the first tab, then choose Read controls. Inspection stays on that document.";
+                            return;
+                        }
+                    }
+                    selectedWindow?.VerifyObservation();
+                    status.Text="Reading…";
+                    if (selected!=null) {
+                        int index=rows.IndexOf(selected);
+                        var next=await session.ReadAsync(selected.Id,ui.Closed);
+                        if (current!=session) return;
+                        selectedWindow?.VerifyObservation();
+                        rows[index]=new ControlRow(next);
+                        controls.SelectedIndex=index;
+                    } else {
+                        var scene=await session.SceneAsync(ui.Closed);
+                        if (current!=session) return;
+                        selectedWindow?.VerifyObservation();
+                        var items=new ControlRow[scene.Count];
+                        for (int i=0;i<items.Length;i++) items[i]=new ControlRow(scene[i]);
+                        rows=new ObservableCollection<ControlRow>(items);
+                        controls.ItemsSource=rows;
+                    }
+                    status.Text=(selected==null ? rows.Count+" items" : "Selected item refreshed")+
+                        " · "+timer.Elapsed.TotalMilliseconds.ToString("0.#")+" ms";
+                } catch (Exception) {
+                    if (current!=session) return;
+                    if (session==null) status.Text="Check the observer file and select an available target.";
+                    else await Stop("Inspection ended. Check the observer and target, then start a new session.");
+                } finally { if (current==session && session!=null) Reading(false); }
+            }
+            browser.Click+=async (_,e)=>await Observe(true,true);
+            inspect.Click+=async (_,e)=>await Observe(true);
+            refresh.Click+=async (_,e)=>await Observe(false);
+            read.Click+=async (_,e)=>{ if (controls.SelectedItem is ControlRow row) await Observe(false,selected:row); };
+            stop.Click+=async (_,e)=>await Stop(stopped);
+            // Revoke on Back and close before a waiting StartAsync can continue.
+            ui.PageLeaving=()=>{ detached=true; _=Stop(""); };
+        }
+    }
+}

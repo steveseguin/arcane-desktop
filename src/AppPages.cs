@@ -25,6 +25,7 @@ namespace ArcaneDesktop
             internal Func<bool> HasDraft;
             internal bool Sending;
             internal Action Interrupt;
+            internal Action PageLeaving;
             internal Func<bool> LeaveAgents;
             Action previous;
             internal bool Busy { get => !root.IsEnabled; set => root.IsEnabled=!value; }
@@ -35,7 +36,7 @@ namespace ArcaneDesktop
                 root.Background=Dialog.Background;
                 var lifetime=new CancellationTokenSource();
                 Closed=lifetime.Token;
-                Dialog.Closed+=(_,e)=>{ lifetime.Cancel(); lifetime.Dispose(); };
+                Dialog.Closed+=(_,e)=>{ LeavePage(); lifetime.Cancel(); lifetime.Dispose(); };
                 Dialog.Closing+=(_,e)=>e.Cancel=Sending || !Leave() || LeaveAgents?.Invoke()==false;
                 Dialog.Content=root;
                 var top=new DockPanel {Margin=new Thickness(20,16,20,6)};
@@ -67,7 +68,14 @@ namespace ArcaneDesktop
                 MessageBox.Show(Dialog,"Discard your unsent text?","Leave this screen",
                     MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)==MessageBoxResult.OK;
 
+            void LeavePage() {
+                var leave=PageLeaving;
+                PageLeaving=null;
+                leave?.Invoke();
+            }
+
             internal void Show(string title,StackPanel page,Action goBack=null,FrameworkElement tabs=null) {
+                LeavePage();
                 previous=goBack;
                 HasDraft=null;
                 Interrupt=null;

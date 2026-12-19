@@ -187,6 +187,13 @@ internal static partial class Smoke
         var viewport=pageRoot.Children.OfType<ScrollViewer>().Single();
         Button Find(string name) => (Button)LogicalTreeHelper.FindLogicalNode(dialog,name);
         void Click(string name) => Find(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Click("OpenInspector");
+        dialog.UpdateLayout();
+        Check(!Find("ListWindows").IsEnabled && !Find("InspectBrowser").IsEnabled &&
+            !Find("StopInspector").IsVisible && Find("ChooseObserver").IsEnabled && chat.ObserverProgram==null,
+            "inspection is inactive until an observer is explicitly chosen");
+        Snapshot(dialog,"apps-inspector",420,390);
+        Click("AppsBack");
         Click("OpenAgents");
         ((Expander)LogicalTreeHelper.FindLogicalNode(dialog,"AgentManual")).IsExpanded=true;
         ((Expander)LogicalTreeHelper.FindLogicalNode(dialog,"AgentPaths")).IsExpanded=true;

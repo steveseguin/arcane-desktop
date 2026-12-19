@@ -132,6 +132,8 @@ namespace ArcaneDesktop
                 add.Foreground=Brush("Violet");
                 AppEntry(panel,"Agents",Sharing?.Stopped==false ? "Sharing this PC’s AI" : "Pair computers, share AI or message an agent.","\uE716",
                     ()=>AgentPage(ui,Home)).Name="OpenAgents";
+                AppEntry(panel,"Inspect controls","Read labels and states in one window or temporary browser.","\uE890",
+                    ()=>InspectControls(ui,Home),"Local").Name="OpenInspector";
                 panel.Children.Add(new TextBlock {Text="Use in chat",FontSize=16,FontWeight=FontWeights.SemiBold,
                     Margin=new Thickness(0,14,0,0)});
                 AppHint(panel,"Enable an app, then mention its name in chat or by voice.");

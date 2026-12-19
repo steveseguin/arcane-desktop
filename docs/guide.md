@@ -6,6 +6,19 @@ On Windows 0.9.0 and later, **Apps** opens a directory. **Agents** lets you [mes
 
 In Windows preview 0.9.0, keep your Arcane conversation beside your work with the pin at the top right. Pinning keeps the same model, chat and draft. Click the pin again to return. Ctrl+Alt+Space works inside Desktop. To bring it forward from another app, enable the shortcut in **Advanced → Local services → Desktop** and save.
 
+## Inspect controls locally
+
+The Windows source build includes **Apps → Inspect controls**. This preview requires a separate, trusted Windows observer pack. It works without a chat model. The released installer does not include the pack.
+
+1. Choose **Choose observer…** and select the pack's `ArcaneObserver.exe`. Keep the rest of its folder intact. This program runs with your Windows permissions. Desktop remembers the path only until you exit.
+2. For a desktop app, choose **List windows**, select a visible window, then **Read window**. For a website, choose **Open temporary browser**, navigate in its first tab, then choose **Read controls** in Desktop. The browser has its own temporary profile.
+3. Select a row and choose **Read selected** to check just that item. **Read controls** rebuilds the list. The time beside the result covers the request, including startup on the initial Windows read. Results are snapshots. Desktop does not poll in the background.
+4. Save your work before choosing **Stop**, pressing Esc, going Back or closing Apps. Ending inspection closes the temporary browser and clears the list. A failed read can also end inspection. A replacement document, extra tab, changed window title or unavailable control may require a fresh session.
+
+Inspection displays accessible names and states locally. Visible names may include sensitive text. The protocol omits protected controls and field values. It has no commands for clicking, typing or screenshots. It sends no labels to chat, a server or a model. Visiting a website still uses the network.
+
+To check a development build, run `.\build.ps1 -Test`. With the separate pack available, run `.\build\Smoke.exe --observe-window <path-to-ArcaneObserver.exe>` and `.\build\Smoke.exe --observe-browser <path-to-ArcaneObserver.exe>`. The tests use a disposable WPF window and the temporary browser's local introduction.
+
 ## Ask about SSNapp
 
 1. In SSNapp choose **File → Local AI / Automation**, enable the local API and restart SSNapp. In the same menu choose **Copy MCP Setup**.
