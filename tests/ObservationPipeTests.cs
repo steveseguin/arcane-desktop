@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.IO.MemoryMappedFiles;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,7 +19,7 @@ internal static class ObservationPipeTests
     internal static int Child(string[] args)
     {
         if (args.Length==2 && args[1]=="descendant") { Thread.Sleep(20000); return 0; }
-        if (args.Length!=4 || args[1]!=Quoted || args[2]!="" || Environment.GetEnvironmentVariable(Marker)!=null)
+        if (args.Length<4 || args[1]!=Quoted || args[2]!="" || Environment.GetEnvironmentVariable(Marker)!=null)
             return 1;
         using (var signal=args[3]=="" ? null : EventWaitHandle.OpenExisting(args[3]))
         using (var input=new StreamReader(Console.OpenStandardInput(),new UTF8Encoding(false,true),false))
@@ -42,7 +43,32 @@ internal static class ObservationPipeTests
                     case "\"extra\"": Write("{}\n{}\n"); break;
                     case "\"truncated\"": Write("{}"); return 0;
                     case "\"pid\"": Write(Process.GetCurrentProcess().Id+"\n"); break;
-                    case "\"stall\"": signal?.Set(); Thread.Sleep(20000); return 0;
+                    case "\"startup\"":
+                    case "\"stall\"":
+                        // Publish process IDs independently of stdout so the
+                        // parent can interrupt a reply that has not completed.
+                        using (var state=MemoryMappedFile.OpenExisting(args[3]+".state"))
+                        using (var helper=Process.Start(new ProcessStartInfo(Exe,Flag+" descendant")
+                            {UseShellExecute=false,CreateNoWindow=true})) {
+                            var temp=Environment.GetEnvironmentVariable("TEMP");
+                            if (temp!=Environment.GetEnvironmentVariable("TMP") ||
+                                !Path.GetFileName(temp).StartsWith("Arcane-",StringComparison.Ordinal)) return 2;
+                            var profile=Directory.CreateDirectory(Path.Combine(temp,"Profile","Default"));
+                            File.WriteAllText(Path.Combine(profile.FullName,"state"),"fixture");
+                            using (var writer=new BinaryWriter(state.CreateViewStream())) {
+                                writer.Write(Process.GetCurrentProcess().Id);
+                                writer.Write(helper.Id);
+                                writer.Write(temp);
+                            }
+                            Write("{"); // Partial response, no LF.
+                            signal.Set();
+                            if (line=="\"startup\"") {
+                                input.ReadLine();
+                                signal.Set(); // EOF allowed startup to continue after Stop.
+                            }
+                            else Thread.Sleep(20000); // Require forced cleanup.
+                        }
+                        return 0;
                     case "\"fork\"":
                         using (var child=Process.Start(new ProcessStartInfo(Exe,Flag+" descendant")
                             {UseShellExecute=false,CreateNoWindow=true})) Write(child.Id+"\n");
@@ -68,6 +94,46 @@ internal static class ObservationPipeTests
             await Fails<T>(pipe.ExchangeAsync(request,CancellationToken.None));
             await Fails<ObjectDisposedException>(pipe.ExchangeAsync("{}",CancellationToken.None));
         } finally { await pipe.CloseAsync(); }
+    }
+
+    static async Task Interrupt(bool startup,bool disconnect)
+    {
+        string name=@"Local\Arcane.Interrupt."+Guid.NewGuid().ToString("N");
+        using (var signal=new EventWaitHandle(false,EventResetMode.AutoReset,name))
+        using (var state=MemoryMappedFile.CreateNew(name+".state",4096))
+        using (var stop=new CancellationTokenSource()) {
+            var args=new[]{Flag,Quoted,"",name,"--browser"};
+            if (disconnect) args=new[]{Flag,Quoted,"",name,"--browser","--assist"};
+            var pipe=new ObservationPipe(Exe,args);
+            try {
+                if (!startup) await pipe.ExchangeAsync("\"pid\"",stop.Token);
+                var blocked=pipe.ExchangeAsync(startup ? "\"startup\"" : "\"stall\"",stop.Token);
+                if (!await Task.Run(()=>signal.WaitOne(5000)) || blocked.IsCompleted)
+                    throw new Exception("Observation did not pause mid-response.");
+                using (var reader=new BinaryReader(state.CreateViewStream()))
+                using (var child=Process.GetProcessById(reader.ReadInt32()))
+                using (var helper=Process.GetProcessById(reader.ReadInt32())) {
+                    string temp=reader.ReadString();
+                    if (!File.Exists(Path.Combine(temp,"Profile","Default","state")))
+                        throw new Exception("Missing fixture profile.");
+                    await Fails<InvalidOperationException>(pipe.ExchangeAsync("{}",stop.Token));
+                    if (disconnect) {
+                        if (!string.Equals(child.MainModule.FileName,Exe,StringComparison.OrdinalIgnoreCase))
+                            throw new Exception("Unexpected observation fixture process.");
+                        child.Kill();
+                        await Fails<IOException>(blocked);
+                    } else {
+                        stop.Cancel();
+                        await Fails<OperationCanceledException>(blocked);
+                    }
+                    await pipe.CloseAsync();
+                    if (!child.HasExited || !await Task.Run(()=>helper.WaitForExit(1500)) || Directory.Exists(temp))
+                        throw new Exception("Interrupted observation left a process or browser profile.");
+                    if (startup && signal.WaitOne(0)) throw new Exception("Cancelled browser startup continued.");
+                    await Fails<ObjectDisposedException>(pipe.ExchangeAsync("{}",CancellationToken.None));
+                }
+            } finally { await pipe.CloseAsync(); }
+        }
     }
 
     internal static async Task Run()
@@ -102,20 +168,6 @@ internal static class ObservationPipeTests
 
             pipe=Open(name);
             try {
-                using (var stop=new CancellationTokenSource())
-                using (var child=Process.GetProcessById(int.Parse(await pipe.ExchangeAsync("\"pid\"",token)))) {
-                    var blocked=pipe.ExchangeAsync("\"stall\"",stop.Token);
-                    if (!await Task.Run(()=>signal.WaitOne(5000))) throw new Exception("Observation never started.");
-                    await Fails<InvalidOperationException>(pipe.ExchangeAsync("{}",token));
-                    stop.Cancel();
-                    await Fails<OperationCanceledException>(blocked);
-                    if (!child.HasExited) throw new Exception("Cancelled observation child survived.");
-                    await Fails<ObjectDisposedException>(pipe.ExchangeAsync("{}",token));
-                }
-            } finally { await pipe.CloseAsync(); }
-
-            pipe=Open(name);
-            try {
                 using (var descendant=Process.GetProcessById(int.Parse(await pipe.ExchangeAsync("\"fork\"",token)))) {
                     signal.Set(); // The idle runtime exits, leaving its descendant holding inherited pipes.
                     if (!await Task.Run(()=>descendant.WaitForExit(5000)))
@@ -124,6 +176,9 @@ internal static class ObservationPipeTests
                 }
             } finally { await pipe.CloseAsync(); }
         }
+        await Interrupt(startup:true,disconnect:false);
+        await Interrupt(startup:false,disconnect:false);
+        await Interrupt(startup:false,disconnect:true);
         await Reject<InvalidDataException>(max+"x");
         await Reject<InvalidDataException>("{}\n{}");
         await Reject<InvalidDataException>("\"\uD800\"");

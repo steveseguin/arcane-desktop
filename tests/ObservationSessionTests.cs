@@ -177,9 +177,56 @@ internal static class ObservationSessionTests
         }
     }
 
+    static async Task Approvals()
+    {
+        var hello=Reply(1,new {version=2,kind="window",operations=new[]{"scene","read","apply"}});
+        await Rejected(new Pipe("window",hello).Session.StartAsync(None),"implicit upgrade");
+        await Rejected(new Pipe("window",Hello("window")).Session.StartAssistedAsync(None),"implicit downgrade");
+        foreach (string state in new[]{"cancel","stale","invalid","unconsumed","consumed"}) {
+            var wait=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pipe=new Pipe("window",hello,Scene()) {Next=()=>wait.Task};
+            var session=pipe.Session;
+            await session.StartAssistedAsync(None);
+            var scene=await session.SceneAsync(None);
+            var change=ControlRequest.Resolve("Turn it on",scene.Single(),scene);
+            if (state=="stale") {
+                wait.SetResult(Scene(3));
+                await session.SceneAsync(None);
+                await Rejected(session.ApplyAsync(change,None),"expired scene");
+                Check(pipe.Requests.Count==3,"no stale write reached pipe");
+                continue;
+            }
+            var pending=session.ApplyAsync(change,None);
+            var command=Json.Map(Json.Read(pipe.Requests.Last()));
+            Check(Json.Str(command,"op")=="apply" && Equals(Json.Get(command,"id"),7) &&
+                  Equals(Json.Get(command,"value"),true),"exact reviewed effect");
+            using (var approval=EventWaitHandle.OpenExisting(@"Local\ArcaneAssist-"+Json.Str(command,"permit"))) {
+                using (var prepare=EventWaitHandle.OpenExisting(@"Local\ArcanePrepare-"+Json.Str(command,"permit"))) {
+                    if (state=="consumed") Check(prepare.WaitOne(0) && !prepare.WaitOne(0),"one preflight");
+                }
+                if (state=="cancel") {
+                    await session.CloseAsync();
+                    Check(!approval.WaitOne(0),"approval revoked on Stop");
+                    wait.TrySetResult(Reply(3,new {status="verified"}));
+                    await Cancelled(pending);
+                } else {
+                    if (state=="consumed") Check(approval.WaitOne(0) && !approval.WaitOne(0),"single use");
+                    wait.SetResult(Reply(3,new {status=state=="invalid" ? "ok" : "verified"}));
+                    if (state=="consumed") {
+                        Check(await pending=="verified","approved result");
+                        await Rejected(session.ApplyAsync(change,None),"repeat");
+                    } else await Rejected(pending,state);
+                }
+            }
+            Check(pipe.Requests.Count==3 && pipe.Closes==1,"no replay after one dispatch");
+        }
+        Console.WriteLine("PASS exact approval, revocation, invalid replies and no replay");
+    }
+
     internal static async Task Run()
     {
         await ReadOnly();
+        await Approvals();
         await InvalidReplies();
         await Interrupt(false);
         await Interrupt(true);

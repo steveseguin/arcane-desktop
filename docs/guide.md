@@ -12,12 +12,30 @@ The Windows source build includes **Apps → Inspect controls**. This preview re
 
 1. Choose **Choose observer…** and select the pack's `ArcaneObserver.exe`. Keep the rest of its folder intact. This program runs with your Windows permissions. Desktop remembers the path only until you exit.
 2. For a desktop app, choose **List windows**, select a visible window, then **Read window**. For a website, choose **Open temporary browser**, navigate in its first tab, then choose **Read controls** in Desktop. The browser has its own temporary profile.
-3. Select a row and choose **Read selected** to check just that item. **Read controls** rebuilds the list. The time beside the result covers the request, including startup on the initial Windows read. Results are snapshots. Desktop does not poll in the background.
+3. In read-only mode, select a row and choose **Read selected** to check just that item. **Read controls** rebuilds the list. The time beside the result covers the request, including startup on the initial Windows read. Results are snapshots. Desktop does not poll in the background.
 4. Save your work before choosing **Stop**, pressing Esc, going Back or closing Apps. Ending inspection closes the temporary browser and clears the list. A failed read can also end inspection. A replacement document, extra tab, changed window title or unavailable control may require a fresh session.
 
-Inspection displays accessible names and states locally. Visible names may include sensitive text. The protocol omits protected controls and field values. It has no commands for clicking, typing or screenshots. It sends no labels to chat, a server or a model. Visiting a website still uses the network.
+Inspection displays accessible names and states locally. Visible names may include sensitive text. The default read-only protocol omits protected controls and field values. It has no commands for clicking, typing or screenshots. Visiting a website still uses the network.
 
 To check a development build, run `.\build.ps1 -Test`. With the separate pack available, run `.\build\Smoke.exe --observe-window <path-to-ArcaneObserver.exe>` and `.\build\Smoke.exe --observe-browser <path-to-ArcaneObserver.exe>`. The tests use a disposable WPF window and the temporary browser's local introduction.
+
+### Review one change
+
+Before starting, turn on **Review individual changes**. Select a named checkbox or an empty plain text field. Type a short English request such as “Turn it on”, “Is it still on?” or “Set Workspace name to Studio” using the field's actual name. Choose **Review**. **Dictate** uses the local Whisper pack and prefers Tiny English when installed. The final transcript appears for review. Check spelling and capitalization. You can edit the command and review it again.
+
+Questions read the current state. For changes, check the effect and choose **Approve once** or **Discard**. The review expires after 30 seconds. A confirmed change has three seconds to start. Edits, selection changes and fresh reads discard the proposal. This mode refreshes the whole list for each inspection. It refuses ambiguous names and does not replace existing text. Changes can trigger actions in the target app. Stop revokes pending permission, but input already delivered can have effects. If verification fails, check the target before trying again.
+
+**Speaker commands** offers the same review steps for mute, unmute and absolute speaker volume. It needs no observer or chat model. **Speak results on this PC** uses local speech. The speaker setting affects whether you can hear the response.
+
+The optional development checks are `.\build\Smoke.exe --assist-window <path-to-ArcaneObserver.exe>` on a disposable window and `.\build\Smoke.exe --control-speech-en` with installed Piper and Whisper packs. The speech check synthesizes test phrases in memory with no microphone or playback.
+
+When a chat answer is in progress, **Inspect** opens a separate window. Chat Stop and inspector Stop are independent. This route leaves chat settings and app configuration alone.
+
+### Ask a local model for a suggestion
+
+In a read-only session, expand **Find a control with a local model**. Supply the address of a trusted local Arcane service (`http://127.0.0.1:PORT`) and its loaded model or slot name. Enter a question, select a control and choose **Add selected** for each candidate. Review the list before sending. The service receives the question, candidate descriptions and matching instructions. It could log or relay that information. Do not include sensitive text.
+
+This optional preview needs a ready server with JSON schema support. It does not use the current chat, open a remote connection, attach screenshots or take any action. Desktop rechecks the suggested control. A new read clears the list. Choose **Stop** to end inspection.
 
 ## Ask about SSNapp
 

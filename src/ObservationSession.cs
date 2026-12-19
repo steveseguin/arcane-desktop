@@ -54,6 +54,7 @@ namespace ArcaneDesktop
         readonly CancellationTokenSource lifetime=new CancellationTokenSource();
         int sequence,revision;
         string document;
+        bool assisted;
         Dictionary<int,ObservedControl> controls=new Dictionary<int,ObservedControl>();
 
         internal ObservationSession(string kind,Func<string,CancellationToken,Task<string>> exchange,Func<Task> close)
@@ -64,13 +65,54 @@ namespace ArcaneDesktop
             this.close=new Lazy<Task>(close);
         }
 
-        internal Task StartAsync(CancellationToken token) =>
-            Request(token,requestId=>new {requestId,op="hello",version=1},result=>{
-                if (result.Count!=3 || !Equals(Json.Get(result,"version"),1) || Json.Str(result,"kind")!=kind ||
-                    !(Json.Get(result,"operations") is object[] ops) || !ops.SequenceEqual(new[]{"scene","read"}))
+        internal Task StartAsync(CancellationToken token) => Start(false,token);
+        internal Task StartAssistedAsync(CancellationToken token) => Start(true,token);
+
+        Task Start(bool assist,CancellationToken token) =>
+            Request(token,requestId=>new {requestId,op="hello",version=assist ? 2 : 1},result=>{
+                string[] allowed=assist ? new[]{"scene","read","apply"} : new[]{"scene","read"};
+                if (result.Count!=3 || !Equals(Json.Get(result,"version"),assist ? 2 : 1) || Json.Str(result,"kind")!=kind ||
+                    !(Json.Get(result,"operations") is object[] ops) || !ops.SequenceEqual(allowed))
                     throw new InvalidDataException();
+                assisted=assist;
                 return true;
             },hello:true);
+
+        // Only the one-shot confirmation handler calls this. The helper consumes
+        // the event after preflight. Stop invalidates even a queued dispatch.
+        internal async Task<string> ApplyAsync(ControlRequest change,CancellationToken token)
+        {
+            if (!assisted || change==null || change.IsRead) throw new InvalidOperationException();
+            string permit=Guid.NewGuid().ToString("N");
+            string name=@"Local\ArcaneAssist-"+permit;
+            long expires=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()+3000;
+            bool needsPreparation=kind=="window" || change.Text!=null;
+            using (var grant=new EventWaitHandle(true,EventResetMode.AutoReset,name,out bool created))
+            using (var prepare=new EventWaitHandle(needsPreparation,EventResetMode.AutoReset,@"Local\ArcanePrepare-"+permit,out bool fresh))
+            using (var revoke=CancellationTokenSource.CreateLinkedTokenSource(token,lifetime.Token)) {
+                if (!created || !fresh) throw new InvalidOperationException();
+                using (revoke.Token.Register(()=>{ grant.Reset(); prepare.Reset(); })) {
+                    return await Request(revoke.Token,requestId=>{
+                        int id=change.Target.Id;
+                        if (!controls.TryGetValue(id,out var node) || node!=change.Target)
+                            throw new InvalidDataException();
+                        controls.Clear();
+                        object value=change.Checked.HasValue ? (object)change.Checked.Value : change.Text;
+                        return new {requestId,op="apply",document,revision,id,value,permit,expires};
+                    },result=>{
+                        string status=Json.Str(result,"status");
+                        if (result.Count!=1 || (status!="verified" && status!="unchanged" &&
+                            status!="withheld" && status!="unknown")) throw new InvalidDataException();
+                        if (status!="unknown") {
+                            bool changed=status=="verified";
+                            if (grant.WaitOne(0)==changed || (needsPreparation && prepare.WaitOne(0)==changed))
+                                throw new InvalidDataException();
+                        }
+                        return status;
+                    }).ConfigureAwait(false);
+                }
+            }
+        }
 
         internal Task<IReadOnlyList<ObservedControl>> SceneAsync(CancellationToken token) =>
             Request(token,requestId=>new {requestId,op="scene"},AcceptScene);

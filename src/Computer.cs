@@ -2,12 +2,14 @@ using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
 
 namespace ArcaneDesktop
 {
-    // Only the composer calls this. There is no general purpose command runner.
+    // The composer owns media and URL actions. The inspector can call RunSpeakers
+    // for an absolute speaker setting without gaining access to those actions.
     internal sealed class Computer
     {
         internal string Description, Address;
@@ -71,19 +73,68 @@ namespace ArcaneDesktop
                     throw new InvalidOperationException("Windows did not respond to the media control.");
                 return "Sent “" + Description + "” to Windows. Your player must support media controls.";
             }
-            string feedback = null;
+            if (Delta==0) return RunSpeakers();
+            string feedback=null;
             WithSpeakers(audio => {
-                if (Mute.HasValue) {
-                    audio.SetMute(Mute.Value,IntPtr.Zero);
-                    feedback = Mute.Value ? "Speakers muted." : "Speakers unmuted.";
-                } else {
-                    audio.GetMasterVolumeLevelScalar(out float previous);
-                    int value = Percent ?? Math.Max(0,Math.Min(100,(int)Math.Round(previous*100) + Delta));
-                    audio.SetMasterVolumeLevelScalar(value/100f,IntPtr.Zero);
-                    feedback = "Speaker volume set to " + value + "%.";
-                }
+                audio.GetMasterVolumeLevelScalar(out float previous);
+                int value=Math.Max(0,Math.Min(100,(int)Math.Round(previous*100)+Delta));
+                audio.SetMasterVolumeLevelScalar(value/100f,IntPtr.Zero);
+                feedback="Speaker volume set to "+value+"%.";
             });
             return feedback;
+        }
+
+        internal string RunSpeakers(CancellationToken token=default(CancellationToken)) => RunSpeakers(WithSpeakers,token);
+
+        internal string RunSpeakers(Action<Action<IEndpointVolume>> withSpeakers,CancellationToken token=default(CancellationToken))
+        {
+            if (Address!=null || Media!=0 || Delta!=0 || Mute.HasValue==Percent.HasValue || Percent<0 || Percent>100)
+                throw new InvalidOperationException("Request mute, unmute or an exact speaker volume.");
+
+            bool attempted=false,verified=false;
+            try {
+                // Acquire once so a change of default device cannot redirect the write or readback.
+                token.ThrowIfCancellationRequested();
+                withSpeakers(audio=>{
+                    if (Mute.HasValue) {
+                        audio.GetMute(out bool before);
+                        token.ThrowIfCancellationRequested();
+                        if (before!=Mute.Value) {
+                            attempted=true;
+                            audio.SetMute(Mute.Value,IntPtr.Zero);
+                        }
+                        token.ThrowIfCancellationRequested();
+                        audio.GetMute(out bool after);
+                        verified=after==Mute.Value;
+                    } else {
+                        if (!AtVolume(audio,Percent.Value)) {
+                            token.ThrowIfCancellationRequested();
+                            attempted=true;
+                            audio.SetMasterVolumeLevelScalar(Percent.Value/100f,IntPtr.Zero);
+                        }
+                        token.ThrowIfCancellationRequested();
+                        verified=AtVolume(audio,Percent.Value);
+                    }
+                });
+            } catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception) {
+                // The setter itself can fail after applying the change. Never replay it.
+                verified=false;
+            }
+            if (!verified) return attempted ?
+                "I couldn't verify the speaker change. Check your Windows sound settings." :
+                "I couldn't confirm the speaker setting. I made no change.";
+            if (Mute.HasValue) return (attempted ? "Speakers " : "Speakers were already ")+(Mute.Value ? "muted." : "unmuted.");
+            return (attempted ? "Speaker volume set to " : "Speaker volume was already ")+Percent.Value+"%.";
+        }
+
+        static bool AtVolume(IEndpointVolume audio,int percent)
+        {
+            audio.GetMasterVolumeLevelScalar(out float level);
+            if (!(level>=0 && level<=1)) throw new InvalidOperationException("Invalid speaker volume.");
+            // Compare whole percentages without rounding a nonzero output down to silence.
+            return percent==0 || percent==100 ? level==percent/100f :
+                Math.Round(level*100f,MidpointRounding.AwayFromZero)==percent;
         }
 
         internal static void WithSpeakers(Action<IEndpointVolume> action)

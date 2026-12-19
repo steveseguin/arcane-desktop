@@ -145,6 +145,7 @@ namespace ArcaneDesktop
             Window.Closing += (_, e) => {
                 StopQuestions();
                 CloseCapture();
+                standaloneInspector?.Close();
                 if (installing && !exiting) {
                     e.Cancel = true;
                     ServicesPanel(true);
@@ -288,8 +289,7 @@ namespace ArcaneDesktop
             Prompt.ToolTip = "Shift+Enter for a new line";
             Button("Quick").Visibility = LocalChat ? Visibility.Visible : Visibility.Collapsed;
             Button("Quick").IsEnabled = !Busy;
-            Button("Apps").Visibility = AppsAllowed ? Visibility.Visible : Visibility.Collapsed;
-            Button("Apps").IsEnabled = !Busy;
+            RefreshApps();
             Button("Camera").IsEnabled = Button("Talk").IsEnabled = !Busy;
             Button("ShowWindow").Visibility=!Options.Raw && Caps.Images ? Visibility.Visible : Visibility.Collapsed;
             Button("ShowWindow").IsEnabled=!Busy;
@@ -481,7 +481,7 @@ namespace ArcaneDesktop
             if (AppsAllowed && pending.Count==0) {
                 foreach (string name in new List<string>(profiles.Keys)) {
                     if (!AppGuide.Requests(text,name) || enabledApps.Exists(a=>a.Name==name)) continue;
-                    AppLibrary(name).ShowDialog();
+                    ShowApps(name);
                     if (Busy || !enabledApps.Exists(a=>a.Name==name)) return;
                 }
             }

@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -20,11 +22,13 @@ namespace ArcaneDesktop
         static readonly Encoding Utf8=new UTF8Encoding(false,true);
         readonly object gate=new object();
         readonly ProcessStartInfo start;
+        readonly bool browser,assisted;
+        string browserTemp;
         Task started,drain,closing;
         Task<string> pending;
         Process child;
         SafeFileHandle job;
-        bool writing;
+        bool writing,receivedReply;
         internal event Action Disconnected;
 
         internal ObservationPipe(string executable,string[] arguments)
@@ -34,6 +38,8 @@ namespace ArcaneDesktop
                 throw new ArgumentException("Choose an installed executable by its full local path.");
             if (arguments==null || arguments.Any(s=>s==null || s.IndexOfAny(new[]{'\0','\r','\n'})>=0))
                 throw new ArgumentException("Invalid observation runtime arguments.");
+            browser=arguments.Contains("--browser");
+            assisted=arguments.Contains("--assist");
             string path=Path.GetFullPath(executable);
             start=new ProcessStartInfo {
                 FileName=path, WorkingDirectory=Path.GetDirectoryName(path),
@@ -63,6 +69,7 @@ namespace ArcaneDesktop
                     var reply=await work.ConfigureAwait(false);
                     lock (gate) {
                         CheckActive(token);
+                        receivedReply=true;
                         pending=null;
                     }
                     return reply;
@@ -143,6 +150,7 @@ namespace ArcaneDesktop
                 if (value!=null) start.EnvironmentVariables[key]=value;
             }
             start.EnvironmentVariables["PATH"]=Environment.SystemDirectory+";"+Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            if (browser) PrepareBrowserTemp();
             // As in Worker, avoid the implicit BOM on redirected Framework stdin.
             if (Console.InputEncoding.CodePage==65001 && Console.InputEncoding.GetPreamble().Length!=0)
                 Console.InputEncoding=new UTF8Encoding(false);
@@ -164,12 +172,69 @@ namespace ArcaneDesktop
             child.EnableRaisingEvents=true;
         }
 
+        // A killed Playwright driver cannot remove Chromium's temporary profile.
+        // Give each browser its own empty folder, including during startup.
+        void PrepareBrowserTemp()
+        {
+            string path=Path.Combine(Path.GetTempPath(),"Arcane-"+Guid.NewGuid().ToString("N"));
+            if (!Regex.IsMatch(path,@"^[A-Za-z]:\\") || new DriveInfo(path).DriveType==DriveType.Network ||
+                Path.GetFullPath(path)!=path) throw new IOException("Choose a local temporary directory.");
+            CheckParent(Directory.GetParent(path));
+            if (Directory.Exists(path)) throw new IOException("Temporary directory already exists.");
+            var access=new DirectorySecurity();
+            access.SetAccessRuleProtection(true,false);
+            using (var user=WindowsIdentity.GetCurrent())
+                access.AddAccessRule(new FileSystemAccessRule(user.User,FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
+            Directory.CreateDirectory(path,access);
+            browserTemp=path;
+            start.EnvironmentVariables["TEMP"]=start.EnvironmentVariables["TMP"]=path;
+        }
+
+        static void CheckParent(DirectoryInfo parent)
+        {
+            if (parent.Parent!=null) CheckParent(parent.Parent);
+            if ((parent.Attributes&FileAttributes.ReparsePoint)!=0)
+                throw new IOException("A temporary directory is redirected.");
+        }
+
+        // Only descend through ordinary directories. Delete a junction or
+        // symbolic link itself, never files at the other end of the link.
+        static void RemoveTree(DirectoryInfo folder)
+        {
+            if ((File.GetAttributes(folder.FullName)&FileAttributes.ReparsePoint)==0) {
+                foreach (var item in folder.EnumerateFileSystemInfos()) {
+                    if (Path.GetFullPath(item.FullName)!=item.FullName || Path.GetDirectoryName(item.FullName)!=folder.FullName)
+                        throw new IOException("Unexpected browser file location.");
+                    if (item is DirectoryInfo nested) RemoveTree(nested);
+                    else item.Delete();
+                }
+            }
+            folder.Delete();
+        }
+
+        void RemoveBrowserTemp()
+        {
+            // Job termination can briefly leave files open in exiting subprocesses.
+            for (int attempt=0;;attempt++) {
+                try {
+                    CheckParent(Directory.GetParent(browserTemp));
+                    RemoveTree(new DirectoryInfo(browserTemp));
+                    return;
+                } catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) {
+                    if (attempt==3) throw new IOException("Could not remove temporary browser data.");
+                    Thread.Sleep(80);
+                }
+            }
+        }
+
         internal Task CloseAsync()
         {
             lock (gate) {
                 if (closing==null) {
-                    // Never close/flush a writer concurrently with a blocked write.
-                    bool abort=writing;
+                    // Never flush a blocked writer. During browser startup the
+                    // driver can still launch Chromium before it sees stdin EOF.
+                    bool abort=writing || (browser && !receivedReply) || (assisted && pending!=null);
                     closing=ConfirmClose(Task.Run(()=>Shutdown(abort)));
                 }
                 return closing;
@@ -215,6 +280,7 @@ namespace ArcaneDesktop
                     child.Dispose();
                     if (!exited) throw new IOException("Observer shutdown was not confirmed.");
                 }
+                if (browserTemp!=null) RemoveBrowserTemp();
             }
         }
 

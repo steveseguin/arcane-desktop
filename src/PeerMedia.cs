@@ -82,8 +82,8 @@ namespace ArcaneDesktop
             }
         }
 
-        async Task<string> PeerWords(CancellationToken token) {
-            var transcript=new LiveTranscript(data=>speech.LiveWords(data,false,token),_=>{},token);
+        async Task<string> PeerWords(CancellationToken token,bool english=false) {
+            var transcript=new LiveTranscript(data=>speech.LiveWords(data,english,token),_=>{},token);
             var audio=await Task.Run(()=>Microphone.Listen(token,_=>{},true,transcript),token);
             if (audio==null || audio.Length==0) throw new IOException("No speech detected.");
             return await transcript.Finish(audio);

@@ -252,6 +252,13 @@ internal static partial class Smoke
 
     static async Task Run(string[] args)
     {
+        if (args.Length==2 && args[0]=="--assist-window") {
+            await ControlPanelUi(Path.GetFullPath(args[1]));
+            return;
+        }
+        if (args.Length==1 && (args[0]=="--control-speech" || args[0]=="--control-speech-en")) {
+            await ControlSpeech(args[0]=="--control-speech-en"); return;
+        }
         if (args.Length==2 && (args[0]=="--observe-window" || args[0]=="--observe-browser")) {
             await ObservationUi(Path.GetFullPath(args[1]),args[0]=="--observe-browser");
             return;
@@ -313,6 +320,10 @@ internal static partial class Smoke
         if (args.Length == 2 && args[0] == "--server") { await ServerCheck(args[1]); return; }
         if (args.Length == 1 && args[0]=="--voice-check") { await VoiceCheck(); return; }
         await ObservationSessionTests.Run();
+        ControlRequestTests.Run();
+        ControlSpeakerTests.Run();
+        await ControlBusyTests();
+        await ControlPreviewTests.Run();
         await ObservationPipeTests.Run();
         await CheckFeatures();
         CheckEscape();

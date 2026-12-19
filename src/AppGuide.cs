@@ -69,14 +69,49 @@ namespace ArcaneDesktop
         internal AppProfile EnabledApp(string name) => enabledApps.Find(a=>a.Name==name);
         string AppPath => Path.ChangeExtension(settings.ServicePath,".apps");
         bool AppsAllowed => !Options.Raw && !Options.Structured && Options.ToolText.Length==0;
+        Window standaloneInspector;
 
         void InitializeApps()
         {
-            Button("Apps").Click+=(_,e)=>AppLibrary().ShowDialog();
+            Button("Apps").Click+=(_,e)=>ShowApps();
             Button("StopQuestions").Click+=(_,e)=>StopQuestions();
             Button("ShowQuestions").Click+=(_,e)=>ShowQuestions();
             LoadApps();
             AppCount();
+        }
+
+        void RefreshApps()
+        {
+            if (!AppsAllowed) standaloneInspector?.Close();
+            var apps=Button("Apps");
+            apps.Visibility=AppsAllowed ? Visibility.Visible : Visibility.Collapsed;
+            apps.IsEnabled=AppsAllowed;
+            if (Busy || standaloneInspector!=null) {
+                apps.Content="Inspect";
+                apps.ToolTip="Inspect controls";
+            } else {
+                AppCount();
+                apps.ToolTip="Connect apps or message agents";
+            }
+        }
+
+        void ShowApps(string initial=null)
+        {
+            if (!AppsAllowed) return;
+            if (standaloneInspector!=null) {
+                if (initial!=null) Notice("Close Inspect controls to set up an app.");
+                if (Window.IsActive) standaloneInspector.Activate();
+                return;
+            }
+            if (!Busy) { AppLibrary(initial).ShowDialog(); return; }
+
+            // Keep chat Stop available. Back exits instead of opening app settings.
+            var ui=new AppPages(this);
+            InspectControls(ui,ui.Dialog.Close);
+            standaloneInspector=ui.Dialog;
+            ui.Dialog.Closed+=(_,e)=>{ standaloneInspector=null; RefreshApps(); };
+            ui.Dialog.ShowActivated=Window.IsActive;
+            ui.Dialog.Show();
         }
 
         Window AppWindow(string title) => new Window {

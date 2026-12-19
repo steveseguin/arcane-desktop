@@ -294,7 +294,7 @@ namespace ArcaneDesktop
             cancel = null;
             Refresh();
             if (closing) Window.Close();
-            else if (!InLibrary && !Editing) Prompt.Focus();
+            else if (!InLibrary && !Editing && standaloneInspector?.IsActive!=true) Prompt.Focus();
         }
     }
 }

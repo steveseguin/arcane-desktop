@@ -1,7 +1,10 @@
 using ArcaneDesktop;
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Net;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -9,6 +12,43 @@ using System.Windows.Interop;
 
 internal static partial class Smoke
 {
+    static async Task SuggestionReply(HttpListener listener,Task<HttpListenerContext> first,string question,string label)
+    {
+        string Chunk(object delta,string finish=null) => "data: "+Json.Write(new {
+            id="preview",model="fixture",@object="chat.completion.chunk",
+            choices=new[]{new {index=0,delta,finish_reason=finish}}
+        })+"\n\n";
+        foreach (string route in new[]{"GET /v1/models","GET /health","POST /v1/chat/completions"}) {
+            var next=route=="GET /v1/models" ? first : listener.GetContextAsync();
+            if (await Task.WhenAny(next,Task.Delay(5000))!=next) throw new TimeoutException("Missing "+route);
+            var context=await next;
+            var request=context.Request;
+            using (var response=context.Response) {
+                if (request.HttpMethod+" "+request.RawUrl!=route) throw new Exception("Expected "+route);
+                string body;
+                response.ContentType="application/json";
+                if (route=="GET /v1/models") body=Json.Write(new {data=new[]{new {id="fixture"}}});
+                else if (route=="GET /health") body=Json.Write(new {status="ready",model="fixture",arch="test",
+                    max_context=4096,client_capabilities=new {chat=true,json_schema=true}});
+                else {
+                    string text;
+                    using (var reader=new StreamReader(request.InputStream,Encoding.UTF8)) text=await reader.ReadToEndAsync();
+                    var messages=(object[])Json.Get(Json.Read(text),"messages");
+                    var data=Json.Map(Json.Read(Json.Str(messages[1],"content")));
+                    var candidates=Json.Map(data["candidates"]);
+                    Check(messages.Length==2 && data.Count==2 && Equals(data["request"],question) &&
+                        candidates.Count==1 && Equals(candidates["a"],label) && !text.Contains("Notifications") &&
+                        !text.Contains("Unsent draft"),"preview sends only the reviewed question and one listed label");
+                    response.ContentType="text/event-stream";
+                    body=Chunk(new {content=Json.Write(new {choice="a"})})+Chunk(new {},"stop")+"data: [DONE]\n\n";
+                }
+                var bytes=Encoding.UTF8.GetBytes(body);
+                response.ContentLength64=bytes.Length;
+                await response.OutputStream.WriteAsync(bytes,0,bytes.Length);
+            }
+        }
+    }
+
     static async Task ObservationUi(string executable,bool browser)
     {
         var chat=FreshWindow();
@@ -84,7 +124,45 @@ internal static partial class Smoke
                      rows.SelectedItem.ToString().Contains(" checked") && Item("Notifications")?.ToString().Contains(" unchecked")==true),
                     "targeted reread updates only the selected row");
                 if (!browser) {
-                    await Observe("ReadControls");
+                    var preview=Find<Expander>("ControlSuggestions");
+                    var send=Find<Button>("PreviewSend");
+                    var result=Find<TextBlock>("PreviewResult");
+                    var address=Find<TextBox>("PreviewEndpoint");
+                    var question=Find<TextBox>("PreviewQuestion");
+                    var selected=rows.SelectedItem;
+                    var label=selected.ToString();
+                    using (var local=new HttpListener()) {
+                        int port=FreePort();
+                        string endpoint="http://127.0.0.1:"+port;
+                        local.Prefixes.Add(endpoint+"/");
+                        local.Start();
+                        var first=local.GetContextAsync();
+                        preview.IsExpanded=true;
+                        address.Text=endpoint;
+                        Find<TextBox>("PreviewModel").Text="fixture";
+                        question.Text="Which setting remembers my choice?";
+                        Check(!send.IsEnabled,"preview requires an explicitly added control");
+                        Click("PreviewAdd");
+                        var listed=((StackPanel)preview.Content).Children.OfType<TextBlock>().Single(t=>t.Text==label);
+                        Check(send.IsEnabled && rows.IsEnabled && !first.IsCompleted,"adding a label sends nothing");
+                        Click("PreviewAdd");
+                        Check(result.Text.StartsWith("Choose a different") && listed.Text==label,"duplicate preview labels are rejected");
+                        address.Text="http://0.0.0.0:"+port;
+                        Click("PreviewSend");
+                        Check(result.Text.StartsWith("Enter a local address") && rows.IsEnabled && !first.IsCompleted,
+                            "a non-loopback address is rejected immediately before any preview traffic");
+                        address.Text=endpoint;
+                        Click("PreviewSend");
+                        await SuggestionReply(local,first,question.Text,label);
+                        await Wait(()=>rows.IsEnabled || setup.IsVisible);
+                        Check(result.Text.StartsWith("Suggestion") && result.Text.Contains(label) &&
+                            result.Text.EndsWith("No action taken.") && rows.SelectedItem==selected && stateChanges==2 && !input,
+                            "the local suggestion rechecks the selected label without acting");
+                        question.Text="Another question";
+                        Check(result.Text=="" && send.IsEnabled,"editing the question invalidates the suggestion");
+                        await Observe("ReadControls");
+                        Check(!send.IsEnabled && listed.Text=="" && result.Text=="","refresh clears the preview list");
+                    }
                     Check(Item("Notifications")?.ToString().Contains(" checked")==true && Item("Remember")?.ToString().Contains(" checked")==true,
                         "refresh reads both fixture changes");
                 }
