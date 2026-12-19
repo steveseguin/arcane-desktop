@@ -57,17 +57,27 @@ namespace ArcaneDesktop
                 dialog.Opacity=0;
                 dialog.Show();
 
-                var field=new TextBox {Name="Address",Height=30,Margin=new Thickness(12)};
-                AutomationProperties.SetName(field,"Address");
-                var fixture=new Window {
-                    Owner=dialog,Title="Draft test fixture",ShowActivated=false,ShowInTaskbar=false,
-                    WindowStyle=WindowStyle.None,Left=-22000,Top=-22000,Width=240,Height=96,Content=field
-                };
-                fixture.Show();
-                fixture.UpdateLayout();
+                Window ShowFixture(int left,out TextBox text) {
+                    text=new TextBox {Name="Address",Height=30,Margin=new Thickness(12)};
+                    AutomationProperties.SetName(text,"Address");
+                    var window=new Window {
+                        Owner=dialog,Title="Draft test fixture",ShowActivated=false,ShowInTaskbar=false,
+                        WindowStyle=WindowStyle.None,Left=left,Top=-22000,Width=240,Height=96,Content=text
+                    };
+                    window.Show();
+                    window.UpdateLayout();
+                    return window;
+                }
+                var fixture=ShowFixture(-22000,out var field);
                 var destination=new WindowView(new WindowInteropHelper(fixture).Handle,fixture.Title);
+                var second=ShowFixture(-21000,out var secondField);
+                var lookalike=new WindowView(new WindowInteropHelper(second).Handle,second.Title);
+                var intended=destination;
                 int edits=0;
                 bool input=false;
+                secondField.TextChanged+=(_,e)=>input=true;
+                second.PreviewKeyDown+=(_,e)=>input=true;
+                second.PreviewMouseDown+=(_,e)=>input=true;
                 field.TextChanged+=(_,e)=>edits++;
                 fixture.PreviewKeyDown+=(_,e)=>input=true;
                 fixture.PreviewMouseDown+=(_,e)=>input=true;
@@ -96,8 +106,8 @@ namespace ArcaneDesktop
                     }
                 }
                 void Read() {
-                    windows.ItemsSource=new[]{destination};
-                    windows.SelectedIndex=0;
+                    windows.ItemsSource=second.IsVisible ? new[]{lookalike,destination} : new[]{destination};
+                    windows.SelectedItem=intended;
                     Click("DraftRead");
                 }
                 async Task Review() {
@@ -108,7 +118,7 @@ namespace ArcaneDesktop
                         ((ControlRow)fields.Items[0]).Node.Name=="Address" && !approve.IsEnabled,"Expected fresh source and Address");
                     fields.SelectedIndex=0;
                     Click("DraftReview");
-                    Check(approve.IsEnabled && note.Text.Contains(destination.ObservationLabel) &&
+                    Check(approve.IsEnabled && note.Text.Contains(intended.ObservationLabel) &&
                         note.Text.Contains("Field  Address") && note.Text.Contains("Text  “North Bay”") &&
                         edits==0 && field.Text=="","Review must show the exact pending edit without applying it");
                 }
@@ -143,6 +153,11 @@ namespace ArcaneDesktop
                 Check(edits==0,"A changed source reached the destination");
                 heading="North Bay";
                 await Review();
+                fixture.Title="Renamed destination";
+                await Finish("DraftApprove","No edit made.");
+                Check(edits==0 && secondField.Text=="","Approval survived a window title change");
+                fixture.Title=second.Title;
+                await Review();
                 // A lone WPF TextBox becomes its host's accessible window name
                 // on edit. The observer must not claim a verified identity.
                 await Finish("DraftApprove","Couldn’t verify the edit.");
@@ -160,6 +175,23 @@ namespace ArcaneDesktop
                 // Restore the empty fixture for a final review, then stop before approval.
                 field.Clear();
                 edits=0;
+                intended=lookalike;
+                await Review();
+                second.Close();
+                await Finish("DraftApprove","No edit made.");
+                Check(edits==0 && field.Text=="" && secondField.Text=="","Approval transferred to the other window");
+                Console.WriteLine("PASS renamed and closed destinations never transfer approval to an identical window");
+                var autoClose=ShowFixture(-21000,out var autoCloseField);
+                int delivered=0;
+                autoCloseField.TextChanged+=(_,e)=>{ if (++delivered==1) autoClose.Close(); };
+                second=autoClose;
+                lookalike=intended=new WindowView(new WindowInteropHelper(autoClose).Handle,autoClose.Title);
+                await Review();
+                await Finish("DraftApprove","Couldn’t verify the edit.");
+                Check(!autoClose.IsVisible && delivered==1 && autoCloseField.Text=="North Bay" &&
+                    edits==0 && field.Text=="","A lost receipt led to a second input");
+                Console.WriteLine("PASS a destination closing during the edit yields one uncertain effect without retry");
+                intended=destination;
                 await Review();
                 Click("StopInspector");
                 await shutdown;
