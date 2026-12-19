@@ -33,6 +33,7 @@ $flags = @('/nologo','/langversion:7.3','/platform:x64','/optimize+','/utf8outpu
     '/resource:agents\connection-pack.txt,connection-pack.txt',
     '/resource:agents\worker.cjs,worker.cjs', '/resource:agents\host.cjs,host.cjs',
     '/resource:web\index.html,index.html', '/resource:web\arcane.js,arcane.js', '/resource:web\demo.js,demo.js',
+    '/resource:build\Arcane.ico,favicon.ico',
     '/resource:web\creations\game.html,game.html', '/resource:web\creations\calendar.html,calendar.html',
     '/resource:web\creations\tray.html,tray.html',
     "/r:$fw\System.Xaml.dll", '/r:System.Core.dll', '/r:System.Xml.dll', '/r:System.Management.dll',

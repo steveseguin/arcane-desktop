@@ -272,6 +272,9 @@ namespace ArcaneDesktop
                     string model = selected?.Name;
                     if (request.HttpMethod == "GET") {
                         switch (path) {
+                            case "/favicon.ico":
+                                Send(SpeechPack.Resource("favicon.ico"),"image/x-icon");
+                                return;
                             case "/":
                             case "/index.html":
                             case "/arcane.js":

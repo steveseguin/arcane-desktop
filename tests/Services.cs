@@ -90,6 +90,10 @@ internal static partial class Smoke
                     "https://example.org","browser preflight");
                 Check((await client.GetStringAsync("/")).Contains("Local studio") &&
                     (await client.GetStringAsync("arcane.js")).Contains("class Arcane"),"embedded browser demo and SDK");
+                using (var icon = await client.GetAsync("favicon.ico"))
+                    Check(icon.IsSuccessStatusCode && icon.Content.Headers.ContentType.MediaType == "image/x-icon" &&
+                        (await icon.Content.ReadAsByteArrayAsync()).SequenceEqual(File.ReadAllBytes("build/Arcane.ico")),
+                        "browser demo serves the desktop icon");
                 Check((await client.PostAsync("v1/chat/completions",Post(new {}))).StatusCode == HttpStatusCode.ServiceUnavailable,
                     "speech-only mode requires no GPU or chat model");
                 Check((await client.PostAsync("v1/audio/speech",Post(new {input=""}))).StatusCode == HttpStatusCode.BadRequest,
