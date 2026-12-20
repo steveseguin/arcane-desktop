@@ -10,6 +10,15 @@ using ArcaneDesktop;
 
 internal static partial class Smoke
 {
+    static void RemoveMcpFixture(string file, string servicePath)
+    {
+        File.Delete(file);
+        File.Delete(servicePath);
+        // Use the original per-test path even if the chat changed its settings.
+        string root=Path.ChangeExtension(file,"files");
+        if (Directory.Exists(root)) Directory.Delete(root,true);
+    }
+
     static async Task McpHost(string[] args)
     {
         string file=Path.GetFullPath(Path.Combine("build","mcp-"+Guid.NewGuid()+".txt"));
@@ -25,8 +34,7 @@ internal static partial class Smoke
             await Task.Run(()=>Console.ReadLine());
         } finally {
             chat.Window.Close();
-            File.Delete(file);
-            File.Delete(settings.ServicePath);
+            RemoveMcpFixture(file,settings.ServicePath);
         }
     }
 
@@ -147,8 +155,7 @@ internal static partial class Smoke
             catch (TimeoutException) {Check(true,"disabling closes the local pipe");}
         } finally {
             chat.Window.Close();
-            File.Delete(settings.ServicePath);
-            File.Delete(file);
+            RemoveMcpFixture(file,settings.ServicePath);
         }
     }
 }
