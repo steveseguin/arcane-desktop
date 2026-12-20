@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -109,51 +110,49 @@ internal static partial class Smoke
 
     static void CheckRenderFallback()
     {
-        // A 64 x 64 window. The page has two bands of dark content on a pale background.
-        const int size=4096, wide=64, white=0x00FFFFFF, paper=unchecked((int)0xFFF7F5FF), ink=unchecked((int)0xFF2B2350);
-        var Drawn=RenderFallback.Verdict.Drawn; var Blank=RenderFallback.Verdict.Blank; var Unknown=RenderFallback.Verdict.Unknown;
-        int[] Fill(int colour) { var pixels=new int[size]; for (int i=0;i<size;i++) pixels[i]=colour; return pixels; }
-        int[] Mark(int[] pixels,int from,int count,int colour) { for (int i=from;i<from+count;i++) pixels[i]=colour; return pixels; }
-        int[] Cover(int[] pixels,int count) { for (int i=0;i<count;i++) pixels[i]=0x00204060+i%7; return pixels; }
-        int[] Page() => Mark(Mark(Fill(paper),1024,600,ink),2560,600,ink);
-        bool[] Parts(int from,int count) { var parts=new bool[RenderFallback.Cells*RenderFallback.Cells]; for (int i=from;i<from+count;i++) parts[i]=true; return parts; }
-        var all=Parts(0,36); var lower=Parts(18,18);
-        Check(RenderFallback.Judge(Fill(white),Page(),wide,all)==Blank && RenderFallback.Judge(Fill(0),Fill(paper),wide,all)==Blank,
-            "a flat white or black window that should show content is blank");
-        Check(RenderFallback.Judge(Page(),Page(),wide,all)==Drawn, "a window showing its content is drawn");
-        Check(RenderFallback.Judge(Cover(Fill(white),1224),Page(),wide,all)==Blank,
-            "a popup over one corner does not hide a blank window");
-        Check(RenderFallback.Judge(Cover(Fill(white),2048),Page(),wide,lower)==Blank &&
-            RenderFallback.Judge(Cover(Page(),2048),Page(),wide,lower)==Drawn,
-            "a window half under another program is judged by the half on top");
-        Check(RenderFallback.Judge(Fill(white),Page(),wide,Parts(0,17))==Unknown,
-            "a window mostly under another program is left alone");
-        Check(RenderFallback.Judge(Mark(Fill(white),1024,600,ink),Page(),wide,all)==Unknown,
-            "a half-drawn window is looked at again");
-        Check(RenderFallback.Judge(Fill(white),Mark(Fill(paper),1024,199,ink),wide,all)==Unknown &&
-            RenderFallback.Judge(Fill(white),Mark(Fill(paper),1024,1200,ink&0xFFFFFF),wide,all)==Unknown &&
-            RenderFallback.Judge(Fill(ink&0xFFFFFF),Fill(ink),wide,all)==Unknown,
-            "nearly empty, transparent and same-colour content is not called blank");
-        Check(RenderFallback.Judge(null,Page(),wide,all)==Unknown && RenderFallback.Judge(Fill(white),null,wide,all)==Unknown &&
-            RenderFallback.Judge(Fill(white),new int[8],wide,all)==Unknown && RenderFallback.Judge(Fill(white),Page(),63,all)==Unknown &&
-            RenderFallback.Judge(Fill(white),Page(),wide,new bool[4])==Unknown,
-            "missing or mismatched captures decide nothing");
-        var tracker=new RenderFallback.Tracker();
-        Check(!tracker.Next(Blank) && !tracker.Next(Blank) && !tracker.Next(Unknown) && !tracker.Next(Blank) && !tracker.Next(Blank) &&
-            tracker.Next(Blank) && tracker.Done && !tracker.Next(Blank),
-            "three blank looks in a row switch to software rendering once");
-        tracker=new RenderFallback.Tracker();
-        Check(!tracker.Next(Blank) && !tracker.Next(Blank) && !tracker.Next(Drawn) && tracker.Done &&
-            !tracker.Next(Blank) && !tracker.Next(Blank) && !tracker.Next(Blank),
-            "a slow first frame keeps hardware rendering");
-        tracker=new RenderFallback.Tracker();
-        for (int i=1;i<RenderFallback.Tracker.MaxLooks;i++) tracker.Next(Unknown);
-        Check(!tracker.Resting && !tracker.Next(Unknown) && tracker.Resting && !tracker.Done &&
-            !tracker.Next(Blank) && !tracker.Next(Blank) && !tracker.Next(Blank),
-            "a window that stays covered stops being checked after a minute");
-        tracker.Renew();
-        Check(!tracker.Resting && !tracker.Next(Blank) && !tracker.Next(Blank) && tracker.Next(Blank) && tracker.Done,
-            "a covered window is checked again when it is next used");
+        var none = Array.Empty<string>();
+        var adapters = new[] { "intel", "other" };
+        Check(!RenderFallback.HasMonitor(parent => none), "no active display selects software rendering");
+        Check(!RenderFallback.HasMonitor(parent => parent == null ? adapters : none),
+            "active adapters alone do not count as monitors");
+        Check(RenderFallback.HasMonitor(parent => parent == null ? adapters :
+            parent == "other" ? new[] { "panel" } : none), "a monitor on another adapter keeps the WPF default");
+    }
+
+    // Only the explicit paint test reads pixels, from its own two-colour window.
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr window);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr window, IntPtr dc);
+    [DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr dc, int x, int y);
+
+    static async Task CheckLivePaint()
+    {
+        var bands = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Rows = 1 };
+        bands.Children.Add(new Border { Background = Brushes.Red });
+        bands.Children.Add(new Border { Background = Brushes.Blue });
+        var shown = new Window {
+            Width = 160, Height = 80, Content = bands, WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            Topmost = true, ShowActivated = false, ShowInTaskbar = false
+        };
+        try {
+            shown.Show();
+            var handle = new System.Windows.Interop.WindowInteropHelper(shown).Handle;
+            var timer = Stopwatch.StartNew();
+            bool painted = false;
+            while (!painted && timer.ElapsedMilliseconds < 8000) {
+                await Task.Delay(100);
+                var scale = PresentationSource.FromVisual(shown).CompositionTarget.TransformToDevice;
+                IntPtr dc = GetDC(handle);
+                if (dc == IntPtr.Zero) continue;
+                try {
+                    int y = (int)(40 * scale.M22);
+                    // COLORREF stores the red channel in the low byte.
+                    painted = GetPixel(dc, (int)(40 * scale.M11), y) == 0x0000FF &&
+                        GetPixel(dc, (int)(120 * scale.M11), y) == 0xFF0000;
+                } finally { ReleaseDC(handle, dc); }
+            }
+            Check(painted, "live red and blue bands painted with " + RenderFallback.Mode + " rendering");
+        } finally { shown.Close(); }
     }
 
     [STAThread]
@@ -162,6 +161,7 @@ internal static partial class Smoke
         if (args.Length > 1 && args[0] == "--model") return VisionFixture(args);
         if (args.Length==2 && args[0]=="--mcp-test-adapter") return McpAdapter.MainLoop(args[1]);
         if (args.Length>0 && args[0]=="--observation-pipe-child") return ObservationPipeTests.Child(args);
+        if (args.Length == 1 && args[0] == "--render-fallback") RenderFallback.Configure(false);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         int result = 1;
         app.Dispatcher.InvokeAsync(async () => {
@@ -398,23 +398,8 @@ internal static partial class Smoke
             } finally { clipboardWindow.Close(); }
             return;
         }
-        // Explicit live test only. It needs a real window on top of the desktop.
-        if (args.Length==1 && args[0]=="--render-fallback") {
-            var shown=FreshWindow().Window;
-            shown.Topmost=true;
-            shown.ShowActivated=false;
-            try {
-                RenderFallback.Watch(shown);
-                shown.Show();
-                var verdict=RenderFallback.Verdict.Unknown;
-                var timer=Stopwatch.StartNew();
-                while (verdict!=RenderFallback.Verdict.Drawn && timer.ElapsedMilliseconds<8000) {
-                    await Task.Delay(100);
-                    verdict=RenderFallback.Look(shown);
-                }
-                Check(verdict==RenderFallback.Verdict.Drawn,"live window content on screen after "+timer.ElapsedMilliseconds+
-                    " ms with "+RenderFallback.Mode+" rendering ("+RenderFallback.Detail+")");
-            } finally { shown.Close(); }
+        if (args.Length == 1 && args[0] == "--render-fallback") {
+            await CheckLivePaint();
             return;
         }
         if (args.Length==2 && args[0]=="--assist-window") {

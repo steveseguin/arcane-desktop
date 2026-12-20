@@ -115,7 +115,7 @@ Use 64-bit Windows PowerShell 5.1 and Visual Studio 2022 or Build Tools with the
 .\build\ArcaneDesktop.exe
 ```
 
-Arcane Desktop checks its own window shortly after it opens. If the window is blank, which can happen on a PC with no monitor attached that is used through a remote desktop client, it switches to software rendering for that launch within about two seconds. **Services > Diagnostics** shows which one is in use. To use software rendering from the start, run `.\build\ArcaneDesktop.exe --software-rendering`. Either way the model still uses the selected GPU.
+When Windows reports no active monitor, Arcane Desktop uses software rendering from startup. This avoids a blank window on headless PCs without capturing the screen. **Services > Diagnostics** shows the rendering mode. If the window is blank on another display setup, run `.\build\ArcaneDesktop.exe --software-rendering`. The model still uses the selected GPU.
 
 Optionally pass an engine, a model, or both for this launch.
 

@@ -20,10 +20,9 @@ namespace ArcaneDesktop
                 return TabInspector.Run(args);
             if (args.Length==1 && args[0]=="--arcane-mcp") return McpAdapter.MainLoop(McpPipe.Name);
             try {
-                if (Array.IndexOf(args, "--software-rendering") >= 0) {
-                    System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
-                    args = Array.FindAll(args, arg => arg != "--software-rendering");
-                }
+                bool software = Array.IndexOf(args, "--software-rendering") >= 0;
+                RenderFallback.Configure(software);
+                if (software) args = Array.FindAll(args, arg => arg != "--software-rendering");
                 var app = new Application();
                 var settings = new Preferences(Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -38,7 +37,6 @@ namespace ArcaneDesktop
                     else model = path;
                 }
                 var chat = new ChatWindow(settings);
-                RenderFallback.Watch(chat.Window);
                 bool initialized = false;
                 chat.Window.Loaded += async (_, e) => {
                     if (initialized) return;
