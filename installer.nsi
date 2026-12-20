@@ -59,18 +59,17 @@ Function .onInit
 FunctionEnd
 
 Section "Arcane Desktop"
-  ; A running copy keeps its program file locked, also when it only sits in
-  ; the notification area. Ask for it to be closed before installing anything.
-  running:
-  IfFileExists "$INSTDIR\ArcaneDesktop.exe" 0 closed
+  ; A running copy, read-only file or missing write permission can block an upgrade.
+  check_access:
+  IfFileExists "$INSTDIR\ArcaneDesktop.exe" 0 ready
   ClearErrors
   FileOpen $0 "$INSTDIR\ArcaneDesktop.exe" a
   IfErrors 0 unlocked
-  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Arcane Desktop is still open. Close it, including from the notification area, then choose Retry." /SD IDCANCEL IDRETRY running
-  Abort "Close Arcane Desktop, then run Setup again."
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Setup can't update this file.$\r$\n$INSTDIR\ArcaneDesktop.exe$\r$\n$\r$\nIf Arcane Desktop is running, exit it from the notification area. Check that the file isn't read-only and you have permission to change it, then choose Retry." /SD IDCANCEL IDRETRY check_access
+  Abort "Setup couldn't write to $INSTDIR\ArcaneDesktop.exe"
   unlocked:
   FileClose $0
-  closed:
+  ready:
   !ifdef BUNDLE
     Call InstallEngine
   !endif

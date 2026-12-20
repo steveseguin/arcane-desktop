@@ -11,13 +11,25 @@ Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 Add-Type -Namespace Arcane -Name Picker -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string title);
 [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
-[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, string l);
-[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr w, string l, uint flags, uint timeout, out IntPtr result);
+[DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
 public static IntPtr FileName(IntPtr dialog) {
     IntPtr box = GetDlgItem(dialog, 1148);
     if (box == IntPtr.Zero) return IntPtr.Zero;
     IntPtr combo = FindWindowEx(box, IntPtr.Zero, "ComboBox", null);
     return combo == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(combo, IntPtr.Zero, "Edit", null);
+}
+public static void Open(IntPtr dialog, string path) {
+    const uint WM_SETTEXT = 0x000C, BM_CLICK = 0x00F5, SMTO_ABORTIFHUNG = 2, SMTO_ERRORONEXIT = 32;
+    IntPtr edit = FileName(dialog), button = GetDlgItem(dialog, 1), result;
+    if (edit == IntPtr.Zero || button == IntPtr.Zero)
+        throw new InvalidOperationException("The GGUF picker controls disappeared.");
+    if (SendMessageTimeout(edit, WM_SETTEXT, IntPtr.Zero, path, SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 5000, out result) == IntPtr.Zero)
+        throw new InvalidOperationException("The GGUF picker failed to respond within five seconds.");
+    if (result == IntPtr.Zero)
+        throw new InvalidOperationException("The GGUF picker rejected the file name.");
+    if (!PostMessage(button, BM_CLICK, IntPtr.Zero, IntPtr.Zero))
+        throw new InvalidOperationException("Could not send the Open click to the GGUF picker.");
 }
 '@
 $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Arcane Desktop.lnk'
@@ -104,8 +116,7 @@ try {
                 if ([Arcane.Picker]::FileName($h) -ne [IntPtr]::Zero -and [Arcane.Picker]::GetDlgItem($h, 1) -ne [IntPtr]::Zero) { $h }
             }
         } 'GGUF file picker' 15
-        $null = [Arcane.Picker]::SendMessage([Arcane.Picker]::FileName($picker), 0x000C, [IntPtr]::Zero, $path)   # WM_SETTEXT
-        $null = [Arcane.Picker]::PostMessage([Arcane.Picker]::GetDlgItem($picker, 1), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)   # BM_CLICK on Open
+        [Arcane.Picker]::Open($picker, $path)
         $null = Wait-ArcaneControl {
             (Find-ArcaneElement 'Status').Current.Name -eq 'Ready' -and
                 (Find-ArcaneElement 'ModelName').Current.Name -eq [IO.Path]::GetFileNameWithoutExtension($path)

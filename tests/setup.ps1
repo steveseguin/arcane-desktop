@@ -26,15 +26,19 @@ Invoke-DesktopSetup "$root\build\test-setup.exe"
 if ((Get-ItemProperty -LiteralPath $key).DisplayVersion -ne $Version) { throw 'Unexpected version.' }
 $expected = (Get-FileHash -LiteralPath "$root\build\ArcaneDesktop.exe").Hash
 if ((Get-FileHash -LiteralPath "$test\ArcaneDesktop.exe").Hash -ne $expected) { throw 'Unexpected executable.' }
-# A running copy keeps its program file locked. Setup must stop and change nothing.
-$lock = [IO.File]::Open("$test\ArcaneDesktop.exe", 'Open', 'Read', 'Read')
-try {
+function Assert-SetupBlocked([string]$Reason) {
     $blocked = Start-Process -FilePath "$root\build\test-setup.exe" -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
-} finally { $lock.Dispose() }
-if ($blocked.ExitCode -ne 2 -or (Get-FileHash -LiteralPath "$test\ArcaneDesktop.exe").Hash -ne $expected -or
-    (Get-ItemProperty -LiteralPath $key).DisplayVersion -ne $Version) { throw 'Setup did not stop cleanly for a running app.' }
+    if ($blocked.ExitCode -ne 2 -or (Get-FileHash -LiteralPath "$test\ArcaneDesktop.exe").Hash -ne $expected -or
+        (Get-ItemProperty -LiteralPath $key).DisplayVersion -ne $Version) { throw "Setup did not stop cleanly for a $Reason executable." }
+}
+# Both a running copy and a read-only file must block a silent upgrade.
+$lock = [IO.File]::Open("$test\ArcaneDesktop.exe", 'Open', 'Read', 'Read')
+try { Assert-SetupBlocked 'locked' } finally { $lock.Dispose() }
+$program = Get-Item -LiteralPath "$test\ArcaneDesktop.exe"
+$program.IsReadOnly = $true
+try { Assert-SetupBlocked 'read-only' } finally { $program.IsReadOnly = $false }
 Invoke-DesktopSetup "$root\build\test-setup.exe"
-Write-Host 'PASS setup stops while the app is open and finishes once it is closed'
+Write-Host 'PASS setup stops for locked and read-only files and finishes once writable'
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$test\Arcane Desktop.lnk")
 if ($link.TargetPath -ne "$test\ArcaneDesktop.exe") { throw 'Unexpected shortcut target.' }
 & "$root\build\Smoke.exe" --installed-mcp $link.TargetPath
