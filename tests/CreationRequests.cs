@@ -73,6 +73,16 @@ internal static partial class Smoke
         Check(ChatWindow.LargerFileLimit(2048,4096,300)==3796 && ChatWindow.LargerFileLimit(2048,4096,2048)==0 &&
             ChatWindow.LargerFileLimit(2048,0,0)==4096 && ChatWindow.LargerFileLimit(8192,0,0)==0,
             "file retries use remaining context when reported and stop at the largest budget");
+        const string badEvent="button.addEventListener(' click', increment)";
+        const string swapped="for(const [a,b] of Object.entries(names)) { values[b]=localStorage.getItem(a) } localStorage.setItem(names.total, n)";
+        Check(WebAppCheck.Review("<html>\n<script type=\"module\">\n"+swapped+"</script></html>")?.StartsWith("Line 3.")==true &&
+            WebAppCheck.Review("<script>"+swapped.Replace("[a,b]","[b,a]")+"</script>")==null,
+            "source hint distinguishes reversed storage reads from a matching key map");
+        Check(WebAppCheck.Review("<p>"+badEvent+"</p><!--<script>"+badEvent+"</script>--><script type='application/json'>"+
+            badEvent+"</script><script>// "+badEvent+"\n/* "+badEvent+" */\nlet s=\""+badEvent+"\";\n"+
+            badEvent.Replace(" click","click")+"</script>")==null &&
+            WebAppCheck.Review("<script>"+new string(' ',140000)+badEvent+"</script>")==null,
+            "source hints skip prose, comments, strings, valid listeners and oversized responses");
         var dir=Directory.CreateDirectory(Path.GetFullPath("build/server-files-"+Guid.NewGuid())).FullName;
         var prefs=new Preferences(Path.Combine(dir,"settings.txt"),@"Software\ArcaneNoInstallTest") {
             CreationsRoot=Path.Combine(dir,"Creations")
@@ -120,6 +130,24 @@ internal static partial class Smoke
             Click("SaveCreation");
             Check(chat.History.Last().Creation==file && chat.History.Last().FileStatus.Contains("No changes") &&
                 files.Recent().Count()==1,"repeated server answer keeps the original file");
+            chat.SelectChat(new List<Turn>());
+            const string broken="<html><script>\n"+badEvent+" // do not include this text</script></html>";
+            await Send("Make a timer",broken);
+            previous=fixture.Request;
+            chat.Prompt.Text="My draft";
+            Click("FixCreation");
+            Check(chat.Prompt.Text=="My draft","repair never overwrites an existing draft");
+            chat.Prompt.Clear();
+            Click("FixCreation");
+            Check(chat.Prompt.Text.Contains("Line 2.") && chat.Prompt.Text.Contains("event name") &&
+                !chat.Prompt.Text.Contains("do not include") && fixture.Request==previous &&
+                chat.History.Last().Text==broken && chat.History.Last().Notice==null && chat.History.Last().FileStatus==null &&
+                chat.History.Last().Creation==null && files.Recent().Count()==1,
+                "unsaved server page gets an editable repair hint without sending, saving or changing the source");
+            await Send(chat.Prompt.Text,page);
+            Check(fixture.Request.Contains("do not include this text") && fixture.Request.Contains("exact storage keys") &&
+                Find("SaveCreation")!=null && chat.History.Last().Creation==null,
+                "repair includes the unsaved page, asks to keep storage keys and leaves the new answer unsaved");
             await Send("What is two plus two?","Four");
             Check(Budget(512) && Find("SaveCreation")==null,"normal chat keeps its original limit");
             chat.ChooseFormat("");

@@ -113,6 +113,11 @@ namespace ArcaneDesktop
             if (server==null && !Creations.IsScript(ext)) SaveReply(reply,ext,false);
         }
 
+        // A complete server draft can be repaired before its first save.
+        static string UnsavedPage(Turn reply) =>
+            reply.Role=="assistant" && reply.CreationFormat==".html" && reply.Creation==null &&
+            reply.Calls.Count==0 && reply.Notice==null && reply.FileStatus==null ? Creations.Source(reply.Text,".html") : null;
+
         void OfferFile(StackPanel panel,Turn reply)
         {
             string ext=reply.CreationFormat;
@@ -127,7 +132,10 @@ namespace ArcaneDesktop
                 " to Creations",()=>SaveReply(reply,ext,true));
             AutomationProperties.SetAutomationId(save,"SaveCreation");
             save.HorizontalAlignment=HorizontalAlignment.Left;
-            panel.Children.Add(save);
+            var actions=new WrapPanel();
+            actions.Children.Add(save);
+            if (History.LastOrDefault()==reply) OfferRepair(panel,actions,reply,UnsavedPage(reply));
+            panel.Children.Add(actions);
         }
 
         static string ScriptHelp(string ext)

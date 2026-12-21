@@ -610,7 +610,8 @@ namespace ArcaneDesktop
                 }
                 int requestLimit=create==null ? sessionLimit : retryLimit>0 ? retryLimit : FileLimit();
                 if (create != null) {
-                    bool revisingPage=create==".html" && CurrentFile(History)?.EndsWith(".html",StringComparison.OrdinalIgnoreCase)==true;
+                    bool revisingPage=create==".html" && (CurrentFile(History)?.EndsWith(".html",StringComparison.OrdinalIgnoreCase)==true ||
+                        (turns.Length>=2 && UnsavedPage(turns[turns.Length-2])!=null));
                     turns[turns.Length-1] = new Turn("user",question.Text + Creations.Guide(create,revisingPage));
                 }
                 if (server == null && !external.CanBeCanceled && question != null && Options.Structured && !Options.Raw)

@@ -271,7 +271,8 @@ namespace ArcaneDesktop
 
         void ShowCreation(StackPanel panel,Turn turn,TextBox body)
         {
-            if (Creations.Source(turn.Text,".html") != null || Path.GetExtension(turn.Creation) == ".scad") {
+            var source=Creations.Source(turn.Text,".html");
+            if (source != null || Path.GetExtension(turn.Creation) == ".scad") {
                 panel.Children.Remove(body);
                 panel.Children.Add(new Expander { Header="View source", Content=body, Foreground=Brush("Muted"), FontSize=12 });
             }
@@ -282,23 +283,33 @@ namespace ArcaneDesktop
             var actions = new WrapPanel { Margin=new Thickness(0,5,0,0) };
             if (server==null && (Design(turn.Creation)!=null || ext==".txt"))
                 actions.Children.Add(ActionButton("Edit",()=>EditProject(turn.Creation)));
-            if (ext==".html" && History.LastOrDefault()==turn && Creations.Source(turn.Text,ext)!=null) {
-                var fix=ActionButton("Ask for a fix",()=>{
-                    if (Busy || History.LastOrDefault()!=turn) return;
-                    if (!CanMake || Prompt.Text.Length>0) {
-                        Notice("Use a plain chat and send or clear your draft first.");
-                        return;
-                    }
-                    ChooseFormat(".html");
-                    Draft("Fix the web page above. ");
-                    Notice("Describe the problem or paste the page error here. Review your message before sending.",true);
-                });
-                AutomationProperties.SetAutomationId(fix,"FixCreation");
-                actions.Children.Add(fix);
-            }
+            if (ext==".html") OfferRepair(panel,actions,turn,source);
             actions.Children.Add(ActionButton("Open folder",()=>Reveal(turn.Creation)));
             if (server==null) actions.Children.Add(ActionButton("Try a new version",()=>Branch(turn)));
             panel.Children.Add(actions);
+        }
+
+        void OfferRepair(StackPanel panel,WrapPanel actions,Turn turn,string source)
+        {
+            if (source==null || History.LastOrDefault()!=turn) return;
+            // FileStatus and Notice affect which source compaction keeps.
+            // A hint should never displace a complete, editable answer.
+            var hint=WebAppCheck.Review(source);
+            if (hint!=null) panel.Children.Add(new TextBlock { Text="Possible issue · "+hint,
+                TextWrapping=TextWrapping.Wrap, Foreground=System.Windows.Media.Brushes.SaddleBrown,
+                FontSize=13, Margin=new Thickness(2,8,2,4) });
+            var fix=ActionButton("Ask for a fix",()=>{
+                if (Busy || History.LastOrDefault()!=turn) return;
+                if (!CanMake || Prompt.Text.Length>0) {
+                    Notice("Use a plain chat and send or clear your draft first.");
+                    return;
+                }
+                ChooseFormat(".html");
+                Draft("Fix the web page above. "+(hint==null ? "" : hint+" "));
+                Notice("Add details or paste the browser check here. Review your message before sending.",true);
+            });
+            AutomationProperties.SetAutomationId(fix,"FixCreation");
+            actions.Children.Add(fix);
         }
 
         Button More(string name,Action<ContextMenu> fill)
