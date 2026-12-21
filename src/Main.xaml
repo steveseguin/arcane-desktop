@@ -454,7 +454,7 @@
               <UniformGrid Columns="3" Margin="0,0,0,12">
                 <StackPanel Margin="0,0,10,0"><TextBlock Text="Thinking" Style="{StaticResource Label}"/><ComboBox x:Name="Thinking" AutomationProperties.Name="Thinking" Height="34" Padding="7" Margin="0,5,0,0"/></StackPanel>
                 <StackPanel Margin="0,0,10,0"><TextBlock Text="Response format" Style="{StaticResource Label}"/><ComboBox x:Name="Format" AutomationProperties.Name="Response format" Height="34" Padding="7" Margin="0,5,0,0"/></StackPanel>
-                <StackPanel><TextBlock Text="Reply limit (tokens)" Style="{StaticResource Label}"/><ComboBox x:Name="Budget" AutomationProperties.Name="Reply limit in tokens" Height="34" Padding="7" Margin="0,5,0,0"/></StackPanel>
+                <StackPanel ToolTip="A token is a piece of text or code. This caps one answer. Use Make to allow longer replies for files."><TextBlock Text="Reply limit (tokens)" Style="{StaticResource Label}"/><ComboBox x:Name="Budget" AutomationProperties.Name="Reply limit in tokens" Height="34" Padding="7" Margin="0,5,0,0"/></StackPanel>
               </UniformGrid>
               <StackPanel x:Name="SchemaArea" Visibility="Collapsed">
                 <TextBlock Text="JSON Schema · root object" Style="{StaticResource Label}"/>
@@ -667,7 +667,7 @@
                 <PasswordBox x:Name="ServerKey" PasswordChar="●" Padding="6" MaxLength="2048" ToolTip="For this connection only. Remote keys require HTTPS." AutomationProperties.Name="Session API key"/>
               </DockPanel>
               <StackPanel x:Name="ProxyChoice" Margin="0,6,0,0">
-                <CheckBox x:Name="Keeper" Content="Use an existing ctxkeeper proxy for long chats" Margin="0,0,0,5"/>
+                <CheckBox x:Name="Keeper" Content="Use an existing ctxkeeper proxy for long chats" Margin="0,0,0,5" ToolTip="Compacts earlier turns to make room for new ones. The reply limit still applies to each answer."/>
                 <TextBlock Text="The proxy may keep messages and notes on disk after disconnecting." Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="13"/>
               </StackPanel>
             </StackPanel>
@@ -699,7 +699,7 @@
             </StackPanel>
             <StackPanel Margin="0,0,10,0">
               <TextBlock Text="Context tokens" Style="{StaticResource Label}"/>
-              <ComboBox x:Name="Context" AutomationProperties.Name="Context tokens" Height="36" Margin="0,7,0,0" Padding="7,6"/>
+              <ComboBox x:Name="Context" AutomationProperties.Name="Context tokens" ToolTip="Space for instructions, conversation history and the next reply together. A larger context uses more memory." Height="36" Margin="0,7,0,0" Padding="7,6"/>
             </StackPanel>
             <StackPanel>
               <TextBlock Text="Reply limit" Style="{StaticResource Label}"/>

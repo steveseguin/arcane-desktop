@@ -12,7 +12,7 @@ namespace ArcaneDesktop
         internal readonly string Role;
         internal string Text, Reasoning = "", Notice, ToolId, Metrics, Creation;
         internal string CreationFormat, FileStatus;
-        internal int HitReplyLimit, FileRetryLimit;
+        internal int ReplyBudget, OutputTokens, HitReplyLimit, FileRetryLimit;
         internal bool Raw, Building, Spoken, ReadOnce;
         internal readonly List<Attachment> Files = new List<Attachment>();
         internal readonly List<ToolCall> Calls = new List<ToolCall>();

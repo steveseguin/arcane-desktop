@@ -190,7 +190,6 @@ namespace ArcaneDesktop
         {
             var source = Source(answer,ext);
             if (string.IsNullOrWhiteSpace(source)) throw new IOException("I couldn't find a complete file in that reply. Try asking for a shorter version.");
-            string title = AnswerTitle(source,ext,request);
             // Compare only the newest sibling of this type. Restoring an older version is a real change.
             string latest = null;
             byte[] previous = null;
@@ -204,6 +203,8 @@ namespace ArcaneDesktop
                     previous = Read(latest,Attachment.MaxBytes);
                 }
             }
+            string title = script && latest!=null && Intent(request,null)!=ext ?
+                Regex.Replace(Path.GetFileNameWithoutExtension(latest),@" \(\d+\)$","") : AnswerTitle(source,ext,request);
             if (ext==".html") {
                 var page = previous==null ? null : Encoding.UTF8.GetString(previous);
                 source = Preview(source,CreationPreview.ProjectId(page));

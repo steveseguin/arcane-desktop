@@ -64,6 +64,8 @@ internal static partial class Smoke
                     throw new IOException("No reply for "+id+" "+stage+". Check connection, model access and quota.");
                 if (files.Recent(true).Count()!=before) throw new IOException("File saved before review.");
                 var firstLimit=answer.HitReplyLimit;
+                var firstBudget=answer.ReplyBudget;
+                var firstOutput=answer.OutputTokens;
                 var retry=CreationAction(chat,"RetryFile");
                 if (retry!=null) {
                     retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -88,6 +90,7 @@ internal static partial class Smoke
                 }
                 File.WriteAllText(Path.Combine(dir,stage+".json"),Json.Write(new {
                     id,stage,status,file,auto,firstLimit,retried=retry!=null,seconds=watch.Elapsed.TotalSeconds,
+                    firstBudget,firstOutput,budget=answer.ReplyBudget,output=answer.OutputTokens,
                     promptTokens=server.Caps.PromptTokens,metrics=answer.Metrics,characters=answer.Text.Length
                 }));
                 Console.WriteLine(id+" "+stage+" "+status+(retry==null ? "" : " after retry")+" "+(int)watch.Elapsed.TotalSeconds+"s");

@@ -67,6 +67,9 @@ internal static partial class Smoke
 
     static async Task ServerCreations()
     {
+        Check(ChatWindow.FileBudget(4096,true)==4096 && ChatWindow.FileBudget(0,true)==4096 &&
+            ChatWindow.FileBudget(2048,true)==2048 && ChatWindow.FileBudget(32768,false)==2048 &&
+            ChatWindow.FileBudget(0,false)==2048,"file budgets distinguish worker context from a proxy's upstream context");
         Check(ChatWindow.LargerFileLimit(2048,4096,300)==3796 && ChatWindow.LargerFileLimit(2048,4096,2048)==0 &&
             ChatWindow.LargerFileLimit(2048,0,0)==4096 && ChatWindow.LargerFileLimit(8192,0,0)==0,
             "file retries use remaining context when reported and stop at the largest budget");
@@ -93,11 +96,13 @@ internal static partial class Smoke
             chat.ChooseFormat(".txt");
             var server=new ArcaneServer("http://127.0.0.1:8001",fixture);
             await server.Connect(CancellationToken.None);
-            server.Caps.Context=8192;
+            server.Caps.Context=16384;
             chat.SwitchServer(server);
             const string page="<html><title>Counter</title><body>Zero</body></html>";
             await Send("Make a tip calculator",page);
-            Check(Budget(2048) && fixture.Request.Contains("standalone HTML") && !fixture.Request.Contains("private") &&
+            Check(Budget(4096) && chat.History.Last().ReplyBudget==4096 && chat.History.Last().OutputTokens==7 &&
+                !fixture.Request.Contains("exact storage keys") &&
+                fixture.Request.Contains("standalone HTML") && !fixture.Request.Contains("private") &&
                 chat.History.Last().Creation==null && Find("SaveCreation")!=null && !Directory.Exists(files.Root),
                 "file budget and private server preview without automatic writes");
             Click("SaveCreation");
@@ -110,6 +115,8 @@ internal static partial class Smoke
                 ((Button)chat.Window.FindName("Make")).Content.ToString().Contains("Web app"),
                 "ask for a fix prepares a draft without sending anything");
             await Send(chat.Prompt.Text+"Make the button green",page);
+            Check(fixture.Request.Contains("exact storage keys") && !fixture.Request.Contains("data-arcane-project"),
+                "page revisions ask to preserve existing data without sending viewer code");
             Click("SaveCreation");
             Check(chat.History.Last().Creation==file && chat.History.Last().FileStatus.Contains("No changes") &&
                 files.Recent().Count()==1,"repeated server answer keeps the original file");
@@ -122,16 +129,34 @@ internal static partial class Smoke
             chat.ChooseFormat(".html");
             fixture.LengthLimit=true;
             await Send("A clock",page);
-            Check(chat.History.Last().Notice.Contains("No file was saved") && chat.History.Last().HitReplyLimit==2048 &&
+            Check(chat.History.Last().Notice.Contains("No file was saved") && chat.History.Last().HitReplyLimit==4096 &&
                 Find("SaveCreation")==null && Find("RetryFile")!=null,"even a closed page truncated by server has no save offer");
             fixture.LengthLimit=false;
             Click("RetryFile");
             for (int i=0;i<300 && Find("SaveCreation")==null;i++) await Task.Delay(10);
-            Check(Budget(4096) && Find("SaveCreation")!=null && chat.History.Last().CreationFormat==".html",
+            Check(Budget(8192) && Find("SaveCreation")!=null && chat.History.Last().CreationFormat==".html",
                 "larger retry keeps the chosen format for one answer");
             await Send("Make a quiz","<html>partial");
-            Check(Budget(2048) && chat.History.Last().Notice.Contains("No file was saved") && Find("SaveCreation")==null,
+            Check(Budget(4096) && chat.History.Last().Notice.Contains("No file was saved") && Find("SaveCreation")==null,
                 "incomplete file has a visible explanation");
+            server.Keeper=true;
+            chat.SelectChat(new List<Turn>());
+            await Send("Make a timer",page);
+            Check(Budget(2048) && fixture.Session!=null,"ctxkeeper keeps its conservative reply reserve and chat session");
+            server.Keeper=false;
+            fixture.LengthLimit=true;
+            fixture.EmptyReply=true;
+            chat.SelectChat(new List<Turn>());
+            await Send("Make a timer","");
+            Check(chat.History.Count==2 && chat.History.Last().HitReplyLimit==4096 &&
+                Find("RetryFile")!=null && Find("SaveCreation")==null,"length stop before visible text offers a larger retry");
+            fixture.EmptyReply=false;
+            server.Caps.Context=50; // Fixture usage arrives last with 43 input and 7 output.
+            await Send("Make a timer","<html>");
+            Check(chat.History.Last().Notice.Contains("filled the model") && Find("RetryFile")==null &&
+                chat.History.Last().HitReplyLimit==0,"full context after streamed usage does not suggest a larger reply");
+            server.Caps.Context=16384;
+            fixture.LengthLimit=false;
             chat.SelectChat(new List<Turn>());
             chat.EditOptions(chat.Options,256);
             chat.ApplyOptions();

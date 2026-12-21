@@ -15,6 +15,8 @@ namespace ArcaneDesktop
         readonly HttpClient client;
         internal string Address => client.BaseAddress.AbsoluteUri.TrimEnd('/');
         internal readonly bool Compatible;
+        internal bool OpenAI => Compatible && client.BaseAddress.Scheme=="https" &&
+            client.BaseAddress.Host=="api.openai.com" && client.BaseAddress.IsDefaultPort;
         internal string Model, Arch;
         internal readonly Features Caps = new Features();
         internal string Status;
@@ -184,8 +186,7 @@ namespace ArcaneDesktop
             }
             // OpenAI chat models such as GPT-6 Luna reject the legacy max_tokens
             // parameter. Keep local servers and raw completions on their own contract.
-            bool openAIChat=Compatible && !opt.Raw && client.BaseAddress.Scheme=="https" &&
-                client.BaseAddress.Host=="api.openai.com" && client.BaseAddress.IsDefaultPort;
+            bool openAIChat=OpenAI && !opt.Raw;
             var request = new Dictionary<string,object> {
                 ["model"] = Model, ["messages"] = messages, ["stream"] = true,
                 [openAIChat ? "max_completion_tokens" : "max_tokens"] = limit
@@ -285,6 +286,10 @@ namespace ArcaneDesktop
                                 }
                             }
                         }
+                        // The usage chunk can arrive after finish_reason. A length stop
+                        // at the end of the context cannot be fixed with a larger reply.
+                        if (Status=="Reply limit reached" && Caps.Context>0 && Caps.PromptTokens>0 && tokens>0 &&
+                            (long)Caps.PromptTokens+tokens>=Caps.Context) Status="Context full";
                         foreach (var call in reply.Calls) {
                             if (Status != null || string.IsNullOrWhiteSpace(call.Id) ||
                                 !opt.Tools.Any(t => Json.Str(Json.Get(t,"function"),"name") == call.Name))

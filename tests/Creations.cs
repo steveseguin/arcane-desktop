@@ -91,6 +91,28 @@ internal static partial class Smoke
         Reject(()=>files.Copy(script));
         Check(files.SaveScript(group,answer,".py",request,out var sameScript)==script && sameScript &&
             files.Copy(script,true)!=script,"identical script versions reuse the file and an explicit copy stays separate");
+        foreach (var sample in new[] {
+            new { prompt="Write a Python script to count words and lines from standard input. Print only two numbers.",
+                tag="python", name="Count words and lines.py" },
+            new { prompt="Write a PowerShell script that takes a numeric -Miles parameter and prints the Kilometers value as a number.",
+                tag="powershell", name="Miles to Kilometers.ps1" },
+            new { prompt="Write a JavaScript script for Node.js that takes numbers as arguments and prints only their numeric median.",
+                tag="javascript", name="Numeric median.js" },
+            new { prompt="Write a Windows batch script that accepts two arguments for a rectangle's width and height and prints only the area.",
+                tag="batch", name="Rectangle area.bat" } }) {
+            string ext=Path.GetExtension(sample.name);
+            string block="```"+sample.tag+"\nexample\n```";
+            var first=files.SaveScript(null,block,ext,sample.prompt);
+            string project=Path.GetDirectoryName(first);
+            var second=files.SaveScript(project,block.Replace("example","second"),ext,"Add a flag");
+            var third=files.SaveScript(project,block.Replace("example","third"),ext,"Update the output");
+            string stem=Path.GetFileNameWithoutExtension(first);
+            Check(Path.GetFileName(first)==sample.name && Path.GetFileName(second)==stem+" (2)"+ext &&
+                Path.GetFileName(third)==stem+" (3)"+ext && File.ReadAllText(files.Resolve(first))=="example",
+                "script revisions keep the original task name and contents for "+sample.name);
+        }
+        var separate=files.SaveScript(group,"```python\nprint(42)\n```",".py","Write a Python script to calculate totals");
+        Check(Path.GetFileName(separate)=="Calculate totals.py","a new task in the same chat gets a new script name");
 
         string document=files.SaveAnswer(null,"Sure! Here is a story.\nA kitten slept.",".txt","Write a story about a lost kitten");
         Check(Path.GetFileName(document)=="A lost kitten.txt","name documents by topic instead of a model preamble");

@@ -609,7 +609,10 @@ namespace ArcaneDesktop
                     if (!string.IsNullOrEmpty(question.CreationFormat)) create=question.CreationFormat;
                 }
                 int requestLimit=create==null ? sessionLimit : retryLimit>0 ? retryLimit : FileLimit();
-                if (create != null) turns[turns.Length-1] = new Turn("user",question.Text + Creations.Guide(create));
+                if (create != null) {
+                    bool revisingPage=create==".html" && CurrentFile(History)?.EndsWith(".html",StringComparison.OrdinalIgnoreCase)==true;
+                    turns[turns.Length-1] = new Turn("user",question.Text + Creations.Guide(create,revisingPage));
+                }
                 if (server == null && !external.CanBeCanceled && question != null && Options.Structured && !Options.Raw)
                     turns[turns.Length-1] = Options.ForLocalChat(turns[turns.Length-1]);
                 Redraw();
@@ -644,24 +647,33 @@ namespace ArcaneDesktop
                         count = await Task.Run(() => Engine.Generate(turns, requestLimit, Push, generation, () => Push("<think>")), token);
                 }
                 token.ThrowIfCancellationRequested();
+                reply.ReplyBudget = requestLimit;
+                reply.OutputTokens = count;
                 reply.Metrics = Caps.Metrics(count, timer.Elapsed.TotalSeconds);
                 if (server == null && Engine.Restored.HasValue)
                     reply.Metrics += "   ·   " + Engine.Restored.Value.ToString("N0") + " prompt tokens reused";
                 if (server?.Restored!=null && server.Restored.Value<=Caps.PromptTokens)
                     reply.Metrics += "   ·   " + server.Restored.Value.ToString("N0") + " prompt tokens reused";
                 stream.Finish();
+                var reason = server == null ? Engine.LimitReason : server.Status;
                 if (server == null && generation.Structured && reply.Text.Length == 0 && reply.Reasoning.Length == 0)
                     throw new ArgumentException("The model returned no JSON. Ask for a JSON object and name the fields you need.");
                 if (retry!=null && string.IsNullOrWhiteSpace(reply.Text) && reply.Calls.Count==0)
                     throw new InvalidDataException(reply.Notice ?? "The model returned no answer.");
-                if (reply.Text.Length == 0 && reply.Reasoning.Length == 0 && reply.Calls.Count == 0)
+                if (reply.Text.Length == 0 && reply.Reasoning.Length == 0 && reply.Calls.Count == 0 &&
+                    (create==null || reason==null))
                     throw new InvalidDataException("The model returned no text. Try another prompt.");
-                var reason = server == null ? Engine.LimitReason : server.Status;
                 if (reason=="Reply limit reached") {
                     reply.HitReplyLimit=requestLimit;
-                    if (create!=null) reply.FileRetryLimit=LargerFileLimit(requestLimit,FileContext,Caps.PromptTokens);
-                    if (reply.Notice==null) reply.Notice="Reply limit reached ("+requestLimit+" tokens). The answer may be incomplete.";
+                    if (create!=null) {
+                        reply.FileRetryLimit=LargerFileLimit(requestLimit,FileContext,Caps.PromptTokens);
+                        reply.Notice="The model ran out of room in this reply (up to "+requestLimit.ToString("N0")+
+                            " tokens). "+(reply.FileRetryLimit>0 ? "Try a larger reply limit or a smaller file." : "Try a smaller file.");
+                    }
+                    else if (reply.Notice==null) reply.Notice="Reply limit reached ("+requestLimit+" tokens). The answer may be incomplete.";
                 }
+                if (reason=="Context full") reply.Notice="The conversation and reply filled the model’s context. "+
+                    "Start a new chat or use a larger context.";
                 if (reason != null && reply.Notice == null) reply.Notice = reason + ". The answer may be incomplete.";
                 if (create!=null && reply.Notice==null && reply.Calls.Count==0) FinishFile(reply);
                 Label("Usage").Text = reason ?? (count > 0 ? count + (count == 1 ? " token" : " tokens") : "Done");

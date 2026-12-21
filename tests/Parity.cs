@@ -110,7 +110,7 @@ internal static partial class Smoke
         internal string Access;
         internal bool SingleModel, Daemon;
         internal string Checkpoint, Selector;
-        internal bool Incomplete, Refuse, WaitForStop, LengthLimit;
+        internal bool Incomplete, Refuse, WaitForStop, LengthLimit, EmptyReply;
         static string Event(object delta) => "data: " + Json.Write(new {choices=new[] {new {delta}}}) + "\n\n";
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
@@ -145,6 +145,7 @@ internal static partial class Smoke
                 if (Refuse) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) {Content=new StringContent("Try later")};
                 if (WaitForStop) await Task.Delay(10000,ct);
                 body = Event(new {reasoning_content="test"}) + Event(new {content=Answer});
+                if (EmptyReply) body="";
                 if (LengthLimit) body+="data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n";
                 if (Request.Contains("\"tools\":") && !Request.Contains("\"role\":\"tool\"")) {
                     body = Event(new { tool_calls = new[] {new {index=0,id="c1",function=new {name="time", arguments="{"}}} }) +

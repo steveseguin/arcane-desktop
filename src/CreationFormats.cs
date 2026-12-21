@@ -78,13 +78,17 @@ namespace ArcaneDesktop
 
         internal static bool IsScript(string ext) => ScriptLanguage(ext)!=null;
 
-        internal static string Guide(string ext)
+        internal static string Guide(string ext,bool revision=false)
         {
             if (IsScript(ext)) return "\n\nReturn one complete " + ScriptLanguage(ext) +
                 " script in a single fenced code block. Begin with ```"+ScriptLanguage(ext).ToLowerInvariant()+
-                " on its own line and end with ``` on its own line. Include no other text.";
+                " on its own line and end with ``` on its own line. Include no other text." +
+                (ext==".bat" ? " Target Windows cmd.exe. Check that commands and arithmetic are valid in cmd.exe." : "");
             string instruction = ext == ".html" ? "Return only one short complete standalone HTML page, from <!doctype html> through </html>. " +
-                "Inline all styles and scripts. Bind each action once. Use localStorage for saved data and inline messages for feedback. " +
+                "Inline all styles and scripts. Bind each action once. Persist data only when requested. Use localStorage, " +
+                "check for missing values before converting them, and recalculate the display after restoring state. " +
+                (revision ? "Keep the previous page’s exact storage keys and data format. Load existing records before writing anything. " : "") +
+                "Use inline messages for feedback. " +
                 "This page must work offline without external resources or form submissions." :
                 ext == ".scad" ? "Return just a complete printable 3D design as a single OpenSCAD code block. Use millimeters, no imports." :
                 "Return just the finished document in plain text, without commentary.";
@@ -125,6 +129,30 @@ namespace ArcaneDesktop
             return null;
         }
 
+        static string ScriptTitle(string topic)
+        {
+            // Prefer the task over the runtime, argument list and output formatting instructions.
+            topic = Regex.Replace(topic,@"^(?:(?:simple|short|small|windows|" + Languages +
+                @") )*(?:script|program|code|file)\b(?: (?:in|for) (?:node(?:\.js)?|windows|" + Languages +
+                @")\b)? *(?:(?:to|for|that|which|called|named)\b *)?","",IgnoreCase);
+            topic = Regex.Split(topic,@"[.!?;](?: |$)")[0];
+            var result = Regex.Match(topic,@"^((?:take|accept|read|receive)s?\b.*?) (?:print|output|return|display|show|calculate|compute)s? " +
+                @"(?:only |just )?(?:the |their |its |an? )?(.+)$",IgnoreCase);
+            if (result.Success) {
+                var inputs = result.Groups[1].Value;
+                topic = Regex.Replace(result.Groups[2].Value,@" (?:as|using|without|to) .*$","",IgnoreCase);
+                var parameter = Regex.Match(inputs,@" --?([\w-]+) (?:parameter|argument)\b",IgnoreCase);
+                var owner = Regex.Match(inputs,@"\b([\w-]+)['’]s\b");
+                if (parameter.Success && topic.EndsWith(" value",StringComparison.OrdinalIgnoreCase))
+                    topic = parameter.Groups[1].Value+" to "+topic.Substring(0,topic.Length-6);
+                else if (owner.Success) topic = owner.Groups[1].Value+" "+topic;
+            }
+            topic = Regex.Replace(topic,@" (?:from|via|using|on|with) (?:the )?(?:standard input|stdin|command[- ]line)\b.*$","",IgnoreCase);
+            if (topic.Length==0) return "";
+            // The ordinary file title limit can leave a dangling conjunction.
+            return Regex.Replace(Title(topic),@"(?: (?:a|an|the|and|or|to|from|as|by|in|of|for|on|at|with|using|that))+$","",IgnoreCase);
+        }
+
         static string AnswerTitle(string source,string ext,string request)
         {
             if (ext==".html") {
@@ -144,8 +172,7 @@ namespace ArcaneDesktop
             var start = Regex.Match(prompt,Create,IgnoreCase);
             if (start.Success) {
                 string topic = Regex.Replace(prompt.Substring(start.Length),@"^(?:an?|the|my) ","",IgnoreCase);
-                if (IsScript(ext)) topic = Regex.Replace(topic,@"^(?:(?:simple|short|small) )?(?:(?:" + Languages +
-                    @") )?(?:script|program|code|file)(?: in (?:" + Languages + @"))? (?:to |for |that |called )?","",IgnoreCase);
+                if (IsScript(ext)) topic = ScriptTitle(topic);
                 else if (ext==".txt") topic = Regex.Replace(topic,@"^.*?\b(?:about|on|for) ","",IgnoreCase);
                 if (topic.Length>0) return char.ToUpperInvariant(topic[0])+topic.Substring(1);
             }

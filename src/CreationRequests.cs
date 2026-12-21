@@ -49,7 +49,9 @@ namespace ArcaneDesktop
             Pick(menu,".scad","3D design (.scad)");
             if (sessionLimit==Preferences.DefaultLimit) {
                 menu.Items.Add(new Separator());
-                var longer=new MenuItem { Header="Allow up to 2,048 tokens for files",IsCheckable=true,IsChecked=longerFiles };
+                var longer=new MenuItem { Header="Allow up to "+AutomaticFileLimit.ToString("N0")+" tokens for file replies",
+                    ToolTip="The reply limit controls how much the model can write in one turn. Long chat history also needs room.",
+                    IsCheckable=true,IsChecked=longerFiles };
                 longer.Click+=(_,e)=>{longerFiles=longer.IsChecked;UpdateDestination();};
                 menu.Items.Add(longer);
             }
@@ -67,12 +69,21 @@ namespace ArcaneDesktop
 
         int FileContext => Caps.Context>0 ? Caps.Context : server==null ? settings.Context : 0;
 
+        // Local workers and Arcane servers clamp to the space left after tokenization.
+        // A proxy's upstream context does not tell us its own reply reserve.
+        internal static int FileBudget(int context,bool knownWorker) =>
+            knownWorker ? Math.Min(4096,context>0 ? context : 4096) :
+            context>0 ? Math.Max(Preferences.DefaultLimit,Math.Min(2048,context/2)) : 2048;
+
+        int AutomaticFileLimit => FileBudget(FileContext,server==null || (!server.UsesKeeper &&
+            (server.OpenAI || (!server.Compatible && server.Arch!="compatible" && FileContext>0))));
+
         int FileLimit()
         {
             // A custom chat budget stays in force. The local worker also caps output
             // to the exact space left after tokenizing the prompt and history.
             if (!longerFiles || sessionLimit!=Preferences.DefaultLimit) return sessionLimit;
-            return FileContext==0 ? 2048 : Math.Max(sessionLimit,Math.Min(2048,FileContext/2));
+            return AutomaticFileLimit;
         }
 
         // Cache this on the answer while the prompt count is still for this request.
