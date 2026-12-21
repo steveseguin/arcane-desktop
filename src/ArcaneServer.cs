@@ -182,11 +182,15 @@ namespace ArcaneDesktop
                     history[i+1].Calls.Count == 0 && string.IsNullOrWhiteSpace(history[i+1].Text)) { i++; continue; }
                 messages.Add(Message(history[i]));
             }
+            // OpenAI chat models such as GPT-6 Luna reject the legacy max_tokens
+            // parameter. Keep local servers and raw completions on their own contract.
+            bool openAIChat=Compatible && !opt.Raw && client.BaseAddress.Scheme=="https" &&
+                client.BaseAddress.Host=="api.openai.com" && client.BaseAddress.IsDefaultPort;
             var request = new Dictionary<string,object> {
                 ["model"] = Model, ["messages"] = messages, ["stream"] = true,
-                ["stream_options"] = new { include_usage = true }, ["max_tokens"] = limit
+                [openAIChat ? "max_completion_tokens" : "max_tokens"] = limit
             };
-            if (Compatible) request.Remove("stream_options");
+            if (!Compatible || openAIChat) request["stream_options"]=new { include_usage = true };
             if (opt.Raw) {
                 if (opt.Input != "Raw prompt") throw new ArgumentException("Token IDs require a local worker.");
                 if (routed && UsesKeeper) request["model"]=Model.Substring(0,Model.Length-4);

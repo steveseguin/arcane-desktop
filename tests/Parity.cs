@@ -490,7 +490,18 @@ internal static partial class Smoke
             var response=new Turn("assistant","");
             await other.Generate(new[]{new Turn("user","hello")},64,new Generation(),response,(s,r)=>{},CancellationToken.None);
             Check(other.Caps.Images && !other.UsesKeeper && !other.Caps.Audio && !endpoint.Request.Contains("stream_options") &&
+                endpoint.Request.Contains("\"max_tokens\":64") && !endpoint.Request.Contains("max_completion_tokens") &&
                 endpoint.Session==null && endpoint.Checkpoint==null,"compatible endpoint sends only standard chat controls");
+        }
+        using (var hosted=new ArcaneServer("https://api.openai.com/v1",new Fixture(),compatible:true)) {
+            hosted.Model="gpt-6-luna";
+            var turns=new[]{new Turn("user","hello")};
+            var hostedChat=Json.Map(Json.Read(hosted.Request(turns,2048,new Generation())));
+            Check(Equals(hostedChat["max_completion_tokens"],2048) && !hostedChat.ContainsKey("max_tokens") &&
+                Json.Flag(hostedChat["stream_options"],"include_usage"),"OpenAI chat uses the completion limit and streaming usage");
+            var raw=Json.Map(Json.Read(hosted.Request(turns,256,new Generation {Input="Raw prompt"})));
+            Check(Equals(raw["max_tokens"],256) && !raw.ContainsKey("max_completion_tokens") && !raw.ContainsKey("stream_options"),
+                "raw completions retain their existing request format");
         }
         var chat = FreshWindow();
         void Click(string id) => ((Button)chat.Window.FindName(id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
