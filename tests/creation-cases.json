@@ -1,0 +1,122 @@
+[
+  {
+    "id": "01-tip",
+    "format": ".html",
+    "prompt": "Make a tip calculator with inputs for the bill, tip percent and number of people. Show the tip, total and per-person share to two decimals.",
+    "change": "Add a 20% preset button. Keep the split calculation."
+  },
+  {
+    "id": "02-temperature",
+    "format": ".html",
+    "prompt": "Build a temperature converter web app. Let me convert Celsius to Fahrenheit and Fahrenheit to Celsius.",
+    "change": "Add a Kelvin readout for the current temperature."
+  },
+  {
+    "id": "03-bakery",
+    "format": ".html",
+    "prompt": "I want a website for Pine Street Bakery with Menu and Hours links that jump to sections on this page. Show a $4 rye loaf and Saturday hours of 8am to 3pm. Include a demo contact form with name, email and message fields. Submit should show a thank-you locally without sending anything.",
+    "change": "Add Sunday hours of 9am to noon and a $3 lemon bun. Keep the links and form."
+  },
+  {
+    "id": "04-tasks",
+    "format": ".html",
+    "prompt": "Make a to-do list that remembers my tasks after reload. Let me add, complete and delete tasks.",
+    "change": "Add a count of unfinished tasks. Keep the same saved tasks and storage key."
+  },
+  {
+    "id": "05-cards",
+    "format": ".html",
+    "prompt": "Build a Spanish flashcards web app. Let me add a Spanish word and its English translation, show the Spanish side, flip to English and export the cards as a JSON file. Start empty and remember cards after reload.",
+    "change": "Add a Delete card button. Preserve my existing cards and their storage format."
+  },
+  {
+    "id": "06-expenses",
+    "format": ".html",
+    "prompt": "Make a budget tracker with an expense name, dollar amount and Add button. Start empty. Show the running total, allow removing an expense and remember the list after reload.",
+    "change": "Add an Export CSV button for the expenses. Keep the previous storage key and data format."
+  },
+  {
+    "id": "07-timer",
+    "format": ".html",
+    "prompt": "Make a timer with an editable duration in seconds, Start, Pause and Reset. Count down once a second and show Done at zero.",
+    "change": "Add a button for a 30-second preset. Keep the existing controls."
+  },
+  {
+    "id": "08-quiz",
+    "format": ".html",
+    "prompt": "Make a quiz with three multiple-choice questions, one about the capital of Canada, one about 7 times 8 and one about the largest planet. Show the final score out of three.",
+    "change": "Add a Play again button to restart with a clean score."
+  },
+  {
+    "id": "09-counter",
+    "format": ".html",
+    "prompt": "Build a counter web app with an Add button that increases the score by one, a Reset button, and a score that starts at zero and survives reload.",
+    "change": "Add a Subtract button. Keep the saved score and prevent negative values."
+  },
+  {
+    "id": "10-portfolio",
+    "format": ".html",
+    "prompt": "Make a portfolio site with two photography projects named Forest and River and a design project named Poster. Include All, Photography and Design filter buttons.",
+    "change": "Add a design project titled Atlas. Keep the filters."
+  },
+  {
+    "id": "11-cart",
+    "format": ".html",
+    "prompt": "Build a shopping cart web app selling tea for $4 and coffee for $6. Start empty. Let me add either item repeatedly, see quantities and total, and clear the cart.",
+    "change": "Add a discount code box and an Apply button. Code SAVE10 takes 10 percent off the total once."
+  },
+  {
+    "id": "12-words",
+    "format": ".html",
+    "prompt": "Make a word counting tool that counts words and characters as I type, including spaces in characters, and has a Clear button.",
+    "change": "Add a count of nonempty lines."
+  },
+  {
+    "id": "13-weather",
+    "format": ".html",
+    "prompt": "Make a weather app using only sample data. Let me switch between Toronto at 12 C and sunny, and Halifax at 8 C and rainy. Clearly label these as sample conditions.",
+    "change": "Add Vancouver at 15 C and cloudy. Keep the sample label."
+  },
+  {
+    "id": "14-recipe",
+    "format": ".html",
+    "prompt": "Make a recipe scaling calculator. For two servings use 100 g flour and 200 ml milk. Let me change servings and update the amounts proportionally.",
+    "change": "Add a Reset button to return to the original two servings."
+  },
+  {
+    "id": "15-notes",
+    "format": ".html",
+    "prompt": "Make a notes app with one text area. Remember that note between visits and let me download it as a plain text file.",
+    "change": "Add a live character count including spaces. Keep the saved note and download."
+  },
+  {
+    "id": "16-event",
+    "format": ".html",
+    "prompt": "Make a landing page for a community craft fair on May 2, 2027. Include an offline RSVP demo form that takes a name and party size. Show a confirmation with both values when I submit, without contacting a server.",
+    "change": "Add a location called Cedar Hall and a button to clear the form and confirmation."
+  },
+  {
+    "id": "17-python",
+    "format": ".py",
+    "prompt": "Write a Python script to count words and lines from standard input. Print only two integers, word count then line count, separated by a space. No file access, no external packages.",
+    "change": "Add a third integer for the number of distinct words ignoring case. Keep the other counts and read only standard input."
+  },
+  {
+    "id": "18-powershell",
+    "format": ".ps1",
+    "prompt": "Write a PowerShell script that takes a numeric -Celsius parameter and prints the Fahrenheit value as just a number. Keep it compatible with Windows PowerShell 5.1 and use no files.",
+    "change": "Add an optional -Kelvin switch that prints the Kelvin value instead, rounded to two decimal places."
+  },
+  {
+    "id": "19-javascript",
+    "format": ".js",
+    "prompt": "Write a JavaScript script for Node.js that takes numbers as command line arguments and prints only their numeric median. Support an even count and negative numbers. Use no files or dependencies.",
+    "change": "Add a --mean flag to print the arithmetic mean instead of the median. Keep support for negative numbers."
+  },
+  {
+    "id": "20-batch",
+    "format": ".bat",
+    "prompt": "Write a Windows batch script that accepts two positive integer arguments for a rectangle's width and height and prints only the area. Use only cmd built-ins and no files.",
+    "change": "Add an optional third argument perimeter to print the perimeter instead of the area. Keep the original behavior otherwise."
+  }
+]

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Text.RegularExpressions;
 
@@ -31,9 +32,12 @@ namespace ArcaneDesktop
                 if (Regex.IsMatch(subject,@"\b(?:explain|instructions?|advice|help|tutorial|ideas?|comparison|recommendations?|tips|questions?|suggestions?|how|why|whether|sure|sense)\b"))
                     return null;
                 if (Regex.IsMatch(subject,@"\b(?:scripts?|program|code|file)\b")) {
-                    var tags = Regex.Matches(body,@"\b(?:" + Languages + @")\b");
-                    if (tags.Count==1) return ScriptType(tags[0].Value);
-                    if (tags.Count>1 || subject.Contains("script")) return null;
+                    // A repeated name or synonym (JavaScript and Node.js, batch and
+                    // cmd) still describes one format. Leave real choices to Make.
+                    var formats = Regex.Matches(body,@"\b(?:" + Languages + @")\b")
+                        .Cast<Match>().Select(tag=>ScriptType(tag.Value)).Distinct().ToArray();
+                    if (formats.Length==1) return formats[0];
+                    if (formats.Length>1 || subject.Contains("script")) return null;
                 }
                 if (Regex.IsMatch(subject,@"\b(?:desktop|windows|native|android|ios) (?:app|application|tool)\b")) return null;
                 if (Regex.IsMatch(subject,@"\b(?:3d|openscad|scad)\b")) return ".scad";

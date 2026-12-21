@@ -98,6 +98,8 @@ Load a model, then open **Advanced → Chat options** in the sidebar. These sett
 
 **Sign-in, other servers and long chats** accepts an optional bearer key for this connection. Use HTTPS outside loopback when sending a key. The optional compatible mode uses `/v1/models` and streaming `/v1/chat/completions`. Enter a base URL with or without the final `/v1`, select a chat model and enable images only if it accepts them. Use the default Arcane mode for automatic capability checks, audio and context controls.
 
+For OpenAI in Windows builds from source, use compatible mode with `https://api.openai.com/v1`, enter the key for the session and select a chat model. Requests go to OpenAI and may incur API charges. See the [20-project GPT-6 Luna test](docs/creation-benchmark.md) for results, limitations and instructions.
+
 **Connect to server** uses an already running [Arcane server](https://github.com/steveseguin/b70-optimization-lab/blob/main/arcane/README.md#http-and-multimodal-inputs) on this PC or a trusted host. Enter its root URL, for example `http://127.0.0.1:8001`. Desktop checks `/health` and shows the destination under the composer. For a single-model llama.cpp server returning `status=ok`, Desktop reads `/v1/models` and enables images when the server advertises `multimodal`. Use HTTPS on shared networks. Server sessions have separate chat lists and settings. Sending transmits that conversation, including previous attachments, to the selected server. A server can use other helpers and retain data. Disconnecting clears the server chat list in Desktop, restores your local draft and leaves the server running.
 
 | Server feature | How to use it |

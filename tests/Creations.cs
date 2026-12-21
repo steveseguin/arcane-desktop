@@ -42,6 +42,12 @@ internal static partial class Smoke
 
     static void CreationFormatChecks(Creations files)
     {
+        var prompts=(object[])Json.Read(File.ReadAllText("tests/creation-cases.json"));
+        Check(prompts.Length==20 && prompts.All(row=>Creations.Intent(Json.Str(row,"prompt"),null)==Json.Str(row,"format")),
+            "Auto recognizes all benchmark prompts even with multiple names for one language");
+        Check(Creations.Intent("Write a Python script for Python 3",null)==".py" &&
+            Creations.Intent("Write a script in PowerShell or Python",null)==null,
+            "repeated language names are distinct from a choice between languages");
         foreach (var prompt in new[] { "Make a tip calculator", "Make a timer", "Make a quiz", "Build a budget web app",
             "Make a landing page", "Make a portfolio site", "I want a website for my bakery", "Help me make a website",
             "Make a to-do list web app", "Make a to-do list that remembers", "Make a habit tracker", "Make an app",

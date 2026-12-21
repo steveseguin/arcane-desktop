@@ -377,6 +377,10 @@ internal static partial class Smoke
 
     static async Task Run(string[] args)
     {
+        if (args.Length>=1 && args[0]=="--creation-benchmark") {
+            await CreationBenchmark(args);
+            return;
+        }
         // Explicit live test only. The regular suite leaves the user's clipboard alone.
         if (args.Length==1 && args[0]=="--clipboard") {
             var clipboardWindow=FreshWindow().Window;
