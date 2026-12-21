@@ -40,6 +40,75 @@ internal static partial class Smoke
         } finally {chat.Window.Close(); Directory.Delete(dir,true);}
     }
 
+    static void CreationFormatChecks(Creations files)
+    {
+        foreach (var prompt in new[] { "Make a tip calculator", "Make a timer", "Make a quiz", "Build a budget web app",
+            "Make a landing page", "Make a portfolio site", "I want a website for my bakery", "Help me make a website",
+            "Make a to-do list web app", "Make a to-do list that remembers", "Make a habit tracker", "Make an app",
+            "Could you please create a counting tool?" })
+            Check(Creations.Intent(prompt,null)==".html","web request: "+prompt);
+        Check(new[] { "How do I make a game?", "I want to know how a website works", "Set a timer for ten minutes",
+            "Open my calendar", "Write a tutorial about a timer", "Make sure the app works", "Make a desktop app",
+            "Write a Python or JavaScript script", "Explain this code", "What's a good tracker?" }
+            .All(s=>Creations.Intent(s,null)==null),"keep questions, commands and ambiguous languages in chat");
+        Check(Creations.Intent("Write a story about a game",null)==".txt" &&
+            Creations.Intent("Make a to-do list",null)==".txt","keep ordinary stories and lists as text");
+
+        void Reject(Action action) {
+            try { action(); throw new Exception("Unexpected script export"); }
+            catch (IOException) {}
+        }
+        const string request = "Write a Python script to rename photos";
+        const string answer = "Here is the code:\r\n```python\r\ndef example():\r\n    print('Hi')\r\n```\r\nReview first.";
+        foreach (var sample in new[] {
+            new { prompt=request, tag="python", ext=".py" },
+            new { prompt="Create a PowerShell script", tag="powershell", ext=".ps1" },
+            new { prompt="Write a JS script", tag="javascript", ext=".js" },
+            new { prompt="Write a batch file", tag="batch", ext=".bat" } }) {
+            string block="```"+sample.tag+"\nexample\n```";
+            Check(Creations.Intent(sample.prompt,null)==sample.ext && Creations.ScriptExtension(block)==sample.ext &&
+                Creations.Guide(sample.ext).Contains("```"+sample.tag) && Creations.Source(block,sample.ext)=="example",
+                "request, guide and single fenced block agree for "+sample.tag);
+            Reject(()=>files.Save(null,"Script",sample.ext,Encoding.UTF8.GetBytes("example")));
+            Reject(()=>files.SaveAnswer(null,block,sample.ext));
+        }
+        foreach (var text in new[] { "print('Hi')", "```python\nprint('Hi')", "```\nprint('Hi')\n```",
+            "```python\n\n```", "```javascript\nexample\n```", answer+"\n```py\nother\n```" })
+            Reject(()=>files.SaveScript(null,text,".py",request));
+        Reject(()=>files.SaveScript(null,answer,".exe",request));
+        Check(!Directory.Exists(files.Root),"invalid or automatic script exports leave no folders");
+        var script=files.SaveScript(null,answer,".py",request);
+        var group=Path.GetDirectoryName(script);
+        Check(Path.GetFileName(script)=="Rename photos.py" && Creations.Intent("Add comments",script)==".py" &&
+            Encoding.UTF8.GetString(files.Read(script,1024))=="def example():\r\n    print('Hi')" &&
+            !files.Recent().Any() && files.Recent(true).Single()==script,"script name, indentation, local gallery only");
+        Reject(()=>files.Copy(script));
+        Check(files.SaveScript(group,answer,".py",request,out var sameScript)==script && sameScript &&
+            files.Copy(script,true)!=script,"identical script versions reuse the file and an explicit copy stays separate");
+
+        string document=files.SaveAnswer(null,"Sure! Here is a story.\nA kitten slept.",".txt","Write a story about a lost kitten");
+        Check(Path.GetFileName(document)=="A lost kitten.txt","name documents by topic instead of a model preamble");
+        string folder=Path.GetDirectoryName(document);
+        string changed=files.SaveAnswer(folder,"# Found at home\nA kitten woke up.",".txt",null,out var unchanged);
+        Check(!unchanged && Path.GetFileName(changed)=="Found at home.txt","keep changed versions with a real heading");
+        File.SetLastWriteTimeUtc(files.Resolve(document),DateTime.UtcNow.AddMinutes(-1));
+        string restored=files.SaveAnswer(folder,"Sure! Here is a story.\nA kitten slept.",".txt",null,out unchanged);
+        Check(!unchanged && restored!=document && restored!=changed,"restoring an older version is a change");
+        const string html="<html><h1>Bakery</h1></html>";
+        string oldHeader="<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; "+
+            "script-src 'unsafe-inline'; img-src data:; media-src data:; base-uri 'none'; form-action 'none'\">";
+        string oldPage="<iframe sandbox=\"allow-scripts\" srcdoc=\""+System.Net.WebUtility.HtmlEncode(oldHeader+html)+"\"></iframe>";
+        Check(Creations.Original(oldPage)==html,"reopen a generated page saved by the earlier viewer");
+        string page=files.SaveAnswer(null,html,".html");
+        Check(Path.GetFileName(page)=="Bakery.html" &&
+            files.SaveAnswer(Path.GetDirectoryName(page),html,".html",null,out unchanged)==page && unchanged &&
+            files.Copy(page)!=page,"skip identical wrapped pages without suppressing explicit copies");
+        string revised=files.SaveAnswer(Path.GetDirectoryName(page),html.Replace("Bakery","Café"),".html");
+        var id=CreationPreview.ProjectId(File.ReadAllText(files.Resolve(page)));
+        Check(id!=null && id==CreationPreview.ProjectId(File.ReadAllText(files.Resolve(revised))) &&
+            id!=CreationPreview.ProjectId(Creations.Preview(html)),"new versions retain the project identity and unrelated pages start fresh");
+    }
+
     static async Task CreationChecks()
     {
         Check(ChatWindow.MemoryRequest("Please remember that I prefer tea.",out bool project,out string note)=="add" &&
@@ -69,6 +138,7 @@ internal static partial class Smoke
         }
         void Example(string name) => File.Copy(files.Resolve(Current()),"build/" + name + ".html",true);
         try {
+            CreationFormatChecks(new Creations(Path.Combine(dir,"formats")));
             Check(!Directory.Exists(files.Root),"no project folders on launch");
             ((Button)win.FindName("Game")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(chat.Prompt.Text == Starter.Game && !Directory.Exists(files.Root),"editable starter before saving");
@@ -141,6 +211,7 @@ internal static partial class Smoke
                 .All(text=>Starter.Match(text,()=>february)==null),"leave other planning requests in chat even with an open calendar");
             Check(Starter.Match("Make a calendar for next month",()=>null)?.kind=="calendar" &&
                 Starter.Match("Make a calendar for March",()=>null)?.month==3,"explicit calendar requests still accept relative or yearless dates");
+            await CheckCalendarWithKeptFiles(chat,files,prefs);
             chat.SelectChat(new List<Turn>());
             await Send("Make a calendar for February 2028");
             Check(Starter.Read(files,Current()).month == 2,"calendar uses requested month");
@@ -192,7 +263,8 @@ internal static partial class Smoke
             string html="<html><title>My stars</title><body><button onclick=\"this.textContent='Played'\">Play</button></body></html>";
             string preview=files.SaveAnswer(null,"```html\n" + html + "\n```",".html");
             string outer=File.ReadAllText(files.Resolve(preview));
-            Check(outer.Contains("sandbox=\"allow-scripts\"") && !outer.Contains("<button") && !outer.Contains("allow-same-origin"),
+            Check(outer.Contains("sandbox=\"allow-scripts allow-forms\"") && outer.Contains("form-action 'none'") &&
+                !outer.Contains("<button") && !outer.Contains("allow-same-origin"),
                 "generated HTML remains inside a browser frame");
             File.Copy(files.Resolve(preview),"build/preview.html",true);
             chat.ContinueFile(preview);
@@ -275,5 +347,62 @@ internal static partial class Smoke
             if (Directory.GetParent(dir).FullName == Path.GetFullPath("build") && Path.GetFileName(dir).StartsWith("creations-"))
                 Directory.Delete(dir,true);
         }
+    }
+
+    static async Task CheckCalendarWithKeptFiles(ChatWindow chat,Creations files,Preferences prefs)
+    {
+        var history=chat.History;
+        string calendar=history.Last().Creation;
+        string folder=Path.GetDirectoryName(calendar);
+        const string privateText="Only in the kept file.";
+        string Keep(string extension) {
+            var path=files.Save(folder,"Reference",extension,Encoding.UTF8.GetBytes(privateText));
+            history.Add(new Turn("user","Keep a file in Creations."));
+            history.Add(new Turn("assistant","I saved a copy. The file stays out of the model’s chat.") { Creation=path });
+            return path;
+        }
+        bool Offline() => ((TextBlock)chat.Window.FindName("Privacy")).Text.StartsWith("Works offline");
+        string note=Keep(".txt");
+        File.SetLastWriteTimeUtc(files.Resolve(note),DateTime.UtcNow.AddMinutes(1));
+        var reopened=new ChatWindow(prefs);
+        try {
+            reopened.Gallery();
+            var list=((StackPanel)reopened.Window.FindName("Projects")).Children;
+            var open=((DockPanel)list[0]).Children.OfType<Button>().Single(b=>Equals(b.Content,"Resume"));
+            open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(reopened.History.Last().Creation==calendar && reopened.History.All(t=>!t.Text.Contains(privateText)),
+                "without saved chats the gallery resumes the calendar and leaves the note out of chat");
+        } finally { reopened.Window.Close(); }
+        chat.Prompt.Text="Draft for later";
+        chat.Gallery();
+        var projects=((StackPanel)chat.Window.FindName("Projects")).Children;
+        var other=(StackPanel)((Expander)projects[2]).Content;
+        Check((string)((Button)projects[1]).ToolTip==calendar &&
+            other.Children.OfType<Button>().Count(b=>(string)b.ToolTip==note)==1,
+            "gallery keeps the calendar visible and lists the newer kept note once");
+        var resume=((DockPanel)projects[0]).Children.OfType<Button>().Single(b=>Equals(b.Content,"Resume"));
+        resume.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        File.SetLastWriteTimeUtc(files.Resolve(note),DateTime.UtcNow);
+        Check(chat.History==history && chat.Prompt.Text=="Draft for later","resume after keeping a note preserves the calendar chat and draft");
+        chat.Prompt.Text="Add a line to the note";
+        Check(!Offline(),"ordinary document edits do not open the calendar");
+        chat.Prompt.Text="Add piano on the 12th";
+        Check(Offline(),"calendar follow-up after a kept note is marked offline");
+        await chat.Send();
+        var edited=Starter.Read(files,history.Last().Creation);
+        Check(edited?.notes?[11]=="piano" && Starter.Read(files,calendar).notes==null &&
+            File.ReadAllText(files.Resolve(note))==privateText && history.All(t=>!t.Text.Contains(privateText)),
+            "calendar changes preserve the original and keep the note out of chat");
+        Keep(".wav");
+        chat.Prompt.Text="Next month";
+        await chat.Send();
+        Check(Starter.Read(files,history.Last().Creation)?.month==3,"kept media does not hide the calendar");
+        var document=new Turn("assistant","A new checklist");
+        history.Add(new Turn("user","Write a checklist"));
+        history.Add(document);
+        chat.SaveReply(document,".txt",false);
+        chat.Prompt.Text="Add a line on the 12th";
+        Check(document.Creation!=null && !Offline(),"a new document remains the active editing target");
+        chat.Prompt.Clear();
     }
 }

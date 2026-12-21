@@ -1,6 +1,6 @@
 # Make something with Arcane Desktop
 
-These features are included in the Windows 0.6.0 preview. Start with **New chat**. Choose a card, edit its message if you like, then press **Enter**. The first three projects work offline without downloading a model.
+Start with **New chat**. Choose a card, edit its message if you like, then press **Enter**. The first three projects work offline without downloading a model. The **Make** menu, connected model file saves and updated web app viewer below are in Windows builds from source.
 
 ![The three project starters in a compact window](starters.png)
 
@@ -28,13 +28,27 @@ For a calendar, try “Add a dentist appointment for February 20 at 3pm” in th
 
 Creations are ordinary Windows files. Anyone with access to your Documents folder can read them. Your usual Windows backup or sync settings apply. Moving or renaming files in Explorer can break links in old chats. Optional saved local chats remain protected by your Windows account. Desktop reads 0.4.0 history. Once the saved history includes file links it needs 0.5.0 or newer.
 
-## Ask a local model
+## Ask a model
 
-For a custom project, load a model and ask for something specific. Try “Write a short story about a lost kitten” or “Make a web page with a purple button that counts clicks.” Check the line under the message box before sending. It tells you when Arcane expects to save a file.
+Load a model or choose **Connect to server**. Try “Make a tip calculator” or “Make a to-do list that remembers my tasks.” Check the destination and file budget under the message box.
 
-Arcane recognizes common creation requests in English and asks for a single document, self-contained HTML page or OpenSCAD design. It saves the finished response when it recognizes the format. Ask for changes in the same chat. You can also use **•••** on an answer to save it yourself. Interrupted replies stay in chat. Small models can produce incorrect or incomplete projects. Check the result before relying on it.
+**Make → Auto** recognizes common English requests. To choose the format yourself, use **Make** and select a web page or app, a plain text document, a script language or a 3D design in OpenSCAD. **Chat only** skips automatic file requests and local commands. Each selection applies to the next message in this draft. Use a normal text chat without attachments, structured output or tools.
 
-Model-generated pages open on request in a restricted browser frame with inline scripts and styles. External resources such as hosted libraries are disabled. The page still runs in your browser under your Windows account. Only open files you trust. Desktop does not run model commands, start external build tools or give a model direct access to your files.
+- **Local model** saves recognized, complete pages, documents and designs automatically. Use **•••** on an answer to save a file yourself.
+- **Connected model** sends the conversation to the selected server. Review the reply and choose **Save … to Creations** to keep the file on this PC. Continue working in the server chat or open the folder from the file card. Disconnect to see the local gallery. Disconnecting clears the server chat and restores your local draft. Saved files remain in Documents.
+- **Scripts** always need a click to save. Review the code first. Arcane extracts a single closed code block marked as Python, PowerShell, JavaScript or batch and saves it as `.py`, `.ps1`, `.js` or `.bat`. The card shows instructions and opens the folder. Arcane does not run the script or check whether its operations are correct. Test on copies before using it on real files.
+
+At the default 512-token chat limit, file requests can use up to 2,048 tokens depending on context. Uncheck **Allow up to 2,048 tokens for files** under **Make** to keep the default. Other reply limits stay in force. If a reply is cut off, check the message below it. **Retry with … tokens** requests a fresh answer with more room when available. For a full context, try a shorter request in a new chat.
+
+Ask for changes in the same chat. When a model returns the same file as the latest version of that type, Arcane keeps the existing file. Keeping a note or photo alongside a built-in calendar still lets you add plans in chat and find the calendar in the gallery.
+
+## Use a saved web app
+
+Open a trusted page in your browser. The viewer runs the page in a restricted frame only when you open it. It supports inline JavaScript, local form handlers, same-page links and in-page alerts. External libraries, live web requests, new windows and sending forms to a website are blocked. A real weather feed or contact form needs a separate online service.
+
+Pages that use `localStorage` can keep up to 256 KiB of data in the browser profile. Versions in the same project folder share that data when the browser permits it. A copied folder starts fresh. The data lives outside the HTML file and saved chat. Use **Export data** before moving the project, clearing browser data or closing a session marked **Session only**. Use **Import data** to restore that JSON file. **Reset data** clears the project’s data in this browser.
+
+When a page offers a download, use the viewer’s **Save** button to approve it. It accepts plain text, JSON and PNG up to 1 MiB. CSV is saved as plain text. If a script fails, open **Page error** and choose **Copy error**. Under the latest saved page in chat, choose **Ask for a fix**, describe the problem or paste the error, then review and send the message. Arcane never sends browser errors or stored data back automatically.
 
 ## Control this PC
 

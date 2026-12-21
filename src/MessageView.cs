@@ -104,7 +104,7 @@ namespace ArcaneDesktop
                         !closing && !Editing && AutoRead(turn,Options))
                         _ = PlaySpeech(turn.Text,listen,services.Voice,services.Native);
                 }
-                if (turn.Creation != null && server == null) {
+                if (turn.Creation != null) {
                     ShowCreation(panel,turn,body);
                 } else if (turn.Building && turn.Text.Length!=0) {
                     panel.Children.Remove(body);
@@ -113,6 +113,7 @@ namespace ArcaneDesktop
                     panel.Children.Remove(body);
                     RenderMarkdown(panel, turn.Text);
                 }
+                OfferFile(panel,turn);
                 bool last = History.LastOrDefault() == turn;
                 if (advanced && !string.IsNullOrEmpty(turn.Metrics))
                     panel.Children.Add(new TextBlock { Text = turn.Metrics, Foreground = Brush("Muted"),
@@ -137,15 +138,20 @@ namespace ArcaneDesktop
                     panel.Children.Add(warning);
                 }
                 if (turn.Creation == null && last && History.Count >= 2 && History[History.Count-2].Role == "user") {
-                    var retry = ActionButton("Retry", async () => {
-                        if (Busy || turn != History.LastOrDefault()) return;
-                        if (Prompt.Text.Length > 0 || pending.Count > 0) { Notice("Send or clear your draft before retrying."); return; }
-                        await SendMessage(History[History.Count-2]);
-                    });
-                    retry.HorizontalAlignment = HorizontalAlignment.Left;
-                    retry.Margin = new Thickness(0,6,0,0);
-                    AutomationProperties.SetAutomationId(retry,"RetryAnswer");
-                    panel.Children.Add(retry);
+                    Button RetryButton(int limit)
+                    {
+                        var button=ActionButton(limit==0 ? "Retry" : "Retry with "+limit.ToString("N0")+" tokens", async () => {
+                            if (Busy || turn != History.LastOrDefault()) return;
+                            if (Prompt.Text.Length > 0 || pending.Count > 0) { Notice("Send or clear your draft before retrying."); return; }
+                            await SendMessage(History[History.Count-2],limit);
+                        });
+                        button.Margin=new Thickness(0,6,6,0);
+                        button.HorizontalAlignment=HorizontalAlignment.Left;
+                        AutomationProperties.SetAutomationId(button,limit==0 ? "RetryAnswer" : "RetryFile");
+                        return button;
+                    }
+                    if (turn.FileRetryLimit>0) panel.Children.Add(RetryButton(turn.FileRetryLimit));
+                    panel.Children.Add(RetryButton(0));
                 }
             };
             update(!streaming);

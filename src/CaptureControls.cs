@@ -238,7 +238,7 @@ namespace ArcaneDesktop
                 if (save && server==null && pickedPhoto==null) {
                     string file=creations.Save(Folder(History),"Photo",".jpg",data);
                     ParkDraft();
-                    History.Add(new Turn("user","Keep a photo in Creations."));
+                    History.Add(new Turn("user",KeepPhotoPrompt));
                     History.Add(new Turn("assistant","Your photo is saved locally.") { Creation=file });
                     CloseCapture();
                     KeepChat(History);

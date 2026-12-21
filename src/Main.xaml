@@ -283,6 +283,7 @@
                   <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE720;"/><TextBlock Text="Voice" FontSize="13" Margin="6,0,0,0"/></StackPanel>
                 </Button>
                 <Button x:Name="Apps" DockPanel.Dock="Left" Padding="9,7" FontSize="13" Content="Apps" ToolTip="Connect apps or message agents"/>
+                <Button x:Name="Make" DockPanel.Dock="Left" Padding="8,7" FontSize="13" Content="Make ▾" Foreground="{StaticResource Violet}"/>
                 <Button x:Name="Quick" DockPanel.Dock="Left" Padding="9,7" AutomationProperties.Name="More actions" ToolTip="More actions and shortcuts">
                   <TextBlock Style="{StaticResource Glyph}" Text="&#xE712;"/>
                 </Button>
@@ -292,7 +293,7 @@
           </Border>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,0">
             <TextBlock Text="&#xE72E;" Style="{StaticResource Glyph}" FontSize="12" Foreground="#7A7D91" Margin="0,0,6,0"/>
-            <TextBlock x:Name="Privacy" Text="Local inference   ·   Chats disappear when you close Arcane" Foreground="#75788B" FontSize="12"/>
+            <TextBlock x:Name="Privacy" Text="Local inference   ·   Chats disappear when you close Arcane" Foreground="#75788B" FontSize="12" TextTrimming="CharacterEllipsis"/>
           </StackPanel>
         </StackPanel>
         <DockPanel x:Name="GalleryPage" Grid.Row="2" Grid.RowSpan="2" Visibility="Collapsed" Background="#FCFCFE">

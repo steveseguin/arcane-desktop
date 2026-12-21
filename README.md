@@ -24,6 +24,8 @@ For everyday chat, see [projects and creations](docs/creations.md), [voice chat]
 
 The three offline starters work with Desktop alone. Click **Make a game**, **Plan a month** or **Design in 3D**, edit the message and press Enter. Open the result in your browser. Look in **Creations** or `Documents\Arcane Creations` to find it later.
 
+**On Windows builds from source**, use **Make** beside the message box to request a web app, document, script or 3D design from a local or connected model. Server replies and scripts require a click to save. [See how to make a file, keep browser data and ask for a fix](docs/creations.md#ask-a-model).
+
 **Upgrading from an earlier preview?** Exit Desktop, including the tray icon. Run the new installer and choose **Desktop only** to keep your existing engine and preferences. The bundled engine version remains 0.1.0. Save any drafts before exiting.
 
 For local AI chat on Intel graphics, follow these steps.
@@ -190,7 +192,9 @@ The optional `.\build\Smoke.exe --render-fallback` test briefly shows a real win
 
 The [local services tests](tests/Services.cs) start a temporary loopback listener. They check origins, speech, a simulated future native adapter and optional real speech packs when present. With a worker they also check model unloading, automatic reload, streaming and isolation from Desktop drafts.
 
-The [Creations tests](tests/Creations.cs) use a temporary folder in `build`, simulate chats, copies and deletion, check Windows command recognition and write four sample pages. After `.\build.ps1 -Test`, run `node tests/creations.cjs` with Playwright, Chromium and Firefox available to check gameplay, calendar edits, print layout, STL mesh geometry and a framed web page. Playwright is only used for testing.
+The [Creations tests](tests/Creations.cs) use a temporary folder in `build`, simulate chats, copies and deletion, check Windows command recognition and write four sample pages. [Server tests](tests/CreationRequests.cs) use a simulated endpoint. After `.\build.ps1 -Test`, run `node tests/creations.cjs` with Playwright, Chromium and Firefox available to check gameplay, calendar edits, print layout, STL mesh geometry, web app storage, exports and errors. Playwright is only used for testing.
+
+For an optional live check, run `build\Smoke.exe --server-creation http://127.0.0.1:11434` with a running single-model server. It requests a counter, saves it and asks for a revision through **Ask for a fix**. Inspect `build\live-creation.html` and `build\live-revision.html` before opening them. The model determines whether the pages work.
 
 The [app test](tests/Smoke.cs) checks engine discovery through a temporary registry key, streaming, follow-up messages, cancellation, recovery, context overflow, model replacement and shutdown. It writes previews under `build`. The [installer test](tests/setup.ps1) redirects setup to `build\test install` and `HKCU\Software\ArcaneDesktopSetupSmoke`, verifies a reinstall and shortcut, then checks that uninstall preserves unrelated files. Neither test changes your installed engine or desktop preferences.
 

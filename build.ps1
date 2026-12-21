@@ -35,7 +35,7 @@ $flags = @('/nologo','/langversion:7.3','/platform:x64','/optimize+','/utf8outpu
     '/resource:web\index.html,index.html', '/resource:web\arcane.js,arcane.js', '/resource:web\demo.js,demo.js',
     '/resource:build\Arcane.ico,favicon.ico',
     '/resource:web\creations\game.html,game.html', '/resource:web\creations\calendar.html,calendar.html',
-    '/resource:web\creations\tray.html,tray.html',
+    '/resource:web\creations\tray.html,tray.html', '/resource:web\creations\preview.js,creation-preview.js',
     "/r:$fw\System.Xaml.dll", '/r:System.Core.dll', '/r:System.Xml.dll', '/r:System.Management.dll',
     '/r:System.Net.Http.dll', '/r:System.Security.dll', '/r:System.Web.Extensions.dll', '/resource:src\Main.xaml,Main.xaml')
 
@@ -50,7 +50,7 @@ try {
     Write-Host "Built $exe"
     if ($Test) {
         $flags += "/r:$wpf\UIAutomationProvider.dll"
-        & $csc @flags /target:exe /out:build\Smoke.exe /win32manifest:src\app.manifest /main:Smoke src\*.cs tests\Smoke.cs tests\Parity.cs tests\Services.cs tests\Creations.cs tests\Apps.cs tests\Mcp.cs tests\Work.cs tests\Observation*.cs tests\Control*.cs
+        & $csc @flags /target:exe /out:build\Smoke.exe /win32manifest:src\app.manifest /main:Smoke src\*.cs tests\Smoke.cs tests\Parity.cs tests\Services.cs tests\Creation*.cs tests\Apps.cs tests\Mcp.cs tests\Work.cs tests\Observation*.cs tests\Control*.cs
         if ($LASTEXITCODE) { throw 'Test build failed.' }
         & .\build\Smoke.exe @inputs
         if ($LASTEXITCODE) { throw 'Desktop tests failed.' }

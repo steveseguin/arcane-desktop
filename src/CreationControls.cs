@@ -16,7 +16,7 @@ namespace ArcaneDesktop
     internal sealed partial class ChatWindow
     {
         Creations creations;
-        bool LocalChat => server == null && !Options.Raw && !Options.Structured && Options.ToolText.Length == 0;
+        bool LocalChat => server == null && PlainChat;
         bool InGallery => Get<DockPanel>("GalleryPage").Visibility == Visibility.Visible;
         static string CurrentFile(IEnumerable<Turn> chat) => chat.LastOrDefault(t => t.Creation != null)?.Creation;
         static string Folder(IEnumerable<Turn> chat) => Path.GetDirectoryName(CurrentFile(chat));
@@ -31,6 +31,7 @@ namespace ArcaneDesktop
         void InitializeCreations()
         {
             creations = new Creations(settings.CreationsRoot);
+            Button("Make").Click += (_, e) => MakeMenu();
             Button("CreationsButton").Click += (_, e) => Gallery();
             Button("OpenCreations").Click += (_, e) => Reveal();
             Button("LeaveGallery").Click += (_, e) => ShowLibrary(false);
@@ -65,27 +66,34 @@ namespace ArcaneDesktop
                 Notice("Send or clear your draft first.");
                 return;
             }
+            makeFormat=null;
             Draft(prompt);
         }
 
         void UpdateDestination()
         {
             if (saved == null) return;
+            RefreshMake();
             var label = Label("Privacy");
             label.Text = server != null ? "Sending to " + server.Address : saved.Enabled ?
                 "Local chat   ·   Recent text chats saved on this PC" : "Chats aren’t saved   ·   Creations stay in Documents";
-            if (!Busy && LocalChat && pending.Count == 0) {
+            if (!Busy && CanMake && (server!=null || makeFormat!=null)) {
+                var format=makeFormat ?? Creations.Intent(Prompt.Text,CurrentFile(History));
+                if (!string.IsNullOrEmpty(format)) label.Text=FileDestination(format);
+            } else if (!Busy && LocalChat && pending.Count == 0) {
                 var prompt = Prompt.Text.Trim();
                 var command = Computer.Parse(prompt);
                 if (command != null) label.Text = "On this PC   ·   " + command.Description;
                 else {
                     string current=CurrentFile(History);
                     bool change=StartsEdit(prompt);
-                    if (Starter.Match(prompt,()=>null)!=null ||
+                    bool followUp=false;
+                    if (Starter.Match(prompt,()=>{followUp=true;return null;})!=null ||
+                        (followUp && CalendarBehindFiles(prompt,current)!=null) ||
                         ((change || Starter.IsChange(prompt)) && Design(current)!=null))
                         label.Text="Works offline   ·   Earlier versions stay in Creations";
-                    else if (Creations.Intent(prompt,current)!=null)
-                        label.Text=model==null ? "Choose a model to create this" : "A finished file will appear in Creations";
+                    else if (Creations.Intent(prompt,current) is string format)
+                        label.Text=FileDestination(format);
                 }
             }
             label.ToolTip = label.Text;
@@ -110,7 +118,7 @@ namespace ArcaneDesktop
                 if (ext == ".html") throw new IOException("Choose a photo, text document or media file.");
                 var file = creations.Save(Folder(History),Path.GetFileNameWithoutExtension(info.Name),ext,File.ReadAllBytes(info.FullName));
                 ParkDraft();
-                History.Add(new Turn("user","Keep a file in Creations."));
+                History.Add(new Turn("user",KeepFilePrompt));
                 History.Add(new Turn("assistant","I saved a copy. The file stays out of the model’s chat.") { Creation=file });
                 KeepChat(History);
             });
@@ -118,6 +126,33 @@ namespace ArcaneDesktop
 
         static bool StartsEdit(string prompt) => Regex.IsMatch(prompt,
             @"^(?:please )?(?:put|add|schedule|remove|change|update|revise|edit|replace|rewrite|make it|make the|give it|turn it)\b",RegexOptions.IgnoreCase);
+
+        // History stores the two Keep actions as ordinary chat turns. Skip
+        // only those links, never a document the user made or edited later.
+        const string KeepFilePrompt="Keep a file in Creations.";
+        const string KeepPhotoPrompt="Keep a photo in Creations.";
+        static string LatestProject(List<Turn> chat)
+        {
+            for (int i=chat.Count-1;i>=0;i--) {
+                if (chat[i].Creation==null) continue;
+                if (i>0 && chat[i-1].Role=="user" &&
+                    (chat[i-1].Text==KeepFilePrompt || chat[i-1].Text==KeepPhotoPrompt)) continue;
+                return chat[i].Creation;
+            }
+            return null;
+        }
+
+        // Called only when Starter.Match recognizes a follow-up. Do not
+        // redirect generic edits (including color changes) away from a note.
+        string CalendarBehindFiles(string prompt,string current)
+        {
+            if (current==null || current.EndsWith(".html",StringComparison.OrdinalIgnoreCase) ||
+                !Regex.IsMatch(prompt,@"^(?:please )?(?:put|add|schedule)\b|\b(?:next|previous) month[.!?]?$",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return null;
+            var file=LatestProject(History);
+            return file!=null && Path.GetDirectoryName(file)==Path.GetDirectoryName(current) &&
+                Design(file)?.kind=="calendar" ? file : null;
+        }
 
         bool HandleLocal(string prompt)
         {
@@ -130,9 +165,9 @@ namespace ArcaneDesktop
                     return true;
                 }
                 Starter previous = null;
-                var item = Starter.Match(prompt,()=>previous=Starter.Read(creations,CurrentFile(History)));
+                var current=CurrentFile(History);
+                var item = Starter.Match(prompt,()=>previous=Starter.Read(creations,CalendarBehindFiles(prompt,current) ?? current));
                 if (item == null) {
-                    var current=CurrentFile(History);
                     if (StartsEdit(prompt) && Design(current)!=null) {
                         EditProject(current);
                         Label("ProjectHint").Text="Make this change here. Your draft is still in chat.";
@@ -158,21 +193,37 @@ namespace ArcaneDesktop
 
         internal void SaveReply(Turn reply,string ext,bool manual)
         {
+            bool script=Creations.IsScript(ext);
+            if (reply.Creation!=null || (!manual && (script || server!=null)) ||
+                (manual && (Busy || !History.Contains(reply))) ||
+                (reply.Notice!=null && ext!=".txt")) return;
             // Keep standalone refusals as ordinary chat replies. A document can still start with an apology.
             const string refusal = @"^(?:(?:i['’]m |i am )?sorry[,.]? (?:but )?)?" +
                 @"i(?: can['’]t| cannot|(?:['’]m| am) (?:unable|not able) to) " +
                 @"(?:(?:help|assist)(?: you)? with|do|write|create|generate|provide|fulfill|comply with) " +
                 @"(?:(?:this|that)(?: (?:request|story|poem|letter|document))?|your request)[.!]?$";
             if (!manual && ext == ".txt" && Regex.IsMatch(reply.Text.Trim(),refusal,
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return;
-            Attempt(() => {
-                reply.Creation = creations.SaveAnswer(Folder(History),reply.Text,ext);
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) {
+                reply.FileStatus="No document was saved. You can still save this reply from its menu.";
+                return;
+            }
+            try {
+                int index=History.IndexOf(reply);
+                string request=index>0 && History[index-1].Role=="user" ? History[index-1].Text : null;
+                bool unchanged;
+                reply.Creation=script ? creations.SaveScript(Folder(History),reply.Text,ext,request,out unchanged) :
+                    creations.SaveAnswer(Folder(History),reply.Text,ext,request,out unchanged);
+                reply.FileStatus=unchanged ? "No changes. Kept the existing file." : null;
                 Recents();
                 if (manual) {
                     Redraw();
-                    if (saved.Enabled) StoreHistory(chats);
+                    if (server==null && saved.Enabled) StoreHistory(localChats);
                 }
-            });
+            } catch (Exception ex) {
+                var message="Couldn’t save the file. "+ex.Message;
+                if (manual) Notice(message);
+                else reply.FileStatus=message;
+            }
         }
 
         static void Launch(string path)
@@ -224,11 +275,28 @@ namespace ArcaneDesktop
                 panel.Children.Add(new Expander { Header="View source", Content=body, Foreground=Brush("Muted"), FontSize=12 });
             }
             panel.Children.Add(FileCard(turn.Creation,false));
+            string ext=Path.GetExtension(turn.Creation);
+            if (Creations.IsScript(ext))
+                panel.Children.Add(new TextBlock { Text=ScriptHelp(ext),TextWrapping=TextWrapping.Wrap,Foreground=Brush("Muted") });
             var actions = new WrapPanel { Margin=new Thickness(0,5,0,0) };
-            if (Design(turn.Creation)!=null || Path.GetExtension(turn.Creation)==".txt")
+            if (server==null && (Design(turn.Creation)!=null || ext==".txt"))
                 actions.Children.Add(ActionButton("Edit",()=>EditProject(turn.Creation)));
+            if (ext==".html" && History.LastOrDefault()==turn && Creations.Source(turn.Text,ext)!=null) {
+                var fix=ActionButton("Ask for a fix",()=>{
+                    if (Busy || History.LastOrDefault()!=turn) return;
+                    if (!CanMake || Prompt.Text.Length>0) {
+                        Notice("Use a plain chat and send or clear your draft first.");
+                        return;
+                    }
+                    ChooseFormat(".html");
+                    Draft("Fix the web page above. ");
+                    Notice("Describe the problem or paste the page error here. Review your message before sending.",true);
+                });
+                AutomationProperties.SetAutomationId(fix,"FixCreation");
+                actions.Children.Add(fix);
+            }
             actions.Children.Add(ActionButton("Open folder",()=>Reveal(turn.Creation)));
-            actions.Children.Add(ActionButton("Try a new version",()=>Branch(turn)));
+            if (server==null) actions.Children.Add(ActionButton("Try a new version",()=>Branch(turn)));
             panel.Children.Add(actions);
         }
 
@@ -258,15 +326,17 @@ namespace ArcaneDesktop
             var more = More("More options for this answer",menu=>{
                 if (!string.IsNullOrWhiteSpace(turn.Text))
                     Choice(menu,"Save WAV",async ()=>await SaveSpeech(turn.Text));
-                if (server != null || turn.Raw) return;
+                if (turn.Raw) return;
                 if (turn.Creation == null && !string.IsNullOrWhiteSpace(turn.Text)) {
-                    Choice(menu,"Save as a document",()=>SaveReply(turn,".txt",true));
-                    if (Creations.Source(turn.Text,".html") != null)
+                    Choice(menu,turn.Notice==null ? "Save as a document" : "Save partial text",()=>SaveReply(turn,".txt",true));
+                    if (turn.Notice==null && Creations.Source(turn.Text,".html") != null)
                         Choice(menu,"Save as a web page",()=>SaveReply(turn,".html",true));
-                    if (Creations.Source(turn.Text,".scad") != null)
+                    if (turn.Notice==null && Creations.Source(turn.Text,".scad") != null)
                         Choice(menu,"Save as a 3D design",()=>SaveReply(turn,".scad",true));
+                    if (turn.Notice==null && turn.Calls.Count==0 && Creations.ScriptExtension(turn.Text) is string script)
+                        Choice(menu,"Save as a "+FormatName(script)+" script ("+script+")",()=>SaveReply(turn,script,true));
                 }
-                Choice(menu,"Start a new chat from here",()=>Branch(turn));
+                if (server==null) Choice(menu,"Start a new chat from here",()=>Branch(turn));
             });
             DockPanel.SetDock(more,Dock.Right);
             header.Children.Add(more);
@@ -276,7 +346,7 @@ namespace ArcaneDesktop
         {
             var row = new DockPanel();
             var more = More("Options for " + ChatName(chat),menu=>{
-                if (server == null && CurrentFile(chat) != null) Choice(menu,"Open folder",()=>Reveal(CurrentFile(chat)));
+                if (CurrentFile(chat) != null) Choice(menu,"Open folder",()=>Reveal(CurrentFile(chat)));
                 Choice(menu,"Delete chat…",()=>DeleteChat(chat));
             });
             DockPanel.SetDock(more,Dock.Right);
@@ -290,17 +360,16 @@ namespace ArcaneDesktop
             if (Busy || server!=null || !History.Contains(through)) return;
             Attempt(()=>{
                 var copy = new List<Turn>();
+                var copies=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
                 string folder = null;
                 foreach (var turn in History) {
                     var next = new Turn(turn.Role,turn.Text) { Raw=turn.Raw, Reasoning=turn.Reasoning, Notice=turn.Notice,
-                        Building=turn.Building,Spoken=turn.Spoken };
+                        Building=turn.Building,Spoken=turn.Spoken,CreationFormat=turn.CreationFormat };
                     next.Files.AddRange(turn.Files);
                     if (turn.Creation != null) {
-                        if (folder == null) {
-                            next.Creation = creations.Copy(turn.Creation);
-                            folder = Path.GetDirectoryName(next.Creation);
-                        } else next.Creation = creations.Save(folder,Path.GetFileNameWithoutExtension(turn.Creation),
-                            Path.GetExtension(turn.Creation),creations.Read(turn.Creation,Attachment.MaxBytes));
+                        if (!copies.TryGetValue(turn.Creation,out next.Creation))
+                            copies[turn.Creation]=next.Creation=creations.Copy(turn.Creation,true,folder);
+                        folder=Path.GetDirectoryName(next.Creation);
                     }
                     copy.Add(next);
                     if (turn == through) break;
@@ -397,8 +466,17 @@ namespace ArcaneDesktop
             Notice("");
             Refresh();
             Attempt(()=>{
-                foreach (var group in creations.Recent().GroupBy(f=>Path.GetDirectoryName(f))) {
+                foreach (var group in creations.Recent(true).GroupBy(f=>Path.GetDirectoryName(f))) {
                     var file=group.First();
+                    var linked=chats.FirstOrDefault(chat=>CurrentFile(chat)==file);
+                    // Without history a kept text file and a new document
+                    // look alike. Prefer the latest built-in page in that case.
+                    var ext=Path.GetExtension(file).ToLowerInvariant();
+                    if (ext!=".html" && ext!=".scad" && !Creations.IsScript(ext)) {
+                        var project=linked!=null ? LatestProject(linked) :
+                            group.FirstOrDefault(f=>f.EndsWith(".html",StringComparison.OrdinalIgnoreCase));
+                        if (group.Contains(project) && Design(project)!=null) file=project;
+                    }
                     var bar = new DockPanel { Margin=new Thickness(0,12,0,0) };
                     bool canResume=new[]{".txt",".scad",".html"}.Contains(Path.GetExtension(file));
                     var extra=More("Options for "+group.Key,menu=>{
@@ -413,7 +491,11 @@ namespace ArcaneDesktop
                         bar.Children.Add(edit);
                     }
                     if (canResume) {
-                        var resume=ActionButton("Resume",()=>ResumeProject(file));
+                        var resume=ActionButton("Resume",()=>{
+                            if (Busy) return;
+                            if (linked!=null) OpenChat(linked);
+                            else ResumeProject(file);
+                        });
                         DockPanel.SetDock(resume,Dock.Right);
                         bar.Children.Add(resume);
                     }
@@ -423,7 +505,7 @@ namespace ArcaneDesktop
                     projects.Children.Add(FileCard(file,true));
                     if (group.Count() > 1) {
                         var older = new StackPanel();
-                        foreach (string version in group.Skip(1)) {
+                        foreach (string version in group.Where(f=>f!=file)) {
                             older.Children.Add(FileCard(version,true));
                             if (Design(version)!=null || Path.GetExtension(version)==".txt") {
                                 var edit=ActionButton("Edit this version",()=>EditProject(version));

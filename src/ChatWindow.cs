@@ -21,7 +21,7 @@ namespace ArcaneDesktop
         List<List<Turn>> chats;
         sealed class ChatDraft
         {
-            internal string Text;
+            internal string Text, Format;
             internal int Start, Length;
             internal Attachment[] Files;
         }
@@ -366,11 +366,12 @@ namespace ArcaneDesktop
         }
 
         ChatDraft CaptureDraft() => new ChatDraft {
-            Text=Prompt.Text,Start=Prompt.SelectionStart,Length=Prompt.SelectionLength,Files=pending.ToArray()
+            Text=Prompt.Text,Start=Prompt.SelectionStart,Length=Prompt.SelectionLength,Files=pending.ToArray(),Format=makeFormat
         };
 
         void RestoreDraft(ChatDraft draft)
         {
+            makeFormat=draft?.Format;
             pending.Clear();
             if (draft!=null) pending.AddRange(draft.Files);
             Prompt.Text=draft?.Text ?? "";
@@ -453,14 +454,18 @@ namespace ArcaneDesktop
 
         internal Task Send() => SendMessage(null);
 
-        async Task SendMessage(Turn retry)
+        async Task SendMessage(Turn retry,int retryLimit=0)
         {
             if (Busy || (retry==null && string.IsNullOrWhiteSpace(Prompt.Text) && pending.Count == 0)) return;
             if (retry==null && History.Count > 0 && History[History.Count-1].Calls.Count > 0) {
                 Notice("Submit the requested tool results first or start a new chat.");
                 return;
             }
-            if (retry==null && LocalChat && pending.Count == 0 &&
+            if (retry==null && !string.IsNullOrEmpty(makeFormat) && !CanMake) {
+                Notice("Use a plain chat without attachments or choose Auto under Make.");
+                return;
+            }
+            if (retry==null && makeFormat==null && LocalChat && pending.Count == 0 &&
                 (ReviewMemory(Prompt.Text.Trim()) || QuestionRequest(Prompt.Text.Trim()) || HandleLocal(Prompt.Text.Trim()))) return;
             if (server == null) {
                 if (model == null) {
@@ -473,19 +478,19 @@ namespace ArcaneDesktop
             }
             if (retry!=null) {
                 if (Options.Raw && retry.Files.Count!=0) { Notice("Choose Chat mode to retry a message with attachments."); return; }
-                await Run(retry.Text,spoken:retry.Spoken,allowApps:false,retry:retry);
+                await Run(retry.Text,spoken:retry.Spoken,allowApps:false,retry:retry,retryLimit:retryLimit);
                 return;
             }
             if (Options.Raw && pending.Count != 0) { Notice("Remove attachments or choose Chat mode."); return; }
             string text=Options.Raw ? Prompt.Text : string.IsNullOrWhiteSpace(Prompt.Text) ? "Describe the attached media." : Prompt.Text.Trim();
-            if (AppsAllowed && pending.Count==0) {
+            if (makeFormat==null && AppsAllowed && pending.Count==0) {
                 foreach (string name in new List<string>(profiles.Keys)) {
                     if (!AppGuide.Requests(text,name) || enabledApps.Exists(a=>a.Name==name)) continue;
                     ShowApps(name);
                     if (Busy || !enabledApps.Exists(a=>a.Name==name)) return;
                 }
             }
-            await Run(text);
+            await Run(text,allowApps:makeFormat==null,fromComposer:true);
         }
 
         internal void Stop() { cancel?.Cancel(); }
@@ -522,7 +527,8 @@ namespace ArcaneDesktop
         }
 
         async Task Run(string prompt, bool test = false, bool continuation = false, bool spoken = false, bool allowApps = true,
-            System.Windows.Media.Imaging.BitmapSource view=null,CancellationToken external=default(CancellationToken),Turn retry=null)
+            System.Windows.Media.Imaging.BitmapSource view=null,CancellationToken external=default(CancellationToken),Turn retry=null,
+            int retryLimit=0,bool fromComposer=false)
         {
             cancel = external.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(external) : new CancellationTokenSource();
             var token = cancel.Token;
@@ -595,13 +601,20 @@ namespace ArcaneDesktop
                     request.Text+=appData;
                     turns[turns.Length-1]=request;
                 }
-                string create = !external.CanBeCanceled && appData==null && !spoken && LocalChat && question != null && question.Files.Count == 0 ?
-                    Creations.Intent(question.Text,CurrentFile(History)) : null;
+                string create = null;
+                if ((fromComposer || retry!=null) && !external.CanBeCanceled && guide==null && appData==null &&
+                    !spoken && PlainChat && question!=null && question.Files.Count==0) {
+                    question.CreationFormat=retry!=null ? retry.CreationFormat :
+                        submitted.Format ?? Creations.Intent(question.Text,CurrentFile(History));
+                    if (!string.IsNullOrEmpty(question.CreationFormat)) create=question.CreationFormat;
+                }
+                int requestLimit=create==null ? sessionLimit : retryLimit>0 ? retryLimit : FileLimit();
                 if (create != null) turns[turns.Length-1] = new Turn("user",question.Text + Creations.Guide(create));
                 if (server == null && !external.CanBeCanceled && question != null && Options.Structured && !Options.Raw)
                     turns[turns.Length-1] = Options.ForLocalChat(turns[turns.Length-1]);
                 Redraw();
-                reply = new Turn("assistant", "") { Raw = Options.Raw, Spoken=spoken, Building=create==".html" || create==".scad" };
+                reply = new Turn("assistant", "") { Raw = Options.Raw, Spoken=spoken, CreationFormat=create,
+                    Building=create==".html" || create==".scad" };
                 reply.ReadOnce=appData!=null && !spoken && AppStep.ReadAloud(prompt);
                 History.Add(reply);
                 update = AddMessage(reply, true);
@@ -622,13 +635,13 @@ namespace ArcaneDesktop
                 int count;
                 if (server != null) {
                     if (server.UsesKeeper || Options.Resume) server.Session = sessionIds.GetValue(History,_=>"desktop-"+Guid.NewGuid().ToString("N"));
-                    count = await server.Generate(turns,sessionLimit,generation,reply,stream.Push,token);
+                    count = await server.Generate(turns,requestLimit,generation,reply,stream.Push,token);
                 } else {
                     void Push(string text) => Window.Dispatcher.Invoke(() => {
                         if (!token.IsCancellationRequested) stream.Push(text);
                     });
                     using (token.Register(Engine.Abort))
-                        count = await Task.Run(() => Engine.Generate(turns, sessionLimit, Push, generation, () => Push("<think>")), token);
+                        count = await Task.Run(() => Engine.Generate(turns, requestLimit, Push, generation, () => Push("<think>")), token);
                 }
                 token.ThrowIfCancellationRequested();
                 reply.Metrics = Caps.Metrics(count, timer.Elapsed.TotalSeconds);
@@ -645,15 +658,12 @@ namespace ArcaneDesktop
                     throw new InvalidDataException("The model returned no text. Try another prompt.");
                 var reason = server == null ? Engine.LimitReason : server.Status;
                 if (reason=="Reply limit reached") {
-                    reply.HitReplyLimit=sessionLimit;
-                    if (reply.Notice==null) reply.Notice="Reply limit reached ("+sessionLimit+" tokens). The answer may be incomplete.";
+                    reply.HitReplyLimit=requestLimit;
+                    if (create!=null) reply.FileRetryLimit=LargerFileLimit(requestLimit,FileContext,Caps.PromptTokens);
+                    if (reply.Notice==null) reply.Notice="Reply limit reached ("+requestLimit+" tokens). The answer may be incomplete.";
                 }
                 if (reason != null && reply.Notice == null) reply.Notice = reason + ". The answer may be incomplete.";
-                if (create != null && reply.Notice == null && reply.Calls.Count == 0) {
-                    if (Creations.Source(reply.Text,create)==null)
-                        reply.Notice="The model didn’t finish this file. Try a simpler request or another model.";
-                    else SaveReply(reply,create,false);
-                }
+                if (create!=null && reply.Notice==null && reply.Calls.Count==0) FinishFile(reply);
                 Label("Usage").Text = reason ?? (count > 0 ? count + (count == 1 ? " token" : " tokens") : "Done");
             } catch (Exception ex) {
                 if (token.IsCancellationRequested || !(ex is ArgumentException)) Unload();
@@ -691,6 +701,8 @@ namespace ArcaneDesktop
                 else if (!token.IsCancellationRequested) Notice(ex.Message);
             } finally {
                 if (reply != null) {
+                    if (reply.CreationFormat!=null && reply.Notice!=null)
+                        reply.Notice="No file was saved. "+reply.Notice;
                     bool follow = scroll.ScrollableHeight - scroll.VerticalOffset < 30;
                     update(true);
                     if (server == null && saved.Enabled) StoreHistory(localChats);

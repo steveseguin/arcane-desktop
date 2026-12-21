@@ -468,6 +468,7 @@ internal static partial class Smoke
         if (args.Length==6 && args[0]=="--live-ssapp") { await LiveSocial(args[1],args[2],args[3],args[4],args[5]); return; }
         if (args.Length==5 && args[0]=="--ssapp") { await SocialApp(args[1],args[2],args[3],args[4]); return; }
         if (args.Length == 2 && args[0] == "--server") { await ServerCheck(args[1]); return; }
+        if (args.Length == 2 && args[0] == "--server-creation") { await LiveCreation(args[1]); return; }
         if (args.Length == 1 && args[0]=="--voice-check") { await VoiceCheck(); return; }
         await ObservationSessionTests.Run();
         ControlRequestTests.Run();
@@ -484,6 +485,7 @@ internal static partial class Smoke
         await CheckMcp();
         await DesktopChecks();
         await CreationChecks();
+        await ServerCreations();
         string file = Path.GetFullPath("build/test-" + Guid.NewGuid() + ".txt");
         await CheckDownloads();
         Check(new Hardware("Intel(R) Arc(TM) Pro B70 Graphics","test","0000").B70 &&

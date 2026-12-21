@@ -58,7 +58,8 @@ namespace ArcaneDesktop
         const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ArcaneEngine";
         internal static readonly int[] Contexts = { 1024, 2048, 4096, 8192 };
         internal static readonly int[] Limits = { 128, 256, 512, 1024, 2048, 4096, 8192 };
-        internal int Card, Context = 4096, Limit = 512;
+        internal const int DefaultLimit = 512;
+        internal int Card, Context = 4096, Limit = DefaultLimit;
         internal string Engine = "";
         internal string Installed, Description, Target;
         string installedVersion;

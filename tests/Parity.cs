@@ -106,6 +106,7 @@ internal static partial class Smoke
     sealed class Fixture : HttpMessageHandler
     {
         internal string Request, Session;
+        internal string Answer="Ready";
         internal string Access;
         internal bool SingleModel, Daemon;
         internal string Checkpoint, Selector;
@@ -143,7 +144,7 @@ internal static partial class Smoke
                 Request = await req.Content.ReadAsStringAsync();
                 if (Refuse) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) {Content=new StringContent("Try later")};
                 if (WaitForStop) await Task.Delay(10000,ct);
-                body = Event(new {reasoning_content="test"}) + Event(new {content="Ready"});
+                body = Event(new {reasoning_content="test"}) + Event(new {content=Answer});
                 if (LengthLimit) body+="data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n";
                 if (Request.Contains("\"tools\":") && !Request.Contains("\"role\":\"tool\"")) {
                     body = Event(new { tool_calls = new[] {new {index=0,id="c1",function=new {name="time", arguments="{"}}} }) +
