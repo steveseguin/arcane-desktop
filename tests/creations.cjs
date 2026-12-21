@@ -65,12 +65,13 @@ async function checkPreview(page) {
     }))
     await child.getByText('Score',{exact:true}).click()
     await score(1)
-    await page.getByText('Saved in this browser').waitFor()
+    await page.getByText('Saved in this browser · Update 1').waitFor()
     const tricky = '</script><script>window.unwanted=true</script>'
     await frame.evaluate(text=>localStorage.setItem('__proto__',text),tricky)
-    await page.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith('arcane:') && localStorage.getItem(k).includes('__proto__')))
+    await page.getByText('Saved in this browser · Update 2').waitFor()
     await page.reload()
     await score(1)
+    await page.getByText('Loaded saved data').waitFor()
     assert.equal(await page.frames()[1].evaluate(()=>!window.unwanted && localStorage.getItem('__proto__')),tricky)
     await visit('second')
     await score(1)
@@ -80,6 +81,21 @@ async function checkPreview(page) {
     await score(0)
     await page.locator('#file').setInputFiles(backup)
     await score(1)
+    // Simulate a reload overtaking the frame's write messages. The toolbar
+    // must request the latest state, even when an older save is on disk.
+    await page.evaluate(()=>addEventListener('message',event=>{
+      if (event.data?.type==='data') event.stopImmediatePropagation()
+    },true))
+    await page.frames()[1].evaluate(()=>{
+      document.body.dataset.old='true'
+      localStorage.score='2'
+      localStorage.score='3'
+    })
+    await page.locator('#reload').click()
+    await score(3)
+    assert.equal(await child.locator('body').getAttribute('data-old'),null)
+    await page.reload()
+    await score(3)
     assert.equal(await page.frames()[1].evaluate(()=>{
       try { localStorage.setItem('over','x'.repeat(262144)) } catch(error) { return error.name }
     }),'QuotaExceededError')
@@ -114,6 +130,10 @@ async function checkPreview(page) {
     })
     await visit('private')
     await child.getByText('Score',{exact:true}).click()
+    await score(1)
+    await page.getByText(/Session only/).waitFor()
+    await page.frames()[1].evaluate(()=>document.querySelector('#score').textContent='999')
+    await page.locator('#reload').click()
     await score(1)
     await page.getByText(/Session only/).waitFor()
     assert.deepEqual(JSON.parse(fs.readFileSync(await (await download('#export')).path(),'utf8')),[['score','1']])

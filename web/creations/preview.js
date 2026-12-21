@@ -8,7 +8,9 @@
   const project = document.documentElement.dataset.arcaneProject
   // Versions in one directory share a project. A copied folder starts fresh.
   const key = 'arcane:' + project + ':' + location.pathname.slice(0,location.pathname.lastIndexOf('/')+1)
-  let state = '[]', generation = 0
+  let state = '[]', generation = 0, writes = 0
+  const reload = byId('reload')
+  const status = byId('status')
 
   function report(message) {
     byId('problem').value = message.slice(0,1200)
@@ -30,7 +32,7 @@
       byId('copy').value = 'Press Ctrl+C'
     }
   }
-  function update(text) {
+  function update(text,loading = false) {
     if (typeof text !== 'string' || text.length > limit || new TextEncoder().encode(text).length > limit)
       throw Error('Project data must fit in 256 KiB.')
     const entries = JSON.parse(text)
@@ -38,15 +40,36 @@
       pair.every(part => typeof part === 'string'))) throw Error('Choose a data file exported by Arcane.')
     state = text
     try {
-      if (state === '[]') localStorage.removeItem(key)
-      else localStorage.setItem(key,state)
-      byId('status').textContent = state === '[]' ? 'No saved data' : 'Saved in this browser'
+      if (!loading) {
+        if (state === '[]') localStorage.removeItem(key)
+        else localStorage.setItem(key,state)
+        writes++
+      }
+      const label = state === '[]' ? 'No saved data' : loading ? 'Loaded saved data' : 'Saved in this browser'
+      status.textContent = loading ? label : label + ' · Update ' + writes
     } catch {
-      byId('status').textContent = 'Session only · Export before closing'
+      status.textContent = 'Session only · Export before closing'
     }
   }
-  try { update(localStorage.getItem(key) || '[]') }
-  catch { byId('status').textContent = 'Session only · Export before closing' }
+  try { update(localStorage.getItem(key) || '[]',true) }
+  catch { status.textContent = 'Session only · Export before closing' }
+
+  // A browser reload can discard queued postMessages. Ask the running frame
+  // for its latest snapshot before replacing it, even in session-only mode.
+  let pendingReload, request = 0
+  function cancelReload() {
+    clearTimeout(pendingReload)
+    pendingReload = null
+    reload.disabled = false
+  }
+  reload.onclick = () => {
+    reload.disabled = true
+    pendingReload = setTimeout(() => {
+      cancelReload()
+      report('The app did not respond. It was left open to keep your work.')
+    },5000)
+    frame.contentWindow.postMessage({type:'snapshot',generation,request:++request},'*')
+  }
 
   function download(blob,name) {
     const link = document.createElement('a')
@@ -102,6 +125,13 @@
     if (msg.type === 'data') {
       try { update(value) } catch (error) { report(error.message) }
     }
+    if (msg.type === 'snapshot' && pendingReload && msg.request === request) {
+      cancelReload()
+      try {
+        if (state !== value) update(value)
+        start()
+      } catch (error) { report(error.message) }
+    }
   })
 
   // This function runs in the child before any generated script. It receives
@@ -115,6 +145,11 @@
     addEventListener('DOMContentLoaded',() => send('title',document.title))
 
     let data = new Map(entries)
+    addEventListener('message',event => {
+      const msg = event.data
+      if (event.source === parent && msg?.type === 'snapshot' && msg.generation === generation)
+        parent.postMessage({type:'snapshot',generation,request:msg.request,value:JSON.stringify([...data])},'*')
+    })
     function commit(next) {
       const text = JSON.stringify([...next])
       if (new TextEncoder().encode(text).length > limit)
@@ -190,6 +225,7 @@
     }
   }
   function start() {
+    cancelReload()
     generation++
     byId('errors').hidden = byId('download').hidden = true
     byId('download').onclick = null

@@ -49,6 +49,7 @@ iframe{width:100%;border:0;min-height:0;flex:1;background:white}
 </style>
 <header><strong>Arcane</strong><span id=status role=status></span>
 <input type=button id=download hidden>
+<input type=button id=reload value=""Reload app"" title=""Wait for the latest data before restarting this app"">
 <input type=button id=export value=""Export data""><input type=button id=import value=""Import data"">
 <input type=file id=file accept="".json,application/json"" hidden><input type=button id=reset value=""Reset data""></header>
 <details id=errors hidden><summary>Page error</summary><section>
