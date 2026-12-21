@@ -29,13 +29,17 @@ namespace ArcaneDesktop
             return end < 0 ? null : WebUtility.HtmlDecode(page.Substring(start,end-start));
         }
 
-        internal static string Wrap(string source,string projectId)
+        internal static string Wrap(string source,string projectId) => Viewer(source,projectId,false);
+        internal static string Review(string source) => Viewer(source,null,true);
+
+        static string Viewer(string source,string projectId,bool review)
         {
             if (!Guid.TryParseExact(projectId,"N",out _)) projectId = Guid.NewGuid().ToString("N");
             string script;
             using (var reader = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("creation-preview.js")))
                 script = reader.ReadToEnd();
-            return Header + projectId + @"""><meta charset=utf-8><title>My creation</title>
+            var mode = review ? " data-arcane-review=\"true\"" : "";
+            return Header + projectId + "\"" + mode + @"><meta charset=utf-8><title>My creation</title>
 <meta name=viewport content=""width=device-width,initial-scale=1"">
 <meta http-equiv=""Content-Security-Policy"" content=""default-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:"">
 <style>
@@ -51,7 +55,7 @@ border:1px solid #ccc6e3;border-radius:6px;padding:6px 10px;color:inherit;min-wi
 iframe{width:100%;border:0;min-height:0;flex:1;background:white}
 @media print{header,details{display:none}}
 </style>
-<header><strong>Arcane</strong><span id=status role=status></span>
+<header><strong id=brand>Arcane</strong><span id=status role=status></span>
 <input type=button id=download hidden>
 <input type=button id=check value=""Check app"" title=""Try buttons and reload with sample data in a separate copy"">
 <input type=button id=reload value=""Reload app"" title=""Wait for the latest data before restarting this app"">

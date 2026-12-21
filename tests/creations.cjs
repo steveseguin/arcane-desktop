@@ -44,13 +44,15 @@ async function checkPreview(page) {
   ].join('\n')
   const child = page.frameLocator('iframe')
   const score = n => child.getByText(String(n),{exact:true}).waitFor()
-  async function visit(name,source=html) {
+  async function visit(name,source=html,review=false) {
     const encoded = source.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;')
-    const viewer = shell.replace(/data-arcane-source="[^"]*"/,()=> 'data-arcane-source="' + encoded + '"')
+    // Deliberately reuse the saved page's project ID to test isolation.
+    const template = review ? shell.replace(/(<html data-arcane-project="[a-f0-9]{32}")>/,'$1 data-arcane-review="true">') : shell
+    const viewer = template.replace(/data-arcane-source="[^"]*"/,()=> 'data-arcane-source="' + encoded + '"')
     const file = path.join(dir,name+'.html')
     fs.writeFileSync(file,viewer)
     await page.goto(pathToFileURL(file).href)
-    await page.waitForFunction(()=>document.title==='Score & notes')
+    await page.waitForFunction(title=>document.title===title,(review ? 'Preview · ' : '') + 'Score & notes')
   }
   async function download(id) {
     const [file] = await Promise.all([page.waitForEvent('download'),page.locator(id).click()])
@@ -58,7 +60,10 @@ async function checkPreview(page) {
   }
   async function checkApp() {
     await page.locator('#check').click()
-    await page.waitForFunction(()=>!document.getElementById('check').disabled)
+    return checkResult()
+  }
+  async function checkResult() {
+    await page.waitForFunction(()=>!document.getElementById('checks').hidden && !document.getElementById('check').disabled)
     const summary = await page.locator('#result').textContent()
     assert.match(summary,/sample clicks/)
     assert.equal(page.frames().length,2)
@@ -67,6 +72,7 @@ async function checkPreview(page) {
   try {
     await visit('first')
     await score(0)
+    assert.equal(await page.locator('#checks').isVisible(),false)
     const frame = page.frames()[1]
     assert(await frame.evaluate(()=>{
       try { void parent.document; return false } catch { return origin==='null' }
@@ -184,6 +190,23 @@ async function checkPreview(page) {
     assert.match(storage,/Sample data unread/)
     assert.match(warning,/same localStorage keys/)
     assert.equal(await child.locator('input').inputValue(),'')
+    const numberPage = (fields,script) => '<html><title>Score &amp; notes</title>' + fields + '<script>' + script + '</script></html>'
+    await visit('fraction',numberPage('<input type=number value=17><button>Set</button>',
+      'const field=document.querySelector("input");document.querySelector("button").onclick=()=>localStorage.goal=parseInt(field.value,10)'))
+    const [numeric,fraction] = await checkApp()
+    assert.match(numeric,/Possible issues/)
+    assert.match(fraction,/fraction to parseInt.*check for silent truncation/)
+    assert.equal(await child.locator('input').inputValue(),'17')
+    assert.equal(await page.frames()[1].evaluate(()=>localStorage.goal),undefined)
+    await visit('bounded',numberPage('<input type=number min=40 max=41 step=1>',
+      'const parse=Number.parseInt;document.querySelector("input").onchange=e=>parse(e.target.value,10)'))
+    assert.match((await checkApp())[1],/fraction to parseInt/)
+    await visit('guarded',numberPage('<input type=number step=any><input type=number step=0.5>'+
+      '<input type=number readonly><input type=number hidden><input type=number min=4 max=4>'+
+      '<input type=number id=guarded><button>Set</button>',
+      'document.querySelector("button").onclick=()=>{parseInt("1.5");for(const f of document.querySelectorAll("input"))'+
+      'if(f.id!=="guarded" || f.checkValidity()) Number.parseInt(f.value,10)}'))
+    assert.equal((await checkApp())[1],'')
     await visit('working','<html><title>Score &amp; notes</title><button>Go</button><script>'+
       'const value=localStorage.getItem("name");'+
       'document.addEventListener("click",()=>localStorage.name="</scr"+"ipt><script>throw Error(123)</scr"+"ipt>")'+
@@ -197,6 +220,50 @@ async function checkPreview(page) {
     await page.waitForFunction(()=>!document.querySelector('#reload').disabled && !document.querySelector('#check').disabled)
     assert.equal(await page.locator('#checks').isVisible(),false)
     assert.equal(page.frames().length,2)
+    // Opening a temporary preview automatically checks a disposable copy.
+    // A toolbar restart keeps this tab's edits. Reopening starts from zero.
+    await visit('review','<html><title>Score &amp; notes</title><output></output><button>Score</button><script>'+
+      'const output=document.querySelector("output");output.textContent=localStorage.score||"0";'+
+      'document.querySelector("button").onclick=()=>localStorage.score=++output.textContent'+
+      '</script></html>',true)
+    const [automatic,noIssues] = await checkResult()
+    assert.match(automatic,/2 sample clicks .* Sample data read .* No issues detected/)
+    assert.equal(noIssues,'')
+    await score(0)
+    await page.getByText(/Temporary preview/).waitFor()
+    await page.getByText(/Return to chat to save the app/).waitFor()
+    assert.equal(await page.locator('#import,#file,#reset,#export').count(),0)
+    await child.getByText('Score',{exact:true}).click()
+    await child.getByText('Score',{exact:true}).click()
+    await score(2)
+    await page.frames()[1].evaluate(()=>document.querySelector('output').textContent='999')
+    await page.locator('#reload').click()
+    await score(2)
+    await page.reload()
+    await checkResult()
+    await score(0)
+    await visit('first')
+    await score(1)
+    // An invalid script and a rejected promise should both yield fixed
+    // diagnostics. Keep raw exception contents out of the copyable findings.
+    await page.addInitScript(()=>{
+      if (window===top && location.pathname.endsWith('/review-errors.html'))
+        Object.defineProperty(window,'localStorage',{get(){window.touchedStorage=true;throw Error('Unexpected storage access')}})
+    })
+    await visit('review-errors',[
+      '<html><title>Score &amp; notes</title><button>Try</button><script>',
+      'addEventListener("error",e=>e.preventDefault())',
+      'addEventListener("unhandledrejection",e=>e.preventDefault())',
+      'localStorage.a="temporary"',
+      'document.querySelector("button").onclick=()=>Promise.reject(new Error("private message"))',
+      '</script><script>const invalid = ;</script></html>'
+    ].join('\n'),true)
+    const [failure,report] = await checkResult()
+    assert.match(failure,/2 sample clicks .* Possible issues/)
+    assert.match(report,/(SyntaxError|A script failed)( on line \d+)? during the sample run/)
+    assert.match(report,/Unhandled promise rejection while testing button 1/)
+    assert(!report.includes('private message'))
+    assert.equal(await page.evaluate(()=>window.touchedStorage),undefined)
     await page.addInitScript(()=>{
       if (window===top) Object.defineProperty(window,'localStorage',{get(){throw Error('Disabled for test')}})
     })
