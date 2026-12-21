@@ -118,6 +118,15 @@ internal static partial class Smoke
             Check(Json.Str(await Run("read_creation",new {file=doc}),"text")=="Hello","write and read a document within Creations");
             var fork=await Run("continue_creation",new {file=doc});
             Check(Json.Str(fork,"file")!=doc && chat.History.Last().Text=="Hello","continue a document in a new conversation");
+            var files=new Creations(settings.CreationsRoot);
+            string script=files.SaveScript(Path.GetDirectoryName(doc),"```python\nprint(1)\n```",".py","Write a Python script");
+            chat.History.Add(new Turn("user","Save a script"));
+            chat.History.Add(new Turn("assistant","Saved"){Creation=script});
+            var before=files.Recent(true).Count();
+            Check(Failed(await Call("copy_creation",new {file=script})) && Failed(await Call("branch_chat")) &&
+                files.Recent(true).Count()==before,"MCP cannot duplicate a script through a file or chat copy");
+            Check(Json.Get(await Run("branch_chat",new {through=1}),"turns") is int n && n==2,
+                "MCP can copy earlier turns without a linked script");
             var pixel=Convert.ToBase64String(TestImage(new Features{Images=true},160).Data);
             var savedImage=Json.Str(await Run("save_image",new {title="red",image=pixel,beside=doc}),"file");
             var parts=Json.Get(await Call("read_creation",new {file=savedImage}),"content") as object[];

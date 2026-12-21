@@ -72,6 +72,8 @@ All names below include the `arcane_` prefix when called. Use `tools/list` for s
 
 **Work on a project.** Call `arcane_create_project` with `{"request":"Make a calendar for May 2027"}`. Pass its `file` as `previous` with `{"request":"Add recital on the 12th"}` to make a new version. `arcane_save_creation` accepts text, Markdown, HTML, OpenSCAD and OBJ. Use `beside` with a returned file name to keep versions together. File reads and references are limited to the 100 most recent entries in **Documents → Arcane Creations**. Text reads are capped at 512 KiB. Pictures and WAV files up to 3 MiB are returned as MCP media. Files are never opened automatically.
 
+Script files are excluded from MCP file operations. If a chat includes a saved script, choose a `through` index before that turn for `arcane_branch_chat`, or make the copy in Desktop. Workspace access still includes the visible text of chats, including code.
+
 **Make audio.** `arcane_synthesize` returns MCP WAV audio up to 5 MiB. `arcane_save_speech` makes a new WAV directly in Creations. `arcane_speak` plays audio through Desktop. The Windows `arcane_transcribe` tool takes base64 recording data and requires Whisper. For continuous audio streaming use the [browser speech API](services.md).
 
 ## Implementation and checks

@@ -168,6 +168,9 @@ namespace ArcaneDesktop
                     int through=Number("through",History.Count-1);
                     if (server!=null || through<0 || through>=History.Count || History.Take(through+1).Any(t=>t.Calls.Count!=0 || t.Role=="tool"))
                         throw new ArgumentException("Choose a local conversation and a valid turn without pending tools.");
+                    // A branch copies every linked file. Check the whole range before creating a folder.
+                    if (History.Take(through+1).Any(t=>Creations.IsScript(Path.GetExtension(t.Creation))))
+                        throw new ArgumentException("Copy chats containing saved scripts in Desktop, or choose an earlier turn.");
                     var original=History;
                     Branch(History[through]);
                     if (History==original) throw new IOException();
