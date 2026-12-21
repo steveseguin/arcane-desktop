@@ -452,6 +452,10 @@ internal static partial class Smoke
 
     static async Task Run(string[] args)
     {
+        if (args.Length>0 && args[0]=="--revision-benchmark") {
+            await RevisionBenchmark(args);
+            return;
+        }
         if (args.Length==2 && args[0]=="--context-benchmark") {
             await LiveContext(args[1]);
             return;

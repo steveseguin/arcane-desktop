@@ -15,7 +15,7 @@ For everyday use, stay in local chat. You can switch chats without starting a se
 
 Windows builds from source enable **Advanced → Chat options → Automatically compact long chats** by default. This works in Desktop chat with local workers and connected models, including direct OpenAI chat. The setting is remembered on this PC. Turn it off to send the original history even if that may fill the context.
 
-When the conversation gets close to the limit, Desktop gives the model a shorter view. It keeps your system instructions and current request. For a file edit it also keeps the latest complete answer for that file type from the chat. When space allows, it includes recent exchanges and excerpts of older messages selected for relevance to your question, the opening request and preferences. Tool calls and their results stay together. Older attachments can drop out of the model’s view.
+When the conversation gets close to the limit, Desktop gives the model a shorter view. It keeps your system instructions and current request. For a file edit it also keeps the latest complete answer for that file type from the chat. When space allows, it includes recent exchanges and excerpts of older messages selected for relevance to your question, the opening request and preferences. Desktop uses spare room to restore selected user messages in full. Tool calls and their results stay together. Older attachments can drop out of the model’s view.
 
 A note below the answer tells you when Desktop shortened the history. You can still read all the original messages. Each request starts from that transcript, so asking about an earlier topic can bring different excerpts back. The selection can miss details. Repeat critical requirements or names. Desktop makes no extra model call to summarize and creates no separate archive. This works with **Save chats** and **Memory** turned off.
 
@@ -34,6 +34,8 @@ $env:OPENAI_API_KEY | .\build\Smoke.exe --context-benchmark gpt-6-luna
 ```
 
 The test sets Desktop’s planning window to 4,096 tokens, asks for two earlier facts and requests a change to an older web app. It checks the heading and save action and prints the path to the revision for inspection. This exercises selection and recall on short test data. The hosted model may have a much larger context.
+
+The [Orchard Shift test](revision-benchmark.md) follows one project through 25 edits. It checks which instructions reach the model and tests saved versions in Chromium and Firefox.
 
 ## Memory
 
