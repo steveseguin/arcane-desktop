@@ -293,7 +293,7 @@ namespace ArcaneDesktop
         }
 
         internal int Generate(IList<Turn> history, int limit, Action<string> append, Generation options = null,
-            Action openThought = null, Action beforePrefill = null)
+            Action openThought = null, Action beforePrefill = null, ChatContext compact = null)
         {
             LimitReason = null;
             Restored = null;
@@ -310,12 +310,21 @@ namespace ArcaneDesktop
                     : "J schema_hex " + Hex(Json.Write(opt.Schema)), "@@OK");
                 constrained = opt.Structured;
             }
-            string ids = Format(history, out var stops, opt);
-            if (startsThinking) openThought?.Invoke();
-            int count = ids.Split(' ').Length;
+            string ids=null, stops=null;
+            int count=0;
+            int Measure(IList<Turn> view) {
+                ids=Format(view,out stops,opt);
+                count=ids.Count(c=>c==' ')+1;
+                return count;
+            }
+            if (compact==null) Measure(history);
+            // Image registration changes worker state. Format those turns only once.
+            else if (history.Any(t=>t.Files.Count!=0)) Measure(compact.Prepare(history,limit,opt));
+            else compact.Prepare(history,limit,opt,Measure);
             Caps.PromptTokens = count;
             int room = context - count;
             if (room < 1) throw new ContextFullException();
+            if (startsThinking) openThought?.Invoke();
             beforePrefill?.Invoke();
             var fed = Ask("F " + ids, "@@FED");
             Restored = RestoredCount(fed,count);
@@ -366,6 +375,6 @@ namespace ArcaneDesktop
 
     internal sealed class ContextFullException : ArgumentException
     {
-        internal ContextFullException() : base("Context is full. Start a new chat or increase context in Engine settings.") { }
+        internal ContextFullException() : base("The request is too large for this context. Shorten the message or project, or increase context in Engine settings.") { }
     }
 }

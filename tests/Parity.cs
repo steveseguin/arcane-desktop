@@ -111,6 +111,7 @@ internal static partial class Smoke
         internal bool SingleModel, Daemon;
         internal string Checkpoint, Selector;
         internal bool Incomplete, Refuse, WaitForStop, LengthLimit, EmptyReply;
+        internal int Requests, RejectContext;
         static string Event(object delta) => "data: " + Json.Write(new {choices=new[] {new {delta}}}) + "\n\n";
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
@@ -142,6 +143,9 @@ internal static partial class Smoke
                 Session=req.Headers.TryGetValues("X-Ctx-Session",out var sessions) ? sessions.Single() : null;
                 Checkpoint=req.Headers.TryGetValues("X-Arcane-Session",out var keys) ? keys.Single() : null;
                 Request = await req.Content.ReadAsStringAsync();
+                if (++Requests<=RejectContext)
+                    return new HttpResponseMessage(HttpStatusCode.BadRequest) {
+                        Content=new StringContent("{\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"Too many tokens\"}}") };
                 if (Refuse) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) {Content=new StringContent("Try later")};
                 if (WaitForStop) await Task.Delay(10000,ct);
                 body = Event(new {reasoning_content="test"}) + Event(new {content=Answer});
@@ -167,7 +171,8 @@ internal static partial class Smoke
     // Worker must agree on RGB layout, transfer lifetime and the full picture ID range.
     static int VisionFixture(string[] args)
     {
-        if (!args.Contains("--vision")) return 2;
+        bool textOnly=!args.Contains("--vision");
+        if (textOnly && args[1]!=typeof(Smoke).Assembly.Location) return 2;
         Console.WriteLine("@@CAP g2=1 vision=1");
         Console.WriteLine("@@READY arch=qwen35 tok=1 ctx=512 vocab=12 eos=11");
         string file = null;
@@ -195,7 +200,7 @@ internal static partial class Smoke
                     Console.WriteLine("@@IMG " + f[1] + " 3 100 0.1");
                     break;
                 case "F":
-                    if (file == null || File.Exists(file) || !command.Contains(" 2 100 101 102 3 ")) return 5;
+                    if (textOnly ? f.Length>513 : file == null || File.Exists(file) || !command.Contains(" 2 100 101 102 3 ")) return 5;
                     Console.WriteLine("@@FED " + (f.Length-1));
                     break;
                 case "G2":

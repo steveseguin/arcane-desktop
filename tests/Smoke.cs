@@ -346,6 +346,81 @@ internal static partial class Smoke
         }
     }
 
+    static void CheckChatPreferences()
+    {
+        string file = Path.GetFullPath(Path.Combine("build",Guid.NewGuid()+".txt"));
+        const string key = @"Software\ArcaneNoInstallTest";
+        File.WriteAllLines(file,new[] {"","1","2048","256"});
+        var original = File.ReadAllBytes(file);
+        var settings = new Preferences(file,key);
+        var chat = new ChatWindow(settings);
+        var win = chat.Window;
+        var toggle = (CheckBox)win.FindName("AutoCompact");
+        var area = (StackPanel)win.FindName("ServerContextArea");
+        var field = (TextBox)win.FindName("ServerContext");
+        var hint = (TextBlock)win.FindName("ServerContextHint");
+        var error = (TextBlock)win.FindName("OptionError");
+        void Edit() => chat.EditOptions(chat.Options,256);
+        void Cancel() => ((Button)win.FindName("CloseOptions")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        try {
+            Edit();
+            Check(settings.AutoCompact && toggle.IsChecked == true && toggle.IsEnabled && area.Visibility == Visibility.Collapsed,
+                "existing profiles default to automatic compaction with no server estimate locally");
+            toggle.IsChecked = false;
+            Cancel();
+            Check(settings.AutoCompact && !File.Exists(settings.CompactPath),"cancel leaves compaction preferences alone");
+            Edit();
+            toggle.IsChecked = false;
+            chat.ApplyOptions();
+            Check(!settings.AutoCompact && !new Preferences(file,key).AutoCompact,"compaction opt-out survives restart");
+
+            chat.Prompt.Text = "Local draft";
+            chat.SwitchServer(new ArcaneServer("http://127.0.0.1:8001",new Fixture(),compatible:true) { Model="Test" });
+            Edit();
+            Check(toggle.IsChecked == false && area.Visibility == Visibility.Visible && field.Text == "Auto" && hint.Text.Contains("8192"),
+                "server chats share opt-out and show an estimate for unknown limits");
+            toggle.IsChecked = true;
+            foreach (var bad in new[] {"","0","-1","1.5","2147483648"}) {
+                field.Text = bad;
+                chat.ApplyOptions();
+                Check(error.Text.Length > 0 && chat.ServerContext == 0 && !settings.AutoCompact,
+                    "invalid estimate blocks applying all changes: " + bad);
+            }
+            field.Text = "12288";
+            using (File.Open(settings.CompactPath,FileMode.Open,FileAccess.Read,FileShare.None)) chat.ApplyOptions();
+            Check(error.Text.Length > 0 && !settings.AutoCompact && chat.ServerContext == 0,
+                "failed preference write leaves current options intact");
+            chat.ApplyOptions();
+            Edit();
+            Check(chat.ServerContext == 12288 && field.Text == "12288" && chat.server.Caps.Context == 0 &&
+                new Preferences(file,key).AutoCompact && File.ReadAllBytes(file).SequenceEqual(original),
+                "applying a server estimate saves only the compaction preference without changing reported limits or engine settings");
+            Cancel();
+            chat.SwitchServer(null);
+            Check(chat.ServerContext == 0,"disconnect clears the session estimate");
+            chat.SwitchServer(new ArcaneServer("https://api.openai.com",new Fixture(),compatible:true) { Model="Test" });
+            Edit();
+            Check(field.Text == "Auto" && hint.Text.Contains("32768"),"OpenAI has its own automatic estimate");
+            field.Text = "4096";
+            chat.ApplyOptions();
+            Edit();
+            field.Text = " auto ";
+            chat.ApplyOptions();
+            Check(chat.ServerContext == 0 && error.Text == "","Auto clears a manual estimate");
+            chat.server.Caps.Context = 4096;
+            Edit();
+            Check(area.Visibility == Visibility.Collapsed,"reported context size hides the override");
+            chat.server.Caps.Context = 0;
+            chat.server.Keeper = true;
+            Edit();
+            Check(area.Visibility == Visibility.Collapsed && !toggle.IsEnabled,"ctxkeeper manages the context independently");
+        } finally {
+            win.Close();
+            File.Delete(settings.CompactPath);
+            File.Delete(file);
+        }
+    }
+
     static async Task FirstChat(string path)
     {
         var prefs=new Preferences(Path.GetFullPath(Path.Combine("build",Guid.NewGuid()+".txt")));
@@ -377,6 +452,10 @@ internal static partial class Smoke
 
     static async Task Run(string[] args)
     {
+        if (args.Length==2 && args[0]=="--context-benchmark") {
+            await LiveContext(args[1]);
+            return;
+        }
         if (args.Length>=1 && args[0]=="--creation-benchmark") {
             await CreationBenchmark(args);
             return;
@@ -490,6 +569,8 @@ internal static partial class Smoke
         await DesktopChecks();
         await CreationChecks();
         await ServerCreations();
+        CheckLongHistory();
+        await CheckChatContext();
         string file = Path.GetFullPath("build/test-" + Guid.NewGuid() + ".txt");
         await CheckDownloads();
         Check(new Hardware("Intel(R) Arc(TM) Pro B70 Graphics","test","0000").B70 &&
@@ -617,6 +698,7 @@ internal static partial class Smoke
             await chat.SaveSettings();
             Check(Label("SettingsError").Text.Length > 0, "wrong executable rejected");
             chat.Settings(false);
+            CheckChatPreferences();
             chat.Prompt.Text = "Make a draft";
             Check(((Button)win.FindName("Send")).IsEnabled, "composer accepts text");
             chat.SelectChat(new System.Collections.Generic.List<Turn>());

@@ -17,6 +17,9 @@ namespace ArcaneDesktop
         Generation localOptions;
         TextBox invalidOption;
         int sessionLimit, localLimit;
+        internal int ServerContext; // Zero means Auto. Only used when the server reports no context size.
+        int DefaultServerContext => server?.OpenAI == true ? 32768 : 8192;
+        bool CanSetServerContext => server != null && !server.UsesKeeper && Caps.Context == 0;
         Features Caps => server?.Caps ?? Engine?.Caps ?? new Features();
         bool PanelOpen(string id) => Get<Grid>(id).Visibility == Visibility.Visible;
 
@@ -36,8 +39,10 @@ namespace ArcaneDesktop
                 UpdateOptionInputs();
             };
             Button("Options").Click += (_,e) => EditOptions(Options,sessionLimit);
-            Button("ResetOptions").Click += (_,e) => EditOptions(new Generation(),
-                server == null && Engine == null ? settings.Limit : Caps.SuggestedLimit);
+            Button("ResetOptions").Click += (_,e) => {
+                EditOptions(new Generation(),server == null && Engine == null ? settings.Limit : Caps.SuggestedLimit);
+                Field("ServerContext").Text = "Auto";
+            };
             Button("CloseOptions").Click += (_,e) => CloseOptions();
             Button("ApplyOptions").Click += (_,e) => ApplyOptions();
             Button("Server").Click += (_,e) => {
@@ -101,6 +106,7 @@ namespace ArcaneDesktop
             thinking.IsEnabled = chat && Caps.Thinking && Get<ComboBox>("Format").SelectedIndex == 0;
             if (!thinking.IsEnabled) thinking.SelectedItem = "Auto";
             Get<TextBox>("SystemPrompt").IsEnabled = chat;
+            Check("AutoCompact").IsEnabled = chat && server?.UsesKeeper != true;
             Get<Expander>("ToolArea").IsEnabled = chat;
             Check("Resume").IsEnabled=chat && Get<ComboBox>("Format").SelectedIndex==0;
         }
@@ -173,6 +179,7 @@ namespace ArcaneDesktop
                 server.Dispose();
             }
             server = next;
+            ServerContext = 0;
             // A route change never reuses the old request, draft, attachments or system prompt.
             if (server != null) RestoreChat(new List<Turn>());
             else {
@@ -226,6 +233,16 @@ namespace ArcaneDesktop
             Get<Expander>("ToolArea").IsExpanded=caps.Tools && opt.ToolText.Length>0;
             Check("Resume").Visibility=server?.CanResume==true ? Visibility.Visible : Visibility.Collapsed;
             Check("Resume").IsChecked=opt.Resume;
+            Check("AutoCompact").IsChecked = settings.AutoCompact;
+            Label("CompactHelp").Text = server?.UsesKeeper == true ?
+                "This connection uses ctxkeeper, which manages long chats separately." :
+                "Desktop may shorten older messages for the model without a separate summary request. Your full chat stays visible. " +
+                "This choice is saved on this PC. It doesn’t affect ctxkeeper." +
+                (server == null ? "" : " If the server says the chat is too long, Desktop may retry once.");
+            Get<StackPanel>("ServerContextArea").Visibility = CanSetServerContext ? Visibility.Visible : Visibility.Collapsed;
+            Field("ServerContext").Text = ServerContext > 0 ? ServerContext.ToString(CultureInfo.InvariantCulture) : "Auto";
+            Label("ServerContextHint").Text = "Auto estimates " + DefaultServerContext +
+                " tokens. Enter a positive token count for this session only. The server’s limit stays unchanged.";
             Get<TextBox>("Tools").Text = caps.Tools ? opt.ToolText : "";
             UpdateOptionInputs();
             Get<ScrollViewer>("OptionsScroll").ScrollToTop();
@@ -253,6 +270,13 @@ namespace ArcaneDesktop
                 string input = (string)Get<ComboBox>("InputMode").SelectedItem;
                 if (History.Count > 0 && History[History.Count-1].Calls.Count > 0 && input != "Chat")
                     throw new ArgumentException("Finish the pending tool requests or start a new chat first.");
+                int context = 0;
+                if (CanSetServerContext && !Value("ServerContext").Equals("Auto",StringComparison.OrdinalIgnoreCase) &&
+                    (!int.TryParse(Value("ServerContext"),NumberStyles.None,CultureInfo.InvariantCulture,out context) || context <= 0)) {
+                    invalidOption = Field("ServerContext");
+                    invalidOption.SelectAll();
+                    throw new ArgumentException("For the server context estimate, enter Auto or a positive whole number of tokens.");
+                }
                 opt = new Generation {
                     Resume = server?.CanResume==true && Check("Resume").IsEnabled && Check("Resume").IsChecked==true,
                     Input = input, SystemPrompt = input == "Chat" ? Value("SystemPrompt") : "",
@@ -264,6 +288,12 @@ namespace ArcaneDesktop
                     ToolText = input == "Chat" ? Value("Tools") : ""
                 };
                 opt.Validate(Caps);
+                try { settings.SaveAutoCompact(Check("AutoCompact").IsChecked == true); }
+                catch (Exception error) when (error is System.IO.IOException || error is UnauthorizedAccessException) {
+                    Label("OptionError").Text = "Couldn’t save the long chat setting. Check access to the Desktop settings folder.";
+                    return;
+                }
+                ServerContext = context;
                 Options = opt;
                 sessionLimit = (int)Get<ComboBox>("Budget").SelectedItem;
                 CloseOptions();

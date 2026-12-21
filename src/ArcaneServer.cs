@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -64,6 +65,9 @@ namespace ArcaneDesktop
                         if (selected==null && Models.Length>1) return;
                         Model=selected ?? Models[0];
                         if (!Models.Contains(Model)) throw new IOException("That model is no longer available.");
+                        var entry=data.First(m=>Json.Str(m,"id")==Model);
+                        if ((Json.Get(entry,"context_length") ?? Json.Get(entry,"max_context")) is int size && size>0)
+                            Caps.Context=size;
                         Arch="compatible";
                         return;
                     }
@@ -147,15 +151,29 @@ namespace ArcaneDesktop
             }
         }
 
+        sealed class ContextRejected : ArgumentException
+        {
+            internal ContextRejected() : base("The server's context is full. Shorten the request or project, or choose a larger context.") { }
+        }
+
         static async Task Check(HttpResponseMessage response)
         {
             if (response.IsSuccessStatusCode) return;
             string message = response.ReasonPhrase;
+            string code=null;
             try {
                 await response.Content.LoadIntoBufferAsync(65536);
                 var obj = Json.Read(await response.Content.ReadAsStringAsync());
-                message = Json.Str(Json.Get(obj,"error"),"message") ?? Json.Str(obj,"error") ?? message;
+                var error=Json.Get(obj,"error");
+                code=Json.Str(error,"code") ?? Json.Str(error,"type");
+                message = Json.Str(error,"message") ?? Json.Str(obj,"error") ?? message;
             } catch (Exception) { }
+            int status=(int)response.StatusCode;
+            if ((status==400 || status==413 || status==422) && (code=="context_length_exceeded" ||
+                code=="exceed_context_size_error" || code=="context_full" || Regex.IsMatch(message ?? "",
+                    @"\b(maximum context length|context (?:window|length|size) (?:is )?exceeded|prompt (?:is )?too long|context is full)\b",
+                    RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)))
+                throw new ContextRejected();
             throw new IOException("Arcane server " + (int)response.StatusCode + " · " + message);
         }
 
@@ -229,18 +247,34 @@ namespace ArcaneDesktop
         }
 
         internal async Task<int> Generate(IList<Turn> history, int limit, Generation opt, Turn reply,
-            Action<string,bool> append, CancellationToken token)
+            Action<string,bool> append, CancellationToken token,ChatContext compact=null)
         {
             Status = null;
             Restored = null;
             Caps.PromptTokens = 0;
+            bool resume=CanResume && opt.Resume && !UsesKeeper && !opt.Raw && !opt.Structured && Session!=null &&
+                opt.Tools==null && history.All(t=>t.Files.Count==0 && t.Calls.Count==0);
+            if (UsesKeeper || opt.Raw) compact=null;
+            var view=compact==null ? history : await Task.Run(()=>compact.Prepare(history,limit,opt),token);
+            try {
+                return await GenerateOnce(view,limit,opt,reply,append,token,resume);
+            } catch (ContextRejected) when (compact!=null && !token.IsCancellationRequested) {
+                // Only retry an explicit input rejection before reading any stream.
+                // Retrying a dropped stream could duplicate work or a charge.
+                var shorter=await Task.Run(()=>compact.Prepare(history,limit,opt,rejected:view),token);
+                if (shorter.SequenceEqual(view)) throw;
+                return await GenerateOnce(shorter,limit,opt,reply,append,token,resume);
+            }
+        }
+
+        async Task<int> GenerateOnce(IList<Turn> history,int limit,Generation opt,Turn reply,
+            Action<string,bool> append,CancellationToken token,bool resume)
+        {
             var payload = await Task.Run(() => Request(history, limit, opt), token);
             using (var request = new HttpRequestMessage(HttpMethod.Post, opt.Raw ? "v1/completions" : "v1/chat/completions"))
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 timeout.CancelAfter(TimeSpan.FromMinutes(10));
                 request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
-                bool resume=CanResume && opt.Resume && !UsesKeeper && !opt.Raw && !opt.Structured && Session!=null &&
-                    opt.Tools==null && history.All(t=>t.Files.Count==0 && t.Calls.Count==0);
                 if (UsesKeeper && !opt.Raw && Session != null) request.Headers.Add("X-Ctx-Session",Session);
                 if (resume) request.Headers.Add("X-Arcane-Session",Session);
                 using (var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)) {

@@ -60,6 +60,7 @@ namespace ArcaneDesktop
         internal static readonly int[] Limits = { 128, 256, 512, 1024, 2048, 4096, 8192 };
         internal const int DefaultLimit = 512;
         internal int Card, Context = 4096, Limit = DefaultLimit;
+        internal bool AutoCompact = true;
         internal string Engine = "";
         internal string Installed, Description, Target;
         string installedVersion;
@@ -87,6 +88,7 @@ namespace ArcaneDesktop
         internal string HistoryPath => Path.ChangeExtension(file, ".chats");
         internal string CreationsRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Arcane Creations");
         internal string ServicePath => Path.ChangeExtension(file, ".services");
+        internal string CompactPath => Path.ChangeExtension(file, ".compact");
 
         internal void RefreshInstallation()
         {
@@ -112,6 +114,11 @@ namespace ArcaneDesktop
             this.uninstallKey = uninstallKey;
             file = path;
             RefreshInstallation();
+            try {
+                if (File.Exists(CompactPath) && bool.TryParse(File.ReadAllText(CompactPath),out var enabled))
+                    AutoCompact = enabled;
+            } catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
             try {
                 if (!File.Exists(file)) return;
                 var lines = File.ReadAllLines(file);
@@ -140,6 +147,15 @@ namespace ArcaneDesktop
             Card = card;
             Context = context;
             Limit = limit;
+        }
+
+        // Applying chat options must never persist a temporary --engine path or session settings.
+        internal void SaveAutoCompact(bool enabled)
+        {
+            if (enabled == AutoCompact) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            File.WriteAllText(CompactPath,enabled.ToString());
+            AutoCompact = enabled;
         }
     }
 }

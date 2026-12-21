@@ -439,7 +439,7 @@
             <TextBlock x:Name="OptionError" Margin="0,6,0,0" Foreground="#A43438" TextWrapping="Wrap" MaxHeight="54" AutomationProperties.LiveSetting="Polite"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
               <Button x:Name="CloseOptions" Content="Cancel" Margin="0,0,8,0"/>
-              <Button x:Name="ApplyOptions" Content="Apply to session" Style="{StaticResource Primary}"/>
+              <Button x:Name="ApplyOptions" Content="Apply" Style="{StaticResource Primary}"/>
             </StackPanel>
           </StackPanel>
           <ScrollViewer x:Name="OptionsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -459,6 +459,15 @@
               <StackPanel x:Name="SchemaArea" Visibility="Collapsed">
                 <TextBlock Text="JSON Schema · root object" Style="{StaticResource Label}"/>
                 <TextBox x:Name="Schema" AutomationProperties.Name="JSON Schema" Style="{StaticResource Input}" Margin="0,5,0,14" FontFamily="Consolas" TextWrapping="Wrap" AcceptsReturn="True" Height="98" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" MaxLength="32768"/>
+              </StackPanel>
+              <CheckBox x:Name="AutoCompact" Content="Automatically compact long chats" AutomationProperties.HelpText="{Binding Text, ElementName=CompactHelp}"/>
+              <TextBlock x:Name="CompactHelp" Margin="19,4,0,10" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12"/>
+              <StackPanel x:Name="ServerContextArea" Visibility="Collapsed">
+                <DockPanel>
+                  <TextBox x:Name="ServerContext" DockPanel.Dock="Right" Style="{StaticResource Input}" Width="156" AutomationProperties.Name="Server context estimate in tokens" AutomationProperties.HelpText="{Binding Text, ElementName=ServerContextHint}"/>
+                  <TextBlock Text="Server context estimate (tokens)" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock x:Name="ServerContextHint" Margin="0,4,0,10" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12"/>
               </StackPanel>
               <Expander x:Name="Sampling" Header="Sampling settings" Margin="0,3,0,0">
                 <StackPanel Margin="0,10,0,0">

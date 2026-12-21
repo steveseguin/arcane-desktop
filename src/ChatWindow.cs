@@ -635,18 +635,27 @@ namespace ArcaneDesktop
                 var timer = System.Diagnostics.Stopwatch.StartNew();
                 var generation=spoken ? Options.ForVoice(Caps) : Options;
                 generation=ForPersonalChat(generation,!external.CanBeCanceled && appData==null && !continuation && (allowApps || !spoken));
+                // External API callers own their history. A keeper needs the original
+                // prefix to recognize its archived conversations and provide recall.
+                ChatContext compact=null;
+                if (settings.AutoCompact && !generation.Raw && !external.CanBeCanceled && server?.UsesKeeper!=true &&
+                    turns.Length>=3) {
+                    int capacity=Caps.Context>0 ? Caps.Context : ServerContext>0 ? ServerContext : DefaultServerContext;
+                    compact=new ChatContext(capacity,create,question?.Text);
+                }
                 int count;
                 if (server != null) {
                     if (server.UsesKeeper || Options.Resume) server.Session = sessionIds.GetValue(History,_=>"desktop-"+Guid.NewGuid().ToString("N"));
-                    count = await server.Generate(turns,requestLimit,generation,reply,stream.Push,token);
+                    count = await server.Generate(turns,requestLimit,generation,reply,stream.Push,token,compact);
                 } else {
                     void Push(string text) => Window.Dispatcher.Invoke(() => {
                         if (!token.IsCancellationRequested) stream.Push(text);
                     });
                     using (token.Register(Engine.Abort))
-                        count = await Task.Run(() => Engine.Generate(turns, requestLimit, Push, generation, () => Push("<think>")), token);
+                        count = await Task.Run(() => Engine.Generate(turns, requestLimit, Push, generation, () => Push("<think>"),compact:compact), token);
                 }
                 token.ThrowIfCancellationRequested();
+                reply.ShortenedExchanges = compact?.Shortened ?? 0;
                 reply.ReplyBudget = requestLimit;
                 reply.OutputTokens = count;
                 reply.Metrics = Caps.Metrics(count, timer.Elapsed.TotalSeconds);

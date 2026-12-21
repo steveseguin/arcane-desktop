@@ -15,6 +15,7 @@ namespace ArcaneDesktop
     {
         const int MaxBytes = 2 * 1024 * 1024;
         const int MaxChats = 30;
+        const int LegacyTurns = 512, MaxTurns = 4096;
         readonly string path;
         byte[] previous;
         internal bool Enabled => previous != null;
@@ -37,14 +38,15 @@ namespace ArcaneDesktop
             var plain = ProtectedData.Unprotect(bytes, null, DataProtectionScope.CurrentUser);
             using (var reader = new BinaryReader(new MemoryStream(plain))) {
                 int version = reader.ReadInt32();
-                if (version != 1 && version != 2) throw new InvalidDataException();
+                if (version < 1 || version > 3 || plain.Length > MaxBytes) throw new InvalidDataException();
+                int limit = version == 3 ? MaxTurns : LegacyTurns;
                 while (reader.BaseStream.Position < plain.Length) {
                     int n = reader.ReadInt32();
-                    if (result.Count >= MaxChats || n <= 0 || n > 512 || n % 2 != 0) throw new InvalidDataException();
+                    if (result.Count >= MaxChats || n <= 0 || n > limit || n % 2 != 0) throw new InvalidDataException();
                     var chat = new List<Turn>();
                     for (int i = 0; i < n; i++) {
                         var turn = new Turn(i % 2 == 0 ? "user" : "assistant", reader.ReadString());
-                        if (version == 2 && reader.ReadBoolean()) turn.Creation = reader.ReadString();
+                        if (version >= 2 && reader.ReadBoolean()) turn.Creation = reader.ReadString();
                         chat.Add(turn);
                     }
                     result.Add(chat);
@@ -54,22 +56,30 @@ namespace ArcaneDesktop
             return result;
         }
 
+        static bool Eligible(List<Turn> chat) => chat.Count > 0 && chat.Count % 2 == 0 &&
+            !chat.Where((t,i) => t.Role != (i % 2 == 0 ? "user" : "assistant") ||
+                t.Raw || t.Files.Count != 0 || t.Calls.Count != 0 || t.Notice != null ||
+                string.IsNullOrWhiteSpace(t.Text)).Any();
+
+        static IOException Full(string limit) => new IOException("Exceeded "+limit+". No changes saved. "+
+            "Copy new text, then delete long chats or turn off Save chats to erase saved history.");
+
         static byte[] Encode(IEnumerable<List<Turn>> chats)
         {
             using (var stream = new MemoryStream())
             using (var writer = new BinaryWriter(stream)) {
-                var snapshot = chats.ToList();
-                bool links = snapshot.Any(chat=>chat.Any(turn=>turn.Creation != null));
-                writer.Write(links ? 2 : 1);
-                int count = 0;
+                var snapshot = chats.Where(Eligible).Take(MaxChats).ToList();
+                // V3 uses the V2 record layout with a larger message count. Keep
+                // writing the older formats whenever an older reader can open them.
+                bool longer = snapshot.Any(chat=>chat.Count > LegacyTurns);
+                bool links = longer || snapshot.Any(chat=>chat.Any(turn=>turn.Creation != null));
+                writer.Write(longer ? 3 : links ? 2 : 1);
                 foreach (var chat in snapshot) {
-                    if (chat.Count == 0 || chat.Count > 512 || chat.Count % 2 != 0 ||
-                        chat.Where((t,i) => t.Role != (i % 2 == 0 ? "user" : "assistant") ||
-                            t.Raw || t.Files.Count != 0 || t.Calls.Count != 0 || t.Notice != null ||
-                            string.IsNullOrWhiteSpace(t.Text)).Any()) continue;
-                    if (stream.Length + 4 + chat.Sum(t => (long)Encoding.UTF8.GetByteCount(t.Text) +
-                        Encoding.UTF8.GetByteCount(t.Creation ?? "") + 11) > MaxBytes)
-                        continue;
+                    if (chat.Count > MaxTurns) throw Full(MaxTurns+" messages in one chat");
+                    // Bound allocations before writing. Check the actual encoded
+                    // size including length prefixes and link flags afterwards.
+                    if (stream.Length + chat.Sum(t => (long)Encoding.UTF8.GetByteCount(t.Text) +
+                        Encoding.UTF8.GetByteCount(t.Creation ?? "")) > MaxBytes) throw Full("2 MiB");
                     writer.Write(chat.Count);
                     foreach (var turn in chat) {
                         writer.Write(turn.Text);
@@ -77,7 +87,7 @@ namespace ArcaneDesktop
                         writer.Write(turn.Creation != null);
                         if (turn.Creation != null) writer.Write(turn.Creation);
                     }
-                    if (++count >= MaxChats) break;
+                    if (stream.Length > MaxBytes) throw Full("2 MiB");
                 }
                 return ProtectedData.Protect(stream.ToArray(), null, DataProtectionScope.CurrentUser);
             }

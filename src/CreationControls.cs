@@ -375,7 +375,8 @@ namespace ArcaneDesktop
                     if (turn == through) break;
                 }
                 KeepChat(copy);
-                Notice("This is a separate copy. The original is unchanged.",true);
+                if (string.IsNullOrEmpty(Label("Notice").Text))
+                    Notice("This is a separate copy. The original is unchanged.",true);
             });
         }
 

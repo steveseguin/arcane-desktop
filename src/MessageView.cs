@@ -115,6 +115,12 @@ namespace ArcaneDesktop
                 }
                 OfferFile(panel,turn);
                 bool last = History.LastOrDefault() == turn;
+                if (turn.ShortenedExchanges>0 && (last || advanced))
+                    panel.Children.Add(new TextBlock {
+                        Text="Earlier messages shortened for this reply. Your full chat is still here.",
+                        Foreground=Brush("Muted"), FontSize=12, Margin=new Thickness(2,9,2,0), TextWrapping=TextWrapping.Wrap,
+                        ToolTip="The model saw a shorter history. Repeat important details if needed. Change automatic compaction in Chat options."
+                    });
                 if (advanced && !string.IsNullOrEmpty(turn.Metrics))
                     panel.Children.Add(new TextBlock { Text = turn.Metrics, Foreground = Brush("Muted"),
                         FontSize = 12, Margin = new Thickness(2,9,2,0), TextWrapping = TextWrapping.Wrap,

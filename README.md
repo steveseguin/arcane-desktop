@@ -62,19 +62,21 @@ Catalog downloads contact Hugging Face only after a click. Each uses a fixed rev
 
 Press **Enter** to send, **Shift+Enter** for a new line and **Ctrl+N** for a new chat. **Esc** stops loading or generation. A stopped reply stays visible and the app reloads the model on your next message. **Advanced → Unload** frees the worker and lets you choose another model. Switching models keeps the current conversation, so start a new chat for a fresh context.
 
-Switching chats keeps drafts, cursor position and unsent attachments in memory until you quit or delete the chat. [How switching, prompt reuse and ctxkeeper work](docs/context.md) explains what survives a model unload.
+Switching chats keeps drafts, cursor position and unsent attachments in memory until you quit or delete the chat. Windows builds from source [automatically shorten long chats for the model](docs/context.md#automatic-compaction) while keeping the full conversation visible. A configured ctxkeeper connection manages its own history.
 
 On Windows, **Retry** keeps the previous exchange if you stop it or the connection drops. If an answer hits the reply limit, choose **Change limit**, increase **Reply limit (tokens)** and apply the change before retrying.
 
 If a new message fails before the first response arrives, Desktop restores your original draft, selection and files. Use the **×** on a file to remove just that attachment.
 
-Chats stay in memory by default. **Save chats** opts in to a Windows account-protected file at `%LOCALAPPDATA%\Arcane Desktop\settings.chats` using DPAPI. It keeps up to 30 recent, complete local text conversations within 2 MiB, up to 512 messages each. The snapshot includes eligible open chats. Chats with media, raw turns, tool calls or interrupted replies are skipped. Server sessions, separate reasoning, system prompts and unsent drafts are excluded. A response can still quote sensitive content.
+Chats stay in memory by default. **Save chats** opts in to a Windows account-protected file at `%LOCALAPPDATA%\Arcane Desktop\settings.chats` using DPAPI. It keeps up to 30 recent, complete local text conversations within 2 MiB. The snapshot includes eligible open chats. Chats with media, raw turns, tool calls or interrupted replies are skipped. Server sessions, separate reasoning, system prompts and unsent drafts are excluded. A response can still quote sensitive content.
+
+Windows builds from source support 4,096 messages per saved chat. A snapshot containing a chat longer than 512 messages needs a reader that supports version 3 of the file format. Older Desktop builds cannot reopen that snapshot. If a save would exceed the message or size limit, Desktop warns you and leaves the previous file in place.
 
 Reopen a saved chat and choose a model to continue. The next message includes prior visible turns. Turn saving off to delete the file, or use the trash icon to clear the active chat list including saved chats in local mode. Uninstalling leaves user data, models and the separate engine in place. `settings.txt` contains only the engine path, GPU index, context size and reply limit.
 
 ## Chat options
 
-Load a model, then open **Advanced → Chat options** in the sidebar. These settings apply to the current session. The header shows the active capabilities and context. The memory figure is the local worker's estimate at load when available. Integrated GPUs share system memory. Replies show prompt plus output tokens against the context window when reported. Speed is generated tokens per second including prompt processing and server time. It is specific to that request.
+Load a model, then open **Advanced → Chat options** in the sidebar. **Automatically compact long chats** is on by default and remembered on this PC. Other chat options apply to the current session. The header shows the active capabilities and context. The memory figure is the local worker's estimate at load when available. Integrated GPUs share system memory. Replies show prompt plus output tokens against the context window when reported. Speed is generated tokens per second including prompt processing and server time. It is specific to that request.
 
 - **Chat** includes previous turns and an optional system prompt. **Raw prompt** completes one message without chat formatting. **Token IDs** accepts a comma-separated or space-separated list of vocabulary IDs on the local worker. Raw turns stay out of subsequent chat prompts. You can select raw mode before loading a model by choosing **Back to chat**.
 - **Thinking** offers Auto, Off and On for supported templates. Auto keeps the default prompt. Expand **Reasoning** to inspect a model's separate reasoning output. Desktop recognizes leading `<think>` and `<thinking>` blocks, hides empty blocks and uses just the answer for **Copy** and follow-up context. If generation ends during reasoning, increase the reply limit or select Off and click **Retry**. A retry replaces the last exchange.
@@ -139,7 +141,7 @@ Check both printed hashes against the trusted build outputs. Setup embeds the or
 
 Desktop uses the engine's [worker protocol](https://github.com/steveseguin/b70-optimization-lab/blob/main/arcane/ARCHITECTURE.md#worker-pipe-protocol). It reads capabilities and the vocabulary at model load, then streams UTF-8 text. It requests native chat formatting with `TC` when advertised. For dense Qwen2, Qwen3 and SmolLM2 Instruct it uses the engine's tokenizer with ChatML controls, keeping user text separate from control tokens. SmolLM2 reports `arch=llama`, so Desktop checks its vocabulary size, EOS and control IDs before applying its default system message. This fallback cannot distinguish every fine-tune that shares the same vocabulary. [Engine template support is tracked upstream](https://github.com/steveseguin/b70-optimization-lab/issues/384).
 
-Direct mode uses one GPU, FP16 KV and greedy generation by default. Desktop 0.3.0 adds experimental formatting for Phi-3, Gemma 4, Qwen3 MoE, Qwen3.5 and Qwen4 where supported by the worker. A compatible server provides additional model templates. The app sends the current conversation on each turn. If the prompt fills the context, start a new chat or increase the context in **Engine settings**. The reply limit includes any thinking text returned by the model.
+Direct mode uses one GPU, FP16 KV and greedy generation by default. Desktop 0.3.0 adds experimental formatting for Phi-3, Gemma 4, Qwen3 MoE, Qwen3.5 and Qwen4 where supported by the worker. A compatible server provides additional model templates. If the current message and project alone fill the context, shorten the request or increase the context in **Engine settings**. The reply limit includes any thinking text returned by the model.
 
 ### Windows 11 results
 

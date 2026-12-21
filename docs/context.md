@@ -8,7 +8,32 @@ For everyday use, stay in local chat. You can switch chats without starting a se
 | Get a faster follow-up | Keep the same worker loaded | Arcane can reuse matching tokens in memory across chats. Unloading, stopping generation or changing models releases that worker. |
 | Reopen a conversation after quitting | Enable **Save chats** | Eligible completed local text chats are protected by your Windows account. The model reads the conversation again on the next turn. |
 | Keep a project | Open **Creations** | The files remain in Documents independently of the chat and worker. |
-| Work beyond a server model’s context | Connect through an existing ctxkeeper proxy | The proxy can maintain notes and search older turns. Its files and retention settings are separate from Desktop. |
+| Continue a long chat | Leave automatic compaction on | Desktop can send a shorter history and draw on different older messages for later questions. |
+| Use a proxy with searchable archives | Connect through an existing ctxkeeper proxy | The proxy can maintain notes and search older turns. Its files and retention settings are separate from Desktop. |
+
+## Automatic compaction
+
+Windows builds from source enable **Advanced → Chat options → Automatically compact long chats** by default. This works in Desktop chat with local workers and connected models, including direct OpenAI chat. The setting is remembered on this PC. Turn it off to send the original history even if that may fill the context.
+
+When the conversation gets close to the limit, Desktop gives the model a shorter view. It keeps your system instructions and current request. For a file edit it also keeps the latest complete answer for that file type from the chat. When space allows, it includes recent exchanges and excerpts of older messages selected for relevance to your question, the opening request and preferences. Tool calls and their results stay together. Older attachments can drop out of the model’s view.
+
+A note below the answer tells you when Desktop shortened the history. You can still read all the original messages. Each request starts from that transcript, so asking about an earlier topic can bring different excerpts back. The selection can miss details. Repeat critical requirements or names. Desktop makes no extra model call to summarize and creates no separate archive. This works with **Save chats** and **Memory** turned off.
+
+The model’s context includes both input and output. Desktop starts shortening around 80% full, or earlier to leave space for the requested reply. It aims to keep about 60% of the window or less as input when possible. For local text chat it checks the formatted prompt with the worker’s tokenizer. Media and remote requests use estimates. If the server doesn’t report a context size, **Auto** plans for 32,768 tokens on direct OpenAI connections and 8,192 elsewhere. You can enter a different estimate for the current connection. It never changes the server’s actual capacity.
+
+If a server explicitly rejects the input as too long before streaming starts, Desktop can try once with a smaller view. It never retries a broken stream automatically. A single oversized request or complete project can still require a larger context. Compaction cannot extend the output limit of a reply already in progress.
+
+Raw prompts, token IDs, external API requests and MCP requests keep their existing behavior. For a standalone ctxkeeper proxy or a daemon model ending in `+ctx`, Desktop sends the full chat so the proxy can recognize and manage its own archive.
+
+### Checking long chats
+
+The regular Windows test suite uses a local pipe fixture and a simulated server. For an optional live check, supply a process-local API key through standard input. This test sends synthetic conversations to OpenAI and incurs API charges.
+
+```powershell
+$env:OPENAI_API_KEY | .\build\Smoke.exe --context-benchmark gpt-6-luna
+```
+
+The test sets Desktop’s planning window to 4,096 tokens, asks for two earlier facts and requests a change to an older web app. It checks the heading and save action and prints the path to the revision for inspection. This exercises selection and recall on short test data. The hosted model may have a much larger context.
 
 ## Memory
 
@@ -20,13 +45,13 @@ Open **Memory** to inspect, edit or **Forget** a note. The Windows account prote
 
 Desktop adds applicable notes to the system prompt for ordinary local chat and voice. App results, connected inference servers, browser API and MCP requests, automatic tips, structured output and raw prompts skip this feature. A visible answer can repeat a preference. Forgetting a note leaves existing chat text unchanged.
 
-Long chats initially show about 12 messages. Click **Show earlier messages** for older turns. This only changes what Desktop draws. The model still receives the conversation, and its context limit still applies.
+Long chats initially show about 12 messages. Click **Show earlier messages** for older turns. This changes what Desktop draws independently of the history sent to the model.
 
 For a local recall check after building with `-Test`, run `build\Smoke.exe --memory-check <arcane.exe> <model.gguf>`. It uses a temporary profile, restarts the chat window, asks about a saved preference in two new conversations and forgets it before a third. The answer depends on the model.
 
 ## How local reuse works
 
-Desktop formats the full conversation on each turn. A worker can match a previous prefix after the sequence reset. Desktop reports `restored` only when the worker’s `@@FED` receipt accounts for the entire prompt with `restored + eval`. A missing counter means no verified figure is available. Cache admission, size and eviction depend on the engine.
+Desktop formats the selected conversation on each turn. A worker can match a previous prefix after the sequence reset. Desktop reports `restored` only when the worker’s `@@FED` receipt accounts for the entire prompt with `restored + eval`. A missing counter means no verified figure is available. Cache admission, size and eviction depend on the engine.
 
 **Advanced → Local services → Desktop** controls idle unloading. The default is 15 minutes. Zero keeps the worker loaded until you stop it, change models or exit. This holds memory. Local Desktop workers use in-memory reuse.
 
@@ -41,6 +66,8 @@ If a daemon offers a model ending in `+ctx`, selecting it uses its configured ct
 In one Windows test with Qwen2.5 0.5B Instruct Q8_0 on a Core Ultra 7 265K iGPU, the first chat took 3.5 seconds for a long prompt and short answer. After another chat, selecting the first took about 1 ms in the app, excluding painting. A short follow-up reused 548 tokens and finished in 187 ms. These were different prompts on one machine. Results vary by prompt, worker and hardware.
 
 ## Optional ctxkeeper setup
+
+If you run the proxy from current lab source, `--fit-reply` can reserve extra space for longer requests such as a file revision. It can raise the configured reserve up to half the proxy budget. Set that budget to fit the upstream model’s actual context. Check that your version lists the option in `--help`.
 
 [ctxkeeper](https://github.com/steveseguin/b70-optimization-lab/tree/main/tools/ctxkeeper) runs separately. Desktop adds a random `X-Ctx-Session` ID per chat when you enable it, reuses the ID when you return and skips it for raw completions. Local chat and ordinary server connections require no proxy. Use a model that can write notes and reliably call the proxy’s recall tool.
 
