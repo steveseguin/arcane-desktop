@@ -21,23 +21,28 @@
   addEventListener('securitypolicyviolation',event => {
     if (event.effectiveDirective === 'frame-src') report('This page tried to navigate away. External pages are blocked.')
   })
-  byId('copy').onclick = async () => {
-    const box = byId('problem')
+  async function copy(button,box) {
     try {
       await navigator.clipboard.writeText(box.value)
-      byId('copy').value = 'Copied'
+      button.value = 'Copied'
     } catch {
       box.focus()
       box.select()
-      byId('copy').value = 'Press Ctrl+C'
+      button.value = 'Press Ctrl+C'
     }
   }
-  function update(text,loading = false) {
+  byId('copy').onclick = () => copy(byId('copy'),byId('problem'))
+  byId('copyFindings').onclick = () => copy(byId('copyFindings'),byId('findings'))
+  function readPairs(text) {
     if (typeof text !== 'string' || text.length > limit || new TextEncoder().encode(text).length > limit)
       throw Error('Project data must fit in 256 KiB.')
     const entries = JSON.parse(text)
     if (!Array.isArray(entries) || !entries.every(pair => Array.isArray(pair) && pair.length === 2 &&
       pair.every(part => typeof part === 'string'))) throw Error('Choose a data file exported by Arcane.')
+    return entries
+  }
+  function update(text,loading = false) {
+    readPairs(text)
     state = text
     try {
       if (!loading) {
@@ -134,10 +139,87 @@
     }
   })
 
+  // Test traffic has a different source window from the live app. Never call
+  // update, offer or report with a test message. Only relay validated string
+  // pairs from the first disposable frame to the second.
+  const check = byId('check'), checks = byId('checks')
+  const bench = document.createElement('div')
+  bench.inert = true
+  bench.style.cssText = 'position:fixed;left:-200vw;top:0;pointer-events:none'
+  document.body.append(bench)
+  const root = bench.attachShadow({mode:'closed'})
+  let probe, timeout, findings, clicks, run = 0
+  function stopCheck() {
+    clearTimeout(timeout)
+    probe?.remove()
+    probe = null
+    check.disabled = false
+    checks.hidden = true
+  }
+  function finish(summary,notes) {
+    stopCheck()
+    byId('result').textContent = summary
+    byId('findings').value = notes
+    byId('copyFindings').value = 'Copy findings'
+    checks.open = !!notes
+    byId('findings').hidden = byId('copyFindings').hidden = !notes
+    checks.hidden = false
+  }
+  function tryCopy(entries,phase) {
+    probe?.remove()
+    probe = document.createElement('iframe')
+    probe.setAttribute('sandbox',frame.getAttribute('sandbox'))
+    probe.dataset.phase = phase
+    probe.referrerPolicy = 'no-referrer'
+    probe.width = frame.clientWidth
+    probe.height = frame.clientHeight
+    probe.srcdoc = pageSource(entries,++run,phase)
+    root.append(probe)
+  }
+  check.onclick = () => {
+    check.disabled = true
+    findings = new Set()
+    clicks = 0
+    byId('result').textContent = 'Trying a separate copy with sample data…'
+    checks.open = false
+    byId('findings').hidden = byId('copyFindings').hidden = true
+    checks.hidden = false
+    timeout = setTimeout(()=>finish('Check timed out. Try the app manually.',''),5000)
+    tryCopy([],1)
+  }
+  addEventListener('message',event => {
+    const msg = event.data
+    if (!probe || event.source !== probe.contentWindow || event.origin !== 'null' ||
+        !msg || msg.type !== 'check' || msg.generation !== run) return
+    if (msg.phase !== Number(probe.dataset.phase) || !Number.isInteger(msg.clicks) ||
+        msg.clicks < 0 || msg.clicks > 12) return
+    clicks += msg.clicks
+    if (msg.spaces) findings.add('Remove extra whitespace in event names registered with addEventListener.')
+    if (Number.isInteger(msg.unwired) && msg.unwired > 0 && msg.unwired <= 12)
+      findings.add('Check button ' + msg.unwired + ' in page order. No click handler was detected.')
+    if (msg.failed) {
+      const where = Number.isInteger(msg.line) && msg.line > 0 && msg.line <= 1000000 ? ' on line ' + msg.line : ''
+      const when = Number.isInteger(msg.button) && msg.button > 0 && msg.button <= 12 ?
+        ' while testing button ' + msg.button : ' during the sample run'
+      const error = ['ReferenceError','SyntaxError','TypeError','RangeError'].includes(msg.error) ? msg.error : 'A script failed'
+      findings.add(error + where + when + '.')
+    }
+    if (msg.phase === 1) {
+      try { tryCopy(readPairs(msg.state),2) }
+      catch { finish('Could not reload the sample data. Check storage manually.','') }
+      return
+    }
+    if (msg.unread) findings.add('The app read none of its saved values at startup. Check that it reads the same localStorage keys it writes.')
+    const coverage = clicks + ' sample clicks · ' + (msg.unread ? 'Sample data unread' : msg.stored ? 'Sample data read' : 'No data to reload')
+    finish(coverage + (findings.size ? ' · Possible issues' : ' · No issues detected'),[...findings].join('\n'))
+  })
+
   // This function runs in the child before any generated script. It receives
   // only this project's string pairs. There is no parent read or request API.
-  function child(entries,generation,limit,offset) {
-    const send = (type,value) => parent.postMessage({type,value,generation},'*')
+  function child(entries,generation,limit,offset,phase) {
+    const send = (type,value) => {
+      if (!phase) parent.postMessage({type,value,generation},'*')
+    }
     addEventListener('error',e => {
       if (e.message) send('error',(e.lineno > offset ? 'Line ' + (e.lineno-offset) + ', column ' + e.colno + '\n' : '') + e.message)
     })
@@ -157,16 +239,22 @@
       data = next
       send('data',text)
     }
+    const saved = phase === 2 ? new Map(entries) : null
+    let readSaved = false
+    function read(key) {
+      if (saved?.has(key) && saved.get(key) === data.get(key)) readSaved = true
+      return data.get(key)
+    }
     const api = {
       get length() { return data.size },
       key: i => [...data.keys()][i] ?? null,
-      getItem: k => data.get(String(k)) ?? null,
+      getItem: k => read(String(k)) ?? null,
       setItem: (k,v) => commit(new Map(data).set(String(k),String(v))),
       removeItem(k) { const next = new Map(data); next.delete(String(k)); commit(next) },
       clear: () => commit(new Map())
     }
     const storage = new Proxy(Object.create(null),{
-      get: (_,k) => Object.hasOwn(api,k) ? api[k] : data.get(k),
+      get: (_,k) => Object.hasOwn(api,k) ? api[k] : read(k),
       set: (_,k,v) => { api.setItem(k,v); return true },
       deleteProperty: (_,k) => { api.removeItem(k); return true },
       has: (_,k) => data.has(k) || Object.hasOwn(api,k),
@@ -223,19 +311,88 @@
       if (this.isConnected) click.call(this)
       else request(this)
     }
+    if (phase) test()
+
+    function test() {
+      const result = {type:'check',generation,phase,clicks:0}
+      let button = 0
+      function failure(line,error) {
+        if (result.failed) return
+        result.failed = true
+        if (typeof error === 'string') result.error = error
+        result.line = line - offset
+        result.button = button
+      }
+      addEventListener('error',e => { if (e.message) failure(e.lineno,e.error?.name) })
+      addEventListener('unhandledrejection',e => failure(0,e.reason?.name))
+      const handlers = new WeakSet()
+      const listen = EventTarget.prototype.addEventListener
+      const mouse = ['click','mousedown','mouseup','pointerdown','pointerup','touchstart','touchend']
+      EventTarget.prototype.addEventListener = function(type,...args) {
+        if (typeof type === 'string') {
+          if (type !== type.trim() && mouse.concat('change','input','submit').includes(type.trim())) result.spaces = true
+          if (mouse.includes(type)) handlers.add(this)
+        }
+        return listen.call(this,type,...args)
+      }
+      function wired(node) {
+        // Delegation, native form buttons and declarative popovers are valid.
+        if (node.form && node.type !== 'button' || node.hasAttribute('popovertarget') || node.hasAttribute('commandfor')) return true
+        for (; node; node = node === document ? window : node.parentNode) {
+          if (handlers.has(node) || mouse.some(type => node['on'+type])) return true
+        }
+        return false
+      }
+      const visible = el => el.isConnected && !el.matches(':disabled') &&
+        el.getClientRects().length && getComputedStyle(el).visibility === 'visible'
+      const wait = ms => new Promise(resolve => setTimeout(resolve,ms))
+      addEventListener('load',async () => {
+        await wait(60)
+        result.stored = !!saved?.size
+        result.unread = result.stored && !readSaved
+        if (phase === 1) {
+          const fields = document.querySelectorAll('input:not([type]),input[type=text],textarea')
+          for (const field of [...fields].slice(0,4)) {
+            if (!visible(field) || field.readOnly || field.value) continue
+            field.value = 'Arcane sample'
+            for (const type of ['input','change']) field.dispatchEvent(new Event(type,{bubbles:true}))
+          }
+        }
+        const buttons = [...document.querySelectorAll('button,input[type=button],input[type=submit]')].slice(0,12)
+        // Reverse the order after reload to exercise controls that need a
+        // non-empty list or a positive counter on the second pass.
+        const order = [...buttons.keys()]
+        for (const i of phase === 1 ? order : order.reverse()) {
+          const el = buttons[i]
+          if (!visible(el)) continue
+          button = i+1
+          if (!result.unwired && !wired(el)) result.unwired = button
+          el.click()
+          result.clicks++
+          await wait(12)
+        }
+        await wait(80)
+        if (phase === 1) result.state = JSON.stringify([...data])
+        parent.postMessage(result,'*')
+      },{once:true})
+    }
   }
-  function start() {
-    cancelReload()
-    generation++
-    byId('errors').hidden = byId('download').hidden = true
-    byId('download').onclick = null
+  function pageSource(entries,id,phase) {
     // Escape text even on import. A closing script tag in a stored value must
     // never become markup, in the parent or the child.
     const source = '(' + child.toString() + ')'
-    const initial = JSON.stringify(JSON.parse(state)).replaceAll('<','\\u003c')
+    const initial = JSON.stringify(entries).replaceAll('<','\\u003c')
     const line = source.split('\n').length
-    frame.srcdoc = '<!doctype html><script>' + source + '(' + initial + ',' + generation + ',' + limit + ',' + line + ')<\/script>\n' +
+    return '<!doctype html><script>' + source + '(' + initial + ',' + id + ',' + limit + ',' + line + ',' + phase + ')<\/script>\n' +
       frame.dataset.arcaneSource
+  }
+  function start() {
+    cancelReload()
+    stopCheck()
+    generation++
+    byId('errors').hidden = byId('download').hidden = true
+    byId('download').onclick = null
+    frame.srcdoc = pageSource(JSON.parse(state),generation,0)
   }
   start()
 })()

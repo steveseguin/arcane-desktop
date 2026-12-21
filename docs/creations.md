@@ -46,6 +46,8 @@ If a file is cut off, **Retry with … tokens** requests a fresh answer with mor
 
 Ask for changes in the same chat. When a model returns the same file as the latest version of that type, Arcane keeps the existing file. Keeping a note or photo alongside a built-in calendar still lets you add plans in chat and find the calendar in the gallery.
 
+Desktop checks the latest complete web page for a few common mistakes without running it. For example, an extra space in a click event name can leave a button unresponsive. **Ask for a fix** opens an editable request with any hint and line number. You can do this before saving a server reply. Review the request and send it when you’re ready.
+
 ## Use a saved web app
 
 Open a trusted page in your browser. The viewer runs the page in a restricted frame only when you open it. It supports inline JavaScript, local form handlers, same-page links and in-page alerts. External libraries, live web requests, new windows and sending forms to a website are blocked. A real weather feed or contact form needs a separate online service.
@@ -54,7 +56,15 @@ Pages that use `localStorage` can keep up to 256 KiB of data in the browser prof
 
 Use **Reload app** to restart the page after an edit. It asks the app for its latest stored data first. Before using the browser’s own refresh or closing the tab, wait for the update number beside **Saved in this browser** to advance. An immediate browser refresh can interrupt the last write. These controls are part of newly saved HTML files. Earlier files keep their original viewer.
 
-When a page offers a download, use the viewer’s **Save** button to approve it. It accepts plain text, JSON and PNG up to 1 MiB. CSV is saved as plain text. If a script fails, open **Page error** and choose **Copy error**. Under the latest saved page in chat, choose **Ask for a fix**, describe the problem or paste the error, then review and send the message. Arcane never sends browser errors or stored data back automatically.
+When a page offers a download, use the viewer’s **Save** button to approve it. It accepts plain text, JSON and PNG up to 1 MiB. CSV is saved as plain text.
+
+### Check a web app
+
+Choose **Check app** in a newly saved page. The browser runs a separate copy with empty storage, fills up to four blank text fields and tries up to 12 buttons. It reloads a second copy with any sample data and tries the buttons in reverse order. The check looks for script errors, missing click handlers and saved values that go unread at startup. It never loads your project data into the test copies or saves their changes.
+
+Try the important actions yourself, too. For example, a calculator can return the wrong number without a script error, and a page can read a saved value without displaying it.
+
+Choose **Copy findings** or, for a failure in the open page, **Page error → Copy error**. Under the latest page in chat, choose **Ask for a fix**, paste the details, then review and send. Arcane never sends browser errors or stored data back automatically.
 
 ## Control this PC
 

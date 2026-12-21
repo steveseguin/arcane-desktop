@@ -42,11 +42,11 @@ async function checkPreview(page) {
     'a.download="not-an-executable.exe";a.click();URL.revokeObjectURL(a.href)}',
     '</script></body></html>'
   ].join('\n')
-  const encoded = html.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;')
-  const viewer = shell.replace(/data-arcane-source="[^"]*"/,()=> 'data-arcane-source="' + encoded + '"')
   const child = page.frameLocator('iframe')
   const score = n => child.getByText(String(n),{exact:true}).waitFor()
-  async function visit(name) {
+  async function visit(name,source=html) {
+    const encoded = source.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;')
+    const viewer = shell.replace(/data-arcane-source="[^"]*"/,()=> 'data-arcane-source="' + encoded + '"')
     const file = path.join(dir,name+'.html')
     fs.writeFileSync(file,viewer)
     await page.goto(pathToFileURL(file).href)
@@ -55,6 +55,14 @@ async function checkPreview(page) {
   async function download(id) {
     const [file] = await Promise.all([page.waitForEvent('download'),page.locator(id).click()])
     return file
+  }
+  async function checkApp() {
+    await page.locator('#check').click()
+    await page.waitForFunction(()=>!document.getElementById('check').disabled)
+    const summary = await page.locator('#result').textContent()
+    assert.match(summary,/sample clicks/)
+    assert.equal(page.frames().length,2)
+    return [summary,await page.locator('#findings').inputValue()]
   }
   try {
     await visit('first')
@@ -73,6 +81,19 @@ async function checkPreview(page) {
     await score(1)
     await page.getByText('Loaded saved data').waitFor()
     assert.equal(await page.frames()[1].evaluate(()=>!window.unwanted && localStorage.getItem('__proto__')),tricky)
+    const [clicks,issue] = await checkApp()
+    assert.match(clicks,/8 sample clicks .* Sample data read/)
+    // Firefox omits the line number for inline onclick handlers.
+    assert.match(issue,/script failed( on line 6)? while testing button 4/)
+    assert(!issue.includes('Counter failed'))
+    await score(1)
+    assert.equal(await page.locator('#errors').isVisible(),false)
+    assert.equal(await page.locator('#download').isVisible(),false)
+    assert.equal(await page.locator('#status').textContent(),'Loaded saved data')
+    assert.equal(await page.title(),'Score & notes')
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText: text=>window.testCopy=text}}))
+    await page.locator('#copyFindings').click()
+    assert.equal(await page.evaluate(()=>window.testCopy),issue)
     await visit('second')
     await score(1)
     const backup = await (await download('#export')).path()
@@ -125,6 +146,57 @@ async function checkPreview(page) {
     await score(0)
     await visit('first')
     await score(1)
+    // Check a broken page in the same project as a working one. Only the
+    // visible app should see the existing score and the unsaved text.
+    await visit('broken',[
+      '<html><title>Score &amp; notes</title><input><button>Remove</button><button>Add</button><button>Cart</button>',
+      '<script>',
+      'addEventListener("error",e=>e.preventDefault())',
+      'const [remove,add,cart]=document.querySelectorAll("button")',
+      'const box=document.querySelector("input")',
+      'if(localStorage.score==="1" && !localStorage.name)throw Error("live only")',
+      'box.oninput=e=>localStorage.name=e.target.value',
+      'let n=0',
+      'remove.onclick=()=>{if(n>0)missingCounter--}',
+      'add.onclick=()=>{localStorage.score=++n}',
+      'cart.addEventListener(" click",()=>n+=5)',
+      '</script></html>'
+    ].join('\n'))
+    await page.waitForFunction(()=>document.querySelector('#problem').value.includes('live only'))
+    await page.frames()[1].evaluate(()=>document.querySelector('input').value='unsaved')
+    const [summary,notes] = await checkApp()
+    assert.match(summary,/6 sample clicks/)
+    assert.match(notes,/extra whitespace/)
+    assert.match(notes,/button 3 in page order/)
+    assert.match(notes,/ReferenceError on line 9 while testing button 1/)
+    assert(!notes.includes('live only'))
+    await page.setViewportSize({width:375,height:680})
+    assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),'check and page error fit phone width')
+    await page.setViewportSize({width:1000,height:760})
+    assert.equal(await child.locator('input').inputValue(),'unsaved')
+    assert.match(await page.locator('#problem').inputValue(),/live only/)
+    assert.equal(await page.frames()[1].evaluate(()=>localStorage.name),undefined)
+    assert.equal(await page.frames()[1].evaluate(()=>localStorage.score),'1')
+    await visit('mismatch','<html><title>Score &amp; notes</title><input><script>'+
+      'const box=document.querySelector("input");Object.keys(localStorage);box.value=localStorage.oldName||"";'+
+      'box.oninput=()=>localStorage.newName=box.value</script></html>')
+    const [storage,warning]=await checkApp()
+    assert.match(storage,/Sample data unread/)
+    assert.match(warning,/same localStorage keys/)
+    assert.equal(await child.locator('input').inputValue(),'')
+    await visit('working','<html><title>Score &amp; notes</title><button>Go</button><script>'+
+      'const value=localStorage.getItem("name");'+
+      'document.addEventListener("click",()=>localStorage.name="</scr"+"ipt><script>throw Error(123)</scr"+"ipt>")'+
+      '</script></html>')
+    const [healthy,empty]=await checkApp()
+    assert.match(healthy,/2 sample clicks .* Sample data read .* No issues detected/)
+    assert.equal(empty,'')
+    assert.equal(await page.locator('#copyFindings').isVisible(),false)
+    assert.equal(await page.frames()[1].evaluate(()=>localStorage.name),undefined)
+    await page.evaluate(()=>{document.querySelector('#check').click();document.querySelector('#reload').click()})
+    await page.waitForFunction(()=>!document.querySelector('#reload').disabled && !document.querySelector('#check').disabled)
+    assert.equal(await page.locator('#checks').isVisible(),false)
+    assert.equal(page.frames().length,2)
     await page.addInitScript(()=>{
       if (window===top) Object.defineProperty(window,'localStorage',{get(){throw Error('Disabled for test')}})
     })
