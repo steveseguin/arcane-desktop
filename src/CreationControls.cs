@@ -66,7 +66,7 @@ namespace ArcaneDesktop
                 Notice("Send or clear your draft first.");
                 return;
             }
-            makeFormat=null;
+            ChooseFormat(null);
             Draft(prompt);
         }
 
@@ -214,6 +214,7 @@ namespace ArcaneDesktop
                 bool unchanged;
                 reply.Creation=script ? creations.SaveScript(Folder(History),reply.Text,ext,request,out unchanged) :
                     creations.SaveAnswer(Folder(History),reply.Text,ext,request,out unchanged);
+                if (reply.RepairMode!=null && ext==".html") FinishReview(index);
                 reply.FileStatus=unchanged ? "No changes. Kept the existing file." : null;
                 Recents();
                 if (manual) {
@@ -298,18 +299,32 @@ namespace ArcaneDesktop
             if (hint!=null) panel.Children.Add(new TextBlock { Text="Possible issue · "+hint,
                 TextWrapping=TextWrapping.Wrap, Foreground=System.Windows.Media.Brushes.SaddleBrown,
                 FontSize=13, Margin=new Thickness(2,8,2,4) });
-            var fix=ActionButton("Ask for a fix",()=>{
+            if (hint!=null) {
+                string suggestion=WebAppCheck.Fix(source);
+                if (suggestion!=null) LocalRepair(panel,turn,source,suggestion);
+            }
+            void Prepare(string mode) {
                 if (Busy || History.LastOrDefault()!=turn) return;
                 if (!CanMake || Prompt.Text.Length>0) {
                     Notice("Use a plain chat and send or clear your draft first.");
                     return;
                 }
-                ChooseFormat(".html");
+                ChooseFormat(mode);
                 Draft("Fix the web page above. "+(hint==null ? "" : hint+" "));
-                Notice("Add details or paste the browser check here. Review your message before sending.",true);
-            });
+                Notice(mode==EditLines ? "Describe the change. Include a script line number to limit edits to that script." :
+                    "Add details or paste the browser check here. Review your message before sending.",true);
+            }
+            if (turn.Creation==null) actions.Children.Insert(0,PreviewButton(source));
+            var fix=ActionButton("Ask for a fix",()=>Prepare(FixPage));
+            fix.ToolTip="Ask the model for a complete revised page";
             AutomationProperties.SetAutomationId(fix,"FixCreation");
             actions.Children.Add(fix);
+            if (source.Length<=WebEdits.MaxPage) {
+                var edit=ActionButton("Edit lines",()=>Prepare(EditLines));
+                edit.ToolTip="Ask the model to replace up to 12 lines. Review the changes before saving.";
+                AutomationProperties.SetAutomationId(edit,"EditCreationLines");
+                actions.Children.Add(edit);
+            }
         }
 
         Button More(string name,Action<ContextMenu> fill)
@@ -376,7 +391,8 @@ namespace ArcaneDesktop
                 string folder = null;
                 foreach (var turn in History) {
                     var next = new Turn(turn.Role,turn.Text) { Raw=turn.Raw, Reasoning=turn.Reasoning, Notice=turn.Notice,
-                        Building=turn.Building,Spoken=turn.Spoken,CreationFormat=turn.CreationFormat };
+                        Building=turn.Building,Spoken=turn.Spoken,CreationFormat=turn.CreationFormat,
+                        RepairMode=turn.RepairMode,FileStatus=turn.FileStatus };
                     next.Files.AddRange(turn.Files);
                     if (turn.Creation != null) {
                         if (!copies.TryGetValue(turn.Creation,out next.Creation))

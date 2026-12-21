@@ -24,7 +24,7 @@ For everyday chat, see [projects and creations](docs/creations.md), [voice chat]
 
 The three offline starters work with Desktop alone. Click **Make a game**, **Plan a month** or **Design in 3D**, edit the message and press Enter. Open the result in your browser. Look in **Creations** or `Documents\Arcane Creations` to find it later.
 
-**On Windows builds from source**, use **Make** beside the message box to request a web app, document, script or 3D design from a local or connected model. Server replies and scripts require a click to save. [Check a web app](docs/creations.md#check-a-web-app) with sample data or [ask for a fix](docs/creations.md#ask-a-model).
+**On Windows builds from source**, use **Make** beside the message box to request a web app, document, script or 3D design from a local or connected model. Server replies, scripts and proposed repairs require a click to save. [Check a web app](docs/creations.md#check-a-web-app) with sample data or [preview a fix](docs/creations.md#repair-a-web-app) before saving a version.
 
 **Upgrading from an earlier preview?** Exit Desktop, including the tray icon. Run the new installer and choose **Desktop only** to keep your existing engine and preferences. The bundled engine version remains 0.1.0. Save any drafts before exiting.
 

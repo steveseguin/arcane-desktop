@@ -11,17 +11,22 @@ namespace ArcaneDesktop
     {
         // null detects the request, "" sends chat only, an extension requests one file.
         string makeFormat;
+        internal const string FixPage="page-repair", EditLines="line-edits";
+        Turn repairBase;
+        static bool Repair(string format) => format==FixPage || format==EditLines;
         bool longerFiles=true;
         bool PlainChat => !Options.Raw && !Options.Structured && Options.ToolText.Length==0;
         bool CanMake => PlainChat && pending.Count==0;
 
         static string FormatName(string ext) => ext==null ? "Make" : ext=="" ? "Chat only" :
+            ext==FixPage ? "Web app fix" : ext==EditLines ? "Edit lines" :
             ext==".html" ? "Web app" : ext==".txt" ? "Document" : ext==".scad" ? "3D design" : Creations.ScriptLanguage(ext);
 
         internal void ChooseFormat(string format)
         {
             if (Busy) return;
             makeFormat=format;
+            repairBase=Repair(format) ? History.LastOrDefault() : null;
             UpdateDestination();
             Prompt.Focus();
         }
@@ -39,6 +44,11 @@ namespace ArcaneDesktop
             }
             Pick(menu,null,"Auto");
             Pick(menu,"","Chat only");
+            if (Repair(makeFormat) && repairBase!=null && repairBase==History.LastOrDefault()) {
+                Pick(menu,FixPage,"Repair the complete page");
+                if (makeFormat==EditLines || Creations.Source(repairBase.Text,".html")?.Length<=WebEdits.MaxPage)
+                    Pick(menu,EditLines,"Edit individual lines");
+            }
             menu.Items.Add(new Separator());
             Pick(menu,".html","Web page or app (.html)");
             Pick(menu,".txt","Document (.txt)");
@@ -78,12 +88,12 @@ namespace ArcaneDesktop
         int AutomaticFileLimit => FileBudget(FileContext,server==null || (!server.UsesKeeper &&
             (server.OpenAI || (!server.Compatible && server.Arch!="compatible" && FileContext>0))));
 
-        int FileLimit()
+        int FileLimit(string repair=null)
         {
             // A custom chat budget stays in force. The local worker also caps output
             // to the exact space left after tokenizing the prompt and history.
             if (!longerFiles || sessionLimit!=Preferences.DefaultLimit) return sessionLimit;
-            return AutomaticFileLimit;
+            return repair==EditLines ? Math.Min(1024,AutomaticFileLimit) : AutomaticFileLimit;
         }
 
         // Cache this on the answer while the prompt count is still for this request.
@@ -99,7 +109,7 @@ namespace ArcaneDesktop
         {
             if (server==null && model==null) return "Choose a model to create this";
             return (server==null ? "" : "Sending to "+server.Address+"  ·  ")+FormatName(format)+"  ·  Up to "+
-                FileLimit().ToString("N0")+" tokens  ·  "+(server!=null || Creations.IsScript(format) ? "Review before saving" : "Saves when complete");
+                FileLimit(format).ToString("N0")+" tokens  ·  "+(server!=null || Creations.IsScript(format) || Repair(format) ? "Review before saving" : "Saves when complete");
         }
 
         void FinishFile(Turn reply)
@@ -110,7 +120,7 @@ namespace ArcaneDesktop
                     "The model didn’t return a complete file. Try a simpler request or another model.";
                 return;
             }
-            if (server==null && !Creations.IsScript(ext)) SaveReply(reply,ext,false);
+            if (server==null && !Creations.IsScript(ext) && reply.RepairMode==null) SaveReply(reply,ext,false);
         }
 
         // A complete server draft can be repaired before its first save.
@@ -121,19 +131,26 @@ namespace ArcaneDesktop
         void OfferFile(StackPanel panel,Turn reply)
         {
             string ext=reply.CreationFormat;
+            var actions=new WrapPanel {Margin=new Thickness(0,6,0,0)};
+            if (reply.RepairMode!=null && reply.Creation==null && History.LastOrDefault()==reply)
+                ReviewRepair(panel,actions,reply);
             if (reply.FileStatus!=null)
                 panel.Children.Add(new TextBlock { Text=reply.FileStatus, TextWrapping=TextWrapping.Wrap, Foreground=Brush("Muted") });
             if (ext==null || reply.Creation!=null || reply.Notice!=null || reply.Calls.Count!=0 ||
-                (server==null && !Creations.IsScript(ext))) return;
+                (server==null && !Creations.IsScript(ext) && reply.RepairMode==null)) {
+                if (actions.Children.Count>0) panel.Children.Add(actions);
+                return;
+            }
             if (Creations.IsScript(ext))
                 panel.Children.Add(new TextBlock { Text="Review the code before saving. Arcane won’t run it.",
                     TextWrapping=TextWrapping.Wrap, Foreground=Brush("Muted") });
-            var save=ActionButton("Save "+(Creations.IsScript(ext) ? FormatName(ext)+" script" : FormatName(ext).ToLowerInvariant())+
+            var save=ActionButton(reply.RepairMode!=null ? "Save revision" :
+                "Save "+(Creations.IsScript(ext) ? FormatName(ext)+" script" : FormatName(ext).ToLowerInvariant())+
                 " to Creations",()=>SaveReply(reply,ext,true));
             AutomationProperties.SetAutomationId(save,"SaveCreation");
             save.HorizontalAlignment=HorizontalAlignment.Left;
-            var actions=new WrapPanel();
-            actions.Children.Add(save);
+            save.FontWeight=FontWeights.SemiBold;
+            actions.Children.Insert(0,save);
             if (History.LastOrDefault()==reply) OfferRepair(panel,actions,reply,UnsavedPage(reply));
             panel.Children.Add(actions);
         }

@@ -38,8 +38,8 @@ namespace ArcaneDesktop
             var plain = ProtectedData.Unprotect(bytes, null, DataProtectionScope.CurrentUser);
             using (var reader = new BinaryReader(new MemoryStream(plain))) {
                 int version = reader.ReadInt32();
-                if (version < 1 || version > 3 || plain.Length > MaxBytes) throw new InvalidDataException();
-                int limit = version == 3 ? MaxTurns : LegacyTurns;
+                if (version < 1 || version > 4 || plain.Length > MaxBytes) throw new InvalidDataException();
+                int limit = version >= 3 ? MaxTurns : LegacyTurns;
                 while (reader.BaseStream.Position < plain.Length) {
                     int n = reader.ReadInt32();
                     if (result.Count >= MaxChats || n <= 0 || n > limit || n % 2 != 0) throw new InvalidDataException();
@@ -47,6 +47,15 @@ namespace ArcaneDesktop
                     for (int i = 0; i < n; i++) {
                         var turn = new Turn(i % 2 == 0 ? "user" : "assistant", reader.ReadString());
                         if (version >= 2 && reader.ReadBoolean()) turn.Creation = reader.ReadString();
+                        if (version>=4 && i%2==1) {
+                            int mode=reader.ReadByte();
+                            if (mode>2 || (mode!=0 && (i<3 || turn.Creation!=null))) throw new InvalidDataException();
+                            if (mode!=0) {
+                                turn.RepairMode=chat[i-1].RepairMode=mode==1 ? ChatWindow.FixPage : ChatWindow.EditLines;
+                                turn.CreationFormat=chat[i-1].CreationFormat=".html";
+                                turn.Building=true;
+                            }
+                        }
                         chat.Add(turn);
                     }
                     result.Add(chat);
@@ -61,6 +70,24 @@ namespace ArcaneDesktop
                 t.Raw || t.Files.Count != 0 || t.Calls.Count != 0 || t.Notice != null ||
                 string.IsNullOrWhiteSpace(t.Text)).Any();
 
+        // A rejected proposal contains no usable page. Leave this pair out
+        // without making the previous project disappear from the next snapshot.
+        static List<Turn> CompleteRepairs(List<Turn> chat)
+        {
+            List<Turn> copy=null;
+            for (int i=chat.Count-1;i>=3;i-=2) {
+                var t=chat[i];
+                if (t.RepairMode==null || t.RepairMode!=chat[i-1].RepairMode ||
+                    t.Notice==null || t.Creation!=null || t.Role!="assistant" || chat[i-1].Role!="user") continue;
+                if (copy==null) copy=new List<Turn>(chat);
+                copy.RemoveRange(i-1,2);
+            }
+            return copy ?? chat;
+        }
+
+        static byte Pending(Turn t) => t.Role!="assistant" || t.Creation!=null ? (byte)0 :
+            t.RepairMode==ChatWindow.FixPage ? (byte)1 : t.RepairMode==ChatWindow.EditLines ? (byte)2 : (byte)0;
+
         static IOException Full(string limit) => new IOException("Exceeded "+limit+". No changes saved. "+
             "Copy new text, then delete long chats or turn off Save chats to erase saved history.");
 
@@ -68,12 +95,15 @@ namespace ArcaneDesktop
         {
             using (var stream = new MemoryStream())
             using (var writer = new BinaryWriter(stream)) {
-                var snapshot = chats.Where(Eligible).Take(MaxChats).ToList();
+                var snapshot = chats.Select(CompleteRepairs).Where(Eligible).Take(MaxChats).ToList();
                 // V3 uses the V2 record layout with a larger message count. Keep
                 // writing the older formats whenever an older reader can open them.
                 bool longer = snapshot.Any(chat=>chat.Count > LegacyTurns);
-                bool links = longer || snapshot.Any(chat=>chat.Any(turn=>turn.Creation != null));
-                writer.Write(longer ? 3 : links ? 2 : 1);
+                // V4 adds one byte per answer only while an unsaved proposal
+                // needs its review controls restored after a restart.
+                bool pending=snapshot.Any(chat=>chat.Any(t=>Pending(t)!=0));
+                bool links = pending || longer || snapshot.Any(chat=>chat.Any(turn=>turn.Creation != null));
+                writer.Write(pending ? 4 : longer ? 3 : links ? 2 : 1);
                 foreach (var chat in snapshot) {
                     if (chat.Count > MaxTurns) throw Full(MaxTurns+" messages in one chat");
                     // Bound allocations before writing. Check the actual encoded
@@ -86,6 +116,7 @@ namespace ArcaneDesktop
                         if (!links) continue;
                         writer.Write(turn.Creation != null);
                         if (turn.Creation != null) writer.Write(turn.Creation);
+                        if (pending && turn.Role=="assistant") writer.Write(Pending(turn));
                     }
                     if (stream.Length > MaxBytes) throw Full("2 MiB");
                 }

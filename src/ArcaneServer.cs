@@ -192,7 +192,7 @@ namespace ArcaneDesktop
 
         internal string Request(IList<Turn> history, int limit, Generation opt)
         {
-            opt.Validate(Caps);
+            opt.Validate(Caps,Compatible);
             if (history.SelectMany(t => t.Files).Sum(f => (long)f.Data.Length) > Attachment.MaxBytes)
                 throw new ArgumentException("Attachments in this conversation exceed 32 MiB. Start a new chat.");
             var messages = new List<object>();
@@ -216,7 +216,7 @@ namespace ArcaneDesktop
                 request.Remove("messages");
                 request["prompt"] = history.Last().Text;
             }
-            if (opt.Thinking != "Auto" || opt.Structured) request["enable_thinking"] = opt.Thinking == "On";
+            if (!openAIChat && (opt.Thinking != "Auto" || opt.Structured)) request["enable_thinking"] = opt.Thinking == "On";
             if (opt.Sampling) {
                 request["temperature"] = opt.Temperature;
                 request["top_p"] = opt.TopP;

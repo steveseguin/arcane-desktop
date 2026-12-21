@@ -34,7 +34,7 @@ Load a model or choose **Connect to server**. Try “Make a tip calculator” or
 
 **Make → Auto** recognizes common English requests. To choose the format yourself, use **Make** and select a web page or app, a plain text document, a script language or a 3D design in OpenSCAD. **Chat only** skips automatic file requests and local commands. Each selection applies to the next message in this draft. Use a normal text chat without attachments, structured output or tools.
 
-- **Local model** saves recognized, complete pages, documents and designs automatically. Use **•••** on an answer to save a file yourself.
+- **Local model** saves recognized, complete pages, documents and designs automatically. The [repair controls](#repair-a-web-app) let you review fixes before saving. Use **•••** on an answer to save a file yourself.
 - **Connected model** sends the conversation to the selected server. Review the reply and choose **Save … to Creations** to keep the file on this PC. Continue working in the server chat or open the folder from the file card. Disconnect to see the local gallery. Disconnecting clears the server chat and restores your local draft. Saved files remain in Documents.
 - **Scripts** always need a click to save. Review the code first. Arcane extracts a single closed code block marked as Python, PowerShell, JavaScript or batch and saves it as `.py`, `.ps1`, `.js` or `.bat`. The card shows instructions and opens the folder. Arcane does not run the script or check whether its operations are correct. Test on copies before using it on real files.
 
@@ -46,7 +46,19 @@ If a file is cut off, **Retry with … tokens** requests a fresh answer with mor
 
 Ask for changes in the same chat. When a model returns the same file as the latest version of that type, Arcane keeps the existing file. Keeping a note or photo alongside a built-in calendar still lets you add plans in chat and find the calendar in the gallery.
 
-Desktop checks the latest complete web page for a few common mistakes without running it. For example, an extra space in a click event name can leave a button unresponsive. **Ask for a fix** opens an editable request with any hint and line number. You can do this before saving a server reply. Review the request and send it when you’re ready.
+### Repair a web app
+
+Start under the latest complete web page in chat. You can also work on a server reply before its first save.
+
+- **Review local fix** appears when Desktop recognizes a specific mistake it can correct without a model. Examples include extra spaces in a click event name, reversed storage keys and a progress bar that mixes counts with percentages. Review the removed (−) and added (+) lines. Choose **Preview fix** to test the proposed page or **Save fixed version** to keep it.
+- **Edit lines** asks the model to replace up to 12 lines. Describe the expected result and include line numbers from **Check app** when available. Desktop sends your request and the numbered source without earlier chat messages. When it can match the reported lines to a single standalone script, it sends just that script and rejects edits outside it. This option is available for pages up to 131,072 characters. The automatic reply allowance is up to 1,024 tokens. Your custom reply limit still applies.
+- **Ask for a fix** requests a complete page with the usual chat context. Use this when the change involves several parts of the page. Either model option prepares a draft for you to edit and send. You can switch between them under **Make**.
+
+Choose **Preview and check** on a proposed repair or unsaved server page you trust. Desktop writes a temporary HTML file in your Windows temp folder and opens it in your browser. [Check app](#check-a-web-app) runs automatically there. The preview starts empty, keeps changes only in the tab and disables imports and downloads. Desktop tries to remove the file after two minutes or when the window closes. You can open a fresh preview from chat.
+
+If a proposal still needs work, you can edit it again before saving. **Discard repair** goes back one step. **Save revision** keeps just the chosen version in Creations. After a line edit, **Try full page** discards the proposal and puts the same request back in the message box for review. If your server rejects structured replies, use **Make → Repair the complete page** in the draft.
+
+With **Save chats** on, a pending local repair can be reviewed after a restart. While a saved chat contains an unsaved proposal, Desktop uses history format 4, which older builds cannot open. Save or discard proposals before switching back to an older build. Failed repairs are left out of saved history.
 
 ## Use a saved web app
 
@@ -60,11 +72,11 @@ When a page offers a download, use the viewer’s **Save** button to approve it.
 
 ### Check a web app
 
-Choose **Check app** in a newly saved page. The browser runs a separate copy with empty storage, fills up to four blank text fields and tries up to 12 buttons. It reloads a second copy with any sample data and tries the buttons in reverse order. The check looks for script errors, missing click handlers and saved values that go unread at startup. It never loads your project data into the test copies or saves their changes.
+Choose **Check app** in a newly saved page. The browser runs a separate copy with empty storage, fills up to four blank text fields and tries up to 12 buttons. It reloads a second copy with any sample data, tries fractions in whole-number fields and tests the buttons in reverse order. It looks for script errors, unhandled promise rejections, possible rounding down of fractions, missing click handlers and saved values that go unread at startup. It never loads your project data into the test copies or saves their changes.
 
 Try the important actions yourself, too. For example, a calculator can return the wrong number without a script error, and a page can read a saved value without displaying it.
 
-Choose **Copy findings** or, for a failure in the open page, **Page error → Copy error**. Under the latest page in chat, choose **Ask for a fix**, paste the details, then review and send. Arcane never sends browser errors or stored data back automatically.
+Choose **Copy findings** or, for a failure in the open page, **Page error → Copy error**. Under the latest page in chat, choose **Edit lines** or **Ask for a fix**, paste the details and describe what should happen. For example, “With a goal of 6 and a count of 3, the bar should be half full.” Review your message before sending. Arcane never sends browser errors or stored data back automatically.
 
 ## Control this PC
 

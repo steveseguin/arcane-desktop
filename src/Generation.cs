@@ -11,7 +11,7 @@ namespace ArcaneDesktop
     {
         internal readonly string Role;
         internal string Text, Reasoning = "", Notice, ToolId, Metrics, Creation;
-        internal string CreationFormat, FileStatus;
+        internal string CreationFormat, FileStatus, RepairMode;
         internal int ReplyBudget, OutputTokens, HitReplyLimit, FileRetryLimit;
         internal int ShortenedExchanges;
         internal bool Raw, Building, Spoken, ReadOnce;
@@ -61,7 +61,7 @@ namespace ArcaneDesktop
         internal string SystemPrompt = "", SchemaText = "", ToolText = "";
         internal string Thinking = "Auto", Format = "Text";
         internal string Input = "Chat";
-        internal bool Resume;
+        internal bool Resume, LineSchema;
         internal bool Raw => Input != "Chat";
         internal double Temperature, TopP = 1, MinP, Penalty = 1;
         internal int TopK;
@@ -94,12 +94,15 @@ namespace ArcaneDesktop
             if (SystemPrompt.Length==0) opt.SystemPrompt="Speak naturally. Start with a short direct answer. Keep it brief unless asked for detail.";
             return opt;
         }
-        internal void Validate(Features caps)
+        internal void Validate(Features caps,bool compatible=false)
         {
             if (Raw && (SystemPrompt.Length > 0 || Thinking != "Auto" || ToolText.Length > 0))
                 throw new ArgumentException("Raw input uses one prompt. Clear the system prompt and tools, and choose Auto thinking.");
             if (Sampling && !caps.Sampling) throw new ArgumentException("This worker does not support sampling. Reset Chat options.");
-            if (Structured && !caps.Json) throw new ArgumentException("This worker does not support JSON mode.");
+            // Compatible servers do not advertise capabilities. An explicit
+            // request for line edits uses the standard response_format field.
+            if (Structured && !caps.Json && !(compatible && LineSchema))
+                throw new ArgumentException("This worker does not support JSON mode.");
             if (Thinking != "Auto" && !caps.Thinking) throw new ArgumentException("Use Auto thinking with this model.");
             if (Structured && Thinking == "On") throw new ArgumentException("Choose Auto or Off for JSON output.");
             if (!(Temperature>=0 && Temperature<=100)) throw new InvalidSampling(nameof(Temperature),"Enter a temperature from 0 to 100.");

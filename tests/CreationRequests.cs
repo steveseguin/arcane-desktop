@@ -67,6 +67,9 @@ internal static partial class Smoke
 
     static async Task ServerCreations()
     {
+        CreationHints();
+        WebEditTests();
+        await RepairFlow();
         Check(ChatWindow.FileBudget(4096,true)==4096 && ChatWindow.FileBudget(0,true)==4096 &&
             ChatWindow.FileBudget(2048,true)==2048 && ChatWindow.FileBudget(32768,false)==2048 &&
             ChatWindow.FileBudget(0,false)==2048,"file budgets distinguish worker context from a proxy's upstream context");

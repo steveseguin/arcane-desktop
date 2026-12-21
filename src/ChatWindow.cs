@@ -22,6 +22,7 @@ namespace ArcaneDesktop
         sealed class ChatDraft
         {
             internal string Text, Format;
+            internal Turn RepairBase;
             internal int Start, Length;
             internal Attachment[] Files;
         }
@@ -366,12 +367,14 @@ namespace ArcaneDesktop
         }
 
         ChatDraft CaptureDraft() => new ChatDraft {
-            Text=Prompt.Text,Start=Prompt.SelectionStart,Length=Prompt.SelectionLength,Files=pending.ToArray(),Format=makeFormat
+            Text=Prompt.Text,Start=Prompt.SelectionStart,Length=Prompt.SelectionLength,Files=pending.ToArray(),Format=makeFormat,
+            RepairBase=repairBase
         };
 
         void RestoreDraft(ChatDraft draft)
         {
             makeFormat=draft?.Format;
+            repairBase=draft?.RepairBase;
             pending.Clear();
             if (draft!=null) pending.AddRange(draft.Files);
             Prompt.Text=draft?.Text ?? "";
@@ -457,6 +460,16 @@ namespace ArcaneDesktop
         async Task SendMessage(Turn retry,int retryLimit=0)
         {
             if (Busy || (retry==null && string.IsNullOrWhiteSpace(Prompt.Text) && pending.Count == 0)) return;
+            if (retry==null && Repair(makeFormat) && (History.Count==0 || repairBase!=History[History.Count-1] ||
+                repairBase.Raw || Creations.Source(repairBase.Text,".html")==null)) {
+                Notice("The page changed. Choose Auto under Make or start a fix from the latest page.");
+                return;
+            }
+            if (retry?.RepairMode!=null && (!CanMake || History.Count<3 || History[History.Count-3].Raw ||
+                Creations.Source(History[History.Count-3].Text,".html")==null)) {
+                Notice("Use a plain chat without attachments to retry this repair.");
+                return;
+            }
             if (retry==null && History.Count > 0 && History[History.Count-1].Calls.Count > 0) {
                 Notice("Submit the requested tool results first or start a new chat.");
                 return;
@@ -604,12 +617,25 @@ namespace ArcaneDesktop
                 string create = null;
                 if ((fromComposer || retry!=null) && !external.CanBeCanceled && guide==null && appData==null &&
                     !spoken && PlainChat && question!=null && question.Files.Count==0) {
-                    question.CreationFormat=retry!=null ? retry.CreationFormat :
+                    question.RepairMode=retry!=null ? retry.RepairMode : Repair(submitted.Format) ? submitted.Format : null;
+                    question.CreationFormat=question.RepairMode!=null ? ".html" : retry!=null ? retry.CreationFormat :
                         submitted.Format ?? Creations.Intent(question.Text,CurrentFile(History));
                     if (!string.IsNullOrEmpty(question.CreationFormat)) create=question.CreationFormat;
                 }
-                int requestLimit=create==null ? sessionLimit : retryLimit>0 ? retryLimit : FileLimit();
-                if (create != null) {
+                bool editLines=question?.RepairMode==EditLines;
+                int requestLimit=create==null ? sessionLimit : retryLimit>0 ? retryLimit : FileLimit(question?.RepairMode);
+                string source=null;
+                WebEdits.Scope scope=null;
+                if (editLines) {
+                    source=Creations.Source(turns[turns.Length-2].Text,".html");
+                    // Keep line numbers and JSON instructions out of the transcript.
+                    // This request is self-contained even on a small context.
+                    scope=WebEdits.ScriptScope(source,question.Text);
+                    string brief=scope==null ? "Here is the current web page with numbered lines." :
+                        "Edit only the JavaScript on lines "+scope.First+" through "+scope.Last+" of this web page. Use the page line numbers.";
+                    turns=new[] { new Turn("user",brief),
+                        new Turn("assistant",WebEdits.Numbered(source,scope)),new Turn("user",question.Text+WebEdits.Guide) };
+                } else if (create != null) {
                     bool revisingPage=create==".html" && (CurrentFile(History)?.EndsWith(".html",StringComparison.OrdinalIgnoreCase)==true ||
                         (turns.Length>=2 && UnsavedPage(turns[turns.Length-2])!=null));
                     turns[turns.Length-1] = new Turn("user",question.Text + Creations.Guide(create,revisingPage));
@@ -617,7 +643,7 @@ namespace ArcaneDesktop
                 if (server == null && !external.CanBeCanceled && question != null && Options.Structured && !Options.Raw)
                     turns[turns.Length-1] = Options.ForLocalChat(turns[turns.Length-1]);
                 Redraw();
-                reply = new Turn("assistant", "") { Raw = Options.Raw, Spoken=spoken, CreationFormat=create,
+                reply = new Turn("assistant", "") { Raw = Options.Raw, Spoken=spoken, CreationFormat=create, RepairMode=question?.RepairMode,
                     Building=create==".html" || create==".scad" };
                 reply.ReadOnce=appData!=null && !spoken && AppStep.ReadAloud(prompt);
                 History.Add(reply);
@@ -636,17 +662,19 @@ namespace ArcaneDesktop
                 var timer = System.Diagnostics.Stopwatch.StartNew();
                 var generation=spoken ? Options.ForVoice(Caps) : Options;
                 generation=ForPersonalChat(generation,!external.CanBeCanceled && appData==null && !continuation && (allowApps || !spoken));
+                if (editLines) generation=WebEdits.Options(generation,Caps.Json || server?.Compatible==true);
                 // External API callers own their history. A keeper needs the original
                 // prefix to recognize its archived conversations and provide recall.
                 ChatContext compact=null;
-                if (settings.AutoCompact && !generation.Raw && !external.CanBeCanceled && server?.UsesKeeper!=true &&
+                if (!editLines && settings.AutoCompact && !generation.Raw && !external.CanBeCanceled && server?.UsesKeeper!=true &&
                     turns.Length>=3) {
                     int capacity=Caps.Context>0 ? Caps.Context : ServerContext>0 ? ServerContext : DefaultServerContext;
                     compact=new ChatContext(capacity,create,question?.Text);
                 }
                 int count;
                 if (server != null) {
-                    if (server.UsesKeeper || Options.Resume) server.Session = sessionIds.GetValue(History,_=>"desktop-"+Guid.NewGuid().ToString("N"));
+                    if (server.UsesKeeper || Options.Resume) server.Session = editLines ? "edit-"+Guid.NewGuid().ToString("N") :
+                        sessionIds.GetValue(History,_=>"desktop-"+Guid.NewGuid().ToString("N"));
                     count = await server.Generate(turns,requestLimit,generation,reply,stream.Push,token,compact);
                 } else {
                     void Push(string text) => Window.Dispatcher.Invoke(() => {
@@ -685,7 +713,14 @@ namespace ArcaneDesktop
                 if (reason=="Context full") reply.Notice="The conversation and reply filled the model’s context. "+
                     "Start a new chat or use a larger context.";
                 if (reason != null && reply.Notice == null) reply.Notice = reason + ". The answer may be incomplete.";
+                if (editLines && reply.Notice==null && reply.Calls.Count==0) {
+                    var revised=WebEdits.Apply(source,reply.Text,out string error,scope);
+                    if (revised==null) reply.Notice=error;
+                    else reply.Text=revised;
+                }
                 if (create!=null && reply.Notice==null && reply.Calls.Count==0) FinishFile(reply);
+                if (previousAnswer?.RepairMode!=null && previousAnswer.Notice==null && reply.Notice!=null)
+                    throw new ArgumentException(reply.Notice);
                 Label("Usage").Text = reason ?? (count > 0 ? count + (count == 1 ? " token" : " tokens") : "Done");
             } catch (Exception ex) {
                 if (token.IsCancellationRequested || !(ex is ArgumentException)) Unload();
@@ -720,7 +755,8 @@ namespace ArcaneDesktop
                 if (token.IsCancellationRequested) Label("Usage").Text = "Stopped";
                 if (retry!=null) Notice((token.IsCancellationRequested ? "Retry stopped." : "Retry failed.") +
                     " Kept the previous answer." + (token.IsCancellationRequested ? "" : " " + ex.Message));
-                else if (!token.IsCancellationRequested) Notice(ex.Message);
+                else if (!token.IsCancellationRequested) Notice(ex.Message+(submitted?.Format==EditLines && reply==null ?
+                    " You can switch to a complete page under Make." : ""));
             } finally {
                 if (reply != null) {
                     if (reply.CreationFormat!=null && reply.Notice!=null)
