@@ -131,12 +131,13 @@ namespace ArcaneDesktop
         // only those links, never a document the user made or edited later.
         const string KeepFilePrompt="Keep a file in Creations.";
         const string KeepPhotoPrompt="Keep a photo in Creations.";
+        internal static bool IsKeepRequest(string prompt) => prompt==KeepFilePrompt || prompt==KeepPhotoPrompt;
+        internal const string DocumentEditReceipt="Your edited document is saved.";
         static string LatestProject(List<Turn> chat)
         {
             for (int i=chat.Count-1;i>=0;i--) {
                 if (chat[i].Creation==null) continue;
-                if (i>0 && chat[i-1].Role=="user" &&
-                    (chat[i-1].Text==KeepFilePrompt || chat[i-1].Text==KeepPhotoPrompt)) continue;
+                if (i>0 && chat[i-1].Role=="user" && IsKeepRequest(chat[i-1].Text)) continue;
                 return chat[i].Creation;
             }
             return null;
@@ -183,12 +184,12 @@ namespace ArcaneDesktop
             } catch (Exception ex) { Notice(ex.Message); return true; }
         }
 
-        void KeepChat(List<Turn> chat)
+        bool KeepChat(List<Turn> chat)
         {
             chats.Remove(chat);
             chats.Insert(0,chat);
             SelectChat(chat);
-            if (saved.Enabled) StoreHistory(chats);
+            return !saved.Enabled || StoreHistory(chats);
         }
 
         internal void SaveReply(Turn reply,string ext,bool manual)
@@ -374,8 +375,7 @@ namespace ArcaneDesktop
                     copy.Add(next);
                     if (turn == through) break;
                 }
-                KeepChat(copy);
-                if (string.IsNullOrEmpty(Label("Notice").Text))
+                if (KeepChat(copy))
                     Notice("This is a separate copy. The original is unchanged.",true);
             });
         }

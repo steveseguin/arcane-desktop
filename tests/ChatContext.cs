@@ -65,6 +65,18 @@ internal static partial class Smoke
         view=project.Prepare(turns,512,opt);
         Check(view.Last()==enormous && view.Contains(source),"an oversized edit is never silently clipped");
 
+        var document=new Turn("assistant","The original draft."){Creation=@"draft\original.txt"};
+        var notes=new[] {
+            new Turn("user","Write a document"),document,
+            new Turn("user","Keep a file in Creations."),new Turn("assistant","Saved a copy."){Creation=@"draft\other.txt"},
+            new Turn("user","Save my edits to original."),new Turn("assistant",ChatWindow.DocumentEditReceipt){Creation=@"draft\edited.txt"},
+            new Turn("user","Write another document"),new Turn("assistant","I cannot do that."){CreationFormat=".txt",FileStatus="No document was saved."},
+            new Turn("user","Revise the draft")
+        };
+        view=new ChatContext(128,".txt").Prepare(notes,64,opt);
+        Check(view.Contains(document) && view.Last()==notes.Last() && view.Count==3,
+            "imports, editor receipts and refused drafts cannot displace the latest source present in chat");
+
         // The real Worker talks to the test tokenizer over the same pipe as the
         // engine. No physical GPU or local model is loaded.
         string exe=typeof(Smoke).Assembly.Location;

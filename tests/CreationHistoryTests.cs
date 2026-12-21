@@ -84,6 +84,21 @@ internal static partial class Smoke
                 window.SelectChat(overflow);
                 window.Branch(overflow.Last());
                 var largeCopy=window.History;
+                var banner=(TextBlock)window.Window.FindName("Notice");
+                Check(banner.Text.Contains("4096"),"branching an oversized chat keeps the save warning visible");
+                var files=new Creations(prefs.CreationsRoot);
+                var doc=files.SaveAnswer(null,"Original text",".txt");
+                window.EditProject(doc);
+                ((TextBox)((StackPanel)window.Window.FindName("ProjectFields")).Children[0]).Text="Edited text";
+                ((Button)window.Window.FindName("ProjectSave")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var edit=largeCopy.Last().Creation;
+                Check(banner.Text.Contains("4096") && banner.Text.Contains("in Creations") &&
+                    File.ReadAllText(files.Resolve(edit))=="Edited text" && before.SequenceEqual(File.ReadAllBytes(path)),
+                    "an editor save reports both the new file and the failed history update");
+                File.Delete(files.Resolve(edit));
+                File.Delete(files.Resolve(doc));
+                Directory.Delete(files.DirectoryFor(Path.GetDirectoryName(doc)));
+                Directory.Delete(files.Root);
                 window.Branch(largeCopy[1]);
                 Delete(window.History);
                 var notice=((TextBlock)window.Window.FindName("Notice")).Text;

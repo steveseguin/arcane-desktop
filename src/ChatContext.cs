@@ -39,6 +39,18 @@ namespace ArcaneDesktop
             internal bool Plain => Turns.Count==2 && Answer.Role=="assistant" &&
                 Turns.All(t=>t.Files.Count==0 && t.Calls.Count==0) && Answer.Notice==null &&
                 !string.IsNullOrWhiteSpace(Answer.Text);
+
+            internal bool HasSource(string format)
+            {
+                // An import or editor save can link to a file while keeping its
+                // contents private. A receipt must never displace the draft.
+                if (!Plain || ChatWindow.IsKeepRequest(Prompt.Text) ||
+                    (Answer.Text==ChatWindow.DocumentEditReceipt && Prompt.Text.StartsWith("Save my edits to ",StringComparison.Ordinal)))
+                    return false;
+                bool saved=string.Equals(Path.GetExtension(Answer.Creation),format,StringComparison.OrdinalIgnoreCase);
+                if (!saved && (Answer.CreationFormat!=format || Answer.FileStatus!=null)) return false;
+                return (saved && Creations.IsScript(format)) || !string.IsNullOrWhiteSpace(Creations.Source(Answer.Text,format));
+            }
         }
 
         // Never separate tool results from their calls. An edit also needs the
@@ -54,9 +66,7 @@ namespace ArcaneDesktop
             }
             groups.Last().Required=true;
             if (format!=null) {
-                var project=groups.LastOrDefault(g=>g.Plain &&
-                    (string.Equals(Path.GetExtension(g.Answer.Creation),format,StringComparison.OrdinalIgnoreCase) ||
-                     (g.Answer.CreationFormat==format && !string.IsNullOrWhiteSpace(Creations.Source(g.Answer.Text,format)))));
+                var project=groups.LastOrDefault(g=>g.HasSource(format));
                 if (project!=null) project.Required=true;
             }
             return groups;

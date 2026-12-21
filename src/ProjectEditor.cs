@@ -209,20 +209,22 @@ namespace ArcaneDesktop
                             creations.Save(group,Regex.Replace(title,@" \(\d+\)$",""),".txt",Encoding.UTF8.GetBytes(document.Text));
                         CloseProject();
                         designs.Clear();
+                        bool historySaved=true;
                         var target=InGallery ? localChats.FirstOrDefault(c=>Folder(c)==group) : History;
                         if (target!=null) {
                             target.Add(new Turn("user","Save my edits to "+(item?.Title??title)+"."));
-                            target.Add(new Turn("assistant",item?.Updated??"Your edited document is saved."){Creation=relative});
+                            target.Add(new Turn("assistant",item?.Updated??DocumentEditReceipt){Creation=relative});
                             if (InGallery) {
-                                if (saved.Enabled) StoreHistory(localChats);
+                                if (saved.Enabled) historySaved=StoreHistory(localChats);
                                 if (target==History) Redraw();
                             } else {
                                 ParkDraft();
-                                KeepChat(History);
+                                historySaved=KeepChat(History);
                             }
                         }
+                        var warning=historySaved ? "" : " "+Label("Notice").Text;
                         if (InGallery) Gallery();
-                        Notice("Saved "+Path.GetFileName(relative)+" in Creations.",true);
+                        Notice("Saved "+Path.GetFileName(relative)+" in Creations."+warning,historySaved);
                     } catch(Exception ex) {hint.Text=ex.Message;}
                 };
                 Get<Grid>("Workspace").IsEnabled=false;
