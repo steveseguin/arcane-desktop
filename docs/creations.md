@@ -38,7 +38,11 @@ Load a model or choose **Connect to server**. Try “Make a tip calculator” or
 - **Connected model** sends the conversation to the selected server. Review the reply and choose **Save … to Creations** to keep the file on this PC. Continue working in the server chat or open the folder from the file card. Disconnect to see the local gallery. Disconnecting clears the server chat and restores your local draft. Saved files remain in Documents.
 - **Scripts** always need a click to save. Review the code first. Arcane extracts a single closed code block marked as Python, PowerShell, JavaScript or batch and saves it as `.py`, `.ps1`, `.js` or `.bat`. The card shows instructions and opens the folder. Arcane does not run the script or check whether its operations are correct. Test on copies before using it on real files.
 
-At the default 512-token chat limit, file requests can use up to 2,048 tokens depending on context. Uncheck **Allow up to 2,048 tokens for files** under **Make** to keep the default. Other reply limits stay in force. If a reply is cut off, check the message below it. **Retry with … tokens** requests a fresh answer with more room when available. For a full context, try a shorter request in a new chat.
+A token is a small piece of text or code. The **reply limit** caps how many tokens the model can generate in one answer, including any internal reasoning counted by the provider. The **context** holds both the conversation and that answer. A ctxkeeper proxy can shorten older messages to make room, but each reply still has its own limit.
+
+With the default 512-token chat setting, **Make** allows up to 4,096 tokens for file replies on local workers, Arcane servers with a known context and direct OpenAI connections. The automatic allowance stays at up to 2,048 with ctxkeeper and other compatible servers. The space left in the model’s context can be smaller. Uncheck the longer reply option in **Make** to use your chat setting for files. Other reply limits stay in force.
+
+If a file is cut off, **Retry with … tokens** requests a fresh answer with more room when available. If the conversation has filled the context, try a shorter request in a new chat or a larger context.
 
 Ask for changes in the same chat. When a model returns the same file as the latest version of that type, Arcane keeps the existing file. Keeping a note or photo alongside a built-in calendar still lets you add plans in chat and find the calendar in the gallery.
 
@@ -47,6 +51,8 @@ Ask for changes in the same chat. When a model returns the same file as the late
 Open a trusted page in your browser. The viewer runs the page in a restricted frame only when you open it. It supports inline JavaScript, local form handlers, same-page links and in-page alerts. External libraries, live web requests, new windows and sending forms to a website are blocked. A real weather feed or contact form needs a separate online service.
 
 Pages that use `localStorage` can keep up to 256 KiB of data in the browser profile. Versions in the same project folder share that data when the browser permits it. A copied folder starts fresh. The data lives outside the HTML file and saved chat. Use **Export data** before moving the project, clearing browser data or closing a session marked **Session only**. Use **Import data** to restore that JSON file. **Reset data** clears the project’s data in this browser.
+
+Use **Reload app** to restart the page after an edit. It asks the app for its latest stored data first. Before using the browser’s own refresh or closing the tab, wait for the update number beside **Saved in this browser** to advance. An immediate browser refresh can interrupt the last write. These controls are part of newly saved HTML files. Earlier files keep their original viewer.
 
 When a page offers a download, use the viewer’s **Save** button to approve it. It accepts plain text, JSON and PNG up to 1 MiB. CSV is saved as plain text. If a script fails, open **Page error** and choose **Copy error**. Under the latest saved page in chat, choose **Ask for a fix**, describe the problem or paste the error, then review and send the message. Arcane never sends browser errors or stored data back automatically.
 
