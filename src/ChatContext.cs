@@ -81,11 +81,13 @@ namespace ArcaneDesktop
         // question. Never splice old generated code into a newer file.
         static string Passage(string text,HashSet<string> query,int max,out int score)
         {
-            int at=0;
+            int at=0,longest=0;
             var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (Match match in Word.Matches(text)) {
                 if (!query.Contains(match.Value) || !seen.Add(match.Value)) continue;
-                if (seen.Count==1) at=match.Index;
+                // If we have to clip, prefer a specific term over an early
+                // match on a short word like "the".
+                if (match.Length>longest) { at=match.Index; longest=match.Length; }
             }
             score=seen.Count;
             if (text.Length<=max) return text;
@@ -131,12 +133,25 @@ namespace ArcaneDesktop
                     var pair=new List<Turn> {new Turn("user","[Earlier chat] "+user),new Turn("assistant",answer)};
                     candidates.Add((score,i,pair));
                 }
-                foreach (var item in candidates.OrderByDescending(c=>c.score).ThenByDescending(c=>c.index)) {
+                var ranked=candidates.OrderByDescending(c=>c.score).ThenByDescending(c=>c.index).ToArray();
+                foreach (var item in ranked) {
                     var size=item.turns.Sum(Cost);
                     if (size>allowance) continue;
                     keep.Add(groups[item.index],item.turns);
                     allowance-=size;
                     if (allowance<32) break;
+                }
+                // Spend spare room on the complete user instructions. Do this
+                // after selection so a long brief cannot crowd out other facts.
+                foreach (var item in ranked) {
+                    var group=groups[item.index];
+                    if (!keep.ContainsKey(group) || group.Prompt.Text.Length<=excerpt) continue;
+                    var prompt=item.turns[0];
+                    var full="[Earlier chat] "+group.Prompt.Text;
+                    long extra=Estimate(full)-Estimate(prompt.Text);
+                    if (extra>allowance) continue;
+                    prompt.Text=full;
+                    allowance-=extra;
                 }
             }
             shortened=groups.Count-keep.Count(p=>p.Key.Turns==p.Value);

@@ -38,6 +38,22 @@ internal static partial class Smoke
         Check(new ChatContext(32768).Prepare(turns,512,opt)==turns &&
             context.Prepare(turns,512,new Generation{Input="Raw prompt"})==turns,"short and raw requests keep their original inputs");
 
+        var brief="Build the page. "+new string('a',370)+" Dispatch code WREN-482. Preserve the original instructions.";
+        var revisions=new[] {
+            new Turn("user",brief),new Turn("assistant","<html>"+new string('b',12000)+"</html>"){Creation=@"work\first.html"},
+            new Turn("user","Add a button"),new Turn("assistant","<html>Latest page</html>"){Creation=@"work\second.html"},
+            new Turn("user","Set the footer")
+        };
+        var edit=new ChatContext(2048,".html");
+        view=edit.Prepare(revisions,512,opt);
+        Check(Has(brief) && view.Contains(revisions[3]) && !view.Contains(revisions[1]) &&
+            revisions[0].Text==brief && edit.Shortened==1,"use spare context for complete earlier instructions without restoring old pages");
+        revisions[0]=new Turn("user","Add the page. "+new string('a',8000)+" Dispatch code WREN-482.");
+        revisions[4]=new Turn("user","Add the dispatch code to the page.");
+        view=edit.Prepare(revisions,512,opt);
+        Check(Has("WREN-482") && view.First().Text.Length<400 && view.Contains(revisions[3]),
+            "a short common word does not hide a matching detail near the end of a long request");
+
         // A worker can tokenize differently from the remote estimate.
         int measures=0;
         view=context.Prepare(turns,512,opt,items=>{measures++;return items.Count*310;});
