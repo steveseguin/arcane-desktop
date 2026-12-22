@@ -37,6 +37,18 @@ internal static class ControlNavigationTests
         Check(choices.Labels=="[[1,\"textbox\",\"Profile\"],[2,\"checkbox\",\"Captions\",\"off\"],[3,\"button\",\"Preview\"]]",
             "only eligible labels with local indices");
         var plan=choices.Local(TaskText);
+        var approval=new[]{new[]{"fill","Profile","North Room"},new[]{"on","Captions"},new[]{"activate","Preview"}};
+        Check(ControlBenchmark.Matches(plan,approval) &&
+            !ControlBenchmark.Matches(plan,approval.Take(2).ToArray()) &&
+            !ControlBenchmark.Matches(plan,approval.Reverse().ToArray()) &&
+            !ControlBenchmark.Matches(plan,new[]{new[]{"fill","Profile","north Room"},approval[1],approval[2]}) &&
+            !ControlBenchmark.Matches(plan,new[]{approval[0],new[]{"off","Captions"},approval[2]}) &&
+            !ControlBenchmark.Matches(plan,new[]{approval[0],approval[1],new[]{"activate","Previews"}}),
+            "the benchmark reviewer requires exact action, order, name and value");
+        var workflows=(object[])Json.Read(Json.Write(ControlWorkflows.Cases()));
+        Check(workflows.Length==6 && workflows.Select(w=>Json.Str(w,"id")).Distinct().Count()==6 &&
+            workflows.All(w=>NavigationChoices.ValidTask(Json.Str(w,"goal")) && Json.Get(w,"reviews") is object[]),
+            "six distinct Windows benchmark goals");
         Check(plan.Steps.Count==3 && plan.Summary==choices.Parse(TaskText,Lines).Summary &&
             plan.Summary==choices.Local("set Profile to North Room then turn on Captions and then press Preview").Summary,
             "local and connected plans agree");

@@ -489,6 +489,10 @@ internal static partial class Smoke
             await CheckLivePaint();
             return;
         }
+        if (args.Length>0 && (args[0]=="--control-bench" || args[0]=="--control-bench-luna")) {
+            await ControlBenchmark.Run(args);
+            return;
+        }
         if (args.Length==2 && (args[0]=="--goal" || args[0]=="--goal-luna")) {
             await ControlGoalLive.CheckPack(Path.GetFullPath(args[1]),args[0]=="--goal-luna");
             return;
