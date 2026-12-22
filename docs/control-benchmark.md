@@ -79,7 +79,7 @@ These three synthetic workflows are separate from the 30 goals above. Each uses 
 
 All 12 completed. During development Luna stalled once on a browser handoff and once after a transfer in the button task. Desktop now lets the planner request a draft from a single new heading, status or plain label as part of a navigation step. The actual text is resolved locally and held for review. The visual fixture uses software rendering because this machine returned a blank offscreen hardware render. Its button still supports UI Automation Invoke. These checks cover three known tasks with short English labels.
 
-With `$pack` set to the full path of the updated `ArcaneObserver.exe`, run the offline tests first. The first includes a return to the original window after a reviewed edit. The second also changes a label during review and checks that no text is entered.
+With `$pack` set to the full path of the updated `ArcaneObserver.exe`, run the offline tests first. The first includes a return to the original window after a reviewed edit. It also transfers a label from Windows back into Chromium, where the page checks that it received the exact value once. The second changes a label during review and checks that no text is entered.
 
 ```powershell
 .\build\Smoke.exe --pair $pack

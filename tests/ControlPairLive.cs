@@ -22,6 +22,7 @@ internal static class ControlPairLive
     const string Api="https://api.openai.com/v1";
     const string Model="gpt-6-luna";
     const string Web="In A open the Dispatch board link, then copy the heading of the new page into Route name in B.";
+    const string ReturnTrip="Copy the shift label from B into Return route in A.";
     const string Native="In A select the Exhibitors tab, then copy the displayed company name into Company in B.";
     const string Resume=Native+" Afterwards turn on Attended in A.";
 
@@ -46,7 +47,7 @@ internal static class ControlPairLive
             if (live && Goal==null && request.Method==HttpMethod.Get && request.RequestUri.AbsoluteUri==Api+"/models")
                 return await base.SendAsync(request,token);
             Require(request.Method==HttpMethod.Post && request.RequestUri.AbsoluteUri==Api+"/chat/completions" &&
-                (Goal==Web || Goal==Native || (!live && Goal==Resume)) && !request.Headers.Contains("X-Ctx-Session") &&
+                (Goal==Web || Goal==Native || (!live && (Goal==Resume || Goal==ReturnTrip))) && !request.Headers.Contains("X-Ctx-Session") &&
                 !request.Headers.Contains("X-Arcane-Session"),"Unexpected paired planner request.");
             string wire=await request.Content.ReadAsStringAsync();
             Require(!new[]{"127.0.0.1","Disposable exhibits","Disposable worksheet","Unshared draft"}.Any(wire.Contains),
@@ -59,11 +60,12 @@ internal static class ControlPairLive
                 "Unexpected paired planning envelope.");
             var payload=Json.Map(Json.Read(Json.Str(messages[1],"content")));
             Require(payload.Count==3 && Json.Str(payload,"task")==Goal,"Unexpected paired test task.");
-            bool web=Goal==Web;
+            bool web=Goal==Web || Goal==ReturnTrip;
             string via=web?"Dispatch board":"Exhibitors";
             string source=web?"Redwood Pier":"Northwind Arts";
             string field=web?"Route name":"Company";
             var allowed=new[]{via,source,field,"Overview","Attended","Reference","Cargo index","Scroll"};
+            if (web && !live) allowed=allowed.Concat(new[]{"Morning shift","Return route"}).ToArray();
             var states=new[]{"follow","selected","unselected","on","off","down","up","up or down"};
             var roles=new[]{"link","tab","heading","text","textbox","checkbox","page"};
             var rows=((object[])payload["controls"]).Cast<object[]>().ToArray();
@@ -80,6 +82,12 @@ internal static class ControlPairLive
                 return id;
             }
             bool revealed=rows.Any(row=>Equals(row[2],source));
+            if (Goal==ReturnTrip) {
+                Require(revealed && Calls==0,"Expected a fresh goal on the board.");
+                Calls++;
+                return ControlNavigatorModel.Reply(ControlNavigatorModel.Answer(
+                    Id("Return route","A")+" copy "+Id("Morning shift","B")));
+            }
             Require(revealed==(Calls!=0) && !Goal.Contains(source),"Unexpected value before navigation.");
             string answer=Calls==0 ? Id(via,"A")+" follow" : Calls==1 ?
                 Id(field,"B")+" copy "+Id(source,"A") : Id("Attended","A")+" on";
@@ -130,6 +138,7 @@ internal static class ControlPairLive
         AutomationProperties.SetName(field,name);
         AutomationProperties.SetName(decoy,"Reference");
         var destination=new StackPanel {Children={field,decoy}};
+        if (web && !handler.live) destination.Children.Add(new TextBlock {Text="Morning shift"});
         Window Show(UIElement content)
         {
             var window=new Window {Title=content==tabs?"Disposable exhibits":"Disposable worksheet",
@@ -155,9 +164,10 @@ internal static class ControlPairLive
                     Require(side=="A" && inputs.Count==0,"Unexpected automatic move.");
                     inputs.Add(side);
                 } else if (op=="apply") {
-                    Require(approved==side && Equals(frame["id"],targetId) &&
-                        (side=="B"?Equals(frame["value"],value):resume && Equals(frame["value"],true)),
-                        "Unexpected reviewed input.");
+                    bool exact=side=="B" ? Equals(frame["value"],value) :
+                        (resume && Equals(frame["value"],true)) ||
+                        (handler.Goal==ReturnTrip && Equals(frame["value"],"Morning shift"));
+                    Require(approved==side && Equals(frame["id"],targetId) && exact,"Unexpected reviewed input.");
                     approved=null;
                     inputs.Add(side);
                 } else Require(op=="hello" || op=="scene" || op=="read","Unexpected paired input.");
@@ -235,6 +245,23 @@ internal static class ControlPairLive
                 Console.WriteLine("PASS paired {0}, {1} model {2} and {3} targeted inputs in {4} ms",
                     web?"browser to window":resume?"window review and return":"window to window",
                     handler.Calls,handler.Calls==1?"call":"calls",inputs.Count,watch.ElapsedMilliseconds);
+                if (web && !handler.live) {
+                    handler.Goal=ReturnTrip;
+                    handler.Calls=0;
+                    var back=new PairedGoal(ReturnTrip,goal.Scene);
+                    var proposal=await back.RunAsync(model,Verify,_=>{},token);
+                    var step=proposal.Review?.Steps.Single();
+                    Require(back.ReviewSide=="A" && step?.Operation=="fill" && step.Target.Name=="Return route" &&
+                        step.Text=="Morning shift" && inputs.Count==2,"Expected a reviewed browser draft.");
+                    approved="A";
+                    targetId=step.Target.Id;
+                    var receipt=await back.RunReviewedAsync(proposal.Review,false,Verify,_=>{},token);
+                    Require(receipt.Review==null && approved==null && inputs.SequenceEqual(new[]{"A","B","A"}) &&
+                        events.SequenceEqual(expected) && handler.Calls==1 &&
+                        back.Scene.A.View.Scene.Any(n=>n.Role=="heading" && n.Name=="Received once"),
+                        "Browser did not confirm one exact transfer from Windows. "+receipt.Message);
+                    Console.WriteLine("PASS reviewed window to browser transfer confirmed by the page");
+                }
             } finally {
                 try { await Task.WhenAll(a?.CloseAsync()??Task.CompletedTask,b?.CloseAsync()??Task.CompletedTask); }
                 finally { left?.Close();right?.Close(); }
@@ -267,7 +294,13 @@ internal static class ControlPairLive
                         string html;
                         if (context.Request.HttpMethod!="GET") { response.StatusCode=405;continue; }
                         if (url==root+"index") html="<h1>Cargo index</h1><a href='board'>Dispatch board</a>";
-                        else if (url==root+"board") html="<h1>Redwood Pier</h1>";
+                        else if (url==root+"board") {
+                            html="<h1>Redwood Pier</h1>";
+                            if (!handler.live) html+="<input aria-label='Return route'><h2></h2><script>"+
+                                "let count=0;document.querySelector('input').oninput=e=>{"+
+                                "document.querySelector('h2').textContent=++count===1&&e.target.value==='Morning shift'"+
+                                "?'Received once':'Wrong input'}</script>";
+                        }
                         else { response.StatusCode=404;continue; }
                         var data=Encoding.UTF8.GetBytes("<!doctype html><link rel=icon href='data:,'>"+html);
                         response.ContentType="text/html; charset=utf-8";

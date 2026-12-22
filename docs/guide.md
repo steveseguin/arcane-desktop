@@ -20,7 +20,7 @@ Only the optional shortcut asks Windows UI Automation for selected text. It skip
 
 ## Navigate with Cylon
 
-The Windows source build can operate one application window or a separate Chromium tab. Use a trusted [Cylon observer pack](https://github.com/steveseguin/cylon/tree/main/tools/observer_pack). The v4 pack supports both single plans and continuous navigation. A v3 pack supports single plans. Keep the whole pack together. It runs with your Windows permissions. The signed 0.12 preview predates this feature.
+The Windows source build can operate an application window, a separate Chromium tab or [two selected apps together](#work-across-two-apps). Use a trusted [Cylon observer pack](https://github.com/steveseguin/cylon/tree/main/tools/observer_pack). The v4 pack supports single plans, continuous navigation and two-app goals. A v3 pack supports single plans. Keep the whole pack together. It runs with your Windows permissions. The signed 0.12 preview predates this feature.
 
 ### Try the practice page
 
@@ -38,7 +38,7 @@ For a website, enter its full HTTP or HTTPS address before opening the temporary
 | **Dictate** | Local Whisper puts the transcript in the task box. Check the words, then choose how to plan. |
 | **Ask connected model…** | First connect a server model such as GPT-6 Luna in OpenAI-compatible mode. Open the preview and check the model, server and labels. **Send task and labels** requests one plan. “Call the profile North Room, turn on live captions, then show the preview” is an example for a matching form. |
 
-The model receives your task and up to 100 eligible control names, roles and states with temporary row numbers. The browser adds a scroll option. Labels can contain personal data or misleading instructions. Leave out secrets and skip sending if the preview is sensitive. The planner omits field values, screenshots, window handles, browsing address and chat history. It uses a separate request without chat tools or ctxkeeper. Choose a connection without ctxkeeper to enable this option. Local planning stays available without a connection.
+The model receives your task and up to 100 eligible control names, roles and states per target with temporary row numbers. The browser adds a scroll option. Goals can include up to 12 additional rows per target such as headings and status messages. Labels can contain personal data or misleading instructions. Leave out secrets and skip sending if the preview is sensitive. The planner omits field values, screenshots, window handles, browsing address and chat history. It uses a separate request without chat tools or ctxkeeper. Choose a connection without ctxkeeper to enable this option. Local planning stays available without a connection.
 
 ### Follow a goal
 
