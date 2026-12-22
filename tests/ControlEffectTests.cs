@@ -21,8 +21,122 @@ internal static class ControlEffectTests
         }
     }
 
+    static async Task NativeStateChecks()
+    {
+        foreach (string mode in new[]{"check","choice","duplicate","busy","new preview","retained","revert","replaced",
+            "late alert","wrong layer","multi","all","old check","transport","rollback","status bar","play click",
+            "play intermediate","offline","loading clears","no receipt"}) {
+            int sent=0,reads=0,after=0;
+            bool play=mode=="transport" || mode=="rollback" || mode.StartsWith("play ");
+            bool button=mode=="status bar" || mode=="no receipt";
+            bool choice=mode=="choice";
+            bool local=mode=="check" || mode=="offline" || mode=="no receipt" || mode=="play click" || choice;
+            bool skip=mode=="duplicate" || mode=="busy" || mode=="new preview" || mode=="old check" || mode=="loading clears";
+            var elapsed=new Stopwatch();
+            string label=play?"Play preview":choice?"North":"Show details";
+            var handler=new Planner {First=mode=="old check"?"1 done":mode=="play intermediate"?"1 activate":
+                play || button?"1 finish":"1 on",
+                Second=button || mode=="play intermediate"?"none":"1 done"};
+            Task<string> Exchange(string line,CancellationToken cancel)
+            {
+                var request=Json.Map(Json.Read(line));
+                var requestId=request["requestId"];
+                Task<string> Reply(object result) => Task.FromResult(Json.Write(new {requestId,result}));
+                string op=Json.Str(request,"op");
+                if (op=="hello") return Reply(new {kind="window",version=4,
+                    operations=new[]{"scene","read","apply","activate","suggest","scroll","follow"}});
+                if (op=="scene") {
+                    reads++;
+                    if (sent>0) after++;
+                    var nodes=new List<object>();
+                    if (play) {
+                        bool active=sent>0;
+                        nodes.Add(new {id=1,role="button",name=label,disabled=active,actionable=!active});
+                        nodes.Add(new {id=2,role="button",name="Pause preview"});
+                        nodes.Add(new {id=3,role="button",name="Stop preview",disabled=!active,actionable=active});
+                        if (mode=="rollback" && elapsed.ElapsedMilliseconds>=550)
+                            nodes.Add(new {id=4,role="alert",name="Playback failed"});
+                    } else if (choice) {
+                        nodes.Add(new {id=1,role="listitem",name=label,selected=sent>0,actionable=sent==0});
+                        if (sent>0) nodes.Add(new {id=2,role="heading",name=label});
+                    } else if (button) {
+                        nodes.Add(new {id=1,role="button",name="Save settings"});
+                        nodes.Add(new {id=2,role="statusbar",name=sent==0?"Ready":"Hidden result message"});
+                    } else {
+                        bool value=mode=="old check" || sent>0 && !(mode=="revert" && after>1);
+                        nodes.Add(new {id=(mode=="replaced" && after>1 || mode=="new preview" && reads>1)?5:1,
+                            role="checkbox",name=label,@checked=value});
+                        if (mode=="duplicate") nodes.Add(new {id=2,role="checkbox",name=label,@checked=false});
+                        if (mode=="late alert" && after>1) nodes.Add(new {id=2,role="alert",name="Update failed"});
+                        if (mode=="busy" || mode=="loading clears" && reads==1) nodes.Add(new {id=2,role="status",name="Loading"});
+                        if (mode=="offline") nodes.Add(new {id=2,role="status",name="Working offline"});
+                    }
+                    return Reply(new {origin="",document="doc",revision=reads,nodes,
+                        layer=mode=="wrong layer" && after>1?"dialog":"window"});
+                }
+                bool edit=!choice && !play && !button;
+                Check(!skip && op==(edit?"apply":"activate") && sent==0 && Equals(request["id"],1),"one approved input "+mode);
+                foreach (string prefix in new[]{@"Local\ArcanePrepare-",@"Local\ArcaneAssist-"}) {
+                    using (var gate=EventWaitHandle.OpenExisting(prefix+Json.Str(request,"permit")))
+                        Check(gate.WaitOne(0) && !gate.WaitOne(0),"one use "+mode);
+                }
+                sent++;
+                elapsed.Start();
+                return Reply(new {status=edit?"verified":"dispatched"});
+            }
+            var token=CancellationToken.None;
+            var session=new ObservationSession("window",Exchange,()=>Task.CompletedTask,windowLayers:true);
+            using (var model=new ArcaneServer("http://127.0.0.1",handler,true){Model="fixture"}) {
+                try {
+                    await session.StartGuideAsync(token);
+                    var scene=await session.SceneAsync(token);
+                    string request=choice?"Choose North":mode=="play click"?"Click Play preview":mode=="no receipt"?"Click Save settings":
+                        mode=="all"?"Enable all options":play?"Start playback of the preview":
+                        mode=="status bar"?"Save settings":mode=="multi"?"Show the details then save":
+                        local || skip && mode!="old check"?"Turn on Show details":"Reveal the details";
+                    var goal=new ControlGoal(request,session,scene);
+                    var result=await goal.RunAsync(model,()=>{},_=>{},token);
+                    Check(sent==0 && result.Evidence==null,"no implicit input or proof "+mode);
+                    if (skip) {
+                        Check(result.Review==null && handler.Calls==(mode=="old check"?1:0),"reject "+mode);
+                        continue;
+                    }
+                    Check(result.Review!=null && handler.Calls==(local?0:1),"review before action "+mode);
+                    result=await goal.RunReviewedAsync(result.Review,()=>{},_=>{},token);
+                    bool success=local && mode!="no receipt" || mode=="retained" || mode=="transport";
+                    Check(sent==1 && result.Review==null && (result.Evidence!=null)==success,"state "+mode);
+                    if (local) Check(handler.Calls==0,"local command used model");
+                    if (mode=="status bar") Check(handler.Calls==2 && !handler.LastRequest.Contains("Hidden result"),
+                        "keep status bar local");
+                    if (mode=="play intermediate") Check(handler.Calls==2 && handler.LastRequest.Contains("Play disabled and Stop enabled"),
+                        "intermediate click does not complete the task");
+                    if (mode=="transport") {
+                        var change=goal.LastClick;
+                        Check(handler.Calls==1 && change.CheckMs>=800 &&
+                            change.Supports(change.Proof,result.Scene,request),"stable playback transition");
+                        ObservedControl Row(int id,string name,bool disabled=false,string role="button") =>
+                            new ObservedControl(Json.Map(Json.Read(Json.Write(new {id,name,role,disabled,actionable=!disabled}))),true,true);
+                        void Reject(params ObservedControl[] rows) =>
+                            Check(!change.Supports(change.Proof,rows,request),"unverified playback");
+                        var a=result.Scene[0]; var b=result.Scene[1]; var c=result.Scene[2];
+                        Reject(a,b,Row(3,c.Name,true));
+                        Reject(a,b,Row(9,c.Name));
+                        Reject(a,b,Row(3,"Stop recording"));
+                        Reject(a,b,c,Row(9,c.Name));
+                        Reject(a,Row(2,b.Name,true),c);
+                        Reject(a,b,c,Row(9,"Buffering",false,"status"));
+                        Reject(a,b,c,Row(9,"Failed to play",false,"text"));
+                        Reject(a,b,c,Row(9,"Unexpected",false,"alert"));
+                    }
+                } finally { await session.CloseAsync(); }
+            }
+        }
+        Console.WriteLine("PASS reviewed local state, bound checkbox receipts and stable native playback controls");
+    }
+
     internal static async Task Run()
     {
+        await NativeStateChecks();
         foreach (string mode in new[]{"stable","delayed","intermediate","stale","unchanged","rebound","negated","flash",
             "conflict","private","alert","origin","redirect","unknown","paused","selected","different","undo","before click",
             "wrong undo","menu","menu redirect","menu unknown","zero","partial","unrelated","wrong total","wrong cart",

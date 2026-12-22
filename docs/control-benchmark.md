@@ -2,9 +2,39 @@
 
 Arcane Desktop and Cylon ran the same 30 goals on Windows on December 21, 2026. The requests were new for this evaluation. The existing Cylon fixtures and some utility workflows were familiar. After the baseline, these tasks became a development set. The results describe this machine, this model endpoint and these tasks.
 
+## Windows confirmations and local plans
+
+On December 22, 2026 we repeated the 14 Windows tasks using the existing six [WPF fixtures](../tests/ControlWorkflows.cs) and [eight installed apps](https://github.com/steveseguin/cylon/blob/238c0949a65c48f1490e2413445b25232c63c914/benchmarks/desktop_installed.py). The task list, label filters, Cylon v4 observer, approval checks and independent graders stayed unchanged. Every approved plan resumed the goal. These are development cases. Earlier attempts and stalls are included below.
+
+| Windows run | State reached | Confirmed | Model calls | Median task time | GraphEdit check |
+|---|---:|---:|---:|---:|---:|
+| [Previous build d513926](control-runs/verification/final-windows.jsonl) | 14/14 | 6/14 | 19 | 2.938 s | 4056 ms |
+| [First native checks](control-runs/native/initial-windows.jsonl) | 14/14 | 8/14 | 17 | 2.424 s | 836 ms |
+| [Local planning, first run](control-runs/native/state-windows-1.jsonl) | 13/14 | 7/14 | 17 | 2.775 s | 839 ms |
+| [Local planning, repeat](control-runs/native/state-windows-2.jsonl) | 13/14 | 7/14 | 18 | 2.528 s | 870 ms |
+| [Revised instructions, first run](control-runs/native/final-windows-1.jsonl) | 14/14 | 8/14 | 18 | 2.658 s | 894 ms |
+| [Revised instructions, repeat](control-runs/native/final-windows-2.jsonl) | 14/14 | 8/14 | 17 | 2.680 s | 839 ms |
+
+**What changed.** The playback check builds on [Cylon’s transport control logic](https://github.com/steveseguin/cylon/blob/238c0949a65c48f1490e2413445b25232c63c914/cylon/selection.py#L92). Desktop requires the same unique Play, Pause and Stop buttons, including any shared label suffix. Play must become disabled, Stop must become available and Pause must stay available for at least 800 ms. This verifies the visible state. The test uses an empty graph and cannot tell whether media would play.
+
+The planner can also cite a checkbox just verified by Cylon. Desktop checks the control identity, requested state and window layer again. Two runs stalled on Character Map before proposing an edit. The revised instructions explain when a checkbox can reveal hidden options. A separate prompt comparison with synthetic rows tried 15 requests per setting, including repeated prompts. The new prompt proposed the requested checkbox on all seven positive trials and declined all eight ambiguous, already enabled, forbidden or unrelated cases. Those checks did not run actions or count toward the Windows score.
+
+**What remains unconfirmed.** Three WPF buttons only change internal state. The installed-app tests hide generated identifiers, error explanations and the drop-area instructions from the planner. The independent grader can check these results. Desktop still needs the user to check them. We kept the original evidence boundaries.
+
+**Fewer calls for literal instructions.** A separate test used the packaged observer and a real disposable WPF window. “Select East loading dock” required one review and zero model calls. An independent event check verified the selection. This literal request is outside the benchmark. The original task uses a longer sentence and still requires planning. Times vary with endpoint load and concurrent tests, and exclude human review time.
+
+**Browser regression checks.** The intermediate build [passed 8/8](control-runs/native/state-outcomes.jsonl) on the outcome tests. The final build passed [8/8 outcome tests](control-runs/native/final-outcomes.jsonl), [8/8 earlier offline apps](control-runs/native/final-fresh.jsonl) and [4/4 public documentation routes](control-runs/native/final-routes.jsonl).
+
+To repeat the Windows test, use the [benchmark setup](#run-it-again) and append `windows` to the output path as a separate argument. Compare complete files from the same suite.
+
+```powershell
+$env:OPENAI_API_KEY | .\build\Smoke.exe --control-bench-luna $pack $python $worker build\windows.jsonl windows
+& $python tests\control_report.py docs\control-runs\native\final-windows-1.jsonl build\windows.jsonl
+```
+
 ## How often can Desktop confirm the result?
 
-On December 22, 2026 the final build reached the expected state on all 34 tasks in the stricter evaluation. **26 passed**. Desktop confirmed 19 successes and withheld success on all seven deliberate failures. Eight Windows tasks reached the right state but lacked a confirmation. No run below produced a success claim contradicted by its grader. Each run includes stalls and unsuccessful attempts.
+On December 22, 2026 build `d513926` reached the expected state on all 34 tasks in the stricter evaluation. **26 passed**. Desktop confirmed 19 successes and withheld success on all seven deliberate failures. Eight Windows tasks reached the right state but lacked a confirmation. No run below produced a success claim contradicted by its grader. Each run includes stalls and unsuccessful attempts.
 
 Two checks answer different questions. The independent grader inspects the resulting state and events, including state unavailable to Desktop. Desktop must decide when it has enough evidence to finish. In the two offline web suites the grader also checks the role and exact label Desktop cited for a success. It receives the citation only after the trial stops. The recorded results include the role and verdict, never the label. Windows and live sites check the task outcome independently without checking the exact citation.
 

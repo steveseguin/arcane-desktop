@@ -54,9 +54,11 @@ namespace ArcaneDesktop
         internal static bool ValidTask(string text) => !string.IsNullOrWhiteSpace(text) && text.Length<=512 &&
             !UnsafeText.IsMatch(text) && !Private.IsMatch(text);
         internal static bool ShareLabel(string text) => text?.Length<=140 && ValidTask(text);
+        static readonly Regex InProgress=new Regex(
+            @"^\s*(?:(?:Saving|Loading|Working|Processing|Submitting|Buffering|Please wait)\b(?!\s+(?:offline|complete|completed|finished|done)\b)|Pending[\s.…!]*$)",
+            RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
         internal static bool Busy(IReadOnlyList<ObservedControl> scene) =>
-            scene.Any(n=>n.Role=="status" && Regex.IsMatch(n.Name,@"^\s*(Saving|Loading|Working|Processing|Submitting|Pending|Please wait)\b",
-                RegexOptions.IgnoreCase|RegexOptions.CultureInvariant));
+            scene.Any(n=>(n.Role=="status" || n.Role=="statusbar") && InProgress.IsMatch(n.Name));
         internal static bool Candidate(ObservedControl row) =>
             row.Actionable && !row.Disabled && ShareLabel(row.Name) &&
             (row.Role=="checkbox" ? row.Checked=="true" || row.Checked=="false" :
@@ -156,7 +158,7 @@ namespace ArcaneDesktop
             if (scroll.Success) return Scroll(scroll.Groups[1].Value.ToLowerInvariant());
             var steps=new List<NavigationStep>();
             foreach (var part in Regex.Split(request.Trim(),@"\s*;\s*|\s+(?:and )?then\s+",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)) {
-                var m=Regex.Match(part,@"\A(?:(?:click|press|open|select|activate) (.+)|(?:turn (on|off)|check|uncheck) (.+)|(?:fill (.+?) with |set (.+?) to )(.+))\z",
+                var m=Regex.Match(part,@"\A(?:(?:click|press|open|select|choose|activate) (.+)|(?:turn (on|off)|check|uncheck) (.+)|(?:fill (.+?) with |set (.+?) to )(.+))\z",
                     RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
                 if (!m.Success) return null;
                 string op,display,value=null;
@@ -174,6 +176,23 @@ namespace ArcaneDesktop
                 steps.Add(Build(row,op,value,request));
             }
             return Plan(steps);
+        }
+
+        // Reuse the exact command grammar for a complete Windows request.
+        // A local match can only propose a review, never grant an input.
+        internal NavigationPlan LocalState(string task)
+        {
+            var plan=Local(task);
+            if (plan==null || plan.Steps.Any(s=>s.Target==null || !Items.Contains(s.Target))) return null;
+            if (plan.Steps.All(s=>s.Operation=="on" || s.Operation=="off"))
+                return new NavigationPlan(plan.Steps,true);
+            if (plan.Steps.Count!=1) return null;
+            var row=plan.Steps[0].Target;
+            bool button=row.Role=="button" &&
+                Regex.IsMatch(task.Trim(),@"^(click|press|activate) ",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+            bool select=(row.Role=="listitem" || row.Role=="radio" || row.Role=="treeitem") &&
+                row.Selected==false && Regex.IsMatch(task.Trim(),@"^(select|choose) ",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+            return button || select ? new NavigationPlan(plan.Steps,true) : null;
         }
 
         internal ObservedControl Match(ObservedControl before) =>

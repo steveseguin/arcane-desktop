@@ -34,6 +34,18 @@ internal static class ControlNavigationTests
     {
         var rows=Nodes().Select(n=>new ObservedControl(Json.Map(Json.Read(Json.Write(n))),true)).ToList();
         var choices=new NavigationChoices(rows);
+        ObservedControl Status(string name) => new ObservedControl(Json.Map(Json.Read(Json.Write(new {id=1,name,role="status"}))),true);
+        foreach (string label in new[]{"Working offline","Loading complete","Pending invoices: 3"})
+            Check(!NavigationChoices.Busy(new[]{Status(label)}),"steady status "+label);
+        foreach (string label in new[]{"Pending","Loading…","Saving changes","Buffering"})
+            Check(NavigationChoices.Busy(new[]{Status(label)}),"in progress "+label);
+        var toggles=new NavigationChoices(rows.Concat(new[]{
+            new ObservedControl(Json.Map(Json.Read(Json.Write(new {id=54,role="checkbox",name="Audio",@checked=true}))),true)
+        }).ToList());
+        Check(toggles.LocalState("Check Captions then turn off Audio")?.Steps.Count==2 &&
+            toggles.LocalState("Check Captions then click Preview")==null && toggles.LocalState("Open Preview")==null &&
+            toggles.LocalState("Click Preview")?.Final==true && toggles.LocalState("Fill Profile with North Room")==null,
+            "local review limited to exact state changes and a single literal button");
         Check(choices.Labels=="[[1,\"textbox\",\"Profile\"],[2,\"checkbox\",\"Captions\",\"off\"],[3,\"button\",\"Preview\"]]",
             "only eligible labels with local indices");
         var plan=choices.Local(TaskText);

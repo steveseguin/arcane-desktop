@@ -135,7 +135,9 @@ namespace ArcaneDesktop
         GoalView view;
         string document;
         int actions,calls,recoveries,waits;
-        bool started,correctedRoute;
+        bool started,correctedRoute,previewChecked;
+        ObservedControl lastToggle;
+        string toggleLayer;
         bool paused;
         CancellationTokenSource planning;
         NavigationPlan held;
@@ -232,6 +234,8 @@ namespace ArcaneDesktop
             if (expected==null || plan.Steps.Count!=1 || plan.Steps[0].Operation!="activate" ||
                 expected.Steps[0].Target!=plan.Steps[0].Target) clicks=null;
             var before=view;
+            var layer=session.Layer;
+            lastToggle=null;
             var result=await plan.RunAsync(session,verify,token,()=>paused || Expired);
             LastClick=result.Effect;
             view=new GoalView(result.Scene,session);
@@ -241,15 +245,25 @@ namespace ArcaneDesktop
             if (paused || Expired) return End("Goal paused or expired. Check the result.");
             if (effect?.Blocked==true) return End(result.Message);
             if (effect==null && result.VerifiedEdit==null) return End(result.Message);
+            if (result.VerifiedEdit!=null && layer!=session.Layer) return End("The window changed. Check the edited controls.");
             if (plan.Final && result.VerifiedEdit!=null)
                 return End(result.Message,result.VerifiedEdit,confirmation:"values");
+            if (!session.Browser && plan.Steps.Count==1 && result.VerifiedEdit?.Role=="checkbox") {
+                lastToggle=result.VerifiedEdit;
+                toggleLayer=layer;
+            }
             if (plan.Final && effect?.Proof!=null)
                 return End(effect.Message,effect.Proof,confirmation:"observed");
+            // A literal local request has no remaining goal to plan. If its
+            // effect is inconclusive, leave the result for the user to check.
+            if (calls==0) return End(result.Message);
             if (session.WindowLayers && plan.Steps.Last().Operation=="activate" &&
                 (view.Waiting || view.Same(before) && effect?.TextProgress!=true)) return End("Click sent. Check the window before continuing.");
             foreach (var step in plan.Steps)
                 history.Add(step.Receipt+(step.Operation=="activate" && effect?.TextProgress==true ?
-                    ". Visible text changed. Contents withheld." : ""));
+                    ". Visible text changed. Contents withheld." :
+                    step.Operation=="activate" && effect?.PlaybackObserved==true ? ". Play disabled and Stop enabled." :
+                    lastToggle!=null ? ". If that option was the entire task, cite this verified checkbox with N done." : ""));
             // Reuse only the user's literal next click, never an old row or
             // approval. Only an opened menu or dialog can offer a new review.
             if (clicks!=null && ++clickIndex<clicks.Length && !paused && !Expired &&
@@ -264,6 +278,15 @@ namespace ArcaneDesktop
             // and rechecked the target. No await intervenes before planning.
             return await Continue(verify,progress,token,justRead:!session.Browser || effect!=null);
         }
+
+        // A model may cite only the immediately preceding, reviewed checkbox.
+        // Rebind after planning, even when the new row looks identical.
+        bool VerifiedToggle(ObservedControl row) =>
+            lastToggle!=null && lastToggle.SameObservation(row) && session.Layer==toggleLayer &&
+            view.Choices.Match(lastToggle)!=null && !view.Waiting &&
+            !view.Scene.Any(n=>n.Role=="alert" || ActivationEffect.Negative(n)) &&
+            !Regex.IsMatch(task,@"[;,&]|\b(and|then|also|apply|save|submit|send|click|press|before|after|both|all|every|each|plus)\b",
+                RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
 
         async Task<GoalResult> Continue(Action verify,Action<string> progress,CancellationToken token,
             bool justRead=false)
@@ -297,11 +320,31 @@ namespace ArcaneDesktop
                 if (!justRead) view=await Read();
                 justRead=false;
                 if (session.Origin!=origin || session.Document!=document) return End(boundary);
-                if (calls==0 && !previous.Same(view)) return End("The preview changed. Check the updated labels and start again.");
+                bool initial=!previewChecked;
+                if (initial && !previous.Same(view)) return End("The preview changed. Check the updated labels and start again.");
+                // An initial busy preview cannot authorize sending a new set
+                // of labels. Once navigating, wait locally for pending work.
+                long busyUntil=age.ElapsedMilliseconds+ActivationEffect.BusyMs;
+                for (int delay=50;NavigationChoices.Busy(view.Scene);delay=Math.Min(delay*2,350)) {
+                    if (paused) return End(pause);
+                    if (Expired) return End(limit);
+                    if (effect?.Conflict(view.Scene)==true) return End("The target reported a problem. Check the result.");
+                    if (initial || age.ElapsedMilliseconds>=busyUntil)
+                        return End("The target is still busy. Read the controls again when it is ready.");
+                    await Task.Delay(delay,token);
+                    if (paused) return End(pause);
+                    view=await Read();
+                    if (session.Origin!=origin || session.Document!=document) return End(boundary);
+                }
+                previewChecked=true;
                 if (view.Labels=="[]") return End("No eligible controls or headings are visible.");
                 if (effect?.Conflict(view.Scene)==true) return End("The target reported a problem. Check the result.");
                 if (paused) return End(pause);
                 if (Expired) return End(limit);
+                if (initial && !session.Browser && !view.Waiting) {
+                    var local=view.Choices.LocalState(task);
+                    if (local!=null) return End("Review the requested change.",review:local);
+                }
                 string reply;
                 int next=route.Count==0 ? 0 : view.FindStop(route.Dequeue());
                 if (next>0) reply=next+" follow";
@@ -366,6 +409,8 @@ namespace ArcaneDesktop
                     target=view.Row(int.Parse(match.Groups[1].Value));
                     if (target==null) return End(stalled);
                     if (match.Groups[2].Value=="done") {
+                        if (VerifiedToggle(target))
+                            return End("Verified “"+target.Name+"” is "+(target.Checked=="true"?"on.":"off."),target,confirmation:"values");
                         if (!view.Supports(target,effect,task)) return End("Could not confirm the model’s result on this screen.");
                         return End("Model stopped at visible "+target.Role+" “"+target.Name+"”. Check the result.",target);
                     }
@@ -394,6 +439,7 @@ namespace ArcaneDesktop
                 string outcome=scroll ?
                     await session.NavigateAsync(new NavigationStep(view.Scene,reply.Substring(2)),token) :
                     await session.FollowAsync(target,token);
+                lastToggle=null;
                 if (outcome=="dispatched") actions++;
                 previous=view;
                 view=await Read();

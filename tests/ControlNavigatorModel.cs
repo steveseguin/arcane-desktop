@@ -89,6 +89,17 @@ internal static class ControlNavigatorModel
         }
     }
 
+    static async Task Disclosure(string task,string rows,bool paired,bool expected)
+    {
+        var handler=new Handler {Reply=Reply(Answer("none"))};
+        using (var server=new ArcaneServer("http://127.0.0.1:8099",handler){Model="fixture"}) {
+            await server.PlanControlsAsync(task,rows,CancellationToken.None,Array.Empty<string>(),paired);
+            var messages=(object[])Json.Get(Json.Read(handler.Body),"messages");
+            Check(Json.Str(messages[0],"content").Contains("reveal hidden options")==expected &&
+                Json.Str(Json.Read(Json.Str(messages[1],"content")),"task")==task,"disclosure hint scope");
+        }
+    }
+
     static async Task Reject(HttpResponseMessage response)
     {
         var handler=new Handler {Reply=response};
@@ -106,6 +117,10 @@ internal static class ControlNavigatorModel
     {
         await Request(true);
         await Request(false);
+        await Disclosure("Show the update options",Rows,false,true);
+        await Disclosure("Show the update options",Rows,true,false);
+        await Disclosure("Show the update options","[[1,\"button\",\"More\"]]",false,false);
+        await Disclosure(Goal,Rows,false,false);
         string answer=Answer();
         await Reject(null);
         await Reject(Reply("private error",HttpStatusCode.BadRequest));

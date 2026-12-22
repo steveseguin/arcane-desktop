@@ -99,11 +99,41 @@ internal static class ControlGoalLive
             using (var model=new ArcaneServer(Api,handler,compatible:true,key:key)) {
                 if (luna) await model.Connect(CancellationToken.None,"gpt-6-luna");
                 else model.Model="offline";
+                await ExactSelection(observer,model,handler);
                 await WindowGoal(observer,model,handler);
                 await Site(observer,model,handler);
                 await GoalDialog(observer);
             }
         } finally { app.ShutdownMode=previous; }
+    }
+
+    // Use the real UIA provider and the fixture's independent event log.
+    // The request is deliberately literal, outside the scored task list.
+    static async Task ExactSelection(string observer,ArcaneServer model,Planner handler)
+    {
+        using (var fixture=new ControlWorkflows("dispatch-dock"))
+        using (var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(15))) {
+            var window=fixture.Target;
+            var pipe=new ObservationPipe(observer,window.ObservationArguments().Concat(new[]{"--guide"}).ToArray());
+            var session=new ObservationSession("window",pipe.ExchangeAsync,pipe.CloseAsync);
+            var token=deadline.Token;
+            int calls=handler.Calls;
+            try {
+                await session.StartGuideAsync(token);
+                var scene=await session.SceneAsync(token);
+                var goal=new ControlGoal("Select East loading dock",session,scene);
+                var watch=Stopwatch.StartNew();
+                var result=await goal.RunAsync(model,window.VerifyObservation,_=>{},token);
+                Require(result.Review?.Steps.Count==1 && result.Review.Steps[0].Target.Name=="East loading dock" &&
+                    result.Actions==0 && result.Evidence==null && Equals(Json.Get(fixture.Grade(),"matched"),0),
+                    "Literal command must wait for review.");
+                result=await goal.RunReviewedAsync(result.Review,window.VerifyObservation,_=>{},token);
+                Require(result.Evidence=="East loading dock" && result.Confirmation=="observed" &&
+                    result.Calls==0 && calls==handler.Calls && Json.Flag(fixture.Grade(),"passed"),
+                    "Expected one locally confirmed selection without sending labels.");
+                Console.WriteLine("PASS exact Windows selection, one review, zero model calls, {0} ms",watch.ElapsedMilliseconds);
+            } finally { await session.CloseAsync(); }
+        }
     }
 
     static async Task Exercise(string observer,ArcaneServer model,Planner handler,string task,

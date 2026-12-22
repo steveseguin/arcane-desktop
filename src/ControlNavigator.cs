@@ -261,7 +261,8 @@ namespace ArcaneDesktop
                         string count=result.Actions+" automatic "+(result.Actions==1?"move":"moves")+" · "+
                             result.Calls+" model "+(result.Calls==1?"call":"calls");
                         status.Text=count;
-                        if (result.Review!=null) ShowProposal(result.Review,"Goal paused for review",timer,goal);
+                        if (result.Review!=null) ShowProposal(result.Review,
+                            result.Calls==0?"Local command · Review required":"Goal paused for review",timer,goal);
                         else Tell(result.Message+"\n"+count+" · "+timer.Elapsed.TotalSeconds.ToString("0.0")+" s");
                     } catch (Exception) {
                         if (!token.IsCancellationRequested) await stop("Goal interrupted. Check the target before starting again.");

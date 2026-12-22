@@ -25,7 +25,8 @@ namespace ArcaneDesktop
         readonly ObservedControl target;
         readonly IReadOnlyList<ObservedControl> before;
         readonly HashSet<string> prior;
-        readonly string document,origin;
+        readonly string document,origin,layer;
+        readonly ObservedControl[] transport;
         readonly int revision;
         string destination;
         ObservedControl[] facts=Array.Empty<ObservedControl>();
@@ -33,6 +34,7 @@ namespace ArcaneDesktop
         internal string Outcome {get; private set;}="unconfirmed";
         internal bool Blocked => Outcome!="observed" && Outcome!="changed";
         internal bool TextProgress {get; private set;}
+        internal bool PlaybackObserved {get; private set;}
         internal long CheckMs {get; private set;}
         internal string Message {get; private set;}="Could not confirm a change. Check the target before trying again.";
 
@@ -44,7 +46,7 @@ namespace ArcaneDesktop
             scene.Where(Relevant).Select(n=>new {n.Role,Name=Key(n.Name).ToUpperInvariant(),n.Checked,n.Selected,
                 n.Disabled,n.Actionable,n.Follow});
         static IEnumerable<string> Text(IEnumerable<ObservedControl> scene) =>
-            scene.Where(n=>n.Role=="text" && !string.IsNullOrWhiteSpace(n.Name)).Select(n=>Key(n.Name));
+            scene.Where(n=>(n.Role=="text" || n.Role=="statusbar") && !string.IsNullOrWhiteSpace(n.Name)).Select(n=>Key(n.Name));
         static bool SameLabel(string a,string b) => string.Equals(Key(a),Key(b),StringComparison.OrdinalIgnoreCase);
 
         // Quantities in receipts can describe a partial or empty operation.
@@ -74,6 +76,39 @@ namespace ArcaneDesktop
             document=session.Document;
             origin=session.Origin;
             revision=session.Revision;
+            layer=session.Layer;
+            if (!session.Browser && target.Role=="button" && Regex.IsMatch(target.Name,@"^Play(?: |$)",English))
+                transport=Transport(before,false);
+        }
+
+        // Adapt Cylon selection.playback to a single reviewed Windows click.
+        // A disabled Play can just mean busy. Require a complete, unambiguous
+        // group and the inverse Stop transition, with Pause still available.
+        ObservedControl[] Transport(IReadOnlyList<ObservedControl> scene,bool active)
+        {
+            string suffix=target.Name.Substring(4);
+            var buttons=new List<ObservedControl>();
+            foreach (string verb in new[]{"Play","Pause","Stop"}) {
+                var matches=scene.Where(n=>n.Role=="button" && SameLabel(n.Name,verb+suffix)).Take(2).ToArray();
+                if (matches.Length!=1) return null;
+                var button=matches[0];
+                bool disabled=verb=="Play" ? active : verb=="Stop" && !active;
+                if (button.Disabled!=disabled || button.Actionable==disabled || button.Checked!=null ||
+                    button.Selected.HasValue || button.Follow) return null;
+                buttons.Add(button);
+            }
+            return buttons.ToArray();
+        }
+
+        ObservedControl[] PlaybackChange(IReadOnlyList<ObservedControl> scene)
+        {
+            if (transport==null || document!=session.Document || layer!=session.Layer ||
+                scene.Any(n=>n.Role=="alert" || Negative(n) ||
+                    ((n.Role=="status" || n.Role=="heading" || (n.Role=="statusbar" || n.Role=="text") && Fresh(n)) &&
+                        (Failure.IsMatch(n.Name) || Incomplete(n.Name))))) return null;
+            var after=Transport(scene,true);
+            return after!=null && after.Select((n,i)=>n.Id==transport[i].Id && n.Name==transport[i].Name).All(ok=>ok) ?
+                after : null;
         }
 
         static string Past(string verb)
@@ -156,10 +191,12 @@ namespace ArcaneDesktop
 
         ObservedControl[] Candidates(IReadOnlyList<ObservedControl> scene)
         {
-            var unique=scene.GroupBy(n=>Key(n.Name),StringComparer.OrdinalIgnoreCase)
-                .Where(g=>g.Count()==1).Select(g=>g.First());
-            return unique.Where(n=>!n.Disabled && NavigationChoices.ShareLabel(n.Name) && !Failure.IsMatch(n.Name) &&
-                (Direct(n) || (n.Role=="status" || n.Role=="heading") && Fresh(n))).ToArray();
+            // A details pane can echo the selected item in a heading.
+            // Keep the exact ID-bound selection, never the duplicate heading.
+            var labels=scene.ToLookup(n=>Key(n.Name),StringComparer.OrdinalIgnoreCase);
+            return scene.Where(n=>!n.Disabled && NavigationChoices.ShareLabel(n.Name) && !Failure.IsMatch(n.Name) &&
+                (n.Selected==true && Direct(n) || labels[Key(n.Name)].Count()==1 &&
+                    (Direct(n) || (n.Role=="status" || n.Role=="heading") && Fresh(n)))).ToArray();
         }
 
         internal bool Conflict(IReadOnlyList<ObservedControl> scene)
@@ -175,12 +212,14 @@ namespace ArcaneDesktop
         internal bool Supports(ObservedControl row,IReadOnlyList<ObservedControl> scene,string task) =>
             !Blocked && row!=null && destination==session.Document && origin==session.Origin &&
             !NavigationChoices.Busy(scene) && !Conflict(scene) &&
-            facts.Any(n=>n.SameObservation(row)) && Candidates(scene).Any(n=>n.SameObservation(row)) && Consistent(row,task);
+            (PlaybackObserved ? Proof.SameObservation(row) && PlaybackChange(scene)!=null :
+                facts.Any(n=>n.SameObservation(row)) && Candidates(scene).Any(n=>n.SameObservation(row)) && Consistent(row,task));
 
         // Keep polling a quiet screen briefly. A disabled control or a busy
         // indicator warrants a longer wait. New messages can be optimistic,
         // so require the same result to survive a second observation.
-        const int QuietMs=1400, BusyMs=4000, MessageMs=800;
+        internal const int BusyMs=4000;
+        const int QuietMs=1400, MessageMs=800;
         static bool Same(ObservedControl[] left,ObservedControl[] right) =>
             left!=null && left.Length==right.Length && left.Select((n,i)=>n.SameObservation(right[i])).All(x=>x);
 
@@ -219,7 +258,8 @@ namespace ArcaneDesktop
                 bool busy=NavigationChoices.Busy(scene);
                 bool disabled=scene.Any(n=>n.Id==target.Id && n.Role==target.Role && n.Disabled);
                 if (busy || disabled) budget=BusyMs;
-                var next=Candidates(scene);
+                var playback=PlaybackChange(scene);
+                var next=playback ?? Candidates(scene);
                 bool waiting=opening || scene.Count==0 || busy || !(changed || textOnly) ||
                     (disabled && next.Length==0 && document==session.Document);
                 long now=clock.ElapsedMilliseconds;
@@ -241,6 +281,13 @@ namespace ArcaneDesktop
                         facts=next;
                         destination=session.Document;
                         TextProgress=textOnly;
+                        if (playback!=null) {
+                            PlaybackObserved=true;
+                            Proof=playback[0];
+                            Outcome="observed";
+                            Message="The playback controls now show Play disabled and Stop enabled. Check playback.";
+                            return;
+                        }
                         var matches=facts.Where(MatchesAction).Take(2).ToList();
                         if (matches.Count==1) Proof=matches[0];
                         Outcome=Proof!=null?"observed":"changed";

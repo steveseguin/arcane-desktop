@@ -46,6 +46,8 @@ The model receives your task and up to 100 eligible control names, roles and sta
 2. Choose one Windows app or a temporary browser on a site you trust. Describe the goal, for example “Scroll down to Reports directory. Open it, follow Warehouse stock, then press Preview chart.”
 3. Expand **Follow a goal…**. Check the target, model and first screen, then choose **Approve and start goal**. This allows Desktop to send the goal, recent moves and updated control labels, states, headings and status messages as it proceeds. Later screens can contain private information. Use a single plan if you want to preview each screen first.
 
+In a single Windows app, try “Select East loading dock”, “Click Play preview” or “Check Captions then turn off Audio”. When the entire request matches unique control names in the preview, Desktop can send it straight to review without contacting the model. **Local command** identifies that path. Check the exact controls before approving. A different request or an ambiguous name may still go to the connected model.
+
 Desktop can scroll the main document, follow eligible same-origin links in the same tab or select tabs in the chosen Windows app. It checks each new screen and can resolve a sequence of names from your request locally. A changed screen invalidates a pending answer. The model can try again from the current controls. A repeated route, uncertain outcome, change of site or lost target ends the run. If the model says it’s finished, Desktop looks for the heading, status or selected tab it identified and shows you that evidence.
 
 If you want Desktop to take a specific route, quote the exact link names in order. When the model marks a final destination, Desktop can save a model call by matching the selected tab or a new, unique heading to the link you followed. Check the displayed evidence. A matching heading alone cannot verify that a form submitted or a setting changed.
@@ -58,7 +60,9 @@ Buttons, edits, checkbox changes and other clicks pause for a separate review. *
 
 After a reviewed click, Desktop compares the screen with what it saw immediately before that click. It waits longer when the target is busy or the button is disabled. It watches a new message for about 0.8 seconds to catch a quick reversal. A matching selection, a change to Undo on the same button, or a message such as “Profile saved” after **Save profile** can finish a goal without another model call. A later error or rollback can still occur.
 
-For a single app, a goal that ends with changing fields or checkboxes can finish after Cylon checks the edits. This verifies the input. A separate Save or Submit still requires review. A change in ordinary page text can help Desktop continue a sequence without sharing that text with the single-app planner. It cannot prove that the task succeeded.
+For Windows playback controls, Desktop checks that Play becomes unavailable, Stop becomes available and Pause stays available on the same controls. This shows their state on screen. You still need to check the media itself.
+
+For a single app, a goal that ends with changing fields or checkboxes can finish after Cylon checks the edits. This verifies the input. A separate Save or Submit still requires review. A change in ordinary page text or Windows status-bar text can help Desktop continue a sequence without sharing that text with the single-app planner. It cannot prove that the task succeeded.
 
 If nothing visibly changes or Desktop detects an error, it stops and asks you to check. It also checks for conflicting messages, partial counts and unrelated results. Automatic matching recognizes a limited set of English phrases. For two-app goals Desktop reads both targets again before reporting the final change. Check the target before retrying, especially if the app hides the result.
 
