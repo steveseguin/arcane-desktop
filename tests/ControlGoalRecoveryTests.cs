@@ -19,9 +19,10 @@ internal static partial class ControlGoalTests
                     if (mode=="detail") fixture.Answers.Enqueue("1 follow");
                     var result=await goal.RunAsync(model,()=>{},_=>{},token);
                     var ticket=result.Recovery;
-                    Check(ticket!=null && goal.CanHelp && !goal.CanResume && ticket.Options.Count==2 &&
+                    Check(ticket!=null && goal.CanHelp && !goal.CanResume && ticket.Options.Count==(mode=="detail"?1:2) &&
                         result.Review==null && result.Evidence==null && (fixture.Wizard || ticket.TaskText==Goal),"planning stop "+mode);
-                    var link=ticket.Options.Single(o=>o.Navigate);
+                    var link=ticket.Options.SingleOrDefault(o=>o.Navigate);
+                    Check((link==null)==(mode=="detail"),"already followed ID stays out of the picker even if renamed");
                     var button=ticket.Options.Single(o=>!o.Navigate);
                     Task<GoalResult> Pick(GoalOption option) =>
                         goal.RecoverAsync(ticket,option,null,()=>{},_=>{},token);

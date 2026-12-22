@@ -117,7 +117,8 @@ internal static class ControlNavigationTests
             new {id=2,role="radio",name="Second",selected=false,actionable=true},
             new {id=3,role="radio",name="Third",actionable=true},
             new {id=4,role="radio",name="Fourth",selected=false,actionable=false},
-            new {id=5,role="radio",name="Fifth",selected=false,actionable=true,@checked=false}
+            new {id=5,role="radio",name="Fifth",selected=false,actionable=true,@checked=false},
+            new {id=6,role="radio",name="Current",selected=true,actionable=true}
         }.Select(n=>new ObservedControl(Json.Map(Json.Read(Json.Write(n))),true)).ToList();
         var select=new NavigationChoices(radios);
         Check(select.Items.Single().Id==2 && select.Local("select Second").Steps.Single().Target.Id==2 &&

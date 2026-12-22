@@ -69,7 +69,7 @@ namespace ArcaneDesktop
                 row.Checked==null && (row.Role=="textbox" || row.Role=="searchbox" || CanActivate(row)));
 
         static bool CanActivate(ObservedControl row) => ActivateRoles.Contains(row.Role) ||
-            (row.Role=="radio" && row.Selected.HasValue && row.Actionable) ||
+            (row.Role=="radio" && row.Selected==false && row.Actionable) ||
             (row.Role=="option" && row.Selected==false && row.Actionable) ||
             (row.Role=="dropdown" && row.Selected==null && row.Actionable);
 
@@ -260,6 +260,7 @@ namespace ArcaneDesktop
         internal IReadOnlyList<ObservedControl> Scene;
         internal ActivationEffect Effect;
         internal ObservedControl VerifiedEdit;
+        internal IReadOnlyList<ObservedControl> VerifiedChecks;
     }
 
     internal sealed class NavigationPlan
@@ -269,7 +270,13 @@ namespace ArcaneDesktop
         internal IReadOnlyList<NavigationStep> Steps {get;}
         internal string Summary => string.Join(Environment.NewLine,Steps.Select((s,i)=>(i+1)+". "+s.Describe()));
         internal bool Final {get;}
-        internal NavigationPlan(IReadOnlyList<NavigationStep> steps,bool final=false) { Steps=steps; Final=final; }
+        readonly IReadOnlyList<ObservedControl> priorChecks;
+        internal NavigationPlan(IReadOnlyList<NavigationStep> steps,bool final=false,IReadOnlyList<ObservedControl> priorChecks=null)
+        {
+            Steps=steps;
+            Final=final;
+            this.priorChecks=priorChecks;
+        }
         internal bool Expired => age.Elapsed.TotalSeconds>=30;
 
         internal async Task<NavigationReport> RunAsync(ObservationSession session,Action verify,CancellationToken token,
@@ -279,6 +286,22 @@ namespace ArcaneDesktop
             string document=session.Document;
             var report=new NavigationReport();
             var confirmed=new List<ObservedControl>();
+            if (priorChecks!=null) {
+                // The user reviewed a smaller plan after the form redrew.
+                // Keep the first plan's checkbox receipts, never its grant.
+                var before=session.CurrentScene;
+                int revision=session.Revision;
+                verify();
+                report.Scene=await session.SceneAsync(token);
+                token.ThrowIfCancellationRequested();
+                verify();
+                if (document!=session.Document || revision!=session.Revision || before==null ||
+                    before.Count!=report.Scene.Count || before.Where((n,i)=>!n.SameObservation(report.Scene[i])).Any()) {
+                    report.Message="The form changed again. Review the controls.";
+                    return report;
+                }
+                confirmed.AddRange(priorChecks);
+            }
             string outcome=null;
             foreach (var approved in Steps) {
                 token.ThrowIfCancellationRequested();
@@ -291,9 +314,13 @@ namespace ArcaneDesktop
                 if (report.Scene!=null) {
                     var current=new NavigationChoices(report.Scene);
                     var row=current.Match(approved.Target);
-                    if (row==null || document!=session.Document || Expired ||
-                        confirmed.Any(item=>current.Match(item)==null) ||
-                        Steps.Skip(report.Completed+1).Any(later=>current.Match(later.Target)==null)) {
+                    bool intact=document==session.Document && !Expired &&
+                        confirmed.All(item=>current.Match(item)!=null);
+                    if (!intact || row==null || Steps.Skip(report.Completed+1).Any(later=>current.Match(later.Target)==null)) {
+                        // Only a checkbox exposes its post-edit value in the
+                        // next scene. Never infer that a draft survived a redraw.
+                        if (intact && priorChecks==null && confirmed.Count>0 && confirmed.All(n=>n.Role=="checkbox"))
+                            report.VerifiedChecks=confirmed.AsReadOnly();
                         outcome="Stopped before the next step. Check the controls and review again.";
                         break;
                     }
@@ -331,7 +358,7 @@ namespace ArcaneDesktop
                 confirmed.Add(after);
                 report.Completed++;
             }
-            if (report.Completed==Steps.Count && confirmed.Count==Steps.Count) {
+            if (report.Completed==Steps.Count && confirmed.Count==Steps.Count+(priorChecks?.Count ?? 0)) {
                 // Cylon checked each value in its own provider. A later input
                 // can remove a field or undo an earlier checkbox change.
                 if (confirmed.All(n=>report.Scene.Any(row=>row.SameObservation(n))) &&

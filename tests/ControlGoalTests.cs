@@ -252,6 +252,7 @@ internal static partial class ControlGoalTests
 
     internal static async Task Run()
     {
+        await RouteChecks();
         await Recovery();
         await WindowLayers();
         await DelayedMenu();

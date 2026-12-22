@@ -348,7 +348,7 @@ namespace ArcaneDesktop
                             result.Calls+" model "+(result.Calls==1?"call":"calls");
                         status.Text=count;
                         if (result.Review!=null) ShowProposal(result.Review,
-                            result.Calls==0?"Local command · Review required":"Goal paused for review",timer,goal);
+                            (result.Calls==0?"Local command · ":"")+result.Message,timer,goal);
                         else if (result.Recovery!=null && goal.CanHelp)
                             ShowRecovery(goal,result,options);
                         else Tell(result.Message+"\n"+count+" · "+timer.Elapsed.TotalSeconds.ToString("0.0")+" s");

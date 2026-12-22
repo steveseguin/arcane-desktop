@@ -59,7 +59,7 @@ The model receives your task and up to 100 eligible control names, roles and sta
 
 In a single Windows app, try “Select East loading dock”, “Click Play preview” or “Check Captions then turn off Audio”. When the entire request matches unique control names in the preview, Desktop can send it straight to review without contacting the model. **Local command** identifies that path. Check the exact controls before approving. A different request or an ambiguous name may still go to the connected model.
 
-Desktop can scroll the main document, follow eligible same-origin links in the same tab or select tabs in the chosen Windows app. It checks each new screen and can resolve a sequence of names from your request locally. A changed screen invalidates a pending answer. The model can try again from the current controls. An uncertain outcome, change of site or lost target ends the run. If the model says it’s finished, Desktop looks for the heading, status or selected tab it identified and shows you that evidence.
+Desktop can scroll the main document, follow eligible same-origin links in the same tab or select tabs in the chosen Windows app. It checks each new screen and can resolve a sequence of names from your request locally. If a toolbar adds eligible links while the model is thinking, Desktop can keep a link choice when all the original controls are unchanged and in the same order. If the chosen link changed, the model can try again from the current controls. An uncertain outcome, change of site or lost target ends the run. If the model says it’s finished, Desktop looks for the heading, status or selected tab it identified and shows you that evidence.
 
 If the model gets stuck or tries to repeat a route, **Goal stalled** can offer help for one window or browser tab. Check the goal, last step and current labels. The clock keeps running.
 
@@ -67,7 +67,7 @@ If the model gets stuck or tries to repeat a route, **Goal stalled** can offer h
 - Or add a detail such as “Use the Warehouse stock report” and choose **Send detail and continue**. This sends the clarified goal, previous steps and current screen labels to the connected model. Choosing a step leaves unsent text out.
 - Choose **End goal** to return to planning. Reading controls again also ends the offer. If the controls change while you decide, Desktop drops the choice and asks you to check the target. A change to plain text outside the preview can still allow a clarification.
 
-If you want Desktop to take a specific route, quote the exact link names in order. When the model marks a final destination, Desktop can save a model call by matching the selected tab or a new, unique heading to the link you followed. Check the displayed evidence. A matching heading alone cannot verify that a form submitted or a setting changed.
+To follow a specific route, use the exact link names, for example “Open Programming Guides, then go to Events and Event Handling.” Desktop can resolve two to four such steps locally when each link is unique and visible on its page. It can still ask the model for help if it needs to scroll or the names differ. At the final destination, Desktop can save a model call by matching the selected tab or a new, unique heading to the link you followed. Check the displayed evidence. A matching heading alone cannot verify that a form submitted or a setting changed.
 
 Some sites start every article with the same menu. If the final link opens a new page with the same links and headings, Desktop can scroll down once to look for the article. This counts toward the move limit.
 
@@ -77,7 +77,9 @@ Buttons, edits, checkbox changes and other clicks pause for a separate review. *
 
 After a reviewed click, Desktop compares the screen with what it saw immediately before that click. It waits longer when the target is busy or the button is disabled. It watches a new message for about 0.8 seconds to catch a quick reversal. A matching selection, a change to Undo on the same button, or a message such as “Profile saved” after **Save profile** can finish a goal without another model call. A later error or rollback can still occur.
 
-For Windows playback controls, Desktop checks that Play becomes unavailable, Stop becomes available and Pause stays available on the same controls. This shows their state on screen. You still need to check the media itself.
+For a Windows sequence such as “Play the preview, then pause it, then stop it”, the model can propose up to three visible buttons or radio options at once. Desktop asks you to review each click separately. It checks the result and looks for the next control again before offering it. For playback, Desktop looks for a stable change in which of the same three Play, Pause and Stop buttons is disabled. This shows their state on screen. You still need to check the media itself.
+
+If checking a box redraws a form, Desktop can offer the remaining steps for a new review. It checks the earlier boxes again before sending the next input. It stops if those settings changed.
 
 For a single app, a goal that ends with changing fields or checkboxes can finish after Cylon checks the edits. This verifies the input. A separate Save or Submit still requires review. A change in ordinary page text or Windows status-bar text can help Desktop continue a sequence without sharing that text with the single-app planner. It cannot prove that the task succeeded.
 

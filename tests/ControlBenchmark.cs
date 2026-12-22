@@ -19,7 +19,7 @@ internal static class ControlBenchmark
     const string Begin="{\"op\":\"begin\"}";
     static readonly string[] Banks={"wpf","forms","installed","public"};
     static bool GradeEvidence(string bank) => bank=="fresh" || bank=="outcomes";
-    static bool Native(string bank) => bank=="installed" || bank=="utilities" || bank=="wpf";
+    static bool Native(string bank) => bank=="installed" || bank=="utilities" || bank=="wpf" || bank=="sequences";
 
     sealed class Meter : DelegatingHandler
     {
@@ -87,7 +87,8 @@ internal static class ControlBenchmark
         bool fast=live && args.Last()=="--low";
         if (fast) args=args.Take(args.Length-1).ToArray();
         if (args.Length<5 || args.Length>6 || (args.Length==6 && !Banks.Contains(args[5]) &&
-            args[5]!="utilities" && !GradeEvidence(args[5]) && args[5]!="routes" && args[5]!="windows"))
+            args[5]!="utilities" && !GradeEvidence(args[5]) && args[5]!="routes" &&
+            args[5]!="journeys" && args[5]!="sequences" && args[5]!="windows"))
             throw new ArgumentException("Expected observer, python.exe, desktop_worker.py, new JSONL, optional bank and optional --low.");
         string observer=Path.GetFullPath(args[1]),python=Path.GetFullPath(args[2]),script=Path.GetFullPath(args[3]);
         if (new[]{observer,python,script}.Any(p=>!File.Exists(p)) || Path.GetFileName(script)!="desktop_worker.py")
@@ -123,7 +124,7 @@ internal static class ControlBenchmark
                 var trial=new Trial();
                 var timings=new List<object>();
                 model.ControlUsage=(ms,input,outputTokens,reasoning)=>timings.Add(new {ms,input,output=outputTokens,reasoning});
-                bool resumeAll=windows || GradeEvidence(bank);
+                bool resumeAll=windows || bank=="sequences" || GradeEvidence(bank);
                 await trial.Run(bank,id,item.Item2,live?model:null,observer,python,script,resumeAll);
                 output.WriteLine(Json.Write(new {
                     bank,id,goal=meter.Goal,model=live?Model:"preflight",trial.passed,trial.reached,trial.wrong,trial.matched,trial.total,

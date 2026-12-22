@@ -88,6 +88,7 @@ namespace ArcaneDesktop
                 session.Document!=document || session.Origin!=origin ||
                 view.Scene.Any(n=>n.Role=="alert" || ActivationEffect.Negative(n))) return result;
             route.Clear();
+            literalLinks=null;
             clicks=null;
             var options=new List<GoalOption>();
             void Offer(ObservedControl row,string move)
@@ -99,7 +100,9 @@ namespace ArcaneDesktop
             foreach (var row in view.Choices.Items) {
                 i++;
                 if (row.Selected==true || reviewed.Contains(ControlKey(screen,row))) continue;
-                if (row.Follow) Offer(row,i+" follow");
+                if (row.Follow) {
+                    if (row.Role!="link" || !followedLinks.Contains(LinkKey(row))) Offer(row,i+" follow");
+                }
                 else if (row.Role=="checkbox") Offer(row,i+(row.Checked=="true"?" off":" on"));
                 else if (row.Role!="link" && row.Role!="tab" && view.Choices.Suggestion(row)!=null)
                     Offer(row,i+" activate");
@@ -133,7 +136,7 @@ namespace ArcaneDesktop
             CheckGoal(verify,token);
             if (!Current() || view.Scene!=session.CurrentScene) return End(stop);
             var previous=view;
-            view=new GoalView(await session.SceneAsync(token),session);
+            view=new GoalView(await session.SceneAsync(token),session,effect:effect);
             CheckGoal(verify,token);
             // A clarification requests a new plan. A clock in plain text can
             // tick without changing the shared rows. A pick binds everything.

@@ -27,6 +27,7 @@ namespace ArcaneDesktop
         readonly HashSet<string> prior;
         readonly string document,origin,layer;
         readonly ObservedControl[] transport;
+        readonly string transportVerb,transportSuffix;
         readonly int revision;
         string destination;
         ObservedControl[] facts=Array.Empty<ObservedControl>();
@@ -77,22 +78,30 @@ namespace ArcaneDesktop
             origin=session.Origin;
             revision=session.Revision;
             layer=session.Layer;
-            if (!session.Browser && target.Role=="button" && Regex.IsMatch(target.Name,@"^Play(?: |$)",English))
-                transport=Transport(before,false);
+            if (!session.Browser && target.Role=="button") {
+                var action=Regex.Match(target.Name,@"^(Play|Pause|Stop)(?= |$)",English);
+                if (action.Success) {
+                    transportVerb=action.Value.ToLowerInvariant();
+                    transportSuffix=target.Name.Substring(action.Length);
+                    transport=Transport(before,transportVerb=="play"?"stop":"play");
+                    if (transport==null && transportVerb!="pause") transport=Transport(before,"pause");
+                }
+            }
         }
 
         // Adapt Cylon selection.playback to a single reviewed Windows click.
-        // A disabled Play can just mean busy. Require a complete, unambiguous
-        // group and the inverse Stop transition, with Pause still available.
-        ObservedControl[] Transport(IReadOnlyList<ObservedControl> scene,bool active)
+        // Confirm only a stable transition within one complete control group.
+        internal string TransportReceipt => transportVerb=="play" ? "Play disabled and Stop enabled" :
+            transportVerb=="pause" ? "Pause disabled and Play enabled" : "Stop disabled and Play and Pause enabled";
+
+        ObservedControl[] Transport(IReadOnlyList<ObservedControl> scene,string disabledVerb)
         {
-            string suffix=target.Name.Substring(4);
             var buttons=new List<ObservedControl>();
             foreach (string verb in new[]{"Play","Pause","Stop"}) {
-                var matches=scene.Where(n=>n.Role=="button" && SameLabel(n.Name,verb+suffix)).Take(2).ToArray();
+                var matches=scene.Where(n=>n.Role=="button" && SameLabel(n.Name,verb+transportSuffix)).Take(2).ToArray();
                 if (matches.Length!=1) return null;
                 var button=matches[0];
-                bool disabled=verb=="Play" ? active : verb=="Stop" && !active;
+                bool disabled=verb.ToLowerInvariant()==disabledVerb;
                 if (button.Disabled!=disabled || button.Actionable==disabled || button.Checked!=null ||
                     button.Selected.HasValue || button.Follow) return null;
                 buttons.Add(button);
@@ -106,7 +115,7 @@ namespace ArcaneDesktop
                 scene.Any(n=>n.Role=="alert" || Negative(n) ||
                     ((n.Role=="status" || n.Role=="heading" || (n.Role=="statusbar" || n.Role=="text") && Fresh(n)) &&
                         (Failure.IsMatch(n.Name) || Incomplete(n.Name))))) return null;
-            var after=Transport(scene,true);
+            var after=Transport(scene,transportVerb);
             return after!=null && after.Select((n,i)=>n.Id==transport[i].Id && n.Name==transport[i].Name).All(ok=>ok) ?
                 after : null;
         }
@@ -284,9 +293,9 @@ namespace ArcaneDesktop
                         TextProgress=textOnly;
                         if (playback!=null) {
                             PlaybackObserved=true;
-                            Proof=playback[0];
+                            Proof=playback.Single(n=>n.Disabled);
                             Outcome="observed";
-                            Message="The playback controls now show Play disabled and Stop enabled. Check playback.";
+                            Message="The playback controls now show "+TransportReceipt+". Check playback.";
                             return;
                         }
                         var matches=facts.Where(MatchesAction).Take(2).ToList();

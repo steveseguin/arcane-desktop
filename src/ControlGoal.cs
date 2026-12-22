@@ -17,14 +17,19 @@ namespace ArcaneDesktop
         internal readonly string Labels,Preview;
         internal readonly IReadOnlyList<ObservedControl> Scene;
 
-        internal GoalView(IReadOnlyList<ObservedControl> scene,ObservationSession session,string side=null)
+        internal GoalView(IReadOnlyList<ObservedControl> scene,ObservationSession session,string side=null,ActivationEffect effect=null)
         {
             Scene=scene;
             Choices=new NavigationChoices(scene,session.Browser);
             var lines=new List<string>();
-            var facts=scene.Where(n=>(IsEvidence(n) || n.Role=="option" && n.Selected==true && n.Actionable) &&
+            var facts=scene.Where(n=>(IsEvidence(n) || (n.Role=="option" || n.Role=="radio") && n.Selected==true && n.Actionable) &&
                 !Choices.Items.Contains(n) &&
                 NavigationChoices.ShareLabel(n.Name));
+            // A verified playback button is now disabled. Let the planner
+            // cite the observed state, never propose it as a new action.
+            if (side==null && effect?.PlaybackObserved==true)
+                facts=scene.Where(n=>n.Disabled && effect.Proof.SameObservation(n) &&
+                    NavigationChoices.ShareLabel(n.Name)).Concat(facts);
             // Only the two-app preview includes short, unique plain text
             // that could be the source of a reviewed draft.
             if (side!=null) facts=facts.Concat(scene.Where(n=>n.Role=="text" &&
@@ -33,7 +38,8 @@ namespace ArcaneDesktop
             foreach (var row in Choices.Items.Concat(facts.Take(12))) {
                 rows.Add(row);
                 var fields=new List<object>{Number(rows.Count),row.Role=="searchbox"?"textbox":row.Role,row.Name};
-                if (row.Follow) fields.Add("follow");
+                if (row.Disabled && effect?.PlaybackObserved==true && effect.Proof.SameObservation(row)) fields.Add("disabled");
+                else if (row.Follow) fields.Add("follow");
                 else if (row.Checked!=null) fields.Add(row.Checked=="true"?"on":"off");
                 else if (row.Selected.HasValue) fields.Add(row.Selected.Value?"selected":"unselected");
                 lines.Add(Json.Write(fields));
@@ -138,12 +144,13 @@ namespace ArcaneDesktop
         GoalView view;
         string document;
         int actions,calls,recoveries,waits;
-        bool started,correctedRoute,previewChecked;
+        bool started,correctedRoute,previewChecked,replacedReview;
         ObservedControl lastToggle;
         string toggleLayer;
         bool paused;
         CancellationTokenSource planning;
         NavigationPlan held;
+        readonly Queue<NavigationPlan> laterClicks=new Queue<NavigationPlan>();
         ActivationEffect effect;
         internal ActivationEffect LastClick {get; private set;}
         string[] clicks;
@@ -158,6 +165,7 @@ namespace ArcaneDesktop
             this.task=task;
             this.session=session;
             if (session.WindowLayers) clicks=LocalClicks.Parse(task);
+            if (session.Browser) literalLinks=LiteralLinks(task);
             origin=session.Origin;
             document=session.Document;
             view=new GoalView(scene,session);
@@ -228,11 +236,48 @@ namespace ArcaneDesktop
             return Continue(verify,progress,token);
         }
 
+        // A proposed Windows sequence is only a planning hint. Never pass
+        // more than one click to the executor or carry forward its approval.
+        NavigationPlan ReviewedClicks(string reply)
+        {
+            if (session.Browser || laterClicks.Count!=0 || !reply.Contains("\n")) return null;
+            var lines=reply.Replace("\r\n","\n").Split('\n');
+            if (lines.Length<2 || lines.Length>3) return null;
+            var seen=new HashSet<int>();
+            var plans=new List<NavigationPlan>();
+            foreach (string line in lines) {
+                var candidate=view.Choices.Parse(task,line,goal:true);
+                if (candidate==null || candidate.Steps.Count!=1 || RepeatedReview(candidate) ||
+                    candidate.Final && plans.Count!=lines.Length-1) return null;
+                var step=candidate.Steps[0];
+                if (step.Operation!="activate" || !seen.Add(step.Target.Id) ||
+                    (step.Target.Role!="button" && step.Target.Role!="radio") || step.Target.Selected==true) return null;
+                plans.Add(candidate);
+            }
+            foreach (var proposal in plans.Skip(1)) laterClicks.Enqueue(proposal);
+            return plans[0];
+        }
+
+        NavigationPlan NextReviewedClick(string previousDocument,string layer)
+        {
+            if (laterClicks.Count==0) return null;
+            if (previousDocument==session.Document && layer==session.Layer &&
+                effect?.Proof!=null && !view.Waiting && !effect.Conflict(view.Scene)) {
+                var candidate=laterClicks.Dequeue();
+                var current=view.Choices.Match(candidate.Steps[0].Target);
+                if (current!=null && view.Choices.Items.Contains(current) && !RepeatedReview(candidate))
+                    return new NavigationPlan(new[]{new NavigationStep(current,"activate")},candidate.Final);
+            }
+            laterClicks.Clear();
+            return null;
+        }
+
         // Only the separate, explicit Run and resume button can take this path.
         internal async Task<GoalResult> RunReviewedAsync(NavigationPlan plan,Action verify,Action<string> progress,CancellationToken token)
         {
             if (!CanResume || plan!=held) throw new InvalidOperationException("Goal review expired.");
             held=null;
+            literalLinks=null;
             CheckGoal(verify,token);
             var expected=clicks==null ? null : view.Choices.Local(clicks[clickIndex]);
             if (expected==null || plan.Steps.Count!=1 || plan.Steps[0].Operation!="activate" ||
@@ -244,9 +289,23 @@ namespace ArcaneDesktop
             lastToggle=null;
             var result=await plan.RunAsync(session,verify,token,()=>paused || Expired);
             LastClick=result.Effect;
-            view=new GoalView(result.Scene,session);
+            view=new GoalView(result.Scene,session,effect:result.Effect);
             document=session.Document;
-            if (result.Completed!=plan.Steps.Count) return End(result.Message);
+            if (result.Completed!=plan.Steps.Count) {
+                if (result.VerifiedChecks!=null && !replacedReview && !paused && !Expired &&
+                    layer==session.Layer && previousDocument==document && origin==session.Origin) {
+                    var replacement=RemainingReview(plan,result.VerifiedChecks);
+                    if (replacement!=null) {
+                        replacedReview=true;
+                        foreach (var completed in plan.Steps.Take(result.Completed)) {
+                            reviewed.Add(ControlKey(beforeScreen,completed.Target));
+                            history.Add(completed.Receipt);
+                        }
+                        return End(result.Completed+" verified. The form changed. Review the remaining steps again.",review:replacement);
+                    }
+                }
+                return End(result.Message);
+            }
             foreach (var step in plan.Steps) reviewed.Add(ControlKey(beforeScreen,step.Target));
             effect=result.Effect;
             if (paused || Expired) return End("Goal paused or expired. Check the result.");
@@ -279,8 +338,10 @@ namespace ArcaneDesktop
             foreach (var step in plan.Steps)
                 history.Add(step.Receipt+(step.Operation=="activate" && effect?.TextProgress==true ?
                     ". Visible text changed. Contents withheld." :
-                    step.Operation=="activate" && effect?.PlaybackObserved==true ? ". Play disabled and Stop enabled." :
+                    step.Operation=="activate" && effect?.PlaybackObserved==true ? ". "+effect.TransportReceipt+"." :
                     lastToggle!=null ? ". If that option was the entire task, cite this verified checkbox with N done." : ""));
+            var following=NextReviewedClick(previousDocument,layer);
+            if (following!=null) return End("Review the next proposed click.",review:following);
             // Reuse only the user's literal next click, never an old row or
             // approval. Only an opened menu or dialog can offer a new review.
             if (clicks!=null && ++clickIndex<clicks.Length && !paused && !Expired &&
@@ -334,7 +395,7 @@ namespace ArcaneDesktop
                 Check();
                 var scene=await session.SceneAsync(token);
                 Check();
-                return new GoalView(scene,session);
+                return new GoalView(scene,session,effect:effect);
             }
 
             while (calls<MaxCalls && !Expired) {
@@ -375,9 +436,11 @@ namespace ArcaneDesktop
                         return End("Review the requested change.",review:local);
                 }
                 string reply;
+                string literalMove=LiteralMove();
                 int next=route.Count==0 ? 0 : view.FindStop(route.Dequeue());
                 bool picked=firstMove!=null;
                 if (picked) { reply=firstMove; firstMove=null; }
+                else if (literalMove!=null) { route.Clear(); reply=literalMove; }
                 else if (next>0) reply=next+" follow";
                 else {
                     route.Clear();
@@ -390,7 +453,7 @@ namespace ArcaneDesktop
                             Check();
                             if (paused) return End(pause);
                             planning=deadline;
-                            reply=ReadRoute((await connection.PlanControlsAsync(task,view.Labels,deadline.Token,history.ToArray())).Trim('\r','\n'));
+                            reply=ReadRoute((await connection.PlanControlsAsync(task,view.Labels,deadline.Token,history.ToArray(),window:!session.Browser)).Trim('\r','\n'));
                         } catch (OperationCanceledException) when (!token.IsCancellationRequested) { return End(paused?pause:limit); }
                         catch (Exception ex) when (ex is System.IO.IOException || ex is TimeoutException) {
                             return End("Could not get a complete answer. Check the target and connection before starting again.");
@@ -412,7 +475,10 @@ namespace ArcaneDesktop
                 if (session.Origin!=origin || session.Document!=document) return End(boundary);
                 if (paused) return End(pause);
                 if (effect?.Conflict(view.Scene)==true) return End("The target reported a problem. Check the result.");
-                if (!previous.Same(view)) {
+                if (session.Browser && view.Scene.Any(n=>n.Role=="alert" || ActivationEffect.Negative(n)))
+                    return End("The page reported a problem. Check the result.");
+                if (!previous.Same(view) && !RebindLink(previous,ref reply)) {
+                    literalLinks=null;
                     route.Clear();
                     if (++recoveries>2) return Stall(stalled);
                     history.Add("Controls changed during planning. Discarded the old answer.");
@@ -451,7 +517,7 @@ namespace ArcaneDesktop
                     }
                     if (!target.Follow) return Stall("That control requires review. Choose a single plan.");
                 } else if (!scroll) {
-                    var plan=view.Choices.Parse(task,reply,goal:true);
+                    var plan=view.Choices.Parse(task,reply,goal:true) ?? ReviewedClicks(reply);
                     if (plan==null || plan.Steps.Any(s=>s.ScrollScene!=null) || RepeatedReview(plan)) return Stall(stalled);
                     return End("Review required. Automatic navigation paused.",review:plan);
                 }
@@ -460,7 +526,9 @@ namespace ArcaneDesktop
                 // Follow and arrive dispatch the same input. Changing the
                 // proposed stopping condition cannot authorize a repeat.
                 string move=scroll ? reply : match.Groups[1].Value+" follow";
-                if (!visited.Add(view.Labels+"\n"+move)) return Stall("Repeated route detected. Stopped before another input.");
+                if (!visited.Add(view.Labels+"\n"+move) ||
+                    target?.Role=="link" && followedLinks.Contains(LinkKey(target)))
+                    return Stall("Repeated route detected. Stopped before another input.");
                 string action=scroll ? "Scroll "+reply.Substring(2) : "Follow "+target.Role+" “"+target.Name+"”";
                 progress((actions+1)+" of "+MaxMoves+" moves · "+action);
                 Check();
@@ -476,6 +544,7 @@ namespace ArcaneDesktop
                 if (session.Origin!=origin) return End(boundary);
                 if (outcome=="unknown") return End("Outcome unknown. Check the target. No input was repeated.");
                 if (outcome=="withheld") {
+                    literalLinks=null;
                     route.Clear();
                     if (document!=session.Document || view.Waiting || previous.Labels==view.Labels || ++recoveries>2)
                         return End(stalled);
@@ -483,7 +552,10 @@ namespace ArcaneDesktop
                     continue;
                 }
                 if (outcome!="dispatched") return End(stalled);
-                if (!scroll) effect=null;
+                if (!scroll) {
+                    if (target.Role=="link") followedLinks.Add(LinkKey(target));
+                    effect=null;
+                }
                 // A followed link may replace the document once. Pin that
                 // destination while it renders. A scroll cannot switch pages.
                 string destination=scroll?document:null;
@@ -497,6 +569,10 @@ namespace ArcaneDesktop
                     if (i==GoalView.MaxSettleReads) return End(stalled);
                     await Task.Delay(50<<i,token);
                     view=await Read();
+                }
+                if (!scroll && literalLinks!=null) {
+                    if (document==session.Document) literalLinks=null;
+                    else AdvanceLiteral(target);
                 }
                 if (!session.Browser && !view.Scene.Any(n=>n.Id==target.Id && n.Role=="tab" &&
                     n.Name==target.Name && n.Selected==true)) return End("Could not verify the selected tab. Check the window.");

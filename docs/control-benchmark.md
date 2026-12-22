@@ -2,6 +2,35 @@
 
 Arcane Desktop and Cylon ran the same 30 goals on Windows on December 21, 2026. The requests were new for this evaluation. The existing Cylon fixtures and some utility workflows were familiar. After the baseline, these tasks became a development set. The results describe this machine, this model endpoint and these tasks.
 
+## Longer routes and Windows workflows
+
+On December 22, 2026 GPT-6 Luna attempted four new [public documentation routes](https://github.com/steveseguin/cylon/blob/7073f5405bf6b42987431e80a65e1c2e8ae0f8f0/benchmarks/desktop_journeys.py) and two [Windows workflows](https://github.com/steveseguin/cylon/blob/7073f5405bf6b42987431e80a65e1c2e8ae0f8f0/benchmarks/desktop_sequences.py). GraphEdit appeared in earlier tests. The sequence and IExpress wizard case were new. After the first attempts, these six cases became development tests. The table shows completed goals and total model calls. The underlying records include failures.
+
+| Run | Public sites | Calls | Windows | Calls |
+|---|---:|---:|---:|---:|
+| Starting build | [0/4](control-runs/journeys/before-journeys.jsonl) | 19 | [0/2](control-runs/journeys/corrected-sequences.jsonl) | 6 |
+| Observer changes | [4/4](control-runs/journeys/adapter-journeys.jsonl) | 16 | [1/2](control-runs/journeys/adapter-sequences.jsonl) | 6 |
+| Separate click reviews | — | — | [2/2](control-runs/journeys/plans-sequences.jsonl) | 7 |
+| Literal links | [4/4](control-runs/journeys/routes-journeys.jsonl) | 14 | [1/2](control-runs/journeys/routes-sequences.jsonl) | 4 |
+| Final build | [4/4](control-runs/journeys/updated-journeys.jsonl) | 14 | [2/2](control-runs/journeys/updated-sequences.jsonl) | 7 |
+| Same build again | [4/4](control-runs/journeys/repeat-journeys.jsonl) | 14 | [2/2](control-runs/journeys/repeat-sequences.jsonl) | 7 |
+
+**Websites.** The grader checks nine ordered destinations using addresses and rendered text. On the starting build, Qt timed out, wxWidgets followed an extra link, Lua reached the right section but kept scrolling, and GIMP took a wrong turn. Cylon now gives slow documents more time to finish loading and recognizes more visible headings. On both final runs, wxWidgets took one planning call to scroll. Desktop resolved the next two exact link names locally. The other sites took four, four and five calls. These were read-only documentation pages. The tests do not cover signed-in sites.
+
+**Windows.** The harness automatically approved only the expected proposals. A separate UI Automation reader checked each intermediate state. IExpress used four approvals and stopped on the title page with an unsaved draft. GraphEdit used three approvals for Play, Pause and Stop on an empty graph. Human review time is excluded. In the first attempted Windows baseline the grader missed the wizard’s preselected installation option. We corrected the grader and repeated the baseline before changing the product. The table uses that repeat. An intermediate run proposed activating an already selected radio option. Desktop now presents that option as state only.
+
+**What the tests establish.** Both final runs met all 16 checkpoints and stopped with evidence. Two runs on the same tasks cannot establish a general success rate. The [offline tests](../tests/ControlGoalRoutes.cs) separately simulate a toolbar moving a link, a replaced target, a form redraw and a checkbox reverting before or after a second review. Live timings overlap other tests.
+
+On the previous 34 cases, the [Windows checks](control-runs/journeys/regression-windows.jsonl) reached 14/14 target states and confirmed 8/14 in 18 calls. Five results had no visible proof and the category task stalled at the drop area. The [earlier public routes](control-runs/journeys/regression-routes.jsonl), [offline sites](control-runs/journeys/regression-fresh.jsonl) and [outcome checks](control-runs/journeys/regression-outcomes.jsonl) passed 4/4, 8/8 and 8/8 respectively. Seven cases required withholding a success claim.
+
+Use the [setup below](#run-it-again) and the matching Cylon checkout. Append `journeys` or `sequences` after the output path. Use a new file for each run. The first command opens the test screens without calling the model. The second uses the paid endpoint.
+
+```powershell
+.\build\Smoke.exe --control-bench $pack $python $worker build\preflight-journeys.jsonl journeys
+$env:OPENAI_API_KEY | .\build\Smoke.exe --control-bench-luna $pack $python $worker build\journeys.jsonl journeys
+& $python tests\control_report.py docs\control-runs\journeys\repeat-journeys.jsonl build\journeys.jsonl
+```
+
 ## Recovering a stalled goal
 
 The December 22 [goal tests](../tests/ControlGoalLive.cs) used the packaged Cylon observer, a disposable Windows tab control and a local website. In two assisted cases, the test responder returned `none` once to force a planning stop, then simulated the user's selection or clarification. GPT-6 Luna made the remaining planning decisions. On the final run, selecting **Delivery calendar** needed one further call. The window recorded exactly one tab selection. Clarifying which chart to find needed three further calls. The browser scrolled once, followed two links and held **Preview chart** for review. Both cases also passed without a forced stall.

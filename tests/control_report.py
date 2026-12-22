@@ -10,7 +10,7 @@ from statistics import median
 
 BANKS = {"wpf": 6, "forms": 6, "installed": 8, "public": 10}
 WINDOWS = {"wpf": 6, "installed": 8}
-EXTRA = {"fresh": 8, "routes": 4, "outcomes": 8}
+EXTRA = {"fresh": 8, "routes": 4, "outcomes": 8, "journeys": 4, "sequences": 2}
 GRADED = {"fresh", "outcomes"}
 
 
@@ -59,7 +59,7 @@ def load(path):
         stops = ("stalled", "unconfirmed", "rejected") if negative else ("reviewed", "evidence")
         if (r["model"] != "gpt-6-luna" or not 0 <= r["calls"] <= 8
                 or type(negative) is not bool or negative and r["bank"] not in GRADED
-                or not valid_measurements(r, counts == WINDOWS)
+                or not valid_measurements(r, counts == WINDOWS or r["bank"] == "sequences")
                 or not 0 <= r["matched"] <= r["total"]
                 or not 0 <= r["agentMs"] <= r["wallMs"]
                 or r["reached"] and (r["wrong"] or not r["total"] or r["matched"] != r["total"])

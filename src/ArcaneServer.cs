@@ -256,7 +256,7 @@ namespace ArcaneDesktop
             "N arrive to open the FINAL destination when reaching it would finish the task. Desktop will check the new heading or selected tab.\n"+
             "N follow to navigate to an intermediate screen when more steps will be needed. Never activate a row marked follow.\n"+
             "0 down or 0 up only in a direction listed in row 0 if the current target is off screen. "+
-            "History lists completed inputs. Textbox values are hidden even after a verified fill. Never repeat a fill or click. "+
+            "History lists completed inputs. Textbox values are hidden even after a verified fill. Never repeat a fill or click on the same screen. "+
             "Continue with the next requested step or cite the result in a new status or heading.\n"+
             "Normally return just the single move. Only if the user explicitly quotes a sequence of exact link or tab names, "+
             "a scroll or follow can append up to three future stops as 'next LABEL'. Copy each future name verbatim, "+
@@ -273,7 +273,7 @@ namespace ArcaneDesktop
             "For input requiring review, propose a batch of up to six lines, using each row once: N fill VALUE for an empty textbox "+
             "(copy VALUE literally and case-sensitively from the task), N on or N off for checkboxes, N activate for a radio, button "+
             "or another control needing a click. Use N finish instead of N activate when that click would finish the ENTIRE task. "+
-            "Both require approval. Desktop checks the result. Only the last step may activate or finish. Never combine these with follow, scroll or done. "+
+            "Both require approval. Desktop checks the result. In a batch with edits, only the last step may activate or finish. Never combine these with follow, scroll or done. "+
             "If the entire task ends with filling fields or setting checkboxes and needs NO click afterward, add a final line containing only "+
             "finish after the edits. Example: 2 on\nfinish\n"+
             "Never invent controls, values or outcomes. No other text.";
@@ -313,7 +313,7 @@ namespace ArcaneDesktop
 
         // Reuse only the connection. The planner has no access to chat history,
         // session headers, tools, user generation settings or the target itself.
-        internal async Task<string> PlanControlsAsync(string task,string controls,CancellationToken token,string[] history=null,bool paired=false)
+        internal async Task<string> PlanControlsAsync(string task,string controls,CancellationToken token,string[] history=null,bool paired=false,bool window=false)
         {
             token.ThrowIfCancellationRequested();
             if (UsesKeeper || string.IsNullOrWhiteSpace(Model))
@@ -328,6 +328,13 @@ namespace ArcaneDesktop
                     if (rows==null || rows.Length==0 || rows.Any(r=>!(r is object[])))
                         throw new InvalidDataException();
                     var instructions=history==null ? ControlInstructions : paired ? PairInstructions : GoalInstructions(task,rows);
+                    if (window && history!=null && !paired) instructions+=
+                        "\nFor Windows only, you can propose a sequence of two or three separate clicks when all are already visible. "+
+                        "Use one N activate line per button or radio. Only the last can use N finish. Each click gets a new review. "+
+                        "Never combine a click sequence with edits. If a later control is missing, propose just the current step. "+
+                        "A Next button can advance again on a different wizard page. "+
+                        "Leave an already selected radio alone. Use the next button if that selection is what the user wants. "+
+                        "Use N done for a disabled playback button only when its verified state completes the entire request.";
                     if (rows.Any(r=>r is object[] row && row.Length>1 && (Equals(row[1],"dropdown") || Equals(row[1],"option"))))
                         instructions+="\nUse activate on a dropdown to open it, then wait for the next screen. "+
                             "Use activate on an option labeled Field (Choice) to select that choice directly. "+
