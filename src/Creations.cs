@@ -171,10 +171,11 @@ namespace ArcaneDesktop
         internal string SaveAnswer(string folder,string answer,string ext,string request=null) =>
             SaveAnswer(folder,answer,ext,request,out _);
 
-        internal string SaveAnswer(string folder,string answer,string ext,string request,out bool unchanged)
+        internal string SaveAnswer(string folder,string answer,string ext,string request,out bool unchanged,
+            bool freshBrowserData=false,string previousPage=null)
         {
             if (ext!=".txt" && ext!=".html" && ext!=".scad") throw new IOException("Choose a document, web page or 3D design.");
-            return SaveVersion(folder,answer,ext,request,false,out unchanged);
+            return SaveVersion(folder,answer,ext,request,false,out unchanged,freshBrowserData,previousPage);
         }
 
         internal string SaveScript(string folder,string answer,string ext,string request) =>
@@ -186,7 +187,8 @@ namespace ArcaneDesktop
             return SaveVersion(folder,answer,ext.ToLowerInvariant(),request,true,out unchanged);
         }
 
-        string SaveVersion(string folder,string answer,string ext,string request,bool script,out bool unchanged)
+        string SaveVersion(string folder,string answer,string ext,string request,bool script,out bool unchanged,
+            bool freshBrowserData=false,string previousPage=null)
         {
             var source = Source(answer,ext);
             if (string.IsNullOrWhiteSpace(source)) throw new IOException("I couldn't find a complete file in that reply. Try asking for a shorter version.");
@@ -206,8 +208,17 @@ namespace ArcaneDesktop
             string title = script && latest!=null && Intent(request,null)!=ext ?
                 Regex.Replace(Path.GetFileNameWithoutExtension(latest),@" \(\d+\)$","") : AnswerTitle(source,ext,request);
             if (ext==".html") {
-                var page = previous==null ? null : Encoding.UTF8.GetString(previous);
-                source = Preview(source,CreationPreview.ProjectId(page));
+                // A project copy can still reference an older version after the
+                // original has started a separate set of browser data.
+                byte[] basis=freshBrowserData ? null : previous;
+                if (!freshBrowserData && previousPage!=null && previousPage!=latest) {
+                    basis=null;
+                    if (Path.GetDirectoryName(previousPage)==folder) {
+                        try { basis=Read(previousPage,Attachment.MaxBytes); }
+                        catch (FileNotFoundException) { }
+                    }
+                }
+                source=Preview(source,basis==null ? null : CreationPreview.ProjectId(Encoding.UTF8.GetString(basis)));
             }
             var bytes = Encoding.UTF8.GetBytes(source);
             unchanged = previous!=null && previous.SequenceEqual(bytes);

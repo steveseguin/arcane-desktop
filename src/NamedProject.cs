@@ -41,6 +41,25 @@ namespace ArcaneDesktop
             public string FileStatus {get;set;}
             public bool Building {get;set;}
             public string Sources {get;set;}
+            public string WebSources {get;set;}
+            public bool FreshBrowserData {get;set;}
+        }
+
+        // Identify the selected snapshots locally, independent of import order,
+        // question-specific excerpts and available model context.
+        internal string SelectedSourcesId()
+        {
+            using (var hash=SHA256.Create())
+            using (var data=new MemoryStream()) {
+                using (var writer=new BinaryWriter(data,Encoding.UTF8,true)) {
+                    foreach (var source in Sources.Where(s=>s.Selected).OrderBy(s=>s.Name,StringComparer.Ordinal)) {
+                        writer.Write(source.Name);
+                        writer.Write(source.Text);
+                    }
+                }
+                data.Position=0;
+                return Convert.ToBase64String(hash.ComputeHash(data));
+            }
         }
 
         internal void Capture(List<Turn> chat,string text,string format)
@@ -49,14 +68,16 @@ namespace ArcaneDesktop
                 t.Files.Count>0 || t.Raw || t.Calls.Count>0).Any())
                 throw new InvalidOperationException("Use a text chat without media, raw prompts or tools for this project.");
             Messages=chat.Select(t=>new Message {Text=t.Text,File=t.Creation,Format=t.CreationFormat,
-                Repair=t.RepairMode,Building=t.Building,Notice=t.Notice,FileStatus=t.FileStatus,Sources=t.Sources}).ToList();
+                Repair=t.RepairMode,Building=t.Building,Notice=t.Notice,FileStatus=t.FileStatus,Sources=t.Sources,
+                WebSources=t.WebSources,FreshBrowserData=t.FreshBrowserData}).ToList();
             Draft=text;
             Format=format;
         }
 
         internal List<Turn> Restore() => Messages.Select((m,i)=>new Turn(i%2==0?"user":"assistant",m.Text){
             Creation=m.File,CreationFormat=m.Format,RepairMode=m.Repair,Building=m.Building,
-            Notice=m.Notice,FileStatus=m.FileStatus,Sources=m.Sources}).ToList();
+            Notice=m.Notice,FileStatus=m.FileStatus,Sources=m.Sources,
+            WebSources=m.WebSources,FreshBrowserData=m.FreshBrowserData}).ToList();
 
         internal void Validate()
         {

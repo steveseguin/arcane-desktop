@@ -12,6 +12,8 @@ namespace ArcaneDesktop
         internal readonly string Role;
         internal string Text, Reasoning = "", Notice, ToolId, Metrics, Creation;
         internal string CreationFormat, FileStatus, RepairMode, Sources;
+        internal string WebSources;
+        internal bool FreshBrowserData;
         internal int ReplyBudget, OutputTokens, HitReplyLimit, FileRetryLimit;
         internal int ShortenedExchanges;
         internal bool Raw, Building, Spoken, ReadOnce;

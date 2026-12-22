@@ -16,7 +16,11 @@ These features are available in Windows builds from source. A project keeps one 
 1. Open the project name above the message box. Add a spreadsheet and a document describing a target. Put stable requirements in **Instructions**, for example “Show both the total and the difference from the target.”
 2. Choose a model. Ask “Compare Monday and Tuesday to the goal. Give the source file and cell references.” Review the source text and the destination. Check the model’s citations against **View**.
 3. Choose **Make → Web page or app**. Ask for an offline dashboard with both numbers. [Preview and check](creations.md#repair-a-web-app) a server result before saving.
-4. Reopen the project. Import a newer spreadsheet with the same displayed name. Check the **replace** label and the new values. Ask the model to recalculate using the current spreadsheet. Saving the revision preserves earlier files.
+4. Reopen the project. Import a newer spreadsheet with the same displayed name. Check the **replace** label and the new values. Ask the model to recalculate using the current spreadsheet. Check the format below the message box. If you saved a report in between, “Update the dashboard with the latest spreadsheet” selects the web app. **Make** lets you choose the format explicitly.
+
+When the selected documents change, **Start this version with fresh browser data** is checked in the web app review. Leave it checked to prevent a previous visit’s saved values from overriding the new figures. Clear it to keep sharing browser data, for example when adding instructions to an existing task tracker. Desktop also offers this choice for pages that lack a record of their previous sources. Earlier files and their data stay intact when you start fresh.
+
+Edits using the same selected documents normally share browser data. A completed reply in a named project stays available for review and saving after you disconnect or restart Desktop.
 
 ![Reviewing the files and instructions in an existing project](projects-import.png)
 

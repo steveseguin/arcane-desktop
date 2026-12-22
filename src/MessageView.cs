@@ -114,8 +114,9 @@ namespace ArcaneDesktop
                     RenderMarkdown(panel, turn.Text);
                 }
                 OfferFile(panel,turn);
-                if (turn.Sources!=null)
-                    panel.Children.Add(new TextBlock { Text="Project · "+turn.Sources,FontSize=12,Foreground=Brush("Muted"),
+                if (turn.Sources!=null || turn.FreshBrowserData)
+                    panel.Children.Add(new TextBlock { Text="Project"+(turn.Sources==null ? "" : " · "+turn.Sources)+
+                        (turn.FreshBrowserData ? " · Separate browser data" : ""),FontSize=12,Foreground=Brush("Muted"),
                         TextWrapping=TextWrapping.Wrap, Margin=new Thickness(2,6,0,0) });
                 bool last = History.LastOrDefault() == turn;
                 if (turn.ShortenedExchanges>0 && (last || advanced))

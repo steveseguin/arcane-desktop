@@ -99,10 +99,13 @@ namespace ArcaneDesktop
                     return;
                 }
                 Attempt(()=>{
-                    var file=creations.SaveAnswer(Folder(History),suggestion,".html",null,out bool unchanged);
+                    bool fresh=turn.Creation==null && turn.FreshBrowserData;
+                    var file=creations.SaveAnswer(Folder(History),suggestion,".html",null,out bool unchanged,fresh,
+                        LastWebPage(History)?.Creation);
                     if (unchanged) { Notice("The latest file already has this fix.",true); return; }
                     History.Add(new Turn("user","Apply the reviewed local fix to the web page."));
-                    History.Add(new Turn("assistant",suggestion){Creation=file,CreationFormat=".html",Building=true});
+                    History.Add(new Turn("assistant",suggestion){Creation=file,CreationFormat=".html",Building=true,
+                        WebSources=turn.WebSources,FreshBrowserData=fresh});
                     FinishReview(History.Count-1);
                     Recents();
                     Redraw();

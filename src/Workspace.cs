@@ -136,10 +136,12 @@ namespace ArcaneDesktop
         {
             internal string Destination,Instructions,Material,Summary,Request,Previous;
             internal bool IncludePrevious=true,AllowOmit;
+            internal string WebSources;
+            internal bool OfferFreshData,FreshBrowserData;
         }
         internal Func<ProjectRequestReview,bool> ReviewProject;
 
-        ProjectRequestReview PrepareProject(string prompt,Turn retry,string repairMode)
+        ProjectRequestReview PrepareProject(string prompt,Turn retry,string repairMode,bool webPage)
         {
             bool editLines=repairMode==EditLines;
             var view=new ProjectRequestReview {
@@ -157,6 +159,20 @@ namespace ArcaneDesktop
             int context=FileContext>0 ? FileContext : ServerContext>0 ? ServerContext : DefaultServerContext;
             int budget=(int)Math.Min(32000,Math.Max(400L,(long)context*6/5 - prompt.Length - view.Instructions.Length));
             view.Material=editLines ? "" : ProjectExcerpts.Select(workspace.Sources,prompt,budget,out view.Summary);
+            if (webPage) {
+                var savedPage=LastWebPage(past);
+                if (view.Material.Length!=0) {
+                    view.WebSources=workspace.SelectedSourcesId();
+                    // Existing browser state can silently replace new spreadsheet values.
+                    view.OfferFreshData=view.FreshBrowserData=savedPage!=null && savedPage.WebSources!=view.WebSources;
+                } else {
+                    // A line edit of an unsaved page must keep the pending choice.
+                    var prior=past.LastOrDefault();
+                    var basis=prior!=null && UnsavedPage(prior)!=null ? prior : savedPage;
+                    view.WebSources=basis?.WebSources;
+                    view.FreshBrowserData=basis?.Creation==null && basis?.FreshBrowserData==true;
+                }
+            }
             if ((server!=null || view.Material.Length>0) && !ReviewProject(view)) return null;
             return view;
         }
@@ -189,6 +205,14 @@ namespace ArcaneDesktop
                 include.Unchecked+=(_,e)=>review.IncludePrevious=false;
                 include.Checked+=(_,e)=>review.IncludePrevious=true;
                 panel.Children.Add(include);
+            }
+            if (review.OfferFreshData) {
+                var fresh=new CheckBox {Name="FreshBrowserData",Content="Start this version with fresh browser data",
+                    IsChecked=review.FreshBrowserData,Margin=new Thickness(0,6,0,0)};
+                fresh.Unchecked+=(_,e)=>review.FreshBrowserData=false;
+                fresh.Checked+=(_,e)=>review.FreshBrowserData=true;
+                panel.Children.Add(fresh);
+                AppHint(panel,"Saved browser values can override the new sources. Earlier versions keep their data. Uncheck to share that data with this version.");
             }
             Section("Message",review.Request,true);
             Section("System prompt",Options.SystemPrompt);

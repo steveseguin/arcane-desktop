@@ -573,7 +573,9 @@ namespace ArcaneDesktop
                     return;
                 }
                 try {
-                    projectInput=PrepareProject(prompt,retry,repairMode);
+                    var format=retry!=null ? retry.CreationFormat : makeFormat ?? Creations.Intent(prompt,CurrentFile(History));
+                    projectInput=PrepareProject(prompt,retry,repairMode,!spoken && (fromComposer || retry!=null) &&
+                        (repairMode!=null || format==".html"));
                     if (projectInput==null) return;
                 } catch (Exception ex) { Notice(ex.Message); return; }
                 allowApps=false;
@@ -673,9 +675,11 @@ namespace ArcaneDesktop
                     turns=new[] { new Turn("user",brief),
                         new Turn("assistant",WebEdits.Numbered(source,scope)),new Turn("user",question.Text+WebEdits.Guide) };
                 } else if (create != null) {
-                    bool revisingPage=create==".html" && (CurrentFile(History)?.EndsWith(".html",StringComparison.OrdinalIgnoreCase)==true ||
+                    bool revisingPage=create==".html" && (LastWebPage(turns)!=null ||
                         (turns.Length>=2 && UnsavedPage(turns[turns.Length-2])!=null));
-                    turns[turns.Length-1] = new Turn("user",question.Text + Creations.Guide(create,revisingPage));
+                    bool fresh=create==".html" && projectInput?.FreshBrowserData==true;
+                    turns[turns.Length-1] = new Turn("user",question.Text + Creations.Guide(create,revisingPage && !fresh) +
+                        (fresh ? " Start from the current reference data. Earlier versions may contain outdated values." : ""));
                 }
                 if (server == null && !external.CanBeCanceled && question != null && Options.Structured && !Options.Raw)
                     turns[turns.Length-1] = Options.ForLocalChat(turns[turns.Length-1]);
@@ -683,7 +687,8 @@ namespace ArcaneDesktop
                     turns[turns.Length-1]=new Turn("user",projectInput.Material+"\nRequest\n"+turns[turns.Length-1].Text);
                 Redraw();
                 reply = new Turn("assistant", "") { Raw = Options.Raw, Spoken=spoken, CreationFormat=create, RepairMode=question?.RepairMode,
-                    Building=create==".html" || create==".scad", Sources=projectInput?.Summary };
+                    Building=create==".html" || create==".scad", Sources=projectInput?.Summary,
+                    WebSources=projectInput?.WebSources,FreshBrowserData=projectInput?.FreshBrowserData==true };
                 reply.ReadOnce=appData!=null && !spoken && AppStep.ReadAloud(prompt);
                 History.Add(reply);
                 update = AddMessage(reply, true);

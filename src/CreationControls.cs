@@ -19,6 +19,8 @@ namespace ArcaneDesktop
         bool LocalChat => server == null && PlainChat;
         bool InGallery => Get<DockPanel>("GalleryPage").Visibility == Visibility.Visible;
         static string CurrentFile(IEnumerable<Turn> chat) => chat.LastOrDefault(t => t.Creation != null)?.Creation;
+        static Turn LastWebPage(IEnumerable<Turn> chat) => chat.LastOrDefault(t =>
+            t.Creation?.EndsWith(".html",StringComparison.OrdinalIgnoreCase)==true);
         static string Folder(IEnumerable<Turn> chat) => Path.GetDirectoryName(CurrentFile(chat));
         string ChatName(List<Turn> chat)
         {
@@ -227,7 +229,8 @@ namespace ArcaneDesktop
                 string request=index>0 && History[index-1].Role=="user" ? History[index-1].Text : null;
                 bool unchanged;
                 reply.Creation=script ? creations.SaveScript(Folder(History),reply.Text,ext,request,out unchanged) :
-                    creations.SaveAnswer(Folder(History),reply.Text,ext,request,out unchanged);
+                    creations.SaveAnswer(Folder(History),reply.Text,ext,request,out unchanged,reply.FreshBrowserData,
+                        ext==".html" ? LastWebPage(History.Take(index))?.Creation : null);
                 if (reply.RepairMode!=null && ext==".html") FinishReview(index);
                 reply.FileStatus=unchanged ? "No changes. Kept the existing file." : null;
                 Recents();

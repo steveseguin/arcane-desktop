@@ -41,14 +41,20 @@ namespace ArcaneDesktop
                 }
                 if (Regex.IsMatch(subject,@"\b(?:desktop|windows|native|android|ios) (?:app|application|tool)\b")) return null;
                 if (Regex.IsMatch(subject,@"\b(?:3d|openscad|scad)\b")) return ".scad";
-                if (Regex.IsMatch(subject,@"\b(?:web ?app|website|web site|site|(?:web|landing|home) ?page|html|svg|app|application|tool|calculator|timer|stopwatch|tracker|quiz|game|calendar|illustration|poster|invitation|drawing|picture|chart)\b") ||
+                if (Regex.IsMatch(subject,@"\b(?:web ?app|website|web site|site|(?:web|landing|home) ?page|html|svg|app|application|tool|calculator|timer|stopwatch|tracker|dashboard|quiz|game|calendar|illustration|poster|invitation|drawing|picture|chart)\b") ||
                     (Regex.IsMatch(subject,@"\bto[- ]?do list\b") && Regex.IsMatch(body,@"\b(?:interactive|remembers?|saves?|persist(?:s|ent)?)\b")))
                     return ".html";
                 if (Regex.IsMatch(subject,@"\b(?:document|letter|poem|story|checklist|recipe|shopping list|packing list|note|to[- ]?do list)\b"))
                     return ".txt";
             }
             if (current != null && Regex.IsMatch(first,Ask + @"(?:add|remove|change|update|revise|edit|replace|rewrite|make it|make the|give it|turn it)\b")) {
+                // The last file can be a summary of the web app the user wants to edit.
+                // Match the direct object only. Leave longer phrases to the current format.
+                var target=Regex.Match(first,Ask+@"(?:change|update|revise|edit|replace|rewrite) (?:(?:the|my|our|this|that) )?"+
+                    @"(?:(?<web>dashboard|web ?app|web ?site|web ?page)|(?<doc>document|summary|report|letter|note))"+
+                    @"(?=$|[.,!?:;]| (?:with|using|from|to|for|by|based on|so|and|about)\b)");
                 string ext = Path.GetExtension(current).ToLowerInvariant();
+                if (target.Success && (ext==".txt" || ext==".html")) return target.Groups["web"].Success ? ".html" : ".txt";
                 if (ext == ".html" || ext == ".scad" || ext == ".txt" || IsScript(ext)) return ext;
             }
             return null;
@@ -85,7 +91,8 @@ namespace ArcaneDesktop
                 " on its own line and end with ``` on its own line. Include no other text." +
                 (ext==".bat" ? " Target Windows cmd.exe. Check that commands and arithmetic are valid in cmd.exe." : "");
             string instruction = ext == ".html" ? "Return only one short complete standalone HTML page, from <!doctype html> through </html>. " +
-                "Inline all styles and scripts. Bind each action once. Persist data only when requested. Use localStorage, " +
+                "Inline all styles and scripts. Bind each action once. " +
+                "Keep state in memory unless persistence is requested or already present. If persisting, use localStorage, " +
                 "check for missing values before converting them, and recalculate the display after restoring state. " +
                 (revision ? "Keep the previous page’s exact storage keys and data format. Load existing records before writing anything. " : "") +
                 "Use inline messages for feedback. " +
@@ -173,7 +180,11 @@ namespace ArcaneDesktop
             if (start.Success) {
                 string topic = Regex.Replace(prompt.Substring(start.Length),@"^(?:an?|the|my) ","",IgnoreCase);
                 if (IsScript(ext)) topic = ScriptTitle(topic);
-                else if (ext==".txt") topic = Regex.Replace(topic,@"^.*?\b(?:about|on|for) ","",IgnoreCase);
+                else if (ext==".txt") {
+                    topic=Regex.Split(topic,@"[.!?;](?: |$)")[0];
+                    var report=Regex.Match(topic,@"^(?:\d+[- ]words? )?(?:plain(?: text)? )?(.+? (?:summary|report|brief)) for (?:my|our|the) ",IgnoreCase);
+                    topic=report.Success ? report.Groups[1].Value : Regex.Replace(topic,@"^.*?\b(?:about|on|for) ","",IgnoreCase);
+                }
                 if (topic.Length>0) return char.ToUpperInvariant(topic[0])+topic.Substring(1);
             }
             return IsScript(ext) ? ScriptLanguage(ext)+" script" : ext==".txt" ? "My document" : "My creation";

@@ -4,7 +4,7 @@ This is a preview candidate you can [build from source](../README.md#build). The
 
 ## Try a project
 
-Start with **Ask about files**. Choose a spreadsheet and a short brief. Check the extracted text and ask the model to compare the figures with your target. Choose **Make → Web page or app** to turn the answer into a dashboard. Reopen the [project](projects.md) with a different model, replace the spreadsheet and ask for an update.
+Start with **Ask about files**. Choose a spreadsheet and a short brief. Check the extracted text and ask the model to compare the figures with your target. Choose **Make → Web page or app** to turn the answer into a dashboard. Reopen the [project](projects.md) with a different model, replace the spreadsheet and ask for an update. Review whether the new dashboard should start fresh or share the earlier version’s browser data.
 
 - **Help me choose** suggests a starting point based on the task and your setup. You can also use the offline starters without loading a model.
 - [Import documents or folders](project-documents.md) as text snapshots. Office files use saved values. PDFs need a searchable text layer and the Windows PDF filter. Review excerpts before sending. Line numbers refer to the extracted text.

@@ -13,6 +13,7 @@ internal static partial class Smoke
 {
     static async Task WorkspaceTests()
     {
+        await ProjectBrowserData();
         var root=Directory.CreateDirectory(Path.GetFullPath("build/workspaces-"+Guid.NewGuid())).FullName;
         var prefs=new Preferences(Path.Combine(root,"settings.txt"),@"Software\ArcaneNoInstallTest"){
             CreationsRoot=Path.Combine(root,"files")
@@ -158,11 +159,13 @@ internal static partial class Smoke
             Check(chat.ActiveProject.Id!=another && store.Load(chat.ActiveProject.Id).Draft=="Draft needs recovery" &&
                 store.Load(another).Name=="Other window","save a recovery copy after another instance updates the project");
             var pending=chat.CreateWorkspace("Pending summary");
-            var remote=new ArcaneServer("http://127.0.0.1:8098",new Fixture {Answer="Weekly summary"});
+            var remote=new ArcaneServer("http://127.0.0.1:8098",new Fixture {
+                Answer="The team shipped 513 units. That is 113 units over the weekly target."
+            });
             await remote.Connect(CancellationToken.None);
             chat.SwitchServer(remote);
             chat.ReviewProject=review=>true;
-            chat.Prompt.Text="Summarize the week.";
+            chat.Prompt.Text="Write a 20-word plain dispatch summary for our manager with the latest total. No code.";
             chat.ChooseFormat(".txt");
             await chat.Send();
             chat.SwitchServer(null);
@@ -172,7 +175,7 @@ internal static partial class Smoke
             chat=new ChatWindow(prefs);
             chat.OpenWorkspace(pending);
             CreationAction(chat,"SaveCreation").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(chat.History.Last().Creation?.EndsWith(".txt")==true &&
+            Check(Path.GetFileName(chat.History.Last().Creation)=="Dispatch summary.txt" &&
                 store.Load(pending).Messages.Last().File==chat.History.Last().Creation,
                 "after restart save the pending document without reconnecting");
             var sources=new[]{
@@ -184,6 +187,109 @@ internal static partial class Smoke
             Check(label.Contains("2 of 2") && label.Contains("excerpts") && extract.Contains("231") &&
                 extract.Contains("445") && !extract.Contains("999") && extract.Contains("lines 2"),
                 "excerpt budget favors matching lines from each selected document");
+        } finally {
+            chat.Window.Close();
+            Directory.Delete(root,true);
+        }
+    }
+
+    static async Task ProjectBrowserData()
+    {
+        var root=Directory.CreateDirectory(Path.GetFullPath("build/web-sources-"+Guid.NewGuid())).FullName;
+        var prefs=new Preferences(Path.Combine(root,"settings.txt"),@"Software\ArcaneNoInstallTest"){
+            CreationsRoot=Path.Combine(root,"files")
+        };
+        var files=new Creations(prefs.CreationsRoot);
+        var chat=new ChatWindow(prefs);
+        var fixture=new Fixture();
+        async Task Connect()
+        {
+            var remote=new ArcaneServer("http://127.0.0.1:8098",fixture);
+            await remote.Connect(CancellationToken.None);
+            chat.SwitchServer(remote);
+        }
+        void Import(int units)
+        {
+            var docs=new ProjectDocuments.Result();
+            docs.Files.Add(new ProjectDocuments.Document("units.csv","North,"+units));
+            var dialog=chat.SourceDialog(docs);
+            ((Button)LogicalTreeHelper.FindLogicalNode(dialog,"SaveSources")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        async Task Generate(int units,string label,bool changed,bool share=false)
+        {
+            ChatWindow.ProjectRequestReview input=null;
+            chat.ReviewProject=review=>{
+                input=review;
+                var window=chat.ProjectReviewWindow(review,()=>{});
+                var choice=LogicalTreeHelper.FindLogicalNode(window,"FreshBrowserData") as CheckBox;
+                if (changed) Snapshot(window,"projects-data-review",610,550);
+                if (share && choice!=null) choice.IsChecked=false;
+                window.Close();
+                return true;
+            };
+            fixture.Answer="<html><title>North</title><body><p>"+label+"</p><button id='units'></button>"+
+                "<script>const b=document.getElementById('units'); b.textContent=localStorage.getItem('count')||'"+units+
+                "'; b.onclick=()=>localStorage.setItem('count',b.textContent=+b.textContent+1)</script></body></html>";
+            chat.ChooseFormat(null);
+            chat.Prompt.Text=(chat.History.Count==0 ? "Make a dashboard from the current file. " :
+                "Update the dashboard with the latest spreadsheet. ")+label;
+            Check(((TextBlock)chat.Window.FindName("Privacy")).Text.Contains("Web app"),
+                "Auto previews a dashboard as a web app for "+label);
+            await chat.Send();
+            Check(input!=null && input.OfferFreshData==changed && input.FreshBrowserData==(changed && !share) &&
+                input.WebSources!=null && !fixture.Request.Contains(input.WebSources) &&
+                chat.History.Last().WebSources==input.WebSources && CreationAction(chat,"SaveCreation")!=null,
+                "review browser data locally for "+label);
+        }
+        string Save(string suffix)
+        {
+            CreationAction(chat,"SaveCreation").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var path=files.Resolve(chat.History.Last().Creation);
+            File.Copy(path,"build/project-"+suffix+".html",true);
+            return CreationPreview.ProjectId(File.ReadAllText(path));
+        }
+        try {
+            var id=chat.CreateWorkspace("Weekly shipments");
+            await Connect();
+            Import(112);
+            await Generate(112,"Original",false);
+            var first=Save("first");
+            chat.SaveProjectCopy("Previous week");
+            var copyId=chat.ActiveProject.Id;
+            chat.OpenWorkspace(id);
+            chat.ReviewProject=review=>true;
+            chat.ChooseFormat(".txt");
+            chat.Prompt.Text="Write a note about our results";
+            fixture.Answer="The dispatch summary.";
+            await chat.Send();
+            CreationAction(chat,"SaveCreation").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(chat.History.Last().Creation.EndsWith(".txt") &&
+                Creations.Intent("Update the dashboard summary","Dispatch.txt")==".txt" &&
+                Creations.Intent("Update the summary with this week's figures","Dispatch.html")==".txt" &&
+                Creations.Intent("Write a story about a dashboard",null)==".txt" &&
+                Creations.Intent("Make it green","Dispatch.py")==".py",
+                "a note after a dashboard stays a document and generic edits follow the latest file");
+            Import(193);
+            await Generate(193,"New figures",true);
+            Check(!fixture.Request.Contains("exact storage keys"),"fresh data does not instruct the model to restore old values");
+            chat.SwitchServer(null);
+            chat.Window.Close();
+            chat=new ChatWindow(prefs);
+            chat.OpenWorkspace(id);
+            var revised=Save("revised");
+            Check(first!=null && revised!=null && first!=revised,"fresh data choice survives restart and preserves the first version");
+            await Connect();
+            Import(193);
+            await Generate(193,"New layout",false);
+            Check(Save("layout")==revised && fixture.Request.Contains("exact storage keys"),
+                "identical reimport and presentation edits retain browser data");
+            Import(211);
+            await Generate(211,"Keep counters",true,true);
+            Check(Save("shared")==revised,"a user can keep existing data across changed inputs");
+            chat.OpenWorkspace(copyId);
+            await Generate(112,"Older project copy",false);
+            Check(Save("copy")==first,"edits in a project copy inherit its own page even if a different version is newer");
+            chat.SwitchServer(null);
         } finally {
             chat.Window.Close();
             Directory.Delete(root,true);

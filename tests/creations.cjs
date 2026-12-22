@@ -341,9 +341,28 @@ async function run(engine) {
     const button = page.frameLocator('iframe').getByRole('button')
     await button.click()
     assert.equal(await button.textContent(),'Played')
+    // Saved by the project UI tests. Exercise all versions in one
+    // browser profile so an accidental old storage key changes the answer.
+    const units = page.frameLocator('iframe').locator('#units')
+    async function project(version, expected, increment=false) {
+      await load('project-'+version)
+      assert.equal(await units.textContent(),String(expected),version)
+      if (!increment) return
+      await units.click()
+      await page.waitForFunction(value=>{
+        const prefix='arcane:'+document.documentElement.dataset.arcaneProject+':'
+        return Object.keys(localStorage).some(k=>k.startsWith(prefix) && new Map(JSON.parse(localStorage[k])).get('count')===value)
+      },String(expected+1))
+    }
+    await project('first',112,true)
+    await project('revised',193,true)
+    await project('layout',194)
+    await project('shared',194)
+    await project('copy',113)
+    await project('first',113)
     await checkPreview(page)
     assert.deepEqual(errors,[])
-    console.log('PASS',engine.name(),'offline game, calendar edits and print, tray rotation, STL geometry and generated page')
+    console.log('PASS',engine.name(),'offline game, calendar edits and print, tray rotation, STL geometry, generated page and project storage across revisions')
   } finally {
     await browser.close()
   }
