@@ -117,18 +117,20 @@ namespace ArcaneDesktop
     {
         internal string Message,Evidence,EvidenceRole,Confirmation;
         internal NavigationPlan Review;
+        internal GoalRecovery Recovery;
         internal IReadOnlyList<ObservedControl> Scene;
         internal int Actions,Calls;
     }
 
     // One press approves bounded navigation and its label previews for this
     // target only. Never execute an ordinary planner response in this loop.
-    internal sealed class ControlGoal
+    internal sealed partial class ControlGoal
     {
         internal const int MaxMoves=6,MaxCalls=8,MaxSeconds=90;
         readonly Stopwatch age=Stopwatch.StartNew();
         readonly ObservationSession session;
-        readonly string task,origin;
+        readonly string origin;
+        string task;
         readonly List<string> history=new List<string>();
         readonly HashSet<string> visited=new HashSet<string>(StringComparer.Ordinal);
         readonly Queue<string> route=new Queue<string>();
@@ -161,7 +163,7 @@ namespace ArcaneDesktop
         }
 
         internal TimeSpan Remaining => TimeSpan.FromSeconds(MaxSeconds)-age.Elapsed;
-        internal bool CanResume => held!=null && !held.Expired && calls<MaxCalls && !Expired;
+        internal bool CanResume => held!=null && !held.Expired && calls<MaxCalls && !Expired && !paused;
         bool Expired => Remaining<=TimeSpan.Zero;
 
         // Cancelling a pipe exchange would close the temporary browser. Pause
@@ -169,6 +171,7 @@ namespace ArcaneDesktop
         internal void Pause()
         {
             paused=true;
+            pendingRecovery=null;
             planning?.Cancel();
         }
 
@@ -208,6 +211,7 @@ namespace ArcaneDesktop
 
         GoalResult End(string message,ObservedControl evidence=null,NavigationPlan review=null,string confirmation=null)
         {
+            pendingRecovery=null;
             held=review;
             return new GoalResult {Message=message,Evidence=evidence?.Name,EvidenceRole=evidence?.Role,
                 Review=review,Scene=view.Scene,Actions=actions,Calls=calls,
@@ -228,12 +232,12 @@ namespace ArcaneDesktop
         {
             if (!CanResume || plan!=held) throw new InvalidOperationException("Goal review expired.");
             held=null;
-            token.ThrowIfCancellationRequested();
-            verify();
+            CheckGoal(verify,token);
             var expected=clicks==null ? null : view.Choices.Local(clicks[clickIndex]);
             if (expected==null || plan.Steps.Count!=1 || plan.Steps[0].Operation!="activate" ||
                 expected.Steps[0].Target!=plan.Steps[0].Target) clicks=null;
             var before=view;
+            var beforeScreen=ScreenKey();
             var layer=session.Layer;
             lastToggle=null;
             var result=await plan.RunAsync(session,verify,token,()=>paused || Expired);
@@ -241,6 +245,7 @@ namespace ArcaneDesktop
             view=new GoalView(result.Scene,session);
             document=session.Document;
             if (result.Completed!=plan.Steps.Count) return End(result.Message);
+            foreach (var step in plan.Steps) reviewed.Add(ControlKey(beforeScreen,step.Target));
             effect=result.Effect;
             if (paused || Expired) return End("Goal paused or expired. Check the result.");
             if (effect?.Blocked==true) return End(result.Message);
@@ -287,7 +292,7 @@ namespace ArcaneDesktop
         {
             const RegexOptions english=RegexOptions.IgnoreCase|RegexOptions.CultureInvariant;
             string goal=Regex.Replace(request.Trim(),@"[.!?]\s+leave (?:the |my )?[\w -]+ alone[.!?]?$","",english);
-            return !Regex.IsMatch(goal,@"[;,&]|[.!?]\s*\S|\b(and|then|also|apply|save|submit|send|click|press|before|after|"+
+            return !Regex.IsMatch(goal,@"[;,&—]|[.!?]\s*\S|\b(and|then|also|apply|save|submit|send|click|press|before|after|"+
                 @"both|all|every|each|plus)\b|\s+(open|choose|select|set)\b",english);
         }
 
@@ -298,20 +303,22 @@ namespace ArcaneDesktop
             view.Choices.Match(lastToggle)!=null && !view.Waiting &&
             !view.Scene.Any(n=>n.Role=="alert" || ActivationEffect.Negative(n));
 
+        void CheckGoal(Action verify,CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            session.Closed.ThrowIfCancellationRequested();
+            verify();
+            if (connection.Model!=modelId || connection.UsesKeeper) throw new InvalidOperationException();
+        }
+
         async Task<GoalResult> Continue(Action verify,Action<string> progress,CancellationToken token,
-            bool justRead=false)
+            bool justRead=false,string firstMove=null)
         {
             const string boundary="The target changed. Review the new screen before sharing more labels.";
             const string limit="Goal limit reached. Check the screen before continuing.";
             const string stalled="No clear progress. Check the screen or refine the goal.";
             const string pause="Paused. Check the screen before starting again.";
-            void Check()
-            {
-                token.ThrowIfCancellationRequested();
-                session.Closed.ThrowIfCancellationRequested();
-                verify();
-                if (connection.Model!=modelId || connection.UsesKeeper) throw new InvalidOperationException();
-            }
+            void Check() => CheckGoal(verify,token);
             async Task<GoalView> Read()
             {
                 Check();
@@ -357,7 +364,9 @@ namespace ArcaneDesktop
                 }
                 string reply;
                 int next=route.Count==0 ? 0 : view.FindStop(route.Dequeue());
-                if (next>0) reply=next+" follow";
+                bool picked=firstMove!=null;
+                if (picked) { reply=firstMove; firstMove=null; }
+                else if (next>0) reply=next+" follow";
                 else {
                     route.Clear();
                     calls++;
@@ -379,8 +388,7 @@ namespace ArcaneDesktop
                 }
                 Check();
                 if (Expired) return End(limit);
-                if (reply=="wait") {
-                    if (++waits>2) return End(stalled);
+                if (reply=="wait" && ++waits<=2) {
                     await Task.Delay(250,token);
                     history.Add("Waited for content");
                     continue;
@@ -388,36 +396,36 @@ namespace ArcaneDesktop
                 // The model can be much slower than the page. Bind its row
                 // numbers again and discard a stale decision, even a claim of success.
                 previous=view;
-                view=await Read();
+                if (!picked) view=await Read(); // A user's pick was just rebound by RecoverAsync.
                 if (session.Origin!=origin || session.Document!=document) return End(boundary);
                 if (paused) return End(pause);
                 if (effect?.Conflict(view.Scene)==true) return End("The target reported a problem. Check the result.");
                 if (!previous.Same(view)) {
                     route.Clear();
-                    if (++recoveries>2) return End(stalled);
+                    if (++recoveries>2) return Stall(stalled);
                     history.Add("Controls changed during planning. Discarded the old answer.");
                     continue;
                 }
                 if (reply==null) {
-                    if (correctedRoute) return End(stalled);
+                    if (correctedRoute) return Stall(stalled);
                     correctedRoute=true;
                     history.Add("No move made. Future labels did not match the task. Return only one current move without next lines.");
                     continue;
                 }
-                if (reply=="none") return End(stalled);
+                if (reply=="none" || reply=="wait") return Stall(stalled);
                 if (Expired) return End(limit);
                 var match=Regex.Match(reply,@"\A([1-9][0-9]{0,2}) (follow|arrive|done)\z");
                 bool scroll=session.Browser && (reply=="0 down" || reply=="0 up");
                 if (scroll && !session.ScrollDirections.Contains(reply.Substring(2))) {
                     route.Clear();
-                    if (++recoveries>2) return End(stalled);
+                    if (++recoveries>2) return Stall(stalled);
                     history.Add("Scroll unavailable. Use only the current rows.");
                     continue;
                 }
                 ObservedControl target=null;
                 if (match.Success) {
                     target=view.Row(int.Parse(match.Groups[1].Value));
-                    if (target==null) return End(stalled);
+                    if (target==null) return Stall(stalled);
                     if (match.Groups[2].Value=="done") {
                         if (VerifiedToggle(target))
                             return End("Verified “"+target.Name+"” is "+(target.Checked=="true"?"on.":"off."),target,confirmation:"values");
@@ -427,12 +435,12 @@ namespace ArcaneDesktop
                     if (GoalView.NeedsReview(session,target)) {
                         route.Clear();
                         var proposed=view.Choices.Suggestion(target);
-                        return proposed==null ? End(stalled) : End("This click requires review.",review:proposed);
+                        return proposed==null || RepeatedReview(proposed) ? Stall(stalled) : End("This click requires review.",review:proposed);
                     }
-                    if (!target.Follow) return End("That control requires review. Choose a single plan.");
+                    if (!target.Follow) return Stall("That control requires review. Choose a single plan.");
                 } else if (!scroll) {
                     var plan=view.Choices.Parse(task,reply,goal:true);
-                    if (plan==null || plan.Steps.Any(s=>s.ScrollScene!=null)) return End(stalled);
+                    if (plan==null || plan.Steps.Any(s=>s.ScrollScene!=null) || RepeatedReview(plan)) return Stall(stalled);
                     return End("Review required. Automatic navigation paused.",review:plan);
                 }
 
@@ -440,7 +448,7 @@ namespace ArcaneDesktop
                 // Follow and arrive dispatch the same input. Changing the
                 // proposed stopping condition cannot authorize a repeat.
                 string move=scroll ? reply : match.Groups[1].Value+" follow";
-                if (!visited.Add(view.Labels+"\n"+move)) return End("Repeated route detected. Stopped before another input.");
+                if (!visited.Add(view.Labels+"\n"+move)) return Stall("Repeated route detected. Stopped before another input.");
                 string action=scroll ? "Scroll "+reply.Substring(2) : "Follow "+target.Role+" “"+target.Name+"”";
                 progress((actions+1)+" of "+MaxMoves+" moves · "+action);
                 Check();

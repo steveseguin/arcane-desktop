@@ -48,7 +48,13 @@ The model receives your task and up to 100 eligible control names, roles and sta
 
 In a single Windows app, try “Select East loading dock”, “Click Play preview” or “Check Captions then turn off Audio”. When the entire request matches unique control names in the preview, Desktop can send it straight to review without contacting the model. **Local command** identifies that path. Check the exact controls before approving. A different request or an ambiguous name may still go to the connected model.
 
-Desktop can scroll the main document, follow eligible same-origin links in the same tab or select tabs in the chosen Windows app. It checks each new screen and can resolve a sequence of names from your request locally. A changed screen invalidates a pending answer. The model can try again from the current controls. A repeated route, uncertain outcome, change of site or lost target ends the run. If the model says it’s finished, Desktop looks for the heading, status or selected tab it identified and shows you that evidence.
+Desktop can scroll the main document, follow eligible same-origin links in the same tab or select tabs in the chosen Windows app. It checks each new screen and can resolve a sequence of names from your request locally. A changed screen invalidates a pending answer. The model can try again from the current controls. An uncertain outcome, change of site or lost target ends the run. If the model says it’s finished, Desktop looks for the heading, status or selected tab it identified and shows you that evidence.
+
+If the model gets stuck or tries to repeat a route, **Goal stalled** can offer help for one window or browser tab. Check the goal, last step and current labels. The clock keeps running.
+
+- Choose a step from the list. Cylon can put a likely match first. Nothing is selected for you. Confirm a link, tab or scroll to navigate and continue. For a button or checkbox, **Review step** opens the usual approval screen.
+- Or add a detail such as “Use the Warehouse stock report” and choose **Send detail and continue**. This sends the clarified goal, previous steps and current screen labels to the connected model. Choosing a step leaves unsent text out.
+- Choose **End goal** to return to planning. Reading controls again also ends the offer. If the controls change while you decide, Desktop drops the choice and asks you to check the target. A change to plain text outside the preview can still allow a clarification.
 
 If you want Desktop to take a specific route, quote the exact link names in order. When the model marks a final destination, Desktop can save a model call by matching the selected tab or a new, unique heading to the link you followed. Check the displayed evidence. A matching heading alone cannot verify that a form submitted or a setting changed.
 
@@ -114,7 +120,7 @@ From a Windows test build, run `build\Smoke.exe --navigate <path-to-ArcaneObserv
 
 The optional `--navigate-luna` variant takes the same observer path and a single key line through redirected standard input. It contacts OpenAI to check model availability and sends five synthetic planning requests to GPT-6 Luna. Normal tests never use this mode. The live test checks the expected labels and proposed steps before granting any input.
 
-For continuous navigation, run `build\Smoke.exe --goal <path-to-ArcaneObserver.exe>` with a v4 pack. The tests check real tab selection, scrolling and two successive links, holding a button for review, pausing, resuming and a redirect to another loopback origin. The optional `--goal-luna` variant uses the same key input as above for the synthetic tab and website tasks. The redirect and Apps dialog tests always use a local test responder.
+For continuous navigation, run `build\Smoke.exe --goal <path-to-ArcaneObserver.exe>` with a v4 pack. The tests check real tab selection, scrolling and two successive links, holding a button for review, pausing, resuming and a redirect to another loopback origin. The optional `--goal-luna` variant uses the same key input as above for the synthetic tab and website tasks. Two additional trials use a scripted first stall, followed by a tab choice or a clarification. In the Luna variant, the model handles the remaining planning. The redirect and Apps dialog tests always use a local test responder.
 
 Use `--pair` for two-target navigation and `--visual` for the Apps dialog with an unnamed button. Both use the same observer path and disposable targets. The [two-app checks](control-benchmark.md#two-app-checks) describe the optional `--pair-luna` and `--visual-luna` runs.
 

@@ -2,6 +2,14 @@
 
 Arcane Desktop and Cylon ran the same 30 goals on Windows on December 21, 2026. The requests were new for this evaluation. The existing Cylon fixtures and some utility workflows were familiar. After the baseline, these tasks became a development set. The results describe this machine, this model endpoint and these tasks.
 
+## Recovering a stalled goal
+
+The December 22 [goal tests](../tests/ControlGoalLive.cs) used the packaged Cylon observer, a disposable Windows tab control and a local website. In two assisted cases, the test responder returned `none` once to force a planning stop, then simulated the user's selection or clarification. GPT-6 Luna made the remaining planning decisions. On the final run, selecting **Delivery calendar** needed one further call. The window recorded exactly one tab selection. Clarifying which chart to find needed three further calls. The browser scrolled once, followed two links and held **Preview chart** for review. Both cases also passed without a forced stall.
+
+The [recovery tests](../tests/ControlGoalRecoveryTests.cs) cover a page change in a wizard, repeat prevention, changed controls, hidden text, model changes, cancellation and the shared call budget. The Apps dialog test uses a local responder to exercise the chooser, discard, clarification and final review. Neither the seeded cases nor the simulated user choices contribute to the scores below.
+
+The separate regression run gave no help when planning stalled. The [Windows group](control-runs/recovery/checked-windows.jsonl) reached 14/14 target states and confirmed 8/14 in 17 calls. Five clicks lacked visible confirmation and the category task stalled. The [outcome cases](control-runs/recovery/checked-outcomes.jsonl) passed 8/8, the [offline sites](control-runs/recovery/checked-fresh.jsonl) passed 8/8 and the [public routes](control-runs/recovery/checked-routes.jsonl) passed 4/4. Seven browser cases required withholding a success claim. Across these 34 familiar cases the grader recorded no wrong actions or unsupported claims. The tests overlapped other local work, so these timings serve as diagnostics.
+
 ## Windows confirmations and local plans
 
 On December 22, 2026 we repeated the 14 Windows tasks using the existing six [WPF fixtures](../tests/ControlWorkflows.cs) and [eight installed apps](https://github.com/steveseguin/cylon/blob/238c0949a65c48f1490e2413445b25232c63c914/benchmarks/desktop_installed.py). The task list, label filters, Cylon v4 observer, approval checks and independent graders stayed unchanged. Every approved plan resumed the goal. These are development cases. Earlier attempts and stalls are included below.

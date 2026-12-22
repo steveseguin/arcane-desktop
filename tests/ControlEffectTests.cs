@@ -25,7 +25,7 @@ internal static class ControlEffectTests
     {
         foreach (string mode in new[]{"check","choice","duplicate","busy","new preview","retained","revert","replaced",
             "late alert","wrong layer","multi","all","old check","transport","rollback","status bar","play click",
-            "play intermediate","offline","loading clears","no receipt","two sentences","early finish","preserve"}) {
+            "play intermediate","offline","loading clears","no receipt","two sentences","early finish","preserve","expand goal"}) {
             int sent=0,reads=0,after=0;
             bool play=mode=="transport" || mode=="rollback" || mode.StartsWith("play ");
             bool button=mode=="status bar" || mode=="no receipt";
@@ -36,7 +36,7 @@ internal static class ControlEffectTests
             string label=play?"Play preview":choice?"North":"Show details";
             var handler=new Planner {First=mode=="old check"?"1 done":mode=="play intermediate"?"1 activate":
                 play || button?"1 finish":mode=="early finish"?"1 on\nfinish":"1 on",
-                Second=button || mode=="play intermediate"?"none":"1 done"};
+                Second=button || mode=="play intermediate" || mode=="expand goal"?"none":"1 done"};
             Task<string> Exchange(string line,CancellationToken cancel)
             {
                 var request=Json.Map(Json.Read(line));
@@ -71,7 +71,7 @@ internal static class ControlEffectTests
                         if (mode=="busy" || mode=="loading clears" && reads==1) nodes.Add(new {id=2,role="status",name="Loading"});
                         if (mode=="offline") nodes.Add(new {id=2,role="status",name="Working offline"});
                     }
-                    return Reply(new {origin="",document="doc",revision=reads,nodes,
+                    return Reply(new {origin="",document="doc",revision=mode=="expand goal"?sent:reads,nodes,
                         layer=mode=="wrong layer" && after>1?"dialog":"window"});
                 }
                 bool edit=!choice && !play && !button;
@@ -105,6 +105,12 @@ internal static class ControlEffectTests
                     }
                     Check(result.Review!=null && handler.Calls==(local?0:1),"review before action "+mode);
                     result=await goal.RunReviewedAsync(result.Review,()=>{},_=>{},token);
+                    if (mode=="expand goal") {
+                        Check(result.Recovery?.Options.Count==0 && sent==1,"cannot pick an already verified option");
+                        handler.Second="1 done";
+                        result=await goal.RecoverAsync(result.Recovery,null,"Then save changes",()=>{},_=>{},token);
+                        Check(result.Evidence==null && handler.Calls==3,"old checkbox receipt cannot finish a new request");
+                    }
                     bool success=local && mode!="no receipt" || mode=="retained" || mode=="preserve" || mode=="transport";
                     Check(sent==1 && result.Review==null && (result.Evidence!=null)==success,"state "+mode);
                     if (local) Check(handler.Calls==0,"local command used model");

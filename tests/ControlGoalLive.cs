@@ -19,6 +19,7 @@ using System.Windows.Interop;
 internal static class ControlGoalLive
 {
     const string Web="Scroll down to Reports directory. Open it, follow Warehouse stock, then press Preview chart.";
+    const string ShortWeb="Find the requested chart.";
     const string Native="Select the Delivery calendar tab. Stop when that tab is selected.";
     const string Redirect="Open the Team directory and find Office hours.";
     const string Api="https://api.openai.com/v1";
@@ -33,6 +34,7 @@ internal static class ControlGoalLive
     {
         readonly bool live;
         internal int Calls;
+        internal bool SeedStall;
         internal long Milliseconds;
         internal bool Live => live;
         internal Planner(bool live) : base(new HttpClientHandler {
@@ -51,7 +53,8 @@ internal static class ControlGoalLive
             var content=Json.Str(messages[1],"content");
             var data=Json.Map(Json.Read(content));
             string task=Json.Str(data,"task");
-            Require((task==Web || task==Native || (!live && task==Redirect)) && data.ContainsKey("history") &&
+            Require((task==Web || task==Native || task==ShortWeb+" — "+Web ||
+                (SeedStall && task==ShortWeb) || (!live && task==Redirect)) && data.ContainsKey("history") &&
                 !content.Contains("127.0.0.1") && !content.Contains("Outside scope") && !content.Contains("Window fixture") &&
                 !content.Contains("Hidden draft"),
                 "Unexpected goal context. Stopped before forwarding.");
@@ -60,6 +63,12 @@ internal static class ControlGoalLive
                 "Sales forecast","Warehouse stock","Order history","Stock levels","Filter","Preview chart","Team directory"};
             Require(rows.All(row=>row.Length>=3 && names.Contains(row[2] as string)),
                 "Unexpected fixture label. Stopped before forwarding.");
+            // Force exactly one planning dead end locally. All subsequent
+            // decisions in the live variant come from the connected model.
+            if (SeedStall) {
+                SeedStall=false;
+                return ControlNavigatorModel.Reply(ControlNavigatorModel.Answer("none"));
+            }
             if (live) {
                 var clock=Stopwatch.StartNew();
                 try { return await base.SendAsync(request,token); }
@@ -101,6 +110,7 @@ internal static class ControlGoalLive
                 else model.Model="offline";
                 await ExactSelection(observer,model,handler);
                 await WindowGoal(observer,model,handler);
+                await WindowGoal(observer,model,handler,help:true);
                 await Site(observer,model,handler);
                 await GoalDialog(observer);
             }
@@ -137,7 +147,7 @@ internal static class ControlGoalLive
     }
 
     static async Task Exercise(string observer,ArcaneServer model,Planner handler,string task,
-        WindowView window=null,string url=null)
+        WindowView window=null,string url=null,bool help=false)
     {
         var args=window==null ? new[]{"--browser"} : window.ObservationArguments();
         var pipe=new ObservationPipe(observer,args.Concat(new[]{"--guide"}).ToArray());
@@ -145,7 +155,7 @@ internal static class ControlGoalLive
         Task<string> Exchange(string line,CancellationToken cancel)
         {
             string op=Json.Str(Json.Read(line),"op");
-            if (op!="hello" && op!="scene" && op!="read") {
+            if (op!="hello" && op!="scene" && op!="read" && op!="suggest") {
                 inputs.Add(op);
                 Require(op=="follow" || op=="scroll","Unexpected automatic input.");
             }
@@ -167,13 +177,21 @@ internal static class ControlGoalLive
                 if (task==Web) Require(!scene.Any(n=>n.Name=="Reports directory"),"Expected a link below the fold.");
                 if (task==Native) Require(scene.Any(n=>n.Name=="Delivery calendar" && n.Role=="tab" && n.Follow),
                     "UI Automation did not expose an eligible unselected tab.");
-                var goal=new ControlGoal(task,session,scene);
+                handler.SeedStall=help;
+                var goal=new ControlGoal(help && task==Web?ShortWeb:task,session,scene);
                 int calls=handler.Calls;
                 long ms=handler.Milliseconds;
                 var watch=Stopwatch.StartNew();
                 var result=await goal.RunAsync(model,Verify,message=>Console.WriteLine("  "+message.Replace("\n"," · ")),token);
-                Console.WriteLine("Goal {0}: {1} model calls, {2} actions, {3:F1} ms overall, {4} ms awaiting remote headers",
-                    task==Native?"tab":task==Web?"reports":"redirect",handler.Calls-calls,inputs.Count,
+                if (help) {
+                    Require(inputs.Count==0 && result.Calls==1 && result.Recovery!=null,"Missing seeded stall.");
+                    var options=await goal.RankAsync(result.Recovery,token);
+                    var pick=task==Native ? options.Single(o=>o.Target?.Name=="Delivery calendar") : null;
+                    result=await goal.RecoverAsync(result.Recovery,pick,task==Web?Web:null,Verify,_=>{},token);
+                    Console.Write("Seeded stall + "+(task==Web?"clarification":"tab pick")+" · ");
+                }
+                Console.WriteLine("Goal {0} · model calls after any seed {1}, actions {2}, {3:F1} ms overall, {4} ms awaiting remote headers",
+                    task==Native?"tab":task==Web?"reports":"redirect",handler.Calls-calls-(help?1:0),inputs.Count,
                     watch.Elapsed.TotalMilliseconds,handler.Milliseconds-ms);
                 Require(result.Calls==handler.Calls-calls,"Unexpected model call count.");
                 if (task==Native) {
@@ -181,7 +199,7 @@ internal static class ControlGoalLive
                         result.Evidence=="Delivery calendar" && result.Scene.Any(n=>n.Name=="Delivery calendar" && n.Selected==true),
                         "Tab selection was not verified. "+result.Message);
                 } else if (task==Web) {
-                    Require(handler.Live || result.Calls==2,"The scripted route should use only two model calls.");
+                    Require(handler.Live || result.Calls==(help?3:2),"The scripted route should use only two model calls.");
                     Require(inputs.SequenceEqual(new[]{"scroll","follow","follow"}) && result.Actions==3 &&
                         result.Scene.Any(n=>n.Role=="heading" && n.Name=="Stock levels") &&
                         result.Review?.Steps.Count==1 && result.Review.Steps[0].Operation=="activate" &&
@@ -215,7 +233,11 @@ internal static class ControlGoalLive
                 await Task.Delay(Timeout.Infinite,token);
             }
             string answer;
-            if (Calls==2) answer=Row("Workspace name")+" fill Studio\n"+Row("Live captions")+" on\n"+Row("Save settings")+" activate";
+            if (Calls<=3) answer="none";
+            else if (Calls==4) {
+                Require(Json.Str(payload,"task").EndsWith(" — Use the bottom button"),"Missing clarification.");
+                answer=Row("Workspace name")+" fill Studio\n"+Row("Live captions")+" on\n"+Row("Save settings")+" activate";
+            }
             else {
                 Require(((object[])Json.Get(payload,"history")).Length==3,"Missing approved step history.");
                 answer=Row("Saved")+" done";
@@ -266,14 +288,31 @@ internal static class ControlGoalLive
             Require(feedback.Text.Contains("Paused") && handler.Calls==1,"Pause must leave the site available.");
             panel.IsExpanded=true;
             await Click("StartGoal");
-            Require(Find<Button>("ResumeGoal").IsVisible && handler.Calls==2 &&
+            var list=Find<ListBox>("GoalChoices");
+            Require(list?.IsVisible==true && list.SelectedItem==null && !Find<Button>("ChooseGoalStep").IsEnabled &&
+                !Find<Button>("ClarifyGoal").IsEnabled && handler.Calls==2,"Stall must wait for an explicit choice.");
+            list.SelectedItem=list.Items.Cast<GoalOption>().Single(o=>o.Target?.Name=="Save settings");
+            Find<TextBox>("GoalDetail").Text="Draft only";
+            await Click("ChooseGoalStep");
+            Require(Find<Button>("ResumeGoal").IsVisible && handler.Calls==2 && Find<ListBox>("GoalChoices")==null &&
+                Find<TextBlock>("NavigationPlan").Text.Contains("Save settings"),"A choice must only propose the button.");
+            await Click("DiscardNavigation");
+            panel.IsExpanded=true;
+            await Click("StartGoal");
+            var detail=Find<TextBox>("GoalDetail");
+            Require(detail.Text=="" && handler.Calls==3,"Unsent detail leaked to another goal.");
+            detail.Text="password";
+            Require(!Find<Button>("ClarifyGoal").IsEnabled,"Sensitive detail must not be sent.");
+            detail.Text="Use the bottom button";
+            await Click("ClarifyGoal");
+            Require(Find<Button>("ResumeGoal").IsVisible && handler.Calls==4 && Find<TextBox>("GoalDetail")==null &&
                 Find<TextBlock>("NavigationPlan").Text.Contains("Save settings"),"Missing input review.");
             await Click("ResumeGoal");
-            Require(feedback.Text.Contains("Saved") && handler.Calls==3 &&
+            Require(feedback.Text.Contains("Saved") && handler.Calls==5 &&
                 !Find<Button>("ResumeGoal").IsVisible,"Review did not resume through visible evidence.");
             await Click("StopInspector");
             Require(Find<Button>("StartGoal")==null && enable.IsChecked==false,"Approval was retained.");
-            Console.WriteLine("PASS goal UI requires opt-in, pauses during planning and resumes after review through Saved");
+            Console.WriteLine("PASS goal UI opt-in, pause, Cylon choices, held button, discard, clarification, review and Saved");
         } finally {
             dialog.Close();
             await chat.ObserverShutdown;
@@ -283,7 +322,7 @@ internal static class ControlGoalLive
         }
     }
 
-    static async Task WindowGoal(string observer,ArcaneServer model,Planner handler)
+    static async Task WindowGoal(string observer,ArcaneServer model,Planner handler,bool help=false)
     {
         var tabs=new TabControl {Items={new TabItem {Header="Overview"},new TabItem {Header="Delivery calendar"},
             new TabItem {Header="Locations"}},SelectedIndex=0};
@@ -296,7 +335,7 @@ internal static class ControlGoalLive
             tabs.SelectionChanged+=(_,e)=>events.Add(tabs.SelectedIndex);
             window.PreviewKeyDown+=(_,e)=>events.Add(-1);
             window.PreviewMouseDown+=(_,e)=>events.Add(-1);
-            await Exercise(observer,model,handler,Native,new WindowView(new WindowInteropHelper(window).Handle,window.Title));
+            await Exercise(observer,model,handler,Native,new WindowView(new WindowInteropHelper(window).Handle,window.Title),help:help);
             Require(events.SequenceEqual(new[]{1}) && tabs.SelectedIndex==1,"Unexpected native events.");
             Console.WriteLine("PASS WPF observed one targeted tab selection and no keyboard or pointer events");
         } finally { window.Close(); }
@@ -358,6 +397,7 @@ internal static class ControlGoalLive
             var serving=Serve();
             try {
                 await Exercise(observer,model,handler,Web,url:root+path+"hub");
+                await Exercise(observer,model,handler,Web,url:root+path+"hub",help:true);
                 var offline=new Planner(false);
                 using (var local=new ArcaneServer(Api,offline,compatible:true){Model="offline"})
                     await Exercise(observer,local,offline,Redirect,url:root+path+"team");
@@ -366,6 +406,7 @@ internal static class ControlGoalLive
                 await serving;
             }
             Require(requests.SequenceEqual(new[]{root+path+"hub",root+path+"reports",root+path+"warehouse",
+                root+path+"hub",root+path+"reports",root+path+"warehouse",
                 root+path+"team",root+path+"directory",other+path+"hours"}),"Unexpected page, repeated action or button click.");
             Console.WriteLine("PASS browser route, held preview and no model call after cross-origin redirect");
         }

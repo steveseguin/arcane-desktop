@@ -31,6 +31,9 @@ namespace ArcaneDesktop
             readonly TextBox goalLabels;
             readonly Button startGoal;
             ControlGoal continuation;
+            GoalRecovery recovery;
+            TextBlock countdown;
+            readonly StackPanel assistance=new StackPanel();
             IReadOnlyList<ObservedControl> displayed;
             readonly ObservationSession session;
             readonly string windowLabel;
@@ -125,6 +128,7 @@ namespace ArcaneDesktop
                         };
                     }
                 } else chat.AppHint(compose,"For natural language planning, connect a model without ctxkeeper before opening Apps.");
+                Body.Children.Add(assistance);
                 Body.Children.Add(review);
                 summary=chat.AppHint(review,"");
                 summary.Name="NavigationPlan";
@@ -143,7 +147,12 @@ namespace ArcaneDesktop
                 chat.AppAction(buttons,"Discard",()=>{ Discard(); task.Focus(); }).Name="DiscardNavigation";
                 feedback=chat.AppHint(Body,"");
                 feedback.Name="NavigationResult";
-                expiry.Tick+=(_,e)=>{ Discard(); Tell("Review expired. Plan again to continue."); };
+                expiry.Tick+=(_,e)=>{
+                    bool helping=recovery!=null;
+                    if (helping && continuation.Remaining>TimeSpan.Zero) { CountDown(); return; }
+                    Discard();
+                    Tell(helping ? "Goal expired. Check the target before starting again." : "Review expired. Plan again to continue.");
+                };
                 task.TextChanged+=(_,e)=>Discard();
                 local.Click+=async (_,e)=>await Plan(false);
                 task.KeyDown+=async (_,e)=>{
@@ -226,20 +235,85 @@ namespace ArcaneDesktop
                     expiry.Start();
                     review.BringIntoView();
                 }
-                async Task Follow(bool continuing) {
+                void CountDown() {
+                    var left=continuation.Remaining;
+                    countdown.Text=Math.Max(0,Math.Ceiling(left.TotalSeconds))+" seconds left in this goal";
+                    expiry.Interval=TimeSpan.FromMilliseconds(Math.Max(1,Math.Min(1000,left.TotalMilliseconds)));
+                }
+                void ShowRecovery(ControlGoal goal,GoalResult result,IEnumerable<GoalOption> options) {
+                    if (goal.Remaining<=TimeSpan.Zero) { Tell("Goal expired. Check the target."); return; }
+                    var ticket=result.Recovery;
+                    recovery=ticket;
+                    continuation=goal;
+                    compose.Visibility=Visibility.Collapsed;
+                    assistance.Visibility=Visibility.Visible;
+                    string target=session.Browser ? session.Origin : windowLabel+session.LayerLabel;
+                    chat.AppHint(assistance,"Goal stalled on "+target+"\n"+ticket.TaskText+
+                        (ticket.LastStep==null ? "" : "\nLast step · "+ticket.LastStep)).Foreground=chat.Brush("Ink");
+                    countdown=chat.AppHint(assistance,"");
+                    chat.AppHint(assistance,"Continuing shares your goal, previous steps, labels, states, headings and status with "+
+                        Destination()+". "+(ControlGoal.MaxMoves-result.Actions)+" moves and "+
+                        (ControlGoal.MaxCalls-result.Calls)+" calls left.");
+                    assistance.Children.Add(new Expander {Header="Current labels and states",Content=chat.AppResult(goalLabels.Text)});
+                    if (ticket.Options.Count>0) {
+                        var list=new ListBox {Name="GoalChoices",ItemsSource=options,MaxHeight=100,
+                            Margin=new Thickness(0,6,0,4),IsSynchronizedWithCurrentItem=false};
+                        AutomationProperties.SetName(list,"Choose a next step");
+                        assistance.Children.Add(list);
+                        var choose=chat.AppAction(assistance,"Choose a step");
+                        choose.Name="ChooseGoalStep";
+                        choose.IsEnabled=false;
+                        list.SelectionChanged+=(_,e)=>{
+                            var item=list.SelectedItem as GoalOption;
+                            choose.IsEnabled=item!=null;
+                            choose.Content=item==null ? "Choose a step" : !item.Navigate ? "Review step" :
+                                item.Target==null ? "Scroll and continue" : item.Target.Role=="tab" ?
+                                "Select tab and continue" : "Follow link and continue";
+                        };
+                        choose.Click+=async (_,e)=>{
+                            if (recovery==ticket && list.SelectedItem is GoalOption pick) await Follow(true,pick);
+                        };
+                    }
+                    var hint=chat.AppHint(assistance,"Add a detail to the goal. Leave out passwords, codes and keys.");
+                    var detail=AppField(assistance);
+                    detail.Name="GoalDetail";
+                    AutomationProperties.SetName(detail,"Add a detail to the goal");
+                    var actions=new WrapPanel();
+                    assistance.Children.Add(actions);
+                    var send=chat.AppAction(actions,"Send detail and continue");
+                    send.Name="ClarifyGoal";
+                    send.IsEnabled=false;
+                    detail.TextChanged+=(_,e)=>{
+                        send.IsEnabled=ticket.Extend(detail.Text)!=null;
+                        hint.Text=send.IsEnabled || detail.Text.Length==0 ?
+                            "Add a detail to the goal. Leave out passwords, codes and keys." :
+                            "Use one line, up to 512 characters including the goal. Leave out passwords, codes and keys.";
+                    };
+                    send.Click+=async (_,e)=>{
+                        if (recovery==ticket && send.IsEnabled) await Follow(true,detail:detail.Text);
+                    };
+                    chat.AppAction(actions,"End goal",()=>{ if (recovery==ticket) { Discard(); task.Focus(); } }).Name="EndGoal";
+                    CountDown();
+                    expiry.Start();
+                    assistance.BringIntoView();
+                }
+                async Task Follow(bool continuing,GoalOption pick=null,string detail=null) {
+                    bool helping=pick!=null || detail!=null;
                     if (busy || token.IsCancellationRequested || !session.Guiding || model!=chat.server ||
-                        displayed==null || (continuing ? continuation==null || proposal==null :
-                            proposal!=null || goalPanel?.IsExpanded!=true || !startGoal.IsEnabled)) return;
+                        displayed==null || (continuing ? continuation==null || (helping ? recovery==null : proposal==null) :
+                            proposal!=null || recovery!=null || goalPanel?.IsExpanded!=true || !startGoal.IsEnabled)) return;
                     string request=task.Text.Trim();
                     if (!NavigationChoices.ValidTask(request)) {
                         Tell("Use a single line of up to 512 characters. Leave out passwords, codes and keys.");
                         return;
                     }
-                    if (continuing && !continuation.CanResume) {
+                    if (continuing && (helping ? continuation.Remaining<=TimeSpan.Zero : !continuation.CanResume)) {
                         Discard(); Tell("Goal expired. Check the target before starting again."); return;
                     }
                     var goal=continuing?continuation:new ControlGoal(request,session,displayed);
                     var plan=proposal;
+                    var ticket=recovery;
+                    recovery=null;
                     Discard();
                     goalPanel.IsExpanded=false;
                     Busy(true);
@@ -252,10 +326,13 @@ namespace ArcaneDesktop
                             verify();
                             if (chat.server!=model || task.Text.Trim()!=request) throw new InvalidOperationException();
                         }
-                        Tell(continuing ? "Running reviewed steps…" : "Checking the first screen…");
-                        var result=continuing ? await goal.RunReviewedAsync(plan,VerifyGoal,Tell,token) :
+                        Tell(helping ? "Checking the current screen…" : continuing ? "Running reviewed steps…" : "Checking the first screen…");
+                        var result=helping ? await goal.RecoverAsync(ticket,pick,detail,VerifyGoal,Tell,token) :
+                            continuing ? await goal.RunReviewedAsync(plan,VerifyGoal,Tell,token) :
                             await goal.RunAsync(model,VerifyGoal,Tell,token);
+                        var options=result.Recovery==null ? null : await goal.RankAsync(result.Recovery,token);
                         if (token.IsCancellationRequested) return;
+                        VerifyGoal();
                         Pending=false;
                         publish(result.Scene);
                         string count=result.Actions+" automatic "+(result.Actions==1?"move":"moves")+" · "+
@@ -263,6 +340,8 @@ namespace ArcaneDesktop
                         status.Text=count;
                         if (result.Review!=null) ShowProposal(result.Review,
                             result.Calls==0?"Local command · Review required":"Goal paused for review",timer,goal);
+                        else if (result.Recovery!=null && goal.CanHelp)
+                            ShowRecovery(goal,result,options);
                         else Tell(result.Message+"\n"+count+" · "+timer.Elapsed.TotalSeconds.ToString("0.0")+" s");
                     } catch (Exception) {
                         if (!token.IsCancellationRequested) await stop("Goal interrupted. Check the target before starting again.");
@@ -319,6 +398,11 @@ namespace ArcaneDesktop
 
             internal void Discard()
             {
+                if (recovery!=null) continuation.Pause();
+                recovery=null;
+                countdown=null;
+                assistance.Children.Clear();
+                assistance.Visibility=Visibility.Collapsed;
                 proposal=null;
                 localSteps=null;
                 continuation=null;
@@ -328,6 +412,8 @@ namespace ArcaneDesktop
                 review.Visibility=Visibility.Collapsed;
                 Tell("");
             }
+
+            string Destination() => Regex.Replace(model.Model+" at "+model.Address,@"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]"," ");
 
             internal void Update(IReadOnlyList<ObservedControl> scene)
             {
@@ -348,7 +434,7 @@ namespace ArcaneDesktop
                 labels.Text=choices.Preview;
                 labels.ScrollToHome();
                 ask.IsEnabled=choices.Items.Count>0 || session.Browser;
-                string destination=Regex.Replace(model.Model+" at "+model.Address,@"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]"," ");
+                string destination=Destination();
                 sharing.Text="Your task and "+(choices.Truncated?"the first ":"")+choices.Items.Count+
                     " labels and states"+(session.Browser?" plus a scroll option":"")+" will go to "+destination+
                     ". Labels may contain private text. Review before sending.";

@@ -7,7 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 // No browser, user profile, network or model required.
-internal static class ControlGoalTests
+internal static partial class ControlGoalTests
 {
     const string Goal="Go to Library, select Reports, and open Preview.";
     static void Check(bool ok,string message)
@@ -21,7 +21,11 @@ internal static class ControlGoalTests
         internal readonly List<string> Inputs=new List<string>();
         internal readonly List<string> Payloads=new List<string>();
         internal readonly string Mode;
-        internal int Screen,PostReads;
+        internal int Screen,PostReads,ExtraRevision;
+        internal string Hidden="Private card notes";
+        internal int? Suggestion=32;
+        internal bool StatusOnly,Wizard;
+        internal readonly Queue<string> Answers=new Queue<string>();
         internal string Origin="https://example.org";
         internal ControlGoal Active;
         internal bool Delayed => Mode.StartsWith("arrive loading");
@@ -41,6 +45,7 @@ internal static class ControlGoalTests
             string reply="1 follow";
             if (Delayed) return ControlNavigatorModel.Reply(ControlNavigatorModel.Answer(Payloads.Count==1?"1 arrive":"none"));
             switch (Mode) {
+                case "help": reply=Answers.Count==0?"none":Answers.Dequeue(); break;
                 case "pause": Active.Pause(); break;
                 case "injected": reply="1 follow\n2 activate"; break;
                 case "invented route": reply="1 follow\nnext Invented"; break;
@@ -98,24 +103,29 @@ internal static class ControlGoalTests
                             }});
                     }
                 }
-                string heading=Screen==0?"Home":Screen==1?"Library":"Reports "+Screen;
+                string heading=Screen==0 || StatusOnly?"Home":Screen==1?"Library":"Reports "+Screen;
                 if (Mode=="arrive old") heading="Library";
                 if (Origin!="https://example.org") heading="Outside scope";
                 string link=Mode.StartsWith("arrive") && Mode!="arrive mismatch" && Screen==0 ? "Library" : "Directory "+Screen;
                 if (Mode=="inline route" && Screen==1) link="Reports";
-                string document=Mode=="stale" || Mode=="arrive same" ? "same" : "page"+Screen;
-                return Reply(new {origin=Origin,scroll=new string[0],document,revision=Delayed?PostReads:Screen,nodes=new object[]{
+                if (StatusOnly || Wizard) link="Contents";
+                string document=Mode=="stale" || Mode=="arrive same" || Mode=="help" && Origin=="https://example.org" ? "same" : "page"+Screen;
+                return Reply(new {origin=Origin,scroll=new string[0],document,revision=Delayed?PostReads:Screen+ExtraRevision,nodes=new object[]{
                     new {id=91,role="link",name=link,follow=true},
-                    new {id=32,role="button",name="Preview"},
+                    new {id=32,role="button",name=Wizard?"Next":"Preview"},
                     new {id=21,role="heading",name=heading},
-                    new {id=18,role="status",name="Password hint"},
-                    new {id=41,role="text",name="Private card notes"},
+                    new {id=18,role="status",name=StatusOnly && Screen>0?"Preview available":"Password hint"},
+                    new {id=41,role="text",name=Hidden},
                     new {id=57,role="link",name="Disabled",disabled=true},
                     new {id=58,role="heading",name=Mode=="arrive duplicate" && Screen>0?"Library":"Other heading"}
                 }});
             }
+            if (op=="suggest" && Mode=="help") {
+                Check(!request.ContainsKey("permit") && Json.Str(request,"text")==Goal,"local suggestion");
+                return Reply(new {id=Suggestion});
+            }
             Inputs.Add(op);
-            Check((op=="follow" && Equals(request["id"],91)) || (Mode=="review" && op=="activate" &&
+            Check((op=="follow" && Equals(request["id"],91)) || ((Mode=="review" || Mode=="help") && op=="activate" &&
                 Equals(request["id"],32)),"invalid dispatch");
             if (Mode=="unknown" || Mode=="arrive unknown") return Reply(new {status="unknown"});
             if (Mode=="withheld") return Reply(new {status="withheld"});
@@ -242,6 +252,7 @@ internal static class ControlGoalTests
 
     internal static async Task Run()
     {
+        await Recovery();
         await WindowLayers();
         await DelayedMenu();
         var fixtureView=new Fixture("arrive");
@@ -272,6 +283,15 @@ internal static class ControlGoalTests
                     var goal=fixture.Active=new ControlGoal(Goal,session,scene);
                     if (mode=="preview changed") fixture.Screen++;
                     var result=await goal.RunAsync(model,()=>{},_=>{},token);
+                    if (new[]{"limit","unknown","withheld","stuck","pause","redirect","redirect while planning",
+                        "arrive loading stuck","arrive unknown","arrive redirect","arrive loading changed",
+                        "arrive loading redirect","preview changed","invented"}.Contains(mode))
+                        Check(result.Recovery==null && !goal.CanHelp,"terminal stop cannot resume "+mode);
+                    if (mode=="wrong role")
+                        Check(result.Recovery?.Options.Single(o=>!o.Navigate).Target.Name=="Preview" && result.Review==null,
+                            "mistaken follow offers a choice without proposing an input");
+                    if (mode=="cycle")
+                        Check(result.Recovery!=null && result.Recovery.Options.All(o=>!o.Navigate),"repeated move cannot be picked");
                     if (mode=="review") {
                         Check(result.Review!=null && goal.CanResume && fixture.Inputs.Count==0,"approval required");
                         var approved=result.Review;
