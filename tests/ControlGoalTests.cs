@@ -1,0 +1,148 @@
+using ArcaneDesktop;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+
+// No browser, user profile, network or model required.
+internal static class ControlGoalTests
+{
+    const string Goal="Go to Library, select Reports, and open Preview.";
+    static void Check(bool ok,string message)
+    {
+        if (!ok) throw new InvalidOperationException("Goal: "+message);
+    }
+
+    sealed class Fixture : HttpMessageHandler
+    {
+        internal readonly ObservationSession Session;
+        internal readonly List<string> Inputs=new List<string>();
+        internal readonly List<string> Payloads=new List<string>();
+        internal readonly string Mode;
+        internal int Screen;
+        internal string Origin="https://example.org";
+        internal ControlGoal Active;
+
+        internal Fixture(string mode)
+        {
+            Mode=mode;
+            Session=new ObservationSession("browser",Wire,()=>Task.CompletedTask);
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+        {
+            var body=await request.Content.ReadAsStringAsync();
+            var messages=(object[])Json.Get(Json.Read(body),"messages");
+            string payload=Json.Str(messages[1],"content");
+            Payloads.Add(payload);
+            string reply="1 follow";
+            switch (Mode) {
+                case "pause": Active.Pause(); break;
+                case "injected": reply="1 follow\n2 activate"; break;
+                case "invented route": reply="1 follow\nnext Invented"; break;
+                case "review hint": reply=Payloads.Count==1?"1 follow\nnext Preview":"2 activate"; break;
+                case "bad scroll": reply=Payloads.Count==1?"0 down":"3 done"; break;
+                case "wrong role": reply="2 follow"; break;
+                case "unsupported": reply="4 follow"; break;
+                case "invented": reply="2 done"; break;
+                case "stale": if (Payloads.Count==1) Screen=1; else reply="3 done"; break;
+                case "redirect while planning": Origin="https://elsewhere.test"; Screen++; break;
+                case "review": reply=Payloads.Count==1?"2 activate":"3 done"; break;
+                case "wait": reply="wait"; break;
+                case "continued": if (Screen==2) reply="3 done"; break;
+            }
+            return ControlNavigatorModel.Reply(ControlNavigatorModel.Answer(reply));
+        }
+
+        Task<string> Wire(string line,CancellationToken token)
+        {
+            var request=Json.Map(Json.Read(line));
+            string op=Json.Str(request,"op");
+            var requestId=request["requestId"];
+            Task<string> Reply(object result) => Task.FromResult(Json.Write(new {requestId,result}));
+            if (op=="hello") return Reply(new {kind="browser",version=4,
+                operations=new[]{"scene","read","apply","activate","suggest","scroll","follow"}});
+            if (op=="scene") {
+                string heading=Screen==0?"Home":Screen==1?"Library":"Reports "+Screen;
+                if (Origin!="https://example.org") heading="Outside scope";
+                return Reply(new {origin=Origin,scroll=new string[0],document=Mode=="stale"?"same":"page"+Screen,revision=Screen,nodes=new object[]{
+                    new {id=91,role="link",name="Directory "+Screen,follow=true},
+                    new {id=32,role="button",name="Preview"},
+                    new {id=21,role="heading",name=heading},
+                    new {id=18,role="status",name="Password hint"},
+                    new {id=41,role="text",name="Private card notes"},
+                    new {id=57,role="link",name="Disabled",disabled=true}
+                }});
+            }
+            Inputs.Add(op);
+            Check((op=="follow" && Equals(request["id"],91)) || (Mode=="review" && op=="activate" &&
+                Equals(request["id"],32)),"invalid dispatch");
+            if (Mode=="unknown") return Reply(new {status="unknown"});
+            if (Mode=="withheld") return Reply(new {status="withheld"});
+            foreach (string prefix in new[]{@"Local\ArcanePrepare-",@"Local\ArcaneAssist-"}) {
+                using (var gate=EventWaitHandle.OpenExisting(prefix+Json.Str(request,"permit")))
+                    Check(gate.WaitOne(0) && !gate.WaitOne(0),"one use per grant");
+            }
+            if (Mode!="stuck") Screen=Mode=="cycle" ? 1-Screen : Screen+1;
+            if (Mode=="redirect") Origin="https://elsewhere.test";
+            return Reply(new {status="dispatched"});
+        }
+    }
+
+    internal static async Task Run()
+    {
+        foreach (string mode in new[]{"continued","review","pause","redirect","redirect while planning","stale","unknown",
+            "withheld","stuck","cycle","limit","wrong role","unsupported","invented","injected","preview changed","wait",
+            "invented route","review hint","bad scroll"}) {
+            var fixture=new Fixture(mode);
+            using (var model=new ArcaneServer("http://127.0.0.1",fixture,true){Model="fixture",Session="old chat"}) {
+                var session=fixture.Session;
+                var token=CancellationToken.None;
+                try {
+                    await session.StartGuideAsync(token);
+                    var scene=await session.SceneAsync(token);
+                    var goal=fixture.Active=new ControlGoal(Goal,session,scene);
+                    if (mode=="preview changed") fixture.Screen++;
+                    var result=await goal.RunAsync(model,()=>{},_=>{},token);
+                    if (mode=="review") {
+                        Check(result.Review!=null && goal.CanResume && fixture.Inputs.Count==0,"approval required");
+                        var approved=result.Review;
+                        result=await goal.RunReviewedAsync(approved,()=>{},_=>{},token);
+                        Check(fixture.Inputs.SequenceEqual(new[]{"activate"}) && result.Evidence=="Library","review and resume");
+                        try {
+                            await goal.RunReviewedAsync(approved,()=>{},_=>{},token);
+                            throw new Exception("replayed review");
+                        } catch (InvalidOperationException) { Check(fixture.Inputs.Count==1,"no repeated review"); }
+                    } else if (mode=="continued") {
+                        Check(result.Actions==2 && result.Evidence=="Reports 2" && result.Calls==3 &&
+                            fixture.Payloads[2].Contains("Directory 0") && fixture.Payloads[2].Contains("Directory 1"),
+                            "goal and bounded history survive document changes");
+                    } else if (mode=="stale") {
+                        Check(result.Evidence=="Library" && result.Calls==2 && fixture.Inputs.Count==0,"discard stale move and replan");
+                    } else if (mode=="review hint") {
+                        Check(result.Review?.Steps[0].Target.Name=="Preview" && result.Calls==2 &&
+                            fixture.Inputs.SequenceEqual(new[]{"follow"}),"a route hint cannot click a button");
+                    } else if (mode=="bad scroll") {
+                        Check(result.Calls==2 && result.Evidence=="Home" && fixture.Inputs.Count==0,
+                            "no input at an unavailable scroll edge");
+                    } else {
+                        int expected=mode=="limit"?ControlGoal.MaxMoves:mode=="cycle"?2:
+                            new[]{"redirect","withheld","unknown","stuck"}.Contains(mode)?1:0;
+                        Check(fixture.Inputs.Count==expected && result.Evidence==null && result.Review==null,"stop boundary "+mode);
+                        if (mode.StartsWith("redirect") || mode=="pause") Check(result.Calls==1,"no additional call "+mode);
+                        if (mode=="preview changed") Check(result.Calls==0,"preview changed before sharing");
+                        if (mode=="wait") Check(result.Calls==3,"bounded wait");
+                    }
+                    Check(result.Calls==fixture.Payloads.Count && result.Calls<=ControlGoal.MaxCalls &&
+                        fixture.Payloads.All(p=>Json.Str(Json.Read(p),"task")==Goal &&
+                            !new[]{"old chat","Outside scope","Password hint","Private card notes","example.org","Disabled"}.Any(p.Contains)),
+                        "scope and privacy "+mode);
+                    Check(!session.Closed.IsCancellationRequested,"ordinary stop keeps browser available");
+                } finally { await session.CloseAsync(); }
+            }
+        }
+        Console.WriteLine("PASS continuous goals, reviewed resume, new screens, stale decisions, origin boundaries, pause and no replay");
+    }
+}

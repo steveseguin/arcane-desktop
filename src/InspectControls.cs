@@ -50,7 +50,7 @@ namespace ArcaneDesktop
             setup.Children.Add(new TextBlock {Text=navigate?"Choose one target":"Read a window or browser tab",FontSize=16,
                 FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,12,0,0)});
             if (navigate) {
-                AppHint(setup,"Use a Cylon v3 observer pack. Plan locally or send a preview of control labels to a connected model. You review each plan before it runs.");
+                AppHint(setup,"Plan locally or send a preview of labels to a connected model. Use a trusted Cylon v3 or v4 pack.");
             } else {
                 AppHint(setup,"Inspect visible labels and states on this PC. Labels may contain personal information. No model sees them unless you explicitly send a preview.");
                 var speaker=AppAction(setup,"Speaker commands");
@@ -65,7 +65,12 @@ namespace ArcaneDesktop
             setup.Children.Add(targets);
             var assist=new CheckBox {Name="AllowReview",Content="Review individual changes",Margin=new Thickness(0,3,0,4)};
             TextBox address=null;
+            var guide=new CheckBox {Name="AllowGoalNavigation",Content="Enable continuous navigation (v4)",Margin=new Thickness(0,5,0,3)};
             if (navigate) {
+                if (server!=null && !server.UsesKeeper && !string.IsNullOrWhiteSpace(server.Model)) {
+                    targets.Children.Add(guide);
+                    AppHint(targets,"You can approve one goal after reading the controls. Edits and button presses still need a separate review.");
+                }
                 AppHint(targets,"Enter a web address or leave it blank to try Cylon’s practice page.");
                 address=AppField(targets);
                 address.Name="NavigationAddress";
@@ -241,13 +246,16 @@ namespace ArcaneDesktop
                         var args=openBrowser ? new[]{"--browser"} : window.ObservationArguments();
                         bool assisted=assist.IsChecked==true;
                         assist.IsChecked=false;
-                        if (navigate) args=args.Concat(new[]{"--navigate"}).ToArray();
+                        bool guiding=navigate && guide.IsChecked==true;
+                        guide.IsChecked=false;
+                        if (navigate) args=args.Concat(new[]{guiding?"--guide":"--navigate"}).ToArray();
                         else if (assisted) args=args.Concat(new[]{"--assist"}).ToArray();
                         var pipe=new ObservationPipe(ObserverProgram,args);
                         session=current=new ObservationSession(openBrowser ? "browser" : "window",pipe.ExchangeAsync,pipe.CloseAsync);
                         selectedWindow=openBrowser ? null : window;
                         pipe.Disconnected+=()=>ui.Dialog.Dispatcher.InvokeAsync(async ()=>{
-                            if (current==session) await Stop(navigate ? "Observer disconnected. Check the target and use a v3 observer pack." :
+                            if (current==session) await Stop(guiding ? "Observer disconnected. Check the target and use a v4 observer pack." :
+                                navigate ? "Observer disconnected. Check the target and observer pack." :
                                 "The observer disconnected. Start a new session.");
                         });
                         ui.Interrupt=async ()=>await Stop(stopped);
@@ -256,7 +264,8 @@ namespace ArcaneDesktop
                         status.Text="Starting observer…";
                         scope.Text=openBrowser ? "Temporary browser · Stopping, leaving this page or a failed read closes the browser. Save your work first." :
                             "Window · "+window.ObservationLabel;
-                        if (navigate) await session.StartNavigationAsync(ui.Closed,url.Length>0?url:null);
+                        if (guiding) await session.StartGuideAsync(ui.Closed,url.Length>0?url:null);
+                        else if (navigate) await session.StartNavigationAsync(ui.Closed,url.Length>0?url:null);
                         else if (assisted) await session.StartAssistedAsync(ui.Closed);
                         else await session.StartAsync(ui.Closed);
                         if (current!=session) return;
@@ -307,7 +316,7 @@ namespace ArcaneDesktop
                 } catch (Exception) {
                     if (current!=session) return;
                     if (session==null) status.Text="Check the observer file and select an available target.";
-                    else await Stop(navigate ? "Navigation ended. Check the target, address and v3 observer pack." :
+                    else await Stop(navigate ? "Navigation ended. Check the target and address. Continuous navigation needs a v4 pack." :
                         "Inspection ended. Check the observer and target, then start a new session.");
                 } finally { if (current==session && session!=null) Reading(false); }
             }

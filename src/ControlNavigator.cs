@@ -25,9 +25,15 @@ namespace ArcaneDesktop
             readonly StackPanel review=new StackPanel(),compose=new StackPanel();
             readonly TextBox task,labels;
             readonly TextBlock summary,feedback,sharing,help;
-            readonly Button ask,example;
-            readonly Expander modelPanel;
+            readonly Button ask,example,resume;
+            readonly Expander modelPanel,goalPanel;
+            readonly TextBlock goalScope;
+            readonly TextBox goalLabels;
+            readonly Button startGoal;
+            ControlGoal continuation;
+            IReadOnlyList<ObservedControl> displayed;
             readonly ObservationSession session;
+            readonly string windowLabel;
             readonly ArcaneServer model;
             NavigationChoices choices;
             NavigationPlan proposal;
@@ -38,6 +44,7 @@ namespace ArcaneDesktop
                 string window,TextBlock status)
             {
                 this.session=session;
+                windowLabel=Regex.Replace(window ?? "",@"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]"," ");
                 lifetime=CancellationTokenSource.CreateLinkedTokenSource(ui.Closed);
                 var token=lifetime.Token;
                 Body.Children.Add(compose);
@@ -94,6 +101,27 @@ namespace ArcaneDesktop
                     modelPanel.Expanded+=(_,e)=>ask.Dispatcher.InvokeAsync(()=>{
                         if (ask.IsVisible && !token.IsCancellationRequested) ui.Body.ScrollToEnd();
                     },DispatcherPriority.Loaded);
+                    if (session.Guiding) {
+                        var goal=new StackPanel();
+                        goalPanel=new Expander {Header="Follow a goal…",Content=goal,Name="ReviewGoal",
+                            Margin=new Thickness(0,4,0,4)};
+                        compose.Children.Add(goalPanel);
+                        goalScope=chat.AppHint(goal,"");
+                        goalLabels=chat.AppResult("");
+                        AutomationProperties.SetName(goalLabels,"First screen for this goal");
+                        goal.Children.Add(goalLabels);
+                        startGoal=chat.AppAction(goal,"Approve and start goal",primary:true);
+                        startGoal.Name="StartGoal";
+                        startGoal.Click+=async (_,e)=>await Follow(false);
+                        modelPanel.Expanded+=(_,e)=>goalPanel.IsExpanded=false;
+                        goalPanel.Expanded+=(_,e)=>{
+                            modelPanel.IsExpanded=false;
+                            goalPanel.Focus();
+                            startGoal.Dispatcher.InvokeAsync(()=>{
+                                if (goalPanel.IsExpanded && !token.IsCancellationRequested) ui.Body.ScrollToEnd();
+                            },DispatcherPriority.ContextIdle);
+                        };
+                    }
                 } else chat.AppHint(compose,"For natural language planning, connect a model without ctxkeeper before opening Apps.");
                 Body.Children.Add(review);
                 summary=chat.AppHint(review,"");
@@ -104,6 +132,9 @@ namespace ArcaneDesktop
                 review.Children.Add(buttons);
                 var approve=chat.AppAction(buttons,"Run once",primary:true);
                 approve.Name="ApproveNavigation";
+                resume=chat.AppAction(buttons,"Run and resume goal");
+                resume.Name="ResumeGoal";
+                resume.Click+=async (_,e)=>await Follow(true);
                 chat.AppAction(buttons,"Discard",()=>{ Discard(); task.Focus(); }).Name="DiscardNavigation";
                 feedback=chat.AppHint(Body,"");
                 feedback.Name="NavigationResult";
@@ -160,21 +191,69 @@ namespace ArcaneDesktop
                                 "No match. Use a unique label, with one button or link at the end.");
                             return;
                         }
-                        proposal=plan;
-                        string target=Regex.Replace(window ?? (session.Origin=="about:blank" ? "Temporary tab (about:blank)" : session.Origin),
-                            @"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]"," ");
-                        string timing=timer.ElapsedMilliseconds>0 ? timer.ElapsedMilliseconds+" ms" : "<1 ms";
-                        summary.Text=source+" · "+timing+"\n"+target+"\n\n"+plan.Summary;
-                        Tell("");
-                        compose.Visibility=Visibility.Collapsed;
-                        review.Visibility=Visibility.Visible;
-                        expiry.Start();
-                        review.BringIntoView();
+                        ShowProposal(plan,source,timer);
                     } catch (Exception) {
                         if (token.IsCancellationRequested) return;
                         if (session.Closed.IsCancellationRequested) await stop("Cylon disconnected. Read the target again.");
                         else Tell("Could not build a plan. Check the target and model or try a local command.");
                     } finally { if (!token.IsCancellationRequested) Busy(false); }
+                }
+                void ShowProposal(NavigationPlan plan,string source,Stopwatch timer,ControlGoal goal=null) {
+                    proposal=plan;
+                    continuation=goal;
+                    string target=session.Browser ? (session.Origin=="about:blank" ? "Temporary tab (about:blank)" : session.Origin) : windowLabel;
+                    string timing=timer.ElapsedMilliseconds>0 ? timer.ElapsedMilliseconds+" ms" : "<1 ms";
+                    summary.Text=source+" · "+timing+"\n"+target+"\n\n"+plan.Summary;
+                    resume.Visibility=goal?.CanResume==true ? Visibility.Visible : Visibility.Collapsed;
+                    Tell("");
+                    compose.Visibility=Visibility.Collapsed;
+                    review.Visibility=Visibility.Visible;
+                    expiry.Start();
+                    review.BringIntoView();
+                }
+                async Task Follow(bool continuing) {
+                    if (busy || token.IsCancellationRequested || !session.Guiding || model!=chat.server ||
+                        displayed==null || (continuing ? continuation==null || proposal==null :
+                            proposal!=null || goalPanel?.IsExpanded!=true || !startGoal.IsEnabled)) return;
+                    string request=task.Text.Trim();
+                    if (!NavigationChoices.ValidTask(request)) {
+                        Tell("Use a single line of up to 512 characters. Leave out passwords, codes and keys.");
+                        return;
+                    }
+                    if (continuing && !continuation.CanResume) {
+                        Discard(); Tell("Goal expired. Check the target before starting again."); return;
+                    }
+                    var goal=continuing?continuation:new ControlGoal(request,session,displayed);
+                    var plan=proposal;
+                    Discard();
+                    goalPanel.IsExpanded=false;
+                    Busy(true);
+                    Pending=true;
+                    var pause=chat.AppAction(ui.Actions,"Pause",goal.Pause);
+                    pause.Name="PauseGoal";
+                    var timer=Stopwatch.StartNew();
+                    try {
+                        void VerifyGoal() {
+                            verify();
+                            if (chat.server!=model || task.Text.Trim()!=request) throw new InvalidOperationException();
+                        }
+                        Tell(continuing ? "Running reviewed steps…" : "Checking the first screen…");
+                        var result=continuing ? await goal.RunReviewedAsync(plan,VerifyGoal,Tell,token) :
+                            await goal.RunAsync(model,VerifyGoal,Tell,token);
+                        if (token.IsCancellationRequested) return;
+                        Pending=false;
+                        publish(result.Scene);
+                        string count=result.Actions+" automatic "+(result.Actions==1?"move":"moves")+" · "+
+                            result.Calls+" model "+(result.Calls==1?"call":"calls");
+                        status.Text=count;
+                        if (result.Review!=null) ShowProposal(result.Review,"Goal paused for review",timer,goal);
+                        else Tell(result.Message+"\n"+count+" · "+timer.Elapsed.TotalSeconds.ToString("0.0")+" s");
+                    } catch (Exception) {
+                        if (!token.IsCancellationRequested) await stop("Goal interrupted. Check the target before starting again.");
+                    } finally {
+                        ui.Actions.Children.Remove(pause);
+                        if (!token.IsCancellationRequested) Busy(false);
+                    }
                 }
                 async Task Run() {
                     var plan=proposal;
@@ -213,6 +292,7 @@ namespace ArcaneDesktop
             internal void Discard()
             {
                 proposal=null;
+                continuation=null;
                 expiry.Stop();
                 summary.Text="";
                 compose.Visibility=Visibility.Visible;
@@ -225,6 +305,7 @@ namespace ArcaneDesktop
                 Discard();
                 Body.Visibility=Visibility.Visible;
                 choices=new NavigationChoices(scene,session.Browser);
+                displayed=scene;
                 bool practice=session.Origin=="about:blank" && scene.Any(n=>n.Name=="Sound check");
                 example.Visibility=practice?Visibility.Visible:Visibility.Collapsed;
                 help.Text=practice ?
@@ -240,6 +321,21 @@ namespace ArcaneDesktop
                 sharing.Text="Your task and "+(choices.Truncated?"the first ":"")+choices.Items.Count+
                     " labels and states"+(session.Browser?" plus a scroll option":"")+" will go to "+destination+
                     ". Labels may contain private text. Review before sending.";
+                if (goalPanel!=null) {
+                    goalPanel.IsExpanded=false;
+                    var view=new GoalView(scene,session);
+                    goalLabels.Text=view.Preview;
+                    goalLabels.ScrollToHome();
+                    startGoal.IsEnabled=view.Labels!="[]";
+                    goalScope.Text=(session.Browser ? "Allow scrolling and following eligible links on "+
+                        (practice?"the practice page":session.Origin)+
+                        ". Links can have effects or redirect. A different site ends the goal." :
+                        "Allow tab selection in "+windowLabel+". This can trigger app actions.")+
+                        "\nSend your goal, moves and visible labels, states, headings and status from each screen to "+
+                        destination+". These may include private text. Buttons and edits pause for review."+
+                        "\nUp to "+ControlGoal.MaxMoves+" moves, "+ControlGoal.MaxCalls+" model calls and "+
+                        ControlGoal.MaxSeconds+" seconds.\n\nFirst screen";
+                }
             }
 
             internal void Close()
@@ -248,8 +344,10 @@ namespace ArcaneDesktop
                 lifetime.Dispose();
                 Discard();
                 choices=null;
+                displayed=null;
                 task.Clear();
                 labels?.Clear();
+                goalLabels?.Clear();
             }
         }
     }

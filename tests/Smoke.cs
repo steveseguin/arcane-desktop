@@ -489,6 +489,10 @@ internal static partial class Smoke
             await CheckLivePaint();
             return;
         }
+        if (args.Length==2 && (args[0]=="--goal" || args[0]=="--goal-luna")) {
+            await ControlGoalLive.CheckPack(Path.GetFullPath(args[1]),args[0]=="--goal-luna");
+            return;
+        }
         if (args.Length==2 && (args[0]=="--navigate" || args[0]=="--navigate-luna")) {
             await ControlNavigationLive.CheckPack(Path.GetFullPath(args[1]),args[0]=="--navigate-luna");
             return;
@@ -565,6 +569,7 @@ internal static partial class Smoke
         ControlRequestTests.Run();
         await ControlNavigatorModel.Run();
         await ControlNavigationTests.Run();
+        await ControlGoalTests.Run();
         await ControlDraftTests.Run();
         await ControlTabTests.Run();
         ControlSpeakerTests.Run();

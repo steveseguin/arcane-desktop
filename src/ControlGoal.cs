@@ -1,0 +1,302 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ArcaneDesktop
+{
+    // Keep the same row numbers as the manual planner. Additional read-only
+    // rows can show where we landed but can never be turned into an input.
+    internal sealed class GoalView
+    {
+        readonly List<ObservedControl> rows=new List<ObservedControl>();
+        internal readonly NavigationChoices Choices;
+        internal readonly string Labels,Preview;
+        internal readonly IReadOnlyList<ObservedControl> Scene;
+
+        internal GoalView(IReadOnlyList<ObservedControl> scene,ObservationSession session)
+        {
+            Scene=scene;
+            Choices=new NavigationChoices(scene,session.Browser);
+            var lines=new List<string>();
+            var facts=scene.Where(n=>IsEvidence(n) && !Choices.Items.Contains(n) &&
+                NavigationChoices.ShareLabel(n.Name)).Take(12);
+            foreach (var row in Choices.Items.Concat(facts)) {
+                rows.Add(row);
+                var fields=new List<object>{rows.Count,row.Role=="searchbox"?"textbox":row.Role,row.Name};
+                if (row.Follow) fields.Add("follow");
+                else if (row.Checked!=null) fields.Add(row.Checked=="true"?"on":"off");
+                else if (row.Selected.HasValue) fields.Add(row.Selected.Value?"selected":"unselected");
+                lines.Add(Json.Write(fields));
+            }
+            if (session.ScrollDirections.Length>0)
+                lines.Add(Json.Write(new object[]{0,"page","Scroll",string.Join(" or ",session.ScrollDirections)}));
+            Labels="["+string.Join(",",lines)+"]";
+            Preview=string.Join(Environment.NewLine,lines);
+        }
+
+        internal static bool IsEvidence(ObservedControl item) => item.Role=="heading" || item.Role=="status" ||
+            (item.Role=="tab" && item.Selected==true);
+
+        internal ObservedControl Row(int number) =>
+            number>0 && number<=rows.Count ? rows[number-1] : null;
+
+        internal int FindStop(string label)
+        {
+            int index=rows.FindIndex(n=>n.Follow && string.Equals(n.Name,label,StringComparison.OrdinalIgnoreCase));
+            // The observer enforces unique actionable names. Also decline
+            // ambiguous names among read-only or truncated rows.
+            return index>=0 && Scene.Count(n=>string.Equals(n.Name.Trim(),label,StringComparison.OrdinalIgnoreCase))==1 ?
+                index+1 : 0;
+        }
+
+        internal bool Same(GoalView other) => Labels==other.Labels &&
+            rows.Select(n=>n.Id).SequenceEqual(other.rows.Select(n=>n.Id));
+    }
+
+    internal sealed class GoalResult
+    {
+        internal string Message,Evidence;
+        internal NavigationPlan Review;
+        internal IReadOnlyList<ObservedControl> Scene;
+        internal int Actions,Calls;
+    }
+
+    // One press approves bounded navigation and its label previews for this
+    // target only. Never execute an ordinary planner response in this loop.
+    internal sealed class ControlGoal
+    {
+        internal const int MaxMoves=6,MaxCalls=8,MaxSeconds=90;
+        readonly Stopwatch age=Stopwatch.StartNew();
+        readonly ObservationSession session;
+        readonly string task,origin;
+        readonly List<string> history=new List<string>();
+        readonly HashSet<string> visited=new HashSet<string>(StringComparer.Ordinal);
+        readonly Queue<string> route=new Queue<string>();
+        GoalView view;
+        string document;
+        int actions,calls,recoveries,waits;
+        bool started;
+        bool paused;
+        CancellationTokenSource planning;
+        NavigationPlan held;
+        ArcaneServer connection;
+        string modelId;
+
+        internal ControlGoal(string task,ObservationSession session,IReadOnlyList<ObservedControl> scene)
+        {
+            if (!session.Guiding || session.Document==null || !NavigationChoices.ValidTask(task))
+                throw new ArgumentException("Choose a goal and a v4 target.");
+            this.task=task;
+            this.session=session;
+            origin=session.Origin;
+            document=session.Document;
+            view=new GoalView(scene,session);
+        }
+
+        internal bool CanResume => held!=null && !held.Expired && calls<MaxCalls && !Expired;
+        bool Expired => age.Elapsed.TotalSeconds>=MaxSeconds;
+
+        // Cancelling a pipe exchange would close the temporary browser. Pause
+        // cancels a model call immediately and lets any in-flight move settle.
+        internal void Pause()
+        {
+            paused=true;
+            planning?.Cancel();
+        }
+
+        // A route hint can only name a later stop stated literally by the
+        // user. Never retain row numbers, destinations or actions across pages.
+        string ReadRoute(string reply)
+        {
+            route.Clear();
+            var lines=reply.Replace("\r\n","\n").Split('\n');
+            if (lines.Length<2 || lines.Length>4 ||
+                !Regex.IsMatch(lines[0],@"\A(?:[1-9][0-9]{0,2} follow|0 (?:down|up))\z")) return reply;
+            int offset=0;
+            foreach (string line in lines.Skip(1)) {
+                if (!line.StartsWith("next ",StringComparison.Ordinal)) return "none";
+                string label=line.Substring(5);
+                if (!NavigationChoices.ShareLabel(label) || label!=label.Trim()) return "none";
+                var match=Regex.Match(task.Substring(offset),@"(?<![\p{L}\p{N}_-])"+Regex.Escape(label)+@"(?![\p{L}\p{N}_-])");
+                if (!match.Success) return "none";
+                offset+=match.Index+match.Length;
+                route.Enqueue(label);
+            }
+            return lines[0];
+        }
+
+        GoalResult End(string message,string evidence=null,NavigationPlan review=null)
+        {
+            held=review;
+            return new GoalResult {Message=message,Evidence=evidence,Review=review,Scene=view.Scene,Actions=actions,Calls=calls};
+        }
+
+        internal Task<GoalResult> RunAsync(ArcaneServer model,Action verify,Action<string> progress,CancellationToken token)
+        {
+            if (started) throw new InvalidOperationException("Start a new goal.");
+            started=true;
+            connection=model;
+            modelId=model.Model;
+            return Continue(verify,progress,token);
+        }
+
+        // Only the separate, explicit Run and resume button can take this path.
+        internal async Task<GoalResult> RunReviewedAsync(NavigationPlan plan,Action verify,Action<string> progress,CancellationToken token)
+        {
+            if (!CanResume || plan!=held) throw new InvalidOperationException("Goal review expired.");
+            held=null;
+            token.ThrowIfCancellationRequested();
+            verify();
+            var result=await plan.RunAsync(session,verify,token,()=>paused || Expired);
+            view=new GoalView(result.Scene,session);
+            document=session.Document;
+            if (result.Completed!=plan.Steps.Count) return End(result.Message);
+            foreach (var step in plan.Steps)
+                history.Add("Reviewed "+step.Operation+" on "+step.Target.Name);
+            return await Continue(verify,progress,token);
+        }
+
+        async Task<GoalResult> Continue(Action verify,Action<string> progress,CancellationToken token)
+        {
+            const string boundary="The target changed. Review the new screen before sharing more labels.";
+            const string limit="Goal limit reached. Check the screen before continuing.";
+            const string stalled="No clear progress. Check the screen or refine the goal.";
+            const string pause="Paused. Check the screen before starting again.";
+            void Check()
+            {
+                token.ThrowIfCancellationRequested();
+                session.Closed.ThrowIfCancellationRequested();
+                verify();
+                if (connection.Model!=modelId || connection.UsesKeeper) throw new InvalidOperationException();
+            }
+            async Task<GoalView> Read()
+            {
+                Check();
+                var scene=await session.SceneAsync(token);
+                Check();
+                return new GoalView(scene,session);
+            }
+
+            while (calls<MaxCalls && !Expired) {
+                Check();
+                if (session.Origin!=origin || session.Document!=document) return End(boundary);
+                if (paused) return End(pause);
+                // Confirm the approved preview before the first transfer, and
+                // refresh after each move before sending anything off this PC.
+                var previous=view;
+                view=await Read();
+                if (session.Origin!=origin || session.Document!=document) return End(boundary);
+                if (calls==0 && !previous.Same(view)) return End("The preview changed. Check the updated labels and start again.");
+                if (view.Labels=="[]") return End("No eligible controls or headings are visible.");
+                if (paused) return End(pause);
+                if (Expired) return End(limit);
+                string reply;
+                int next=route.Count==0 ? 0 : view.FindStop(route.Dequeue());
+                if (next>0) reply=next+" follow";
+                else {
+                    route.Clear();
+                    calls++;
+                    progress("Checking the screen · "+calls+" of "+MaxCalls+" model calls"+
+                        (history.Count>0 ? "\n"+history.Last() : ""));
+                    using (var deadline=CancellationTokenSource.CreateLinkedTokenSource(token)) {
+                        deadline.CancelAfter(Math.Max(1,MaxSeconds*1000-(int)age.ElapsedMilliseconds));
+                        try {
+                            Check();
+                            if (paused) return End(pause);
+                            planning=deadline;
+                            reply=ReadRoute((await connection.PlanControlsAsync(task,view.Labels,deadline.Token,history.ToArray())).Trim('\r','\n'));
+                        } catch (OperationCanceledException) when (!token.IsCancellationRequested) { return End(paused?pause:limit); }
+                        catch (Exception ex) when (ex is System.IO.IOException || ex is TimeoutException) {
+                            return End("Could not get a complete answer. Check the target and connection before starting again.");
+                        }
+                        finally { planning=null; }
+                    }
+                }
+                Check();
+                if (Expired) return End(limit);
+                if (reply=="wait") {
+                    if (++waits>2) return End(stalled);
+                    await Task.Delay(250,token);
+                    history.Add("Waited for content");
+                    continue;
+                }
+                // The model can be much slower than the page. Bind its row
+                // numbers again and discard a stale decision, even a claim of success.
+                previous=view;
+                view=await Read();
+                if (session.Origin!=origin || session.Document!=document) return End(boundary);
+                if (paused) return End(pause);
+                if (!previous.Same(view)) {
+                    route.Clear();
+                    if (++recoveries>2) return End(stalled);
+                    history.Add("Controls changed during planning. Discarded the old answer.");
+                    continue;
+                }
+                if (reply=="none") return End(stalled);
+                if (Expired) return End(limit);
+                var match=Regex.Match(reply,@"\A([1-9][0-9]{0,2}) (follow|done)\z");
+                bool scroll=session.Browser && (reply=="0 down" || reply=="0 up");
+                if (scroll && !session.ScrollDirections.Contains(reply.Substring(2))) {
+                    route.Clear();
+                    if (++recoveries>2) return End(stalled);
+                    history.Add("Scroll unavailable. Use only the current rows.");
+                    continue;
+                }
+                ObservedControl target=null;
+                if (match.Success) {
+                    target=view.Row(int.Parse(match.Groups[1].Value));
+                    if (target==null) return End(stalled);
+                    if (match.Groups[2].Value=="done") {
+                        if (!GoalView.IsEvidence(target)) return End("Could not confirm the model’s result on this screen.");
+                        return End("Model stopped at visible "+target.Role+" “"+target.Name+"”. Check the result.",target.Name);
+                    }
+                    if (!target.Follow) return End("That control requires review. Choose a single plan.");
+                } else if (!scroll) {
+                    var plan=view.Choices.Parse(task,reply);
+                    if (plan==null || plan.Steps.Any(s=>s.ScrollScene!=null)) return End(stalled);
+                    return End("Review required. Automatic navigation paused.",review:plan);
+                }
+
+                if (actions>=MaxMoves) return End(limit);
+                if (!visited.Add(view.Labels+"\n"+reply)) return End("Repeated route detected. Stopped before another input.");
+                string action=scroll ? "Scroll "+reply.Substring(2) : "Follow "+target.Role+" “"+target.Name+"”";
+                progress((actions+1)+" of "+MaxMoves+" moves · "+action);
+                Check();
+                if (paused) return End(pause);
+                if (Expired) return End(limit);
+                string outcome=scroll ?
+                    await session.NavigateAsync(new NavigationStep(view.Scene,reply.Substring(2)),token) :
+                    await session.FollowAsync(target,token);
+                if (outcome=="dispatched") actions++;
+                previous=view;
+                view=await Read();
+                if (session.Origin!=origin) return End(boundary);
+                if (outcome=="unknown") return End("Outcome unknown. Check the target. No input was repeated.");
+                if (outcome=="withheld") {
+                    route.Clear();
+                    if (document!=session.Document || previous.Same(view) || ++recoveries>2) return End(stalled);
+                    history.Add("Input withheld because the controls changed");
+                    continue;
+                }
+                if (outcome!="dispatched") return End(stalled);
+                // Wait briefly for delayed UIA selection or page rendering.
+                // Only reads may be repeated, never an uncertain dispatch.
+                for (int i=0;i<3 && document==session.Document && previous.Same(view);i++) {
+                    await Task.Delay(50<<i,token);
+                    view=await Read();
+                    if (session.Origin!=origin) return End(boundary);
+                }
+                if (document==session.Document && previous.Same(view)) return End(stalled);
+                if (!session.Browser && !view.Scene.Any(n=>n.Id==target.Id && n.Role=="tab" &&
+                    n.Name==target.Name && n.Selected==true)) return End("Could not verify the selected tab. Check the window.");
+                document=session.Document;
+                history.Add(action);
+            }
+            return End(limit);
+        }
+    }
+}

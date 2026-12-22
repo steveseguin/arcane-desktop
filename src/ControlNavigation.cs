@@ -48,9 +48,9 @@ namespace ArcaneDesktop
         static string Normalize(string name) => Regex.Replace(name.Trim(),@"\s+"," ");
         internal static bool ValidTask(string text) => !string.IsNullOrWhiteSpace(text) && text.Length<=512 &&
             !UnsafeText.IsMatch(text) && !Private.IsMatch(text);
+        internal static bool ShareLabel(string text) => text?.Length<=140 && ValidTask(text);
         internal static bool Candidate(ObservedControl row) =>
-            row.Actionable && !row.Disabled && !string.IsNullOrWhiteSpace(row.Name) && row.Name.Length<=140 &&
-            !UnsafeText.IsMatch(row.Name) && !Private.IsMatch(row.Name) &&
+            row.Actionable && !row.Disabled && ShareLabel(row.Name) &&
             (row.Role=="checkbox" ? row.Checked=="true" || row.Checked=="false" :
                 row.Checked==null && (row.Role=="textbox" || row.Role=="searchbox" || ActivateRoles.Contains(row.Role)));
 
@@ -178,7 +178,8 @@ namespace ArcaneDesktop
         internal NavigationPlan(IReadOnlyList<NavigationStep> steps) { Steps=steps; }
         internal bool Expired => age.Elapsed.TotalSeconds>=30;
 
-        internal async Task<NavigationReport> RunAsync(ObservationSession session,Action verify,CancellationToken token)
+        internal async Task<NavigationReport> RunAsync(ObservationSession session,Action verify,CancellationToken token,
+            Func<bool> pause=null)
         {
             if (Interlocked.Exchange(ref used,1)!=0 || Expired) throw new InvalidOperationException("Review the steps again.");
             string document=session.Document;
@@ -187,6 +188,10 @@ namespace ArcaneDesktop
             string outcome=null;
             foreach (var approved in Steps) {
                 token.ThrowIfCancellationRequested();
+                if (report.Scene!=null && pause?.Invoke()==true) {
+                    outcome="Paused before the next input. Check the target.";
+                    break;
+                }
                 verify();
                 var step=approved;
                 if (report.Scene!=null) {

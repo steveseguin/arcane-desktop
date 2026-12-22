@@ -18,17 +18,20 @@ namespace ArcaneDesktop
         internal string Checked {get;}
         internal bool Disabled {get;}
         internal bool Actionable {get;}
+        internal bool Follow {get;}
         internal bool? Selected {get;}
 
         internal bool SameObservation(ObservedControl other) =>
             other!=null && Id==other.Id && Role==other.Role && Name==other.Name &&
-            Checked==other.Checked && Disabled==other.Disabled && Selected==other.Selected && Actionable==other.Actionable;
+            Checked==other.Checked && Disabled==other.Disabled && Selected==other.Selected && Actionable==other.Actionable &&
+            Follow==other.Follow;
 
-        internal ObservedControl(IDictionary<string,object> node,bool navigating=false)
+        internal ObservedControl(IDictionary<string,object> node,bool navigating=false,bool guiding=false)
         {
             Name=Json.Str(node,"name");
             Role=Json.Str(node,"role");
-            if (node.Keys.Except(Fields).Any(k=>!navigating || k!="actionable") || !(Json.Get(node,"id") is int id) || id<=0 ||
+            if (node.Keys.Except(Fields).Any(k=>!(navigating && k=="actionable") && !(guiding && k=="follow")) ||
+                !(Json.Get(node,"id") is int id) || id<=0 ||
                 Name==null || Name.Length>1024 || string.IsNullOrWhiteSpace(Role) || Role.Length>64)
                 throw new InvalidDataException();
             Id=id;
@@ -40,6 +43,9 @@ namespace ArcaneDesktop
             Disabled=Flag(node,"disabled") ?? false;
             Actionable=Flag(node,"actionable") ?? true;
             Selected=Flag(node,"selected");
+            Follow=Flag(node,"follow") ?? false;
+            if (Follow && (Disabled || !Actionable || Checked!=null ||
+                !(Role=="link" || (Role=="tab" && Selected==false)))) throw new InvalidDataException();
         }
 
         static bool? Flag(IDictionary<string,object> node,string key)
@@ -63,6 +69,8 @@ namespace ArcaneDesktop
         bool assisted,navigating;
         internal string Origin {get; private set;}
         internal bool Browser => kind=="browser";
+        internal bool Guiding {get; private set;}
+        internal string[] ScrollDirections {get; private set;}=Array.Empty<string>();
         IReadOnlyList<ObservedControl> published;
         internal string Document => document;
         Dictionary<int,ObservedControl> controls=new Dictionary<int,ObservedControl>();
@@ -86,22 +94,30 @@ namespace ArcaneDesktop
             !Regex.IsMatch(url,@"\Ahttps?://[^/?#]*@",RegexOptions.IgnoreCase);
 
         internal Task StartNavigationAsync(CancellationToken token,string url=null)
+            => StartBrowserOrWindow(3,token,url);
+
+        internal Task StartGuideAsync(CancellationToken token,string url=null)
+            => StartBrowserOrWindow(4,token,url);
+
+        Task StartBrowserOrWindow(int version,CancellationToken token,string url)
         {
             if (url!=null && (kind!="browser" || !WebAddress(url)))
                 throw new ArgumentException("Enter an HTTP or HTTPS address without credentials.");
-            return Start(3,token,url);
+            return Start(version,token,url);
         }
 
         Task Start(int version,CancellationToken token,string url=null) =>
             Request(token,requestId=>url==null ? (object)new {requestId,op="hello",version} :
                 new {requestId,op="hello",version,url},result=>{
-                string[] allowed=version==3 ? new[]{"scene","read","apply","activate","suggest","scroll"} :
+                string[] allowed=version==4 ? new[]{"scene","read","apply","activate","suggest","scroll","follow"} :
+                    version==3 ? new[]{"scene","read","apply","activate","suggest","scroll"} :
                     version==2 ? new[]{"scene","read","apply"} : new[]{"scene","read"};
                 if (result.Count!=3 || !Equals(Json.Get(result,"version"),version) || Json.Str(result,"kind")!=kind ||
                     !(Json.Get(result,"operations") is object[] ops) || !ops.SequenceEqual(allowed))
                     throw new InvalidDataException();
                 assisted=version==2;
-                navigating=version==3;
+                navigating=version>=3;
+                Guiding=version==4;
                 return true;
             },hello:true);
 
@@ -140,9 +156,16 @@ namespace ArcaneDesktop
             }
         }
 
+        internal Task<string> FollowAsync(ObservedControl target,CancellationToken token)
+        {
+            if (!Guiding || target?.Follow!=true || !NavigationChoices.Candidate(target) ||
+                target.Role!=(Browser?"link":"tab")) throw new InvalidOperationException();
+            return Dispatch(target,null,token,follow:true);
+        }
+
         // Issue each grant at dispatch, never during planning. The child
         // rechecks its target before consuming it. Stop revokes both events.
-        async Task<string> Dispatch(ObservedControl target,object value,CancellationToken token,NavigationStep scroll=null)
+        async Task<string> Dispatch(ObservedControl target,object value,CancellationToken token,NavigationStep scroll=null,bool follow=false)
         {
             bool activate=value==null;
             string permit=Guid.NewGuid().ToString("N");
@@ -165,7 +188,7 @@ namespace ArcaneDesktop
                         if (!controls.TryGetValue(id,out var node) || node!=target)
                             throw new InvalidDataException();
                         controls.Clear();
-                        if (activate) return new {requestId,op="activate",document,revision,id,permit,expires};
+                        if (activate) return new {requestId,op=follow?"follow":"activate",document,revision,id,permit,expires};
                         return new {requestId,op="apply",document,revision,id,value,permit,expires};
                     },result=>{
                         string status=Json.Str(result,"status");
@@ -213,7 +236,8 @@ namespace ArcaneDesktop
             string next=Json.Str(result,"document");
             bool replaced=document!=null && document!=next;
             string origin=Json.Str(result,"origin");
-            if (result.Count!=(navigating ? 4 : 3) || next==null || !Regex.IsMatch(next,@"\A[A-Za-z0-9_-]{1,128}\z") ||
+            bool directions=Guiding && Browser;
+            if (result.Count!=(directions ? 5 : navigating ? 4 : 3) || next==null || !Regex.IsMatch(next,@"\A[A-Za-z0-9_-]{1,128}\z") ||
                 (replaced && (!navigating || kind!="browser")) || !(Json.Get(result,"revision") is int number) ||
                 number<0 || (!replaced && number<revision) || !(Json.Get(result,"nodes") is object[] nodes) || nodes.Length>4096)
                 throw new InvalidDataException();
@@ -221,7 +245,14 @@ namespace ArcaneDesktop
                 (!WebAddress(origin) || new Uri(origin).GetLeftPart(UriPartial.Authority)!=origin)) ||
                 (!replaced && document!=null && origin!=Origin))) throw new InvalidDataException();
 
-            var scene=nodes.Select(node=>new ObservedControl(Json.Map(node),navigating)).ToList();
+            if (directions) {
+                if (!(Json.Get(result,"scroll") is object[] options) || options.Length>2 ||
+                    options.Any(o=>!Equals(o,"up") && !Equals(o,"down")) || options.Distinct().Count()!=options.Length)
+                    throw new InvalidDataException();
+                ScrollDirections=options.Cast<string>().ToArray();
+            }
+            var scene=nodes.Select(node=>new ObservedControl(Json.Map(node),navigating,Guiding)).ToList();
+            if (scene.Any(n=>n.Follow && n.Role!=(Browser?"link":"tab"))) throw new InvalidDataException();
             controls=scene.ToDictionary(node=>node.Id); // Reject duplicate IDs before publishing any controls.
             document=next;
             Origin=origin;
@@ -235,7 +266,7 @@ namespace ArcaneDesktop
                 return new {requestId,op="read",document,id};
             },result=>{
                 var expected=controls[id];
-                var node=new ObservedControl(result,navigating);
+                var node=new ObservedControl(result,navigating,Guiding);
                 if (node.Id!=id || node.Name!=expected.Name || node.Role!=expected.Role) throw new InvalidDataException();
                 return node;
             });
