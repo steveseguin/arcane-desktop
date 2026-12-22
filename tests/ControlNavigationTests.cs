@@ -145,6 +145,7 @@ internal static class ControlNavigationTests
     internal static async Task Run()
     {
         Parsing();
+        await ControlEffectTests.Run();
         foreach (string mode in new[]{"ok","loading","rebound","duplicate","moved","reverted","wrong origin","unconsumed",
             "withheld","unknown","stale","scroll","stale scroll","cancel"}) {
             var fixture=new Fixture(mode);
@@ -164,7 +165,7 @@ internal static class ControlNavigationTests
                     Check(fixture.Commands.Count==expected && (complete ? report.Completed==3 :
                         mode=="scroll" ? report.Completed==1 : report.Completed<3),"stop boundary "+mode);
                     Check(complete || !fixture.Commands.Contains("activate"),"no unexpected final input");
-                    if (mode=="loading") Check(fixture.AfterClickReads==3 && report.Scene.Any(n=>n.Name=="Ready") &&
+                    if (mode=="loading") Check(fixture.AfterClickReads==4 && report.Scene.Any(n=>n.Name=="Ready") &&
                         fixture.Commands.Count(op=>op=="activate")==1,"recheck loading without repeating clicks");
                     Check(mode!="unknown" || report.Message.Contains("unknown"),"no success claim");
                 } catch (OperationCanceledException) when (mode=="cancel") {

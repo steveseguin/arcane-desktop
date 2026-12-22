@@ -50,9 +50,15 @@ Desktop can scroll the main document, follow eligible same-origin links in the s
 
 If you want Desktop to take a specific route, quote the exact link names in order. When the model marks a final destination, Desktop can save a model call by matching the selected tab or a new, unique heading to the link you followed. Check the displayed evidence. A matching heading alone cannot verify that a form submitted or a setting changed.
 
+Some sites start every article with the same menu. If the final link opens a new page with the same links and headings, Desktop can scroll down once to look for the article. This counts toward the move limit.
+
 Automatic links go directly to a visible destination. Query strings, downloads, new tabs, inline click handlers and common account or state-changing routes are excluded. Even an ordinary link can change server state, run site scripts or redirect. A redirect can leave the site. Desktop checks the scheme, host and port before sharing the new screen.
 
 Buttons, edits, checkbox changes and other clicks pause for a separate review. **Run once** ends the goal after the reviewed steps. **Run and resume goal** checks the result and continues within the original limits. **Pause** cancels a pending model request and leaves the target open. A move already in progress can finish. Check the screen before starting again.
+
+After a reviewed click, Desktop compares the updated controls with the screen immediately before that click. It checks a new result twice so it can catch a brief success message followed by an error. If the planner marked the click as final, a matching selection, Undo button or result message can end the goal without another model request. For example, after **Save profile**, Desktop can show “Profile saved”. This tells you what the app displayed. A later server error or rollback can still occur.
+
+If nothing visibly changes or Desktop detects an error, it stops and asks you to check. Look in the target app before retrying. Automatic message matching recognizes a limited set of English phrases. For two-app goals Desktop also reads both targets again before reporting the final change.
 
 Each goal allows up to six automatic moves, eight model calls and 90 seconds including review time. These limits reset only when you approve a new goal. **Stop** or Esc ends the session and closes the temporary browser.
 
@@ -108,7 +114,7 @@ Use `--pair` for two-target navigation and `--visual` for the Apps dialog with a
 
 Use `--layers` to check a real WPF menu, a modal dialog and the return to the original window through Apps. The optional `--layers-luna` run uses the same key input as above. See the [additional Windows workflows](control-benchmark.md#additional-windows-workflows) for two installed-app tests.
 
-The [30-task evaluation](control-benchmark.md) covers live documentation sites, installed Windows utilities, local web apps and WPF controls. It includes per-task results and instructions for repeating the tests.
+The [control evaluations](control-benchmark.md) cover live documentation sites, installed Windows utilities, local web apps and WPF controls. They include per-task results and instructions for repeating the original 30 tasks and 12 additional browser tasks, including failed saves.
 
 ## Inspect controls locally
 

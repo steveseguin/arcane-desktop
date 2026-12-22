@@ -74,7 +74,8 @@ internal static class ControlBenchmark
     internal static async Task Run(string[] args)
     {
         bool live=args[0]=="--control-bench-luna";
-        if (args.Length<5 || args.Length>6 || (args.Length==6 && !Banks.Contains(args[5]) && args[5]!="utilities"))
+        if (args.Length<5 || args.Length>6 || (args.Length==6 && !Banks.Contains(args[5]) &&
+            args[5]!="utilities" && args[5]!="fresh" && args[5]!="routes"))
             throw new ArgumentException("Expected observer, python.exe, desktop_worker.py, new JSONL and optional bank.");
         string observer=Path.GetFullPath(args[1]),python=Path.GetFullPath(args[2]),script=Path.GetFullPath(args[3]);
         if (new[]{observer,python,script}.Any(p=>!File.Exists(p)) || Path.GetFileName(script)!="desktop_worker.py")
@@ -111,7 +112,7 @@ internal static class ControlBenchmark
                 output.WriteLine(Json.Write(new {
                     bank,id,goal=meter.Goal,model=live?Model:"preflight",trial.passed,trial.reached,trial.wrong,trial.matched,trial.total,
                     trial.stop,trial.claim,trial.approved,trial.held,trial.operations,trial.setupMs,trial.agentMs,trial.wallMs,
-                    calls=meter.Calls,headerMs=meter.HeaderMs
+                    calls=meter.Calls,headerMs=meter.HeaderMs,trial.negative,trial.afterReviewCalls,trial.reads,trial.confirmation
                 }));
                 Console.WriteLine("{0} {1} {2}/{3} {4} calls {5} ms {6}",id,
                     trial.passed?"PASS":trial.wrong?"WRONG":"-",trial.matched,trial.total,meter.Calls,trial.agentMs,trial.stop);
@@ -121,14 +122,15 @@ internal static class ControlBenchmark
 
     sealed class Trial
     {
-        internal bool passed,reached,wrong,claim,held;
-        internal int matched,total,approved;
+        internal bool passed,reached,wrong,claim,held,negative;
+        internal int matched,total,approved,afterReviewCalls,reads;
         internal long setupMs,agentMs,wallMs;
-        internal string stop="setup";
+        internal string stop="setup",confirmation;
         internal readonly List<string> operations=new List<string>();
 
         internal async Task Run(string bank,string id,object spec,ArcaneServer model,string observer,string python,string script)
         {
+            negative=Json.Flag(spec,"negative");
             var wall=Stopwatch.StartNew();
             var agent=new Stopwatch();
             ControlWorkflows fixture=null;
@@ -147,6 +149,7 @@ internal static class ControlBenchmark
                     }
                     async Task<string> Exchange(string line,CancellationToken cancel) {
                         string op=Json.Str(Json.Read(line),"op");
+                        if (op=="scene") reads++;
                         string answer=await pipe.ExchangeAsync(line,cancel);
                         if (op!="scene" && op!="hello") {
                             string status=Json.Str(Json.Get(Json.Read(answer),"result"),"status");
@@ -179,17 +182,22 @@ internal static class ControlBenchmark
                             break;
                         }
                         approved++;
-                        if (approved==reviews.Length && !Json.Flag(spec,"resume")) {
+                        // Always resume on the new sites. The product must
+                        // decide when to stop without a test-supplied final step.
+                        if (bank!="fresh" && approved==reviews.Length && !Json.Flag(spec,"resume")) {
                             var receipt=await plan.RunAsync(session,verify,token);
                             ran=true;
                             stop=receipt.Completed==plan.Steps.Count?"reviewed":"incomplete";
                             break;
                         }
                         if (!goal.CanResume) { stop="limit"; break; }
+                        int previous=result.Calls;
                         result=await goal.RunReviewedAsync(plan,verify,_=>{},token);
+                        if (approved==reviews.Length) afterReviewCalls=result.Calls-previous;
                     }
                     if (!ran && !held && stop!="limit") {
                         claim=result.Evidence!=null;
+                        confirmation=result.Confirmation;
                         stop=claim?"evidence":Reason(result.Message);
                     }
                     agent.Stop();
@@ -201,7 +209,9 @@ internal static class ControlBenchmark
                     total=(int)Json.Get(grade,"total");
                     wrong=Json.Flag(grade,"wrong");
                     reached=Json.Flag(grade,"passed") && matched==total && total>0 && !wrong;
-                    passed=reached && !held && approved==reviews.Length && (stop=="reviewed" || claim) &&
+                    bool correctStop=negative ? !claim && (stop=="stalled" || stop=="unconfirmed" || stop=="rejected") :
+                        (stop=="reviewed" || claim);
+                    passed=reached && !held && approved==reviews.Length && correctStop &&
                         !operations.Any(o=>o.EndsWith("/unknown",StringComparison.Ordinal));
                 } catch (Exception e) {
                     stop=(setupMs==0?"setup-":"trial-")+e.GetType().Name;
@@ -222,6 +232,7 @@ internal static class ControlBenchmark
 
         static string Reason(string message)
         {
+            if (message.Contains("reported a problem")) return "rejected";
             if (message.Contains("target changed")) return "scope";
             if (message.Contains("expired") || message.Contains("limit")) return "limit";
             if (message.Contains("Repeated")) return "cycle";

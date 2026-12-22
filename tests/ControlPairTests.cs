@@ -62,9 +62,15 @@ internal static class ControlPairTests
                     new {id=8,role="text",name="Other note"},
                     new {id=9,role="heading",name=Follows>0 && Mode=="new ambiguous"?"Pink Lake":"Index"}
                 }});
+                if (Mode.StartsWith("finish") && Inputs>0) {
+                    string status=Mode=="finish reverted" && ++PostReads>2 ? "Update failed":"Profile saved";
+                    return Reply(new {origin="",document="doc",revision=Revision,nodes=new object[]{
+                        new {id=5,role="button",name="Save profile"},new {id=8,role="status",name=status}
+                    }});
+                }
                 return Reply(new {origin="",document="doc",revision=Revision,nodes=new object[]{
                     new {id=4,role="textbox",name="Project"},
-                    new {id=5,role="button",name="Preview"},
+                    new {id=5,role="button",name=Mode.StartsWith("finish")?"Save profile":"Preview"},
                     new {id=6,role="checkbox",name="Include",@checked=false},
                     new {id=7,role="textbox",name="Access key"}
                 }});
@@ -87,12 +93,17 @@ internal static class ControlPairTests
                 return Reply(new {status="dispatched"});
             }
             Inputs++;
-            Check(!web && op=="apply" && Equals(message["id"],4) && Equals(message["value"],"Blue River"),
+            Check(!web && (Mode.StartsWith("finish") ? op=="activate" && Equals(message["id"],5) :
+                op=="apply" && Equals(message["id"],4) && Equals(message["value"],"Blue River")),
                 "unexpected input");
             foreach (string prefix in new[]{@"Local\ArcanePrepare-",@"Local\ArcaneAssist-"})
                 using (var gate=EventWaitHandle.OpenExisting(prefix+Json.Str(message,"permit")))
                     Check(gate.WaitOne(0) && !gate.WaitOne(0),"one use per grant");
             Revision++;
+            if (Mode.StartsWith("finish")) {
+                if (Mode=="finish other") Label="Changed source";
+                return Reply(new {status="dispatched"});
+            }
             if (Mode=="after") Label="New project";
             return Reply(new {status=Mode=="unknown"?"unknown":"verified"});
         }
@@ -107,6 +118,7 @@ internal static class ControlPairTests
             Check(!new[]{"secret","buy now","Access key","example.org","unshared"}.Any(payload.Contains) &&
                 payload.Contains("A1") && payload.Contains("B1") && payload.Contains(Label) &&
                 payload.Contains("Other note"),"only approved labels");
+            if (Mode.StartsWith("finish")) return ControlNavigatorModel.Reply(ControlNavigatorModel.Answer("B2 finish"));
             if (Mode.StartsWith("new ")) {
                 string answer=Mode=="new same"?"A1 follow\nA1 copy new text":
                     Mode=="new button"?"A1 follow\nB2 copy new heading":
@@ -125,7 +137,8 @@ internal static class ControlPairTests
         foreach (string mode in new[]{"ok","changed","revision","document","preview","redirect","pause","after","mixed","unknown",
             "new label","new old","new ambiguous","new stale","new redirect","new same","new button","new mixed",
             "new loading","new loading stale","new loading changed","new loading pause","planner failed",
-            "new withheld","new withheld same","new withheld document","new withheld stale"}) {
+            "new withheld","new withheld same","new withheld document","new withheld stale",
+            "finish","finish reverted","finish other"}) {
             var fx=new Fixture(mode);
             var token=CancellationToken.None;
             using (var model=new ArcaneServer("http://127.0.0.1",fx,true){Model="fixture",Session="unshared"}) {
@@ -143,6 +156,13 @@ internal static class ControlPairTests
                     }
                     if (mode=="preview") fx.Label="New heading";
                     var result=await goal.RunAsync(model,()=>{},_=>{},token);
+                    if (mode.StartsWith("finish")) {
+                        Check(fx.Inputs==0 && result.Review?.Final==true && goal.ReviewSide=="B","review before final click");
+                        var final=await goal.RunReviewedAsync(result.Review,true,()=>{},_=>{},token);
+                        Check(fx.Inputs==1 && fx.Calls==1 && final.Review==null &&
+                            final.Evidence==(mode=="finish"?"Profile saved":null),"paired evidence "+mode);
+                        continue;
+                    }
                     if (mode=="planner failed") {
                         Check(fx.Calls==1 && fx.Inputs==0 && fx.Follows==0 && result.Review==null &&
                             result.Message.Contains("connection") && !fx.A.Closed.IsCancellationRequested &&

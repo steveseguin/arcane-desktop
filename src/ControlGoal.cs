@@ -46,6 +46,15 @@ namespace ArcaneDesktop
         internal static bool IsEvidence(ObservedControl item) => item.Role=="heading" || item.Role=="status" ||
             (item.Role=="tab" && item.Selected==true);
 
+        internal bool Supports(ObservedControl item,ActivationEffect effect) =>
+            item!=null && !Waiting && IsEvidence(item) && !ActivationEffect.Negative(item) &&
+            (effect==null || effect.Supports(item,Scene));
+
+        // Windows often presents destinations as buttons. A navigation
+        // suggestion can become an ordinary proposal, never a click grant.
+        internal static bool NeedsReview(ObservationSession session,ObservedControl row) =>
+            !session.Browser && (row?.Role=="button" || session.WindowLayers && row?.Role=="menuitem");
+
         internal ObservedControl Row(int number) =>
             number>0 && number<=rows.Count ? rows[number-1] : null;
 
@@ -58,7 +67,9 @@ namespace ArcaneDesktop
                 return rows.SingleOrDefault(n=>n.Role=="tab" && n.Selected==true &&
                     n.Id==target.Id && n.Name==target.Name);
             bool Matches(ObservedControl n) => n.Role=="heading" &&
-                string.Equals(n.Name.Trim(),target.Name.Trim(),StringComparison.OrdinalIgnoreCase);
+                (string.Equals(n.Name.Trim(),target.Name.Trim(),StringComparison.OrdinalIgnoreCase) ||
+                 Scene.Any(a=>a.Role=="link" && (a.Name=="#" || a.Name=="¶") &&
+                    string.Equals(n.Name.Trim(),target.Name.Trim()+a.Name,StringComparison.OrdinalIgnoreCase)));
             if (target.Role!="link" || !newDocument || before.Scene.Any(Matches) ||
                 Scene.Count(Matches)!=1) return null;
             return rows.SingleOrDefault(Matches);
@@ -76,6 +87,16 @@ namespace ArcaneDesktop
         internal bool Same(GoalView other) => Labels==other.Labels &&
             rows.Select(n=>n.Id).SequenceEqual(other.rows.Select(n=>n.Id));
 
+        // A toolbar can gain a button on article pages even when the entire
+        // visible navigation and section headings are still the same.
+        internal bool SameMenu(GoalView before,ObservedControl link)
+        {
+            IEnumerable<string> Menu(GoalView page) => page.rows.Where(n=>n.Role=="link" || n.Role=="heading")
+                .Select(n=>n.Role+" "+n.Name);
+            return link.Role=="link" && rows.Any(n=>n.Role=="link" && n.Name==link.Name) &&
+                Menu(this).SequenceEqual(Menu(before));
+        }
+
         // After a dispatch the new document may arrive before its contents.
         // Only poll observations. A loading screen is never completion evidence.
         internal const int MaxSettleReads=4;
@@ -85,7 +106,7 @@ namespace ArcaneDesktop
 
     internal sealed class GoalResult
     {
-        internal string Message,Evidence;
+        internal string Message,Evidence,Confirmation;
         internal NavigationPlan Review;
         internal IReadOnlyList<ObservedControl> Scene;
         internal int Actions,Calls;
@@ -109,6 +130,7 @@ namespace ArcaneDesktop
         bool paused;
         CancellationTokenSource planning;
         NavigationPlan held;
+        ActivationEffect effect;
         string[] clicks;
         int clickIndex;
         ArcaneServer connection;
@@ -172,10 +194,11 @@ namespace ArcaneDesktop
             return lines[0];
         }
 
-        GoalResult End(string message,string evidence=null,NavigationPlan review=null)
+        GoalResult End(string message,string evidence=null,NavigationPlan review=null,string confirmation=null)
         {
             held=review;
-            return new GoalResult {Message=message,Evidence=evidence,Review=review,Scene=view.Scene,Actions=actions,Calls=calls};
+            return new GoalResult {Message=message,Evidence=evidence,Review=review,Scene=view.Scene,Actions=actions,Calls=calls,
+                Confirmation=confirmation ?? (evidence==null ? null : "model")};
         }
 
         internal Task<GoalResult> RunAsync(ArcaneServer model,Action verify,Action<string> progress,CancellationToken token)
@@ -202,10 +225,15 @@ namespace ArcaneDesktop
             view=new GoalView(result.Scene,session);
             document=session.Document;
             if (result.Completed!=plan.Steps.Count) return End(result.Message);
+            effect=result.Effect;
+            if (paused || Expired) return End("Goal paused or expired. Check the result.");
+            if (effect?.Blocked==true) return End(result.Message);
+            if (plan.Final && effect?.Proof!=null)
+                return End(effect.Message,effect.Proof.Name,confirmation:"observed");
             if (session.WindowLayers && plan.Steps.Last().Operation=="activate" &&
                 (view.Waiting || view.Same(before))) return End("Click sent. Check the window before continuing.");
             foreach (var step in plan.Steps)
-                history.Add("Reviewed "+step.Operation+" on "+step.Target.Name);
+                history.Add(step.Receipt);
             // Reuse only the user's literal next click, never an old row or
             // approval. Only an opened menu or dialog can offer a new review.
             if (clicks!=null && ++clickIndex<clicks.Length && !paused && !Expired &&
@@ -216,13 +244,13 @@ namespace ArcaneDesktop
                     return End("Review the next requested click.",review:next);
             }
             clicks=null;
-            // RunAsync just awaited a complete post-action UIA observation
+            // RunAsync just awaited a complete post-action observation
             // and rechecked the target. No await intervenes before planning.
-            return await Continue(verify,progress,token,justReadWindow:!session.Browser);
+            return await Continue(verify,progress,token,justRead:!session.Browser || effect!=null);
         }
 
         async Task<GoalResult> Continue(Action verify,Action<string> progress,CancellationToken token,
-            bool justReadWindow=false)
+            bool justRead=false)
         {
             const string boundary="The target changed. Review the new screen before sharing more labels.";
             const string limit="Goal limit reached. Check the screen before continuing.";
@@ -250,8 +278,8 @@ namespace ArcaneDesktop
                 // Confirm the approved preview before the first transfer, and
                 // refresh after each move before sending anything off this PC.
                 var previous=view;
-                if (!justReadWindow) view=await Read();
-                justReadWindow=false;
+                if (!justRead) view=await Read();
+                justRead=false;
                 if (session.Origin!=origin || session.Document!=document) return End(boundary);
                 if (calls==0 && !previous.Same(view)) return End("The preview changed. Check the updated labels and start again.");
                 if (view.Labels=="[]") return End("No eligible controls or headings are visible.");
@@ -320,20 +348,17 @@ namespace ArcaneDesktop
                     target=view.Row(int.Parse(match.Groups[1].Value));
                     if (target==null) return End(stalled);
                     if (match.Groups[2].Value=="done") {
-                        if (!GoalView.IsEvidence(target)) return End("Could not confirm the model’s result on this screen.");
+                        if (!view.Supports(target,effect)) return End("Could not confirm the model’s result on this screen.");
                         return End("Model stopped at visible "+target.Role+" “"+target.Name+"”. Check the result.",target.Name);
                     }
-                    // A menu can look like a navigation step to the model.
-                    // Offer its ordinary reviewed action. Never carry automatic
-                    // route hints through a menu or send an unreviewed click.
-                    if (session.WindowLayers && target.Role=="menuitem") {
+                    if (GoalView.NeedsReview(session,target)) {
                         route.Clear();
                         var proposed=view.Choices.Suggestion(target);
-                        return proposed==null ? End(stalled) : End("Menu item requires review.",review:proposed);
+                        return proposed==null ? End(stalled) : End("This click requires review.",review:proposed);
                     }
                     if (!target.Follow) return End("That control requires review. Choose a single plan.");
                 } else if (!scroll) {
-                    var plan=view.Choices.Parse(task,reply);
+                    var plan=view.Choices.Parse(task,reply,goal:true);
                     if (plan==null || plan.Steps.Any(s=>s.ScrollScene!=null)) return End(stalled);
                     return End("Review required. Automatic navigation paused.",review:plan);
                 }
@@ -364,6 +389,7 @@ namespace ArcaneDesktop
                     continue;
                 }
                 if (outcome!="dispatched") return End(stalled);
+                if (!scroll) effect=null;
                 // A followed link may replace the document once. Pin that
                 // destination while it renders. A scroll cannot switch pages.
                 string destination=scroll?document:null;
@@ -383,9 +409,30 @@ namespace ArcaneDesktop
                 if (match.Success && match.Groups[2].Value=="arrive") {
                     if (paused) return End(pause);
                     if (Expired) return End(limit);
+                    // Some documentation sites show the same long menu above
+                    // every article. After a final link changes the document,
+                    // look just below an identical menu once, within budget.
+                    if (session.Browser && document!=session.Document && view.SameMenu(previous,target) &&
+                        session.ScrollDirections.Contains("down") && actions<MaxMoves) {
+                        string page=session.Document;
+                        progress((actions+1)+" of "+MaxMoves+" moves · Look below the navigation menu");
+                        Check();
+                        if (paused) return End(pause);
+                        if (Expired) return End(limit);
+                        var menu=view;
+                        string sent=await session.NavigateAsync(new NavigationStep(menu.Scene,"down"),token);
+                        if (sent=="dispatched") actions++;
+                        view=await Read();
+                        if (session.Origin!=origin || session.Document!=page) return End(boundary);
+                        if (sent=="unknown") return End("Scroll outcome unknown. Check the screen.");
+                        if (sent!="dispatched" || view.Settling(menu,false)) return End(stalled);
+                        if (paused) return End(pause);
+                        if (Expired) return End(limit);
+                        action+=". Scrolled below the navigation menu.";
+                    }
                     var proof=view.Arrival(previous,target,document!=session.Document);
                     if (proof!=null)
-                        return End("Destination matches visible "+proof.Role+" “"+proof.Name+"”. Check the result.",proof.Name);
+                        return End("Destination matches visible "+proof.Role+" “"+proof.Name+"”. Check the result.",proof.Name,confirmation:"arrival");
                     action+=". Check the current heading before navigating further.";
                 }
                 document=session.Document;

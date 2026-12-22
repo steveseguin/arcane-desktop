@@ -2,7 +2,41 @@
 
 Arcane Desktop and Cylon ran the same 30 goals on Windows on December 21, 2026. The requests were new for this evaluation. The existing Cylon fixtures and some utility workflows were familiar. After the baseline, these tasks became a development set. The results describe this machine, this model endpoint and these tasks.
 
-## Results
+## Checking results after approval
+
+On December 22, 2026 we added [eight offline web apps](https://github.com/steveseguin/cylon/blob/19dd35a92f8412e0b3607c6bd2845d88cadf3bd4/benchmarks/desktop_fresh.py) and [four live documentation routes](https://github.com/steveseguin/cylon/blob/19dd35a92f8412e0b3607c6bd2845d88cadf3bd4/benchmarks/desktop_routes.py). These tasks were new at baseline. Subsequent changes were developed against them. All complete runs are below. They use GPT-6 Luna with the same goals and independent checks. Timing includes failures and excludes human review time.
+
+| Product | Offline apps | Live routes | Total passed | Calls | One-call tasks | Median time | Total with setup |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Desktop `56e113f` | [4/8](control-runs/fresh-baseline.jsonl) | [2/4](control-runs/routes-baseline.jsonl) | 6/12 | 30 | 1 | 4.240 s | 68.900 s |
+| First result checks | [6/8](control-runs/fresh-checks.jsonl) | [3/4](control-runs/routes-checks.jsonl) | 9/12 | 23 | 6 | 2.343 s | 58.042 s |
+| Verified field history and menu detection | [8/8](control-runs/fresh-resume.jsonl) | [4/4](control-runs/routes-resume.jsonl) | 12/12 | 20 | 7 | 2.393 s | 50.674 s |
+| Final build with stricter identity checks | [8/8](control-runs/fresh-final.jsonl) | [4/4](control-runs/routes-final.jsonl) | 12/12 | 20 | 7 | 2.837 s | 55.507 s |
+
+**How scoring changed.** The original suite usually ends a reviewed task with **Run once**. The eight new apps always use **Run and resume goal**, even after the last expected click. The reviewer still requires an exact match for each batch. It never tells the planner whether it was the last batch. The five ordinary tasks require visible evidence and the correct event log and final state. Three tasks deliberately fail. A pass there requires the expected attempted action, independent evidence of failure, no extra proposal and no success claim. For those rows `negative` is true and `reached` means the grader observed the intended failure. The four documentation tasks check addresses, order and page contents, including the final location.
+
+**What changed.** At baseline, the model proposed extra input after two failed actions. The test reviewer blocked both proposals. A third failure ended in a stall. None of the runs made a false completion claim. The final build recognized a failed save and a provisional success that changed to a rejection. It left a button with no effect unconfirmed even though an old success message was visible. The five successful tasks covered a price calculation, preferences, a draft, a button changing to Undo and a search followed by a preview. In each of the last two runs the eight tasks took ten approvals and zero further calls after the last approval for each task.
+
+The planner can mark a click as final. That click still needs the usual review. Desktop compares against the scene immediately before dispatch, waits for a stable result and checks the original site. A matching response can end the goal locally. A model interpretation after a click must cite a fresh, eligible result. The run records distinguish local results (`observed`), automatic destination checks (`arrival`) and a model-selected row (`model`). The baseline predates that field. Only the test grader can see the private fixture state. A visible result is limited evidence, especially for delayed failures, unrelated notifications or unfamiliar languages.
+
+On the public sites the original planner bypassed an intermediate page on curl and left the right Matplotlib page when the navigation menu obscured its heading. The updated planner is told to respect intermediate stops. Desktop can use one of its six moves to scroll below a repeated menu and look for the destination. A separate diagnostic replay of the price calculation, search and Matplotlib tasks helped identify the hidden field values and an extra toolbar button. The replay is excluded from the table. Site layout, model choices, network response times and concurrent local work vary.
+
+**Reproduce the extra runs.** Use the setup in [Run it again](#run-it-again) and the Cylon checkout at `19dd35a`. The published records used the same focused Desktop runner as the original evaluation. Run each group separately with a new filename. Omit `-luna` and the key input for preflight. The report compares complete files from the same group.
+
+```powershell
+$env:OPENAI_API_KEY | .\build\Smoke.exe --control-bench-luna $pack $python $worker build\apps.jsonl fresh
+$env:OPENAI_API_KEY | .\build\Smoke.exe --control-bench-luna $pack $python $worker build\routes.jsonl routes
+& $python tests\control_report.py docs\control-runs\fresh-baseline.jsonl build\apps.jsonl
+& $python tests\control_report.py docs\control-runs\routes-baseline.jsonl build\routes.jsonl
+```
+
+## December 22 regression check
+
+The [first rerun of the original 30 tasks](control-runs/review-before.jsonl) passed 29. One Windows utility uses buttons to choose a file category. The planner requested navigation and Desktop stopped at the review boundary without offering the click. When a model suggests following a Windows button, Desktop now offers a separate review and discards route hints. This last adjustment applies only to Windows targets. The extra browser runs above preceded it.
+
+The [full rerun after that adjustment](control-runs/review-final.jsonl) passed 30/30 with 54 calls, 22 test approvals and zero wrong turns. The median was 2.507 seconds and total time including setup was 113.844 seconds. The December 21 final run also took 54 calls and had a lower median of 1.962 seconds. The new checks add observation time. These 30 tasks show no overall speed improvement. The reduction in calls was on the extra browser tasks where Desktop had to decide when to stop.
+
+## Original 30 tasks
 
 | Run and per-task records | Strict passes | Correct outcomes | Wrong turns | Model calls | Median | 95th percentile | Total with setup |
 |---|---:|---:|---:|---:|---:|---:|---:|

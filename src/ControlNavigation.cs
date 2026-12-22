@@ -27,6 +27,11 @@ namespace ArcaneDesktop
             Operation=="fill" ? "Fill “"+Target.Name+"” with “"+Text+"”" :
             Operation=="activate" ? "Activate "+Target.Role+" “"+Target.Name+"”" :
             "Turn "+Operation+" “"+Target.Name+"”";
+
+        // Describe the receipt, never the current contents of a textbox.
+        internal string Receipt => Operation=="fill" ? "Filled and verified “"+Target.Name+"” with the requested value" :
+            Operation=="activate" ? "Clicked “"+Target.Name+"” after approval" :
+            "Verified “"+Target.Name+"” is "+Operation;
     }
 
     internal sealed class NavigationChoices
@@ -50,7 +55,7 @@ namespace ArcaneDesktop
             !UnsafeText.IsMatch(text) && !Private.IsMatch(text);
         internal static bool ShareLabel(string text) => text?.Length<=140 && ValidTask(text);
         internal static bool Busy(IReadOnlyList<ObservedControl> scene) =>
-            scene.Any(n=>n.Role=="status" && Regex.IsMatch(n.Name,@"^(Saving|Loading|Working)[.… ]*$",
+            scene.Any(n=>n.Role=="status" && Regex.IsMatch(n.Name,@"^\s*(Saving|Loading|Working|Processing|Submitting|Please wait)\b",
                 RegexOptions.IgnoreCase|RegexOptions.CultureInvariant));
         internal static bool Candidate(ObservedControl row) =>
             row.Actionable && !row.Disabled && ShareLabel(row.Name) &&
@@ -105,12 +110,12 @@ namespace ArcaneDesktop
             return new NavigationStep(row,operation,value);
         }
 
-        static NavigationPlan Plan(List<NavigationStep> steps)
+        static NavigationPlan Plan(List<NavigationStep> steps,bool final=false)
         {
             if (steps.Count<1 || steps.Count>6 || steps.Any(s=>s==null) ||
                 steps.Select(s=>s.Target.Id).Distinct().Count()!=steps.Count ||
                 steps.Take(steps.Count-1).Any(s=>s.Operation=="activate")) return null;
-            return new NavigationPlan(steps.AsReadOnly());
+            return new NavigationPlan(steps.AsReadOnly(),final);
         }
 
         internal NavigationPlan Suggestion(ObservedControl row)
@@ -119,18 +124,21 @@ namespace ArcaneDesktop
             return Plan(new List<NavigationStep>{Build(row,"activate",null,"")});
         }
 
-        internal NavigationPlan Parse(string request,string response)
+        internal NavigationPlan Parse(string request,string response,bool goal=false)
         {
             if (!ValidTask(request) || string.IsNullOrWhiteSpace(response) || response.Length>1024) return null;
             if (response.Trim('\n','\r')=="0 down" || response.Trim('\n','\r')=="0 up")
                 return Scroll(response.Trim('\n','\r').Substring(2));
             var steps=new List<NavigationStep>();
+            bool final=false;
             foreach (var line in response.Replace("\r\n","\n").Trim('\n').Split('\n')) {
-                var m=Regex.Match(line,@"\A([1-9][0-9]{0,2}) (activate|fill|on|off)(?: (.+))?\z");
+                var m=Regex.Match(line,@"\A([1-9][0-9]{0,2}) (activate|finish|fill|on|off)(?: (.+))?\z");
                 if (!m.Success || !int.TryParse(m.Groups[1].Value,out int index) || index>Items.Count) return null;
-                steps.Add(Build(Items[index-1],m.Groups[2].Value,m.Groups[3].Success?m.Groups[3].Value:null,request));
+                final=m.Groups[2].Value=="finish";
+                if (final && !goal) return null;
+                steps.Add(Build(Items[index-1],final?"activate":m.Groups[2].Value,m.Groups[3].Success?m.Groups[3].Value:null,request));
             }
-            return Plan(steps);
+            return Plan(steps,final);
         }
 
         NavigationPlan Scroll(string direction) => scrollScene==null ? null :
@@ -198,6 +206,7 @@ namespace ArcaneDesktop
         internal int Completed;
         internal string Message;
         internal IReadOnlyList<ObservedControl> Scene;
+        internal ActivationEffect Effect;
     }
 
     internal sealed class NavigationPlan
@@ -206,7 +215,8 @@ namespace ArcaneDesktop
         int used;
         internal IReadOnlyList<NavigationStep> Steps {get;}
         internal string Summary => string.Join(Environment.NewLine,Steps.Select((s,i)=>(i+1)+". "+s.Describe()));
-        internal NavigationPlan(IReadOnlyList<NavigationStep> steps) { Steps=steps; }
+        internal bool Final {get;}
+        internal NavigationPlan(IReadOnlyList<NavigationStep> steps,bool final=false) { Steps=steps; Final=final; }
         internal bool Expired => age.Elapsed.TotalSeconds>=30;
 
         internal async Task<NavigationReport> RunAsync(ObservationSession session,Action verify,CancellationToken token,
@@ -236,7 +246,9 @@ namespace ArcaneDesktop
                     }
                     step=new NavigationStep(row,approved.Operation,approved.Text);
                 }
-                int revision=session.Revision;
+                // A fill or checkbox can itself produce a Saved notification.
+                // Compare against the last observation immediately before the click.
+                var effect=step.Operation=="activate" ? new ActivationEffect(session,step.Target) : null;
                 var status=await session.NavigateAsync(step,token);
                 token.ThrowIfCancellationRequested();
                 verify();
@@ -249,22 +261,11 @@ namespace ArcaneDesktop
                     break;
                 }
                 if (step.ScrollScene!=null || step.Operation=="activate") {
-                    // A menu or dialog can appear after Invoke returns. Wait
-                    // for a fresh, populated layer without repeating input.
-                    if (status=="dispatched" && step.Operation=="activate") {
-                        for (int i=0;i<3;i++) {
-                            bool opening=session.WindowLayers && (session.Revision==revision || report.Scene.Count==0);
-                            if (!opening && !NavigationChoices.Busy(report.Scene)) break;
-                            if (pause?.Invoke()==true) break;
-                            await Task.Delay(80<<i,token);
-                            verify();
-                            report.Scene=await session.SceneAsync(token);
-                            token.ThrowIfCancellationRequested();
-                            verify();
-                        }
-                    }
-                    outcome=status=="unchanged" ? "Already in that state." :
-                        step.ScrollScene!=null ? "Scroll sent. Check the updated controls." : "Activation sent. Check the result.";
+                    if (effect!=null) {
+                        report.Effect=effect;
+                        if (status=="dispatched") await effect.CheckAsync(report,verify,token,pause);
+                        outcome=effect.Message;
+                    } else outcome="Scroll sent. Check the updated controls.";
                     report.Completed++;
                     break;
                 }

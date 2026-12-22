@@ -77,6 +77,7 @@ namespace ArcaneDesktop
         internal bool Guiding {get; private set;}
         internal string[] ScrollDirections {get; private set;}=Array.Empty<string>();
         IReadOnlyList<ObservedControl> published;
+        internal IReadOnlyList<ObservedControl> CurrentScene => published;
         internal string Document => document;
         internal int Revision => revision;
         Dictionary<int,ObservedControl> controls=new Dictionary<int,ObservedControl>();

@@ -77,6 +77,8 @@ namespace ArcaneDesktop
         int moves,calls,waits,changes;
         bool paused;
         NavigationPlan held;
+        ActivationEffect effect;
+        string effectSide;
         CancellationTokenSource planning;
 
         internal PairScene Scene {get; private set;}
@@ -143,7 +145,7 @@ namespace ArcaneDesktop
             if (lines.Length>6 || (reply[0]!='A' && reply[0]!='B') ||
                 lines.Any(s=>s.Length<2 || s[0]!=reply[0])) return null;
             var target=scene.At(reply.Substring(0,1));
-            var plan=target.View.Choices.Parse(task,string.Join("\n",lines.Select(s=>s.Substring(1))));
+            var plan=target.View.Choices.Parse(task,string.Join("\n",lines.Select(s=>s.Substring(1))),goal:true);
             if (plan==null || plan.Steps.Any(s=>s.ScrollScene!=null)) return null;
             summary=target.Side+" · "+plan.Summary;
             return plan;
@@ -192,19 +194,27 @@ namespace ArcaneDesktop
             var outcome=await current.RunAsync(target.Session,()=>Check(verify,token),token,
                 ()=>paused || plan.Expired || Expired);
             var other=target==Scene.A ? Scene.B : Scene.A;
+            string document=target.Session.Document;
             Scene=await Read(verify,token);
             if (outcome.Completed!=current.Steps.Count) return End(outcome.Message);
-            if (Scene.A.Origin!=before.A.Origin || !other.Same(Scene.At(other.Side)))
+            if (Scene.A.Origin!=before.A.Origin || document!=Scene.At(ReviewSide).Document || !other.Same(Scene.At(other.Side)))
                 return End("Input sent. The other app or site changed. Check both screens.");
             if (!resume || paused) return End(outcome.Message);
             var updated=Scene.At(ReviewSide);
+            effect=outcome.Effect;
+            effectSide=ReviewSide;
+            if (Expired) return End(Limit);
+            if (effect?.Blocked==true) return End(outcome.Message);
+            if (current.Final && effect?.Proof!=null) {
+                if (!effect.Supports(effect.Proof,updated.View.Scene)) return End(Changed);
+                return End(ReviewSide+" · "+effect.Message,effect.Proof.Name);
+            }
             if (target.Session.WindowLayers && current.Steps.Last().Operation=="activate" &&
                 (updated.View.Waiting || target.View.Same(updated.View)))
                 return End("Click sent. Check both apps before continuing.");
             bool copy=Regex.IsMatch(heldReply,@"\A[AB][0-9]+ copy ");
             foreach (var step in current.Steps)
-                history.Add(ReviewSide+(copy ? " copied to " :
-                    " reviewed "+step.Operation+" ")+step.Target.Name);
+                history.Add(ReviewSide+(copy ? " copied to "+step.Target.Name : " "+step.Receipt));
             return await Continue(verify,progress,token);
         }
 
@@ -265,9 +275,9 @@ namespace ArcaneDesktop
                 var row=scroll ? null : target.View.Row(int.Parse(move.Groups[2].Value));
                 string op=scroll ? reply.Substring(3) : move.Groups[3].Value;
                 if (op=="done")
-                    return row!=null && GoalView.IsEvidence(row) ?
+                    return (effect==null || target.Side==effectSide) && target.View.Supports(row,effect) ?
                         End(target.Side+" shows “"+row.Name+"”. Check the result.",row.Name) : End(Stalled);
-                if (!transfer.Success && target.Session.WindowLayers && row?.Role=="menuitem")
+                if (!transfer.Success && GoalView.NeedsReview(target.Session,row))
                     return Hold(target.Side+move.Groups[2].Value+" activate");
                 if (scroll ? !target.Session.Browser || !target.Session.ScrollDirections.Contains(op) : row?.Follow!=true)
                     return End(Stalled);
@@ -294,6 +304,7 @@ namespace ArcaneDesktop
                     continue;
                 }
                 if (status!="dispatched") return End(Changed);
+                if (!scroll) effect=null;
                 string destinationDocument=scroll?target.Document:null;
                 for (int i=0;;i++) {
                     var after=Scene.At(target.Side);

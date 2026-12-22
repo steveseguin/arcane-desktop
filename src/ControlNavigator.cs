@@ -292,7 +292,7 @@ namespace ArcaneDesktop
                         Pending=false;
                         publish(result.Scene);
                         status.Text=result.Scene.Count+" items · Updated after input";
-                        if (next && result.Completed==plan.Steps.Count && task.Text==request) {
+                        if (next && result.Completed==plan.Steps.Count && result.Effect?.Blocked!=true && task.Text==request) {
                             var remaining=sequence.Skip(1).ToArray();
                             task.Text=string.Join("; ",remaining);
                             var following=choices.Local(remaining[0]);
@@ -301,11 +301,8 @@ namespace ArcaneDesktop
                             } else Tell("Step sent. Check the updated controls before planning the remaining steps.");
                             return;
                         }
-                        if (result.Completed==plan.Steps.Count) task.Clear();
-                        string message=result.Message+" · "+timer.ElapsedMilliseconds+" ms";
-                        var notice=result.Scene.FirstOrDefault(n=>n.Role=="status" && n.Name.Length>0 && n.Name.Length<=120);
-                        if (notice!=null) message+="\nTarget status “"+Regex.Replace(notice.Name,@"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]"," ")+"”";
-                        Tell(message);
+                        if (result.Completed==plan.Steps.Count && result.Effect?.Blocked!=true) task.Clear();
+                        Tell(result.Message+" · "+timer.ElapsedMilliseconds+" ms");
                     } catch (Exception) {
                         if (!token.IsCancellationRequested) await stop("Check the target before trying again.");
                     } finally { if (!token.IsCancellationRequested) Busy(false); }

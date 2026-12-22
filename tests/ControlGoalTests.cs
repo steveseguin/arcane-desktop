@@ -180,7 +180,7 @@ internal static class ControlGoalTests
             Check(LocalClicks.Parse(malformed)==null,"invalid click sequence");
         const string route="Open \"Tools\", then choose “Preferences”, then click Done";
         Check(LocalClicks.Parse(route).SequenceEqual(new[]{"click Tools","click Preferences","click Done"}),"literal route");
-        foreach (var mode in new[]{"ok","follow","arrive","duplicate","mismatch","unrequested","invalid","same revision","missing"}) {
+        foreach (var mode in new[]{"ok","follow","arrive","button","duplicate","mismatch","unrequested","invalid","same revision","missing"}) {
             int sent=0;
             Task<string> Exchange(string line,CancellationToken cancel) {
                 var request=Json.Map(Json.Read(line));
@@ -190,8 +190,9 @@ internal static class ControlGoalTests
                 if (op=="hello") return Reply(new {kind="window",version=4,
                     operations=new[]{"scene","read","apply","activate","suggest","scroll","follow"}});
                 if (op=="scene") {
-                    var nodes=new List<object>{new {id=sent+1,role=sent==2?"button":"menuitem",
+                    var nodes=new List<object>{new {id=sent+1,role=sent==2 || mode=="button"?"button":"menuitem",
                         name=sent==0?"Tools":sent==1?"Preferences":"Done"}};
+                    if (mode=="button") return Reply(new {origin="",document="doc",revision=sent,nodes});
                     if (mode=="duplicate" && sent==1) nodes.Add(new {id=7,role="button",name="Preferences"});
                     string layer=mode=="invalid"?"foreign":new[]{"window","menu","dialog"}[sent];
                     if (mode=="missing") return Reply(new {origin="",document="doc",revision=0,nodes});
@@ -204,9 +205,9 @@ internal static class ControlGoalTests
                 sent++;
                 return Reply(new {status="dispatched"});
             }
-            var session=new ObservationSession("window",Exchange,()=>Task.CompletedTask,windowLayers:mode!="unrequested");
+            var session=new ObservationSession("window",Exchange,()=>Task.CompletedTask,windowLayers:mode!="unrequested" && mode!="button");
             var token=CancellationToken.None;
-            var handler=new MenuPlanner {First=mode=="follow"?"1 follow\nnext Preferences":mode=="arrive"?"1 arrive":"1 activate"};
+            var handler=new MenuPlanner {First=mode=="follow"?"1 follow\nnext Preferences":mode=="arrive" || mode=="button"?"1 arrive":"1 activate"};
             using (var model=new ArcaneServer("http://127.0.0.1",handler,true){Model="fixture"}) {
                 try {
                     await session.StartGuideAsync(token);
@@ -215,6 +216,11 @@ internal static class ControlGoalTests
                     var goal=new ControlGoal(mode=="mismatch"?route.Replace("Tools","Projects"):route,session,scene);
                     var first=await goal.RunAsync(model,()=>{},_=>{},token);
                     Check(first.Review?.Steps.Single().Target.Name=="Tools" && sent==0,"menu needs review");
+                    if (mode=="button") {
+                        Check(first.Review.Steps.Single().Operation=="activate" && !first.Review.Final &&
+                            first.Evidence==null && first.Actions==0,"a Windows button cannot be followed automatically");
+                        continue;
+                    }
                     var second=await goal.RunReviewedAsync(first.Review,()=>{},_=>{},token);
                     Check(mode!="same revision" && sent==1,"only the approved menu opened");
                     if (mode=="duplicate" || mode=="mismatch") {
