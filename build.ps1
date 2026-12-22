@@ -28,6 +28,7 @@ $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $wpf = "$fw\WPF"
 $flags = @('/nologo','/langversion:7.3','/platform:x64','/optimize+','/utf8output','/codepage:65001',
     "/r:$wpf\WindowsBase.dll", "/r:$wpf\PresentationCore.dll", "/r:$wpf\PresentationFramework.dll",
+    "/r:$wpf\UIAutomationClient.dll", "/r:$wpf\UIAutomationTypes.dll",
     "/r:$wpf\System.Speech.dll", '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll',
     '/resource:speech\worker.py,worker.py', '/resource:speech\install.py,install.py', '/resource:agents\work.cjs,work.cjs',
     '/resource:agents\connection-pack.txt,connection-pack.txt',
@@ -36,7 +37,7 @@ $flags = @('/nologo','/langversion:7.3','/platform:x64','/optimize+','/utf8outpu
     '/resource:build\Arcane.ico,favicon.ico',
     '/resource:web\creations\game.html,game.html', '/resource:web\creations\calendar.html,calendar.html',
     '/resource:web\creations\tray.html,tray.html', '/resource:web\creations\preview.js,creation-preview.js',
-    "/r:$fw\System.Xaml.dll", '/r:System.Core.dll', '/r:System.Xml.dll', '/r:System.Management.dll',
+    "/r:$fw\System.Xaml.dll", '/r:System.Core.dll', '/r:System.Xml.dll', '/r:System.Management.dll', '/r:System.IO.Compression.dll',
     '/r:System.Net.Http.dll', '/r:System.Security.dll', '/r:System.Web.Extensions.dll', '/resource:src\Main.xaml,Main.xaml')
 
 Push-Location -LiteralPath $PSScriptRoot
