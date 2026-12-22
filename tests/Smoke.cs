@@ -489,6 +489,10 @@ internal static partial class Smoke
             await CheckLivePaint();
             return;
         }
+        if (args.Length==2 && (args[0]=="--navigate" || args[0]=="--navigate-luna")) {
+            await ControlNavigationLive.CheckPack(Path.GetFullPath(args[1]),args[0]=="--navigate-luna");
+            return;
+        }
         if (args.Length==2 && args[0]=="--assist-window") {
             await ControlPanelUi(Path.GetFullPath(args[1]));
             return;
@@ -559,6 +563,8 @@ internal static partial class Smoke
         if (args.Length == 1 && args[0]=="--voice-check") { await VoiceCheck(); return; }
         await ObservationSessionTests.Run();
         ControlRequestTests.Run();
+        await ControlNavigatorModel.Run();
+        await ControlNavigationTests.Run();
         await ControlDraftTests.Run();
         await ControlTabTests.Run();
         ControlSpeakerTests.Run();

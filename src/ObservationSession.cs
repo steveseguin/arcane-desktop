@@ -17,17 +17,18 @@ namespace ArcaneDesktop
         internal string Role {get;}
         internal string Checked {get;}
         internal bool Disabled {get;}
+        internal bool Actionable {get;}
         internal bool? Selected {get;}
 
         internal bool SameObservation(ObservedControl other) =>
             other!=null && Id==other.Id && Role==other.Role && Name==other.Name &&
-            Checked==other.Checked && Disabled==other.Disabled && Selected==other.Selected;
+            Checked==other.Checked && Disabled==other.Disabled && Selected==other.Selected && Actionable==other.Actionable;
 
-        internal ObservedControl(IDictionary<string,object> node)
+        internal ObservedControl(IDictionary<string,object> node,bool navigating=false)
         {
             Name=Json.Str(node,"name");
             Role=Json.Str(node,"role");
-            if (node.Keys.Except(Fields).Any() || !(Json.Get(node,"id") is int id) || id<=0 ||
+            if (node.Keys.Except(Fields).Any(k=>!navigating || k!="actionable") || !(Json.Get(node,"id") is int id) || id<=0 ||
                 Name==null || Name.Length>1024 || string.IsNullOrWhiteSpace(Role) || Role.Length>64)
                 throw new InvalidDataException();
             Id=id;
@@ -37,6 +38,7 @@ namespace ArcaneDesktop
                 else throw new InvalidDataException();
             }
             Disabled=Flag(node,"disabled") ?? false;
+            Actionable=Flag(node,"actionable") ?? true;
             Selected=Flag(node,"selected");
         }
 
@@ -58,7 +60,11 @@ namespace ArcaneDesktop
         readonly CancellationTokenSource lifetime=new CancellationTokenSource();
         int sequence,revision;
         string document;
-        bool assisted;
+        bool assisted,navigating;
+        internal string Origin {get; private set;}
+        internal bool Browser => kind=="browser";
+        IReadOnlyList<ObservedControl> published;
+        internal string Document => document;
         Dictionary<int,ObservedControl> controls=new Dictionary<int,ObservedControl>();
 
         internal ObservationSession(string kind,Func<string,CancellationToken,Task<string>> exchange,Func<Task> close)
@@ -69,46 +75,104 @@ namespace ArcaneDesktop
             this.close=new Lazy<Task>(close);
         }
 
-        internal Task StartAsync(CancellationToken token) => Start(false,token);
-        internal Task StartAssistedAsync(CancellationToken token) => Start(true,token);
+        internal Task StartAsync(CancellationToken token) => Start(1,token);
+        internal Task StartAssistedAsync(CancellationToken token) => Start(2,token);
 
-        Task Start(bool assist,CancellationToken token) =>
-            Request(token,requestId=>new {requestId,op="hello",version=assist ? 2 : 1},result=>{
-                string[] allowed=assist ? new[]{"scene","read","apply"} : new[]{"scene","read"};
-                if (result.Count!=3 || !Equals(Json.Get(result,"version"),assist ? 2 : 1) || Json.Str(result,"kind")!=kind ||
+        internal static bool WebAddress(string url) =>
+            !string.IsNullOrWhiteSpace(url) && url.Length<=1800 && !url.Any(c=>char.IsControl(c) || char.IsWhiteSpace(c)) &&
+            !url.Contains("\\") && System.Text.Encoding.UTF8.GetByteCount(Json.Write(url))<=3950 &&
+            Uri.TryCreate(url,UriKind.Absolute,out var address) && address.UserInfo.Length==0 && address.Port!=0 &&
+            (address.Scheme=="http" || address.Scheme=="https") && address.Host.Length>0 &&
+            !Regex.IsMatch(url,@"\Ahttps?://[^/?#]*@",RegexOptions.IgnoreCase);
+
+        internal Task StartNavigationAsync(CancellationToken token,string url=null)
+        {
+            if (url!=null && (kind!="browser" || !WebAddress(url)))
+                throw new ArgumentException("Enter an HTTP or HTTPS address without credentials.");
+            return Start(3,token,url);
+        }
+
+        Task Start(int version,CancellationToken token,string url=null) =>
+            Request(token,requestId=>url==null ? (object)new {requestId,op="hello",version} :
+                new {requestId,op="hello",version,url},result=>{
+                string[] allowed=version==3 ? new[]{"scene","read","apply","activate","suggest","scroll"} :
+                    version==2 ? new[]{"scene","read","apply"} : new[]{"scene","read"};
+                if (result.Count!=3 || !Equals(Json.Get(result,"version"),version) || Json.Str(result,"kind")!=kind ||
                     !(Json.Get(result,"operations") is object[] ops) || !ops.SequenceEqual(allowed))
                     throw new InvalidDataException();
-                assisted=assist;
+                assisted=version==2;
+                navigating=version==3;
                 return true;
             },hello:true);
 
-        // Only the one-shot confirmation handler calls this. The helper consumes
-        // the event after preflight. Stop invalidates even a queued dispatch.
-        internal async Task<string> ApplyAsync(ControlRequest change,CancellationToken token)
+        internal Task<ObservedControl> SuggestAsync(string text,CancellationToken token)
+        {
+            if (!navigating || string.IsNullOrWhiteSpace(text) || text.Length>512) throw new InvalidOperationException();
+            return Request<ObservedControl>(token,requestId=>new {requestId,op="suggest",document,revision,text},result=>{
+                if (result.Count!=1 || !result.TryGetValue("id",out object choice)) throw new InvalidDataException();
+                if (choice==null) return null;
+                if (!(choice is int id) || !controls.TryGetValue(id,out var match)) throw new InvalidDataException();
+                return match;
+            });
+        }
+
+        internal Task<string> ApplyAsync(ControlRequest change,CancellationToken token)
         {
             if (!assisted || change==null || change.IsRead) throw new InvalidOperationException();
+            return Dispatch(change.Target,change.Checked.HasValue ? (object)change.Checked.Value : change.Text,token);
+        }
+
+        internal Task<string> NavigateAsync(NavigationStep step,CancellationToken token)
+        {
+            if (!navigating || step==null) throw new InvalidOperationException();
+            if (step.ScrollScene!=null) {
+                if (!Browser || (step.Operation!="up" && step.Operation!="down")) throw new InvalidOperationException();
+                return Dispatch(null,null,token,step);
+            }
+            if (step.Target==null || !step.Target.Actionable) throw new InvalidOperationException();
+            switch (step.Operation) {
+                case "activate": return Dispatch(step.Target,null,token);
+                case "fill":
+                    if (step.Text==null) throw new InvalidOperationException();
+                    return Dispatch(step.Target,step.Text,token);
+                case "on": case "off": return Dispatch(step.Target,step.Operation=="on",token);
+                default: throw new InvalidOperationException();
+            }
+        }
+
+        // Issue each grant at dispatch, never during planning. The child
+        // rechecks its target before consuming it. Stop revokes both events.
+        async Task<string> Dispatch(ObservedControl target,object value,CancellationToken token,NavigationStep scroll=null)
+        {
+            bool activate=value==null;
             string permit=Guid.NewGuid().ToString("N");
             string name=@"Local\ArcaneAssist-"+permit;
             long expires=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()+3000;
-            bool needsPreparation=kind=="window" || change.Text!=null;
+            bool needsPreparation=kind=="window" || activate || value is string;
             using (var grant=new EventWaitHandle(true,EventResetMode.AutoReset,name,out bool created))
             using (var prepare=new EventWaitHandle(needsPreparation,EventResetMode.AutoReset,@"Local\ArcanePrepare-"+permit,out bool fresh))
             using (var revoke=CancellationTokenSource.CreateLinkedTokenSource(token,lifetime.Token)) {
                 if (!created || !fresh) throw new InvalidOperationException();
                 using (revoke.Token.Register(()=>{ grant.Reset(); prepare.Reset(); })) {
                     return await Request(revoke.Token,requestId=>{
-                        int id=change.Target.Id;
-                        if (!controls.TryGetValue(id,out var node) || node!=change.Target)
+                        if (scroll!=null && scroll.ScrollScene!=published) throw new InvalidDataException();
+                        published=null;
+                        if (scroll!=null) {
+                            controls.Clear();
+                            return new {requestId,op="scroll",document,revision,direction=scroll.Operation,permit,expires};
+                        }
+                        int id=target.Id;
+                        if (!controls.TryGetValue(id,out var node) || node!=target)
                             throw new InvalidDataException();
                         controls.Clear();
-                        object value=change.Checked.HasValue ? (object)change.Checked.Value : change.Text;
+                        if (activate) return new {requestId,op="activate",document,revision,id,permit,expires};
                         return new {requestId,op="apply",document,revision,id,value,permit,expires};
                     },result=>{
                         string status=Json.Str(result,"status");
-                        if (result.Count!=1 || (status!="verified" && status!="unchanged" &&
+                        if (result.Count!=1 || (status!=(activate ? "dispatched" : "verified") && status!="unchanged" &&
                             status!="withheld" && status!="unknown")) throw new InvalidDataException();
                         if (status!="unknown") {
-                            bool changed=status=="verified";
+                            bool changed=status=="verified" || status=="dispatched";
                             if (grant.WaitOne(0)==changed || (needsPreparation && prepare.WaitOne(0)==changed))
                                 throw new InvalidDataException();
                         }
@@ -125,7 +189,7 @@ namespace ArcaneDesktop
 
         internal IReadOnlyList<ObservedControl> DraftScene(bool source)
         {
-            if (kind!=(source ? "browser" : "window") || assisted==source || !serial.Wait(0)) return null;
+            if (navigating || kind!=(source ? "browser" : "window") || assisted==source || !serial.Wait(0)) return null;
             try { return lifetime.IsCancellationRequested ? null : controls.Values.ToArray(); }
             finally { serial.Release(); }
         }
@@ -147,16 +211,22 @@ namespace ArcaneDesktop
         IReadOnlyList<ObservedControl> AcceptScene(IDictionary<string,object> result)
         {
             string next=Json.Str(result,"document");
-            if (result.Count!=3 || next==null || !Regex.IsMatch(next,@"\A[A-Za-z0-9_-]{1,128}\z") ||
-                (document!=null && document!=next) || !(Json.Get(result,"revision") is int number) ||
-                number<revision || !(Json.Get(result,"nodes") is object[] nodes) || nodes.Length>4096)
+            bool replaced=document!=null && document!=next;
+            string origin=Json.Str(result,"origin");
+            if (result.Count!=(navigating ? 4 : 3) || next==null || !Regex.IsMatch(next,@"\A[A-Za-z0-9_-]{1,128}\z") ||
+                (replaced && (!navigating || kind!="browser")) || !(Json.Get(result,"revision") is int number) ||
+                number<0 || (!replaced && number<revision) || !(Json.Get(result,"nodes") is object[] nodes) || nodes.Length>4096)
                 throw new InvalidDataException();
+            if (navigating && ((kind=="window" ? origin!="" : origin!="about:blank" &&
+                (!WebAddress(origin) || new Uri(origin).GetLeftPart(UriPartial.Authority)!=origin)) ||
+                (!replaced && document!=null && origin!=Origin))) throw new InvalidDataException();
 
-            var scene=nodes.Select(node=>new ObservedControl(Json.Map(node))).ToList();
+            var scene=nodes.Select(node=>new ObservedControl(Json.Map(node),navigating)).ToList();
             controls=scene.ToDictionary(node=>node.Id); // Reject duplicate IDs before publishing any controls.
             document=next;
+            Origin=origin;
             revision=number;
-            return scene.AsReadOnly();
+            return published=scene.AsReadOnly();
         }
 
         internal Task<ObservedControl> ReadAsync(int id,CancellationToken token) =>
@@ -165,7 +235,7 @@ namespace ArcaneDesktop
                 return new {requestId,op="read",document,id};
             },result=>{
                 var expected=controls[id];
-                var node=new ObservedControl(result);
+                var node=new ObservedControl(result,navigating);
                 if (node.Id!=id || node.Name!=expected.Name || node.Role!=expected.Role) throw new InvalidDataException();
                 return node;
             });

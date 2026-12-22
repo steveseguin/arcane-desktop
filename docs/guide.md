@@ -18,6 +18,42 @@ For a shortcut from another app, open **Advanced → Local services → Desktop*
 
 Only the optional shortcut asks Windows UI Automation for selected text. It skips controls marked as passwords and never triggers Copy or reads the clipboard automatically. Some apps and browser pages don’t expose a selection. If the review opens empty, copy the text yourself and paste it into the review. Close the review or press **Esc** to cancel.
 
+## Navigate with Cylon
+
+The Windows source build can operate one application window or a separate Chromium tab. Use a trusted [Cylon observer pack](https://github.com/steveseguin/cylon/tree/main/tools/observer_pack) with [v3 navigation](https://github.com/steveseguin/cylon/blob/main/docs/protocol.md#reviewed-navigation-v3). Keep the whole pack together. It runs with your Windows permissions. The signed 0.12 preview predates this feature.
+
+### Try the practice page
+
+1. While chat is idle, open **Apps → Navigate with Cylon → Choose observer…**. Select the pack’s `ArcaneObserver.exe`. Desktop remembers your choice until it exits.
+2. Leave the address blank and choose **Open temporary browser**. The offline Sound Check demo only changes its own page.
+3. Choose **Load example → Plan locally**. Check the target and each step, then choose **Run once**. Look for the page’s “Saved” status. **Discard** leaves the target untouched.
+
+For a website, enter its full HTTP or HTTPS address before opening the temporary browser. You can also type an address in its first tab and choose **Read controls** in Desktop. For a Windows app, choose **List windows**, select one and choose **Read window**. Keep that window open and restored. Existing personal Chrome tabs stay [read-only](#inspect-a-tab-already-open-in-chrome).
+
+### Choose how to plan
+
+| Method | How it works |
+|---|---|
+| **Plan locally** or Enter | Use `fill Workspace name with Studio; check Live captions; click Save settings` or `scroll down`. Exact commands need no model. For a single request like “change configuration”, Cylon can suggest a matching button such as Settings. |
+| **Dictate** | Local Whisper puts the transcript in the task box. Check the words, then choose how to plan. |
+| **Ask connected model…** | First connect a server model such as GPT-6 Luna in OpenAI-compatible mode. Open the preview and check the model, server and labels. **Send task and labels** requests one plan. “Call the profile North Room, turn on live captions, then show the preview” is an example for a matching form. |
+
+The model receives your task and up to 100 eligible control names, roles and states with temporary row numbers. The browser adds a scroll option. Labels can contain personal data or misleading instructions. Leave out secrets and skip sending if the preview is sensitive. The planner omits field values, screenshots, window handles, browsing address and chat history. It uses a separate request without chat tools or ctxkeeper. Choose a connection without ctxkeeper to enable this option. Local planning stays available without a connection.
+
+### Review and stop
+
+One approval covers up to six steps on the current screen. Use unique labels, empty text or search fields, and short values copied literally from the task. Values support English letters, digits, spaces and hyphens. A button, link, tab or menu item can come last. Some Windows lists and trees support selection. Scrolling is a separate step in the main browser document. Controls inside other tabs, nested scroll areas, download links and arbitrary keyboard or pointer input are outside this mode.
+
+Each review lasts 30 seconds. A fresh read or edit discards the proposal. Desktop checks the controls between steps and stops if a target changes or an outcome is uncertain. An activation receipt means the click or selection was sent. Check the app’s response before starting another plan. Websites and apps can submit data or perform other actions on input. A new page needs a new review. If it is still loading, choose **Read controls** again.
+
+**Stop**, Esc, Back or closing Apps ends the session and closes the temporary browser. Save your work first. Stopping revokes pending permissions. It cannot undo input already delivered.
+
+### Test the integration
+
+From a Windows test build, run `build\Smoke.exe --navigate <path-to-ArcaneObserver.exe>` to check a disposable Windows form, two loopback pages, the actual Apps review flow and the offline practice page. It checks the observed events independently and reports planning, dispatch and readback times. This path uses no API key.
+
+The optional `--navigate-luna` variant takes the same observer path and a single key line through redirected standard input. It contacts OpenAI to check model availability and sends five synthetic planning requests to GPT-6 Luna. Normal tests never use this mode. The live test checks the expected labels and proposed steps before granting any input.
+
 ## Inspect controls locally
 
 The Windows source build includes **Apps → Inspect controls**. This preview requires a separate, trusted Windows observer pack. It works without a chat model. The released installer does not include the pack.

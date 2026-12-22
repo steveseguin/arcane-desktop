@@ -1,0 +1,243 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ArcaneDesktop
+{
+    // A plan refers only to rows from one observation. Model indices are local
+    // to the reviewed list and never become Cylon IDs or commands.
+    internal sealed class NavigationStep
+    {
+        internal readonly ObservedControl Target;
+        internal readonly IReadOnlyList<ObservedControl> ScrollScene;
+        internal readonly string Operation,Text;
+        internal NavigationStep(ObservedControl target,string operation,string text=null)
+        {
+            Target=target; Operation=operation; Text=text;
+        }
+        internal NavigationStep(IReadOnlyList<ObservedControl> scene,string direction)
+        {
+            ScrollScene=scene; Operation=direction;
+        }
+        internal string Describe() => ScrollScene!=null ? "Scroll "+Operation+" by 85% of the screen" :
+            Operation=="fill" ? "Fill “"+Target.Name+"” with “"+Text+"”" :
+            Operation=="activate" ? "Activate "+Target.Role+" “"+Target.Name+"”" :
+            "Turn "+Operation+" “"+Target.Name+"”";
+    }
+
+    internal sealed class NavigationChoices
+    {
+        static readonly Regex Private=new Regex(
+            @"password|passcode|passphrase|one[-_ ]?time|cc-|credit[-_ ]?card|card[-_ ]?(?:number|no)|"+
+            @"(?:security|verification)[-_ ]?code|(?:api|private|access)[-_ ]?key|credential|\b(pin|otp|cvv|cvc|ssn|secret|token)\b",
+            RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+        static readonly Regex UnsafeText=new Regex(@"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]");
+        static readonly HashSet<string> ActivateRoles=new HashSet<string>{
+            "button","link","tab","menuitem","listitem","treeitem"
+        };
+        readonly Dictionary<string,ObservedControl> named=new Dictionary<string,ObservedControl>(StringComparer.OrdinalIgnoreCase);
+        readonly IReadOnlyList<ObservedControl> scrollScene;
+        internal IReadOnlyList<ObservedControl> Items {get;}
+        internal string Labels {get;}
+        internal bool Truncated {get;}
+        internal string Preview {get;}
+        static string Normalize(string name) => Regex.Replace(name.Trim(),@"\s+"," ");
+        internal static bool ValidTask(string text) => !string.IsNullOrWhiteSpace(text) && text.Length<=512 &&
+            !UnsafeText.IsMatch(text) && !Private.IsMatch(text);
+        internal static bool Candidate(ObservedControl row) =>
+            row.Actionable && !row.Disabled && !string.IsNullOrWhiteSpace(row.Name) && row.Name.Length<=140 &&
+            !UnsafeText.IsMatch(row.Name) && !Private.IsMatch(row.Name) &&
+            (row.Role=="checkbox" ? row.Checked=="true" || row.Checked=="false" :
+                row.Checked==null && (row.Role=="textbox" || row.Role=="searchbox" || ActivateRoles.Contains(row.Role)));
+
+        internal NavigationChoices(IReadOnlyList<ObservedControl> scene,bool browser=false)
+        {
+            var unique=scene.GroupBy(n=>Normalize(n.Name),StringComparer.OrdinalIgnoreCase)
+                .Where(g=>g.Count()==1).Select(g=>g.First()).Where(Candidate).ToList();
+            foreach (var row in unique) named.Add(Normalize(row.Name),row);
+            var labels=new List<string>();
+            int size=2;
+            foreach (var row in unique) {
+                var item=new List<object>{labels.Count+1,row.Role=="searchbox"?"textbox":row.Role,row.Name};
+                if (row.Checked!=null) item.Add(row.Checked=="true" ? "on" : "off");
+                else if (row.Selected.HasValue) item.Add(row.Selected.Value ? "selected" : "unselected");
+                string label=Json.Write(item);
+                if (labels.Count>=100 || (size+=label.Length+1)>12000) break;
+                labels.Add(label);
+            }
+            Items=unique.Take(labels.Count).ToList().AsReadOnly();
+            Truncated=Items.Count<unique.Count;
+            if (browser) {
+                scrollScene=scene;
+                labels.Add("[0,\"page\",\"Scroll\"]");
+            }
+            Labels="["+string.Join(",",labels)+"]";
+            Preview=string.Join(Environment.NewLine,labels);
+        }
+
+        static NavigationStep Build(ObservedControl row,string operation,string value,string request)
+        {
+            switch(operation) {
+                case "activate":
+                    if (!ActivateRoles.Contains(row.Role)) return null;
+                    break;
+                case "on": case "off":
+                    if (row.Role!="checkbox") return null;
+                    break;
+                case "fill":
+                    if ((row.Role!="textbox" && row.Role!="searchbox") || value==null || value.Length>100 ||
+                        !Regex.IsMatch(value,@"\A[A-Za-z0-9]+(?:[ -][A-Za-z0-9]+)*\z") || Private.IsMatch(value) ||
+                        !Regex.IsMatch(request,@"(?<![\p{L}\p{N}_-])"+Regex.Escape(value)+@"(?![\p{L}\p{N}_-])")) return null;
+                    break;
+                default: return null;
+            }
+            if (operation!="fill" && value!=null) return null;
+            return new NavigationStep(row,operation,value);
+        }
+
+        static NavigationPlan Plan(List<NavigationStep> steps)
+        {
+            if (steps.Count<1 || steps.Count>6 || steps.Any(s=>s==null) ||
+                steps.Select(s=>s.Target.Id).Distinct().Count()!=steps.Count ||
+                steps.Take(steps.Count-1).Any(s=>s.Operation=="activate")) return null;
+            return new NavigationPlan(steps.AsReadOnly());
+        }
+
+        internal NavigationPlan Suggestion(ObservedControl row)
+        {
+            if (row==null || !named.TryGetValue(Normalize(row.Name),out var match) || row!=match) return null;
+            return Plan(new List<NavigationStep>{Build(row,"activate",null,"")});
+        }
+
+        internal NavigationPlan Parse(string request,string response)
+        {
+            if (!ValidTask(request) || string.IsNullOrWhiteSpace(response) || response.Length>1024) return null;
+            if (response.Trim('\n','\r')=="0 down" || response.Trim('\n','\r')=="0 up")
+                return Scroll(response.Trim('\n','\r').Substring(2));
+            var steps=new List<NavigationStep>();
+            foreach (var line in response.Replace("\r\n","\n").Trim('\n').Split('\n')) {
+                var m=Regex.Match(line,@"\A([1-9][0-9]{0,2}) (activate|fill|on|off)(?: (.+))?\z");
+                if (!m.Success || !int.TryParse(m.Groups[1].Value,out int index) || index>Items.Count) return null;
+                steps.Add(Build(Items[index-1],m.Groups[2].Value,m.Groups[3].Success?m.Groups[3].Value:null,request));
+            }
+            return Plan(steps);
+        }
+
+        NavigationPlan Scroll(string direction) => scrollScene==null ? null :
+            new NavigationPlan(new[]{new NavigationStep(scrollScene,direction)});
+
+        // Exact commands can address the whole scene without any network request.
+        internal NavigationPlan Local(string request)
+        {
+            if (!ValidTask(request)) return null;
+            var scroll=Regex.Match(request.Trim(),@"\Ascroll (up|down)\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+            if (scroll.Success) return Scroll(scroll.Groups[1].Value.ToLowerInvariant());
+            var steps=new List<NavigationStep>();
+            foreach (var part in Regex.Split(request.Trim(),@"\s*;\s*|\s+(?:and )?then\s+",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)) {
+                var m=Regex.Match(part,@"\A(?:(?:click|press|open|select|activate) (.+)|(?:turn (on|off)|check|uncheck) (.+)|(?:fill (.+?) with |set (.+?) to )(.+))\z",
+                    RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+                if (!m.Success) return null;
+                string op,display,value=null;
+                if (m.Groups[1].Success) { op="activate";display=m.Groups[1].Value; }
+                else if (m.Groups[3].Success) {
+                    op=m.Groups[2].Success ? m.Groups[2].Value.ToLowerInvariant() :
+                        part.StartsWith("uncheck ",StringComparison.OrdinalIgnoreCase) ? "off" : "on";
+                    display=m.Groups[3].Value;
+                } else {
+                    op="fill";
+                    display=m.Groups[4].Value+m.Groups[5].Value;
+                    value=m.Groups[6].Value;
+                }
+                if (!named.TryGetValue(Normalize(display),out var row)) return null;
+                steps.Add(Build(row,op,value,request));
+            }
+            return Plan(steps);
+        }
+
+        internal ObservedControl Match(ObservedControl before) =>
+            named.TryGetValue(Normalize(before.Name),out var row) && before.SameObservation(row) ? row : null;
+    }
+
+    internal sealed class NavigationReport
+    {
+        internal int Completed;
+        internal string Message;
+        internal IReadOnlyList<ObservedControl> Scene;
+    }
+
+    internal sealed class NavigationPlan
+    {
+        readonly Stopwatch age=Stopwatch.StartNew();
+        int used;
+        internal IReadOnlyList<NavigationStep> Steps {get;}
+        internal string Summary => string.Join(Environment.NewLine,Steps.Select((s,i)=>(i+1)+". "+s.Describe()));
+        internal NavigationPlan(IReadOnlyList<NavigationStep> steps) { Steps=steps; }
+        internal bool Expired => age.Elapsed.TotalSeconds>=30;
+
+        internal async Task<NavigationReport> RunAsync(ObservationSession session,Action verify,CancellationToken token)
+        {
+            if (Interlocked.Exchange(ref used,1)!=0 || Expired) throw new InvalidOperationException("Review the steps again.");
+            string document=session.Document;
+            var report=new NavigationReport();
+            var confirmed=new List<ObservedControl>();
+            string outcome=null;
+            foreach (var approved in Steps) {
+                token.ThrowIfCancellationRequested();
+                verify();
+                var step=approved;
+                if (report.Scene!=null) {
+                    var current=new NavigationChoices(report.Scene);
+                    var row=current.Match(approved.Target);
+                    if (row==null || document!=session.Document || Expired ||
+                        confirmed.Any(item=>current.Match(item)==null) ||
+                        Steps.Skip(report.Completed+1).Any(later=>current.Match(later.Target)==null)) {
+                        outcome="Stopped before the next step. Check the controls and review again.";
+                        break;
+                    }
+                    step=new NavigationStep(row,approved.Operation,approved.Text);
+                }
+                var status=await session.NavigateAsync(step,token);
+                token.ThrowIfCancellationRequested();
+                verify();
+                report.Scene=await session.SceneAsync(token);
+                token.ThrowIfCancellationRequested();
+                verify();
+                if (status=="withheld" || status=="unknown") {
+                    outcome=status=="withheld" ? "Next input withheld. Review the updated controls." :
+                        "Outcome unknown. Check the target before trying again.";
+                    break;
+                }
+                if (step.ScrollScene!=null || step.Operation=="activate") {
+                    // Give an explicitly busy page one opportunity to settle.
+                    // This is a read only. Never repeat a click to get a result.
+                    if (status=="dispatched" && step.Operation=="activate" && report.Scene.Any(n=>
+                        n.Role=="status" && Regex.IsMatch(n.Name,@"^(Saving|Loading|Working)[.… ]*$",RegexOptions.IgnoreCase))) {
+                        await Task.Delay(80,token);
+                        verify();
+                        report.Scene=await session.SceneAsync(token);
+                        token.ThrowIfCancellationRequested();
+                        verify();
+                    }
+                    outcome=status=="unchanged" ? "Already in that state." :
+                        step.ScrollScene!=null ? "Scroll sent. Check the updated controls." : "Activation sent. Check the result.";
+                    report.Completed++;
+                    break;
+                }
+                var after=report.Scene.SingleOrDefault(n=>n.Id==step.Target.Id);
+                if (session.Document!=document || after==null || after.Name!=step.Target.Name || after.Role!=step.Target.Role ||
+                    ((step.Operation=="on" || step.Operation=="off") && after.Checked!=(step.Operation=="on"?"true":"false"))) {
+                    outcome="Target changed. Check the result before continuing.";
+                    break;
+                }
+                confirmed.Add(after);
+                report.Completed++;
+            }
+            report.Message=report.Completed+" of "+Steps.Count+" steps · "+(outcome ?? "Values verified.");
+            return report;
+        }
+    }
+}

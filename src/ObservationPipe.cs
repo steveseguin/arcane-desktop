@@ -39,7 +39,7 @@ namespace ArcaneDesktop
             if (arguments==null || arguments.Any(s=>s==null || s.IndexOfAny(new[]{'\0','\r','\n'})>=0))
                 throw new ArgumentException("Invalid observation runtime arguments.");
             browser=arguments.Contains("--browser");
-            assisted=arguments.Contains("--assist");
+            assisted=arguments.Contains("--assist") || arguments.Contains("--navigate");
             string path=Path.GetFullPath(executable);
             start=new ProcessStartInfo {
                 FileName=path, WorkingDirectory=Path.GetDirectoryName(path),

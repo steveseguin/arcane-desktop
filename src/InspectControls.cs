@@ -30,28 +30,33 @@ namespace ArcaneDesktop
                     item.Checked=="mixed" ? " · mixed" : "";
                 if (item.Selected.HasValue) state+=item.Selected.Value ? " · selected" : " · unselected";
                 if (item.Disabled) state+=" · disabled";
+                if (!item.Actionable) state+=" · view only";
                 // Treat window labels as plain text, never UI markup or instructions.
                 label=Regex.Replace(item.Role+state+"   "+item.Name,@"[\p{Cc}\p{Cf}]"," ");
             }
             public override string ToString() => label;
         }
 
-        void InspectControls(AppPages ui,Action home)
+        void InspectControls(AppPages ui,Action home,bool navigate=false)
         {
-            var page=new StackPanel {Name="InspectControls"};
-            ui.Show("Inspect controls",page,home);
+            var page=new StackPanel {Name=navigate?"NavigateControls":"InspectControls"};
+            ui.Show(navigate?"Navigate with Cylon":"Inspect controls",page,home);
             var status=AppHint(page,"");
             status.Name="ObservationStatus";
             status.Visibility=Visibility.Collapsed;
             status.IsVisibleChanged+=(_,e)=>{ if (status.IsVisible) status.BringIntoView(); };
             var setup=new StackPanel();
             page.Children.Add(setup);
-            setup.Children.Add(new TextBlock {Text="Read a window or browser tab",FontSize=16,
+            setup.Children.Add(new TextBlock {Text=navigate?"Choose one target":"Read a window or browser tab",FontSize=16,
                 FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,12,0,0)});
-            AppHint(setup,"Inspect visible labels and states on this PC. Labels may contain personal information. No model sees them unless you explicitly send a preview.");
-            var speaker=AppAction(setup,"Speaker commands");
-            speaker.Name="SpeakerCommands";
-            speaker.Click+=(_,e)=>SpeakerCommands(ui,()=>InspectControls(ui,home));
+            if (navigate) {
+                AppHint(setup,"Use a Cylon v3 observer pack. Plan locally or send a preview of control labels to a connected model. You review each plan before it runs.");
+            } else {
+                AppHint(setup,"Inspect visible labels and states on this PC. Labels may contain personal information. No model sees them unless you explicitly send a preview.");
+                var speaker=AppAction(setup,"Speaker commands");
+                speaker.Name="SpeakerCommands";
+                speaker.Click+=(_,e)=>SpeakerCommands(ui,()=>InspectControls(ui,home));
+            }
             var path=AppHint(setup,ObserverProgram ?? "Select ArcaneObserver.exe from a trusted observer pack. It runs with your Windows permissions.");
             var choose=AppAction(setup,"Choose observer…",primary:ObserverProgram==null);
             choose.Name="ChooseObserver";
@@ -59,8 +64,16 @@ namespace ArcaneDesktop
                 Visibility=ObserverProgram==null ? Visibility.Collapsed : Visibility.Visible};
             setup.Children.Add(targets);
             var assist=new CheckBox {Name="AllowReview",Content="Review individual changes",Margin=new Thickness(0,3,0,4)};
-            targets.Children.Add(assist);
-            AppHint(targets,"Off by default. Turn this on before starting to review checkbox changes or fill an empty text box. Each change needs your approval.");
+            TextBox address=null;
+            if (navigate) {
+                AppHint(targets,"Enter a web address or leave it blank to try Cylon’s practice page.");
+                address=AppField(targets);
+                address.Name="NavigationAddress";
+                AutomationProperties.SetName(address,"Starting web address");
+            } else {
+                targets.Children.Add(assist);
+                AppHint(targets,"Off by default. Turn this on before starting to review checkbox changes or fill an empty text box. Each change needs your approval.");
+            }
             choose.Click+=(_,e)=>{
                 var picker=new Microsoft.Win32.OpenFileDialog {
                     Title="Choose a trusted local observer",Filter="Arcane observer|ArcaneObserver.exe",
@@ -80,7 +93,7 @@ namespace ArcaneDesktop
                 targets.Visibility=Visibility.Visible;
             };
 
-            var browser=AppAction(targets,"Open temporary browser");
+            var browser=AppAction(targets,"Open temporary browser",primary:navigate);
             browser.Name="InspectBrowser";
             AppHint(targets,"Or list open windows and select one to read.");
             var windows=new ComboBox {Name="InspectWindows",Height=34,Padding=new Thickness(6),
@@ -91,7 +104,7 @@ namespace ArcaneDesktop
             targets.Children.Add(windowButtons);
             var list=AppAction(windowButtons,"List windows");
             list.Name="ListWindows";
-            var inspect=AppAction(windowButtons,"Read window",primary:true);
+            var inspect=AppAction(windowButtons,"Read window",primary:!navigate);
             inspect.Name="InspectWindow";
             inspect.IsEnabled=false;
             windows.SelectionChanged+=(_,e)=>inspect.IsEnabled=windows.SelectedItem is WindowView;
@@ -114,8 +127,9 @@ namespace ArcaneDesktop
             refresh.Name="ReadControls";
             var read=AppAction(buttons,"Read selected");
             read.Name="ReadSelected";
+            if (navigate) read.Visibility=Visibility.Collapsed;
             var rows=new ObservableCollection<ControlRow>();
-            var controls=new ListBox {Name="ControlRows",ItemsSource=rows,Height=238,Margin=new Thickness(0,9,0,0)};
+            var controls=new ListBox {Name="ControlRows",ItemsSource=rows,Height=navigate?116:238,Margin=new Thickness(0,9,0,0)};
             AutomationProperties.SetName(controls,"Observed controls");
             live.Children.Add(controls);
             var stop=AppAction(ui.Actions,"Stop");
@@ -126,6 +140,7 @@ namespace ArcaneDesktop
             ControlPanel commands=null;
             ControlSuggestions suggestions=null;
             ControlDraftPanel draft=null;
+            ControlNavigator navigator=null;
             WindowView selectedWindow=null;
             bool detached=false;
             void LockSource(bool busy) {
@@ -134,6 +149,7 @@ namespace ArcaneDesktop
                 if (busy) commands?.Discard();
                 if (commands!=null) commands.Body.IsEnabled=!busy;
                 if (suggestions!=null) suggestions.View.IsEnabled=!busy;
+                if (navigator!=null) navigator.Body.IsEnabled=!busy;
             }
             void Reading(bool busy) {
                 LockSource(busy);
@@ -145,8 +161,14 @@ namespace ArcaneDesktop
             };
 
             void Publish(System.Collections.Generic.IReadOnlyList<ObservedControl> scene) {
-                rows=new ObservableCollection<ControlRow>(scene.Select(item=>new ControlRow(item)));
+                var display=navigate ? scene.OrderByDescending(NavigationChoices.Candidate).AsEnumerable() : scene;
+                rows=new ObservableCollection<ControlRow>(display.Select(item=>new ControlRow(item)));
                 controls.ItemsSource=rows;
+                if (navigator!=null) {
+                    if (selectedWindow==null) scope.Text=(current.Origin=="about:blank"?"Temporary tab":current.Origin)+
+                        " · Stop or Back closes this browser.";
+                    navigator.Update(scene);
+                }
             }
 
             const string stopped="Stopped. The observed labels have been cleared.";
@@ -155,6 +177,12 @@ namespace ArcaneDesktop
                 if (previous==null) return;
                 current=null; // Invalidate pending results before awaiting shutdown.
                 Task closingDraft=Task.CompletedTask;
+                if (navigator!=null) {
+                    if (navigator.Pending) message="Stopped during a plan. Check the target before trying again.";
+                    navigator.Close();
+                    live.Children.Remove(navigator.Body);
+                    navigator=null;
+                }
                 if (draft!=null) {
                     if (draft.Pending) message="Stopped during a draft. Check the destination before doing anything else.";
                     closingDraft=draft.CloseAsync();
@@ -195,6 +223,7 @@ namespace ArcaneDesktop
                 try {
                     status.Visibility=Visibility.Visible;
                     suggestions?.Clear();
+                    navigator?.Discard();
                     Reading(true);
                     var timer=Stopwatch.StartNew();
                     if (start) {
@@ -204,15 +233,22 @@ namespace ArcaneDesktop
                         }
                         var window=windows.SelectedItem as WindowView;
                         if (!openBrowser && window==null) return;
+                        string url=openBrowser && navigate ? address.Text.Trim() : "";
+                        if (url.Length>0 && !ObservationSession.WebAddress(url)) {
+                            status.Text="Enter an HTTP or HTTPS address without credentials, or leave it blank.";
+                            return;
+                        }
                         var args=openBrowser ? new[]{"--browser"} : window.ObservationArguments();
                         bool assisted=assist.IsChecked==true;
                         assist.IsChecked=false;
-                        if (assisted) args=args.Concat(new[]{"--assist"}).ToArray();
+                        if (navigate) args=args.Concat(new[]{"--navigate"}).ToArray();
+                        else if (assisted) args=args.Concat(new[]{"--assist"}).ToArray();
                         var pipe=new ObservationPipe(ObserverProgram,args);
                         session=current=new ObservationSession(openBrowser ? "browser" : "window",pipe.ExchangeAsync,pipe.CloseAsync);
                         selectedWindow=openBrowser ? null : window;
                         pipe.Disconnected+=()=>ui.Dialog.Dispatcher.InvokeAsync(async ()=>{
-                            if (current==session) await Stop("The observer disconnected. Start a new session.");
+                            if (current==session) await Stop(navigate ? "Observer disconnected. Check the target and use a v3 observer pack." :
+                                "The observer disconnected. Start a new session.");
                         });
                         ui.Interrupt=async ()=>await Stop(stopped);
                         stop.Visibility=Visibility.Visible;
@@ -220,10 +256,16 @@ namespace ArcaneDesktop
                         status.Text="Starting observer…";
                         scope.Text=openBrowser ? "Temporary browser · Stopping, leaving this page or a failed read closes the browser. Save your work first." :
                             "Window · "+window.ObservationLabel;
-                        if (assisted) await session.StartAssistedAsync(ui.Closed);
+                        if (navigate) await session.StartNavigationAsync(ui.Closed,url.Length>0?url:null);
+                        else if (assisted) await session.StartAssistedAsync(ui.Closed);
                         else await session.StartAsync(ui.Closed);
                         if (current!=session) return;
-                        if (assisted) {
+                        if (navigate) {
+                            address.Clear();
+                            navigator=new ControlNavigator(this,ui,session,Reading,()=>selectedWindow?.VerifyObservation(),
+                                Publish,Stop,selectedWindow?.ObservationLabel,status);
+                            live.Children.Add(navigator.Body);
+                        } else if (assisted) {
                             commands=new ControlPanel(this,ui,session,controls,Reading,
                                 ()=>selectedWindow?.VerifyObservation(),Publish,Stop);
                             live.Children.Add(commands.Body);
@@ -237,7 +279,7 @@ namespace ArcaneDesktop
                             }
                         }
                         live.Visibility=Visibility.Visible;
-                        if (openBrowser) {
+                        if (openBrowser && !navigate) {
                             status.Text="Open a site in the first tab, then choose Read controls. Inspection stays on that document.";
                             return;
                         }
@@ -265,7 +307,8 @@ namespace ArcaneDesktop
                 } catch (Exception) {
                     if (current!=session) return;
                     if (session==null) status.Text="Check the observer file and select an available target.";
-                    else await Stop("Inspection ended. Check the observer and target, then start a new session.");
+                    else await Stop(navigate ? "Navigation ended. Check the target, address and v3 observer pack." :
+                        "Inspection ended. Check the observer and target, then start a new session.");
                 } finally { if (current==session && session!=null) Reading(false); }
             }
             browser.Click+=async (_,e)=>await Observe(true,true);
@@ -275,7 +318,8 @@ namespace ArcaneDesktop
             stop.Click+=async (_,e)=>await Stop(stopped);
             // Revoke on Back and close before a waiting StartAsync can continue.
             ui.PageLeaving=()=>{
-                if (commands?.Pending==true || draft?.Pending==true) Notice("A change was interrupted. Check the target before trying again.");
+                if (commands?.Pending==true || draft?.Pending==true || navigator?.Pending==true)
+                    Notice("A change was interrupted. Check the target before trying again.");
                 detached=true;
                 _=Stop("");
             };
