@@ -28,8 +28,8 @@ namespace ArcaneDesktop
             }
         }
 
-        Func<Task> PairedWork(AppPages ui,AgentInbox inbox,StackPanel stack,Dictionary<string,string> drafts,
-            Action openTab,Func<bool> hasMessage)
+        Func<Task> PairedWork(AppPages ui,IPairedInbox inbox,StackPanel stack,Dictionary<string,string> drafts,
+            Action openTab,Func<bool> hasMessage,ProjectRequest request=null,TimeSpan? interval=null)
         {
             var dialog=ui.Dialog;
             var notice=AppHint(stack,"");
@@ -37,12 +37,18 @@ namespace ArcaneDesktop
             var content=new StackPanel {Name="WorkContent"};
             var unclaimed=new HashSet<string>();
             string selected=null,reviewer=null,mode="send";
-            int formatIndex=0;
+            int formatIndex=0,generation=0;
             var invitations=new Dictionary<string,int>();
             var chats=new Dictionary<string,WorkerChat>();
             var sessions=new StackPanel();
             stack.Children.Add(sessions);
-            var check=new System.Windows.Threading.DispatcherTimer {Interval=TimeSpan.FromSeconds(2)};
+            var check=new System.Windows.Threading.DispatcherTimer {Interval=interval ?? TimeSpan.FromSeconds(2)};
+            var pickers=new List<ComboBox>();
+            ComboBox Picker(string name,int inset=7,int top=0) {
+                var picker=new ComboBox {Name=name,Padding=new Thickness(inset),Margin=new Thickness(0,top,0,0)};
+                pickers.Add(picker);
+                return picker;
+            }
             DateTime lastMail=DateTime.MinValue;
             bool waiting=false;
             long expiry=0;
@@ -64,6 +70,11 @@ namespace ArcaneDesktop
                 return true;
             };
             bool manage=false,composeOpen=false,olderOpen=false;
+            bool staged=false;
+            void WatchForChanges(long by) {
+                expiry=waiting ? Math.Min(expiry,by) : by;
+                waiting=true;
+            }
             string S(object obj,string name) => Json.Str(obj,name);
             string Date(object obj,string name) => DateTimeOffset.FromUnixTimeMilliseconds(
                 Convert.ToInt64(Json.Get(obj,name))).LocalDateTime.ToString("g");
@@ -120,7 +131,15 @@ namespace ArcaneDesktop
                         if (token.IsCancellationRequested) return;
                     }
                     string warning=S(view,"warning");
-                    if (clear!=null && Json.Flag(view,"applied")) {
+                    // A save can succeed just before its acknowledgement is
+                    // lost. Reconcile the local receipt on the next read.
+                    if (request!=null && ((object[])Json.Get(view,"jobs")).Any(j=>S(j,"localRequest")==request.Nonce)) {
+                        request=null;
+                        drafts.Remove("send");
+                        composeOpen=false;
+                        mode="send";
+                        selected=reviewer=null;
+                    } else if (clear!=null && Json.Flag(view,"applied")) {
                         drafts.Remove(clear);
                         if (clear=="send") composeOpen=false;
                     }
@@ -140,11 +159,17 @@ namespace ArcaneDesktop
             }
             check.Tick+=async (_,e)=>{
                 if (ui.Closed.IsCancellationRequested || ui.Body.Content!=stack) { check.Stop(); return; }
+                if (ui.Busy || lastMail==inbox.MailChanged && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()<expiry) return;
                 var focus=System.Windows.Input.Keyboard.FocusedElement;
-                if (ui.Busy || chats.Count!=0 || drafts.Count!=0 || focus is TextBox box && !box.IsReadOnly ||
-                    focus is ComboBox picker && picker.IsDropDownOpen) return;
-                if (lastMail!=inbox.MailChanged || DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()>=expiry)
-                    await Run(new {type="refresh"},reading:true);
+                // A parked thread (including its draft) lives outside content.
+                // Re-rendering the cards won't touch it. Active streams and
+                // editors on the current page still take precedence.
+                if (chats.Values.Any(c=>c.Running) || drafts.Count!=0 || focus is TextBox box && !box.IsReadOnly ||
+                    pickers.Any(p=>p.IsDropDownOpen)) {
+                    notice.Text="Updates waiting. Finish editing or choose Refresh to check now.";
+                    return;
+                }
+                await Run(new {type="refresh"},reading:true);
             };
             void OpenChat(object target) {
                 string pair=S(target,"id");
@@ -184,11 +209,7 @@ namespace ArcaneDesktop
                     });
                     return;
                 }
-                if (phase=="pending" || phase=="confirming") {
-                    long end=Convert.ToInt64(Json.Get(item,"expires"));
-                    expiry=waiting ? Math.Min(end,expiry) : end;
-                    waiting=true;
-                }
+                WatchForChanges(Convert.ToInt64(Json.Get(item,"expires")));
                 string code=S(item,"code");
                 if (code!=null) {
                     AppHint(panel,"Compare all four groups in person or on a trusted call. Confirm on both computers only if they match.");
@@ -208,7 +229,7 @@ namespace ArcaneDesktop
                         IsExpanded=invitations.ContainsKey(pair)};
                     panel.Children.Add(help);
                     AppHint(guide,"Choose what to request. Paste the invite into the worker, then compare codes.");
-                    var modes=new ComboBox {Name="WorkAccess",Padding=new Thickness(6)};
+                    var modes=Picker("WorkAccess",6);
                     AutomationProperties.SetName(modes,"Worker permissions");
                     foreach (var option in new[]{("Saved requests only",""),("Also allow live chat"," live"),
                         ("Also allow draft and review"," team"),("Also allow live chat and draft review"," both"),
@@ -264,7 +285,10 @@ namespace ArcaneDesktop
                 date.Margin=new Thickness(0,0,0,8);
                 date.FontSize=13;
                 var prompt=S(j,"prompt");
-                if (!incoming && model!=null) {
+                string localProject=incoming ? null : S(j,"localProject");
+                string name=localProject==null ? null : ProjectName(localProject);
+                if (localProject!=null) AppHint(panel,name==null ? "The original project is unavailable." : "Project · "+name);
+                if (localProject==null && !incoming && model!=null) {
                     foreach (var ext in new[]{".txt",".html",".scad"}) {
                         var guide=Creations.Guide(ext);
                         if (!prompt.EndsWith(guide,StringComparison.Ordinal)) continue;
@@ -283,6 +307,21 @@ namespace ArcaneDesktop
                             Creations.Source(result,".scad")!=null ? ".scad" : ".txt";
                         var saved=AppHint(panel,"");
                         saved.Visibility=Visibility.Collapsed;
+                        if (name!=null) {
+                            var import=AppAction(Row(panel),"Import into project",null,true);
+                            import.Name="WorkImport";
+                            AutomationProperties.SetName(import,"Import reply into "+name);
+                            import.Click+=(_,e)=>{
+                                if (!import.IsEnabled || ui.Busy) return;
+                                try {
+                                    saved.Text=ImportProjectResult(localProject,job,prompt,result);
+                                    import.IsEnabled=false;
+                                } catch (Exception) {
+                                    saved.Text="Couldn’t import this reply. Reopen the project or save a copy in Creations.";
+                                }
+                                saved.Visibility=Visibility.Visible;
+                            };
+                        }
                         string file=null;
                         var save=AppAction(Row(panel),"Save "+ext+" in Creations");
                         save.Name="WorkSave";
@@ -333,7 +372,9 @@ namespace ArcaneDesktop
                 }
             }
             void Render(object view) {
+                int current=++generation;
                 content.Children.Clear();
+                pickers.Clear();
                 content.IsEnabled=true;
                 unclaimed.Clear();
                 unclaimed.UnionWith(drafts.Keys);
@@ -350,32 +391,44 @@ namespace ArcaneDesktop
                     chats[id].Close();
                 }
                 foreach (var pending in pairs.Except(paired)) PairCard(content,pending);
+                if (request!=null && paired.Length==0)
+                    AppHint(content,"Pair a computer to review your task for "+request.Name+". Your text stays on this PC until you send.");
                 if (paired.Length>0) {
+                    if (request!=null && !staged) {
+                        staged=true;
+                        if (request.Text.Length>0) drafts["send"]=request.Text;
+                    }
                     var compose=new StackPanel();
                     if (jobs.Length==0) {
                         Heading(content,"New request");
                         content.Children.Add(compose);
                     } else {
-                        Section("New request",compose,composeOpen || drafts.ContainsKey("send"),open=>composeOpen=open);
+                        Section("New request",compose,request!=null || composeOpen || drafts.ContainsKey("send"),open=>composeOpen=open);
                     }
-                    var to=new ComboBox {Name="WorkTo",Padding=new Thickness(7)};
+                    var to=Picker("WorkTo");
                     AutomationProperties.SetName(to,"Paired computer");
                     foreach (var p in paired) to.Items.Add(new ComboBoxItem {Content=Name(p)+(S(p,"model")==null ? "" : "  ·  AI worker"),Tag=S(p,"id")});
                     to.SelectedItem=to.Items.OfType<ComboBoxItem>().FirstOrDefault(i=>(string)i.Tag==selected);
-                    if (paired.Length==1 && selected==null && !drafts.ContainsKey("send")) to.SelectedIndex=0;
+                    if (request==null && paired.Length==1 && selected==null && !drafts.ContainsKey("send")) to.SelectedIndex=0;
                     compose.Children.Add(to);
-                    var choices=new ComboBox {Name="WorkMode",Padding=new Thickness(7),Margin=new Thickness(0,5,0,0)};
-                    var second=new ComboBox {Name="WorkReviewer",Padding=new Thickness(7),Margin=new Thickness(0,5,0,0)};
+                    var choices=Picker("WorkMode",7,5);
+                    var second=Picker("WorkReviewer",7,5);
                     AutomationProperties.SetName(choices,"Answer mode");
                     AutomationProperties.SetName(second,"Reviewer");
                     compose.Children.Add(choices);
                     compose.Children.Add(second);
                     var destination=AppHint(compose,"");
                     destination.Name="WorkDestination";
+                    if (request!=null)
+                        AppHint(compose,"Review the exact text to share. You can import the reply into "+request.Name+" when it arrives.");
                     var draft=Draft(compose,"send","WorkText","Text request");
+                    if (request!=null) {
+                        draft.MaxLength=0;
+                        draft.Height=120;
+                    }
                     var project=new StackPanel();
                     compose.Children.Add(project);
-                    var format=new ComboBox {Name="WorkFormat",Padding=new Thickness(6),Margin=new Thickness(0,5,0,0)};
+                    var format=Picker("WorkFormat",6,5);
                     AutomationProperties.SetName(format,"Creation type");
                     foreach (var item in new[]{("Document",".txt"),("Web page",".html"),("3D design",".scad")})
                         format.Items.Add(new ComboBoxItem {Content=item.Item1,Tag=item.Item2});
@@ -402,11 +455,23 @@ namespace ArcaneDesktop
                         else destination.Text="No text creations yet. Describe the file you want above.";
                     };
                     object Target(string id) => paired.FirstOrDefault(p=>S(p,"id")==id);
-                    var send=AppAction(Row(compose),"Send request",async ()=>{
-                        if (mode=="live") OpenChat(Target(selected));
+                    var send=AppAction(Row(compose),"Send request",null,true);
+                    send.Click+=async (_,e)=>{
+                        if (generation!=current || ui.Busy || !send.IsEnabled || ui.Closed.IsCancellationRequested) return;
+                        if (request!=null) {
+                            if (mode!="send" && mode!="team" || selected==null || draft.Text.Length>2000 ||
+                                string.IsNullOrWhiteSpace(draft.Text) || draft.Text.Contains('\0')) return;
+                            if (ProjectName(request.Id)==null) {
+                                destination.Text="This project is no longer available.";
+                                return;
+                            }
+                            await Run(new {type=mode,pair=selected,reviewer,text=draft.Text,
+                                localProject=request.Id,localRequest=request.Nonce},"send");
+                        }
+                        else if (mode=="live") OpenChat(Target(selected));
                         else if (mode=="project") await Run(new {type="send",pair=selected,text=ProjectText()},"send");
                         else await Run(new {type=mode,pair=selected,reviewer,text=draft.Text},"send");
-                    },true);
+                    };
                     send.Name="WorkSend";
                     void Update() {
                         var target=Target(selected);
@@ -433,6 +498,13 @@ namespace ArcaneDesktop
                         send.IsEnabled=target!=null && (stream || !string.IsNullOrWhiteSpace(draft.Text)) &&
                             (mode!="project" || ProjectText().Length<=2000) &&
                             (!team || other!=null && reviewer!=selected) && (!stream || online);
+                        if (request!=null) {
+                            destination.Text+=" "+draft.Text.Length.ToString("N0")+" / 2,000 characters.";
+                            if (draft.Text.Length>2000 || draft.Text.Contains('\0')) {
+                                destination.Text+=" Shorten the text or remove unsupported characters.";
+                                send.IsEnabled=false;
+                            }
+                        }
                     }
                     bool changing=false;
                     void Choose() {
@@ -441,9 +513,9 @@ namespace ArcaneDesktop
                         var target=Target(selected);
                         choices.Items.Clear();
                         choices.Items.Add(new ComboBoxItem {Content="Ask and come back later",Tag="send"});
-                        if (Json.Flag(target,"live")) choices.Items.Add(new ComboBoxItem {Content="Live chat",Tag="live"});
+                        if (request==null && Json.Flag(target,"live")) choices.Items.Add(new ComboBoxItem {Content="Live chat",Tag="live"});
                         if (Json.Flag(target,"team")) choices.Items.Add(new ComboBoxItem {Content="Draft and review",Tag="team"});
-                        if (S(target,"model")!=null) choices.Items.Add(new ComboBoxItem {Content="Make a file",Tag="project"});
+                        if (request==null && S(target,"model")!=null) choices.Items.Add(new ComboBoxItem {Content="Make a file",Tag="project"});
                         choices.Visibility=choices.Items.Count>1 ? Visibility.Visible : Visibility.Collapsed;
                         choices.SelectedItem=choices.Items.OfType<ComboBoxItem>().FirstOrDefault(i=>(string)i.Tag==mode) ?? choices.Items[0];
                         mode=(string)((ComboBoxItem)choices.SelectedItem).Tag;
@@ -515,7 +587,8 @@ namespace ArcaneDesktop
                         AppHint(computers,"Invite a computer in your room. Open Paired work there or paste the invite into its worker.");
                         computers.Children.Add(existing);
                     }
-                    var pick=new ComboBox {Name="WorkPeer",ItemsSource=available,Padding=new Thickness(7)};
+                    var pick=Picker("WorkPeer");
+                    pick.ItemsSource=available;
                     AutomationProperties.SetName(pick,"Computer to invite");
                     existing.Children.Add(pick);
                     var invite=AppAction(Row(existing),"Invite",async ()=>await Run(new {type="invite",peer=pick.SelectedItem}),true);
@@ -530,10 +603,9 @@ namespace ArcaneDesktop
                 var active=visible.Where(j=>!Json.Flag(j,"ended")).OrderByDescending(j=>Json.Flag(j,"incoming")).ToArray();
                 // Peer discovery can finish after the first read. Check briefly
                 // while reconnecting, leaving drafts and open editors alone.
-                if (own && !waiting && active.Any(j=>!Json.Flag(j,"incoming")) &&
-                    DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-Connections.Reconnected<30000) {
-                    waiting=true;
-                    expiry=DateTimeOffset.UtcNow.AddSeconds(3).ToUnixTimeMilliseconds();
+                if (active.Any(j=>!Json.Flag(j,"incoming"))) {
+                    bool reconnecting=own && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-Connections.Reconnected<30000;
+                    WatchForChanges(DateTimeOffset.UtcNow.AddSeconds(reconnecting ? 3 : 60).ToUnixTimeMilliseconds());
                 }
                 foreach (var job in active) JobCard(content,job,paired,Review(job));
                 // A refresh can retire a request or remove a pairing while someone

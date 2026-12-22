@@ -27,6 +27,7 @@ namespace ArcaneDesktop
             if (Busy) return;
             makeFormat=format;
             repairBase=Repair(format) ? History.LastOrDefault() : null;
+            MarkProjectDraft();
             UpdateDestination();
             Prompt.Focus();
         }

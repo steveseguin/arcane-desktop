@@ -10,11 +10,12 @@ namespace ArcaneDesktop
 {
     internal sealed partial class ChatWindow
     {
-        bool companion,registered;
+        bool companion,registered,assistRegistered;
         Rect original;
         WindowState previousState;
         HwndSource host;
         const int CompanionKey=0x50CA;
+        const int AssistKey=0x50CB;
         [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr handle,int id,uint modifiers,uint key);
         [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr handle,int id);
 
@@ -31,28 +32,38 @@ namespace ArcaneDesktop
             Window.SourceInitialized+=(_,e)=>{
                 host=HwndSource.FromHwnd(new WindowInteropHelper(Window).Handle);
                 host.AddHook(OnShortcut);
-                UpdateCompanionKey();
+                UpdateShortcutKeys();
             };
             Window.Closed+=(_,e)=>{
                 if (registered && host!=null && !host.IsDisposed) UnregisterHotKey(host.Handle,CompanionKey);
+                if (assistRegistered && host!=null && !host.IsDisposed) UnregisterHotKey(host.Handle,AssistKey);
                 host=null;
             };
         }
 
-        void UpdateCompanionKey()
+        void UpdateShortcutKeys()
         {
-            if (host==null || registered==services.GlobalCompanion) return;
-            if (registered) {
-                UnregisterHotKey(host.Handle,CompanionKey);
-                registered=false;
-            } else {
-                registered=RegisterHotKey(host.Handle,CompanionKey,0x4003,0x20);
-                if (!registered) Notice("Ctrl+Alt+Space is unavailable. Use the pin in Arcane.");
+            if (host==null || host.IsDisposed) return;
+            bool Register(bool active,bool enabled,int id,uint modifiers,string error) {
+                if (active==enabled) return active;
+                if (!enabled) { UnregisterHotKey(host.Handle,id); return false; }
+                if (RegisterHotKey(host.Handle,id,modifiers,0x20)) return true;
+                Notice(error);
+                return false;
             }
+            registered=Register(registered,services.GlobalCompanion,CompanionKey,0x4003,
+                "Ctrl+Alt+Space is unavailable. Use the pin in Arcane.");
+            assistRegistered=Register(assistRegistered,services.GlobalAssist,AssistKey,0x4007,
+                "Ctrl+Alt+Shift+Space is unavailable. Use Work with text in Arcane.");
         }
 
         IntPtr OnShortcut(IntPtr hwnd,int message,IntPtr w,IntPtr l,ref bool handled)
         {
+            if (message==0x0312 && w==new IntPtr(AssistKey) && assistRegistered) {
+                handled=true;
+                var target=SelectedText.Foreground();
+                Window.Dispatcher.BeginInvoke(new Action(()=>AssistSelection(target)));
+            }
             if (message==0x0312 && w==new IntPtr(CompanionKey)) {
                 handled=true;
                 Window.Dispatcher.BeginInvoke(new Action(()=>{

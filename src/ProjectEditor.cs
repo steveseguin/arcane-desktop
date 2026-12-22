@@ -210,12 +210,14 @@ namespace ArcaneDesktop
                         CloseProject();
                         designs.Clear();
                         bool historySaved=true;
-                        var target=InGallery ? localChats.FirstOrDefault(c=>Folder(c)==group) : History;
+                        var target=InGallery && !(workspace!=null && Folder(History)==group)
+                            ? localChats.FirstOrDefault(c=>Folder(c)==group) : History;
                         if (target!=null) {
                             target.Add(new Turn("user","Save my edits to "+(item?.Title??title)+"."));
                             target.Add(new Turn("assistant",item?.Updated??DocumentEditReceipt){Creation=relative});
                             if (InGallery) {
-                                if (saved.Enabled) historySaved=StoreHistory(localChats);
+                                if (target==History && workspace!=null) historySaved=SaveWorkspace();
+                                else if (saved.Enabled) historySaved=StoreHistory(localChats);
                                 if (target==History) Redraw();
                             } else {
                                 ParkDraft();

@@ -17,10 +17,10 @@ namespace ArcaneDesktop
         {
             internal Action Open, Close;
             internal Func<string> Draft;
-            internal bool HasWork;
+            internal bool HasWork,Running;
         }
 
-        WorkerChat LiveChat(AppPages ui,AgentInbox inbox,string pair,string name,string model,bool vision,
+        WorkerChat LiveChat(AppPages ui,IPairedInbox inbox,string pair,string name,string model,bool vision,
             StackPanel sessions,Action back,Action remove)
         {
             var chat=new WorkerChat();
@@ -89,7 +89,8 @@ namespace ArcaneDesktop
             void RefreshChat() {
                 bool busy=running!=null,empty=string.IsNullOrWhiteSpace(input.Text);
                 int size=PromptText().Length;
-                chat.HasWork=busy || !empty || audio!=null || photo!=null;
+                chat.Running=busy || audio!=null;
+                chat.HasWork=chat.Running || !empty || photo!=null;
                 send.Content=busy || audio!=null ? "Stop" : photo==null ? "Send" : "Send photo";
                 send.IsEnabled=busy || audio!=null || (!empty && size<=2000);
                 input.IsReadOnly=busy || listening;

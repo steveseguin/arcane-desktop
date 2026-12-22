@@ -97,6 +97,12 @@ namespace ArcaneDesktop
                 }
             }
             label.ToolTip = label.Text;
+            if (workspace!=null && (Busy || !CanMake ||
+                string.IsNullOrEmpty(makeFormat ?? Creations.Intent(Prompt.Text,CurrentFile(History))))) {
+                label.Text=server!=null ? "Review before sending · "+server.Address :
+                    "Project on this PC · "+(model==null ? "Choose a model" : "Local model");
+                label.ToolTip=label.Text;
+            }
         }
 
         void Attempt(Action work)
@@ -179,6 +185,7 @@ namespace ArcaneDesktop
                 string file = item.Save(creations,Folder(History));
                 History.Add(new Turn("user",prompt));
                 History.Add(new Turn("assistant",previous == null ? item.Hint : item.Updated) { Creation=file });
+                if (workspace!=null) Prompt.Clear();
                 KeepChat(History);
                 return true;
             } catch (Exception ex) { Notice(ex.Message); return true; }
@@ -186,10 +193,17 @@ namespace ArcaneDesktop
 
         bool KeepChat(List<Turn> chat)
         {
+            if (workspace!=null && chat==History) {
+                Redraw();
+                Refresh();
+                return SaveWorkspace();
+            }
+            SelectChat(chat);
+            if (History!=chat) return false;
             chats.Remove(chat);
             chats.Insert(0,chat);
-            SelectChat(chat);
-            return !saved.Enabled || StoreHistory(chats);
+            Recents();
+            return SaveCurrentChat();
         }
 
         internal void SaveReply(Turn reply,string ext,bool manual)
@@ -219,7 +233,7 @@ namespace ArcaneDesktop
                 Recents();
                 if (manual) {
                     Redraw();
-                    if (server==null && saved.Enabled) StoreHistory(localChats);
+                    SaveCurrentChat();
                 }
             } catch (Exception ex) {
                 var message="Couldn’t save the file. "+ex.Message;
@@ -415,10 +429,13 @@ namespace ArcaneDesktop
             string folder = Folder(chat);
             var check = Get<CheckBox>("RemoveFolder");
             check.IsChecked = false;
-            check.Visibility = Label("DeleteHelp").Visibility =
-                folder != null && Directory.Exists(Path.Combine(creations.Root,folder)) ? Visibility.Visible : Visibility.Collapsed;
+            bool exists=folder!=null && Directory.Exists(Path.Combine(creations.Root,folder));
+            bool linked=exists && projectStore.UsesFolder(folder);
+            check.Visibility = exists && !linked ? Visibility.Visible : Visibility.Collapsed;
+            Label("DeleteHelp").Visibility=exists ? Visibility.Visible : Visibility.Collapsed;
             Label("DeleteName").Text = ChatName(chat);
-            Label("DeleteHelp").Text = "Leave unchecked to keep your files and project note. Moving the folder includes files you added and forgets the note.";
+            Label("DeleteHelp").Text = linked ? "A named project may still need this folder. Your files will stay in Creations." :
+                "Leave unchecked to keep your files and project note. Moving the folder includes files you added and forgets the note.";
             Get<Grid>("Workspace").IsEnabled = false;
             Get<Grid>("DeleteOverlay").Visibility = Visibility.Visible;
             Button("KeepChat").Focus();
@@ -445,7 +462,7 @@ namespace ArcaneDesktop
             drafts.Remove(chat);
             if (History == chat) RestoreChat(new List<Turn>());
             else Recents();
-            if (remove && !chats.Any(c=>Folder(c)==folder)) Attempt(()=>{
+            if (remove && !chats.Any(c=>Folder(c)==folder) && !projectStore.UsesFolder(folder)) Attempt(()=>{
                 var key=ProjectKeyFor(chat);
                 creations.Retire(folder);
                 if (key!=null && notes.ContainsKey(key)) SaveNote(key,"");
@@ -480,7 +497,7 @@ namespace ArcaneDesktop
 
         internal void Gallery()
         {
-            if (Busy || server != null) return;
+            if (Busy) return;
             ShowLibrary(false);
             Get<DockPanel>("GalleryPage").Visibility=Visibility.Visible;
             Get<ScrollViewer>("Gallery").ScrollToTop();
@@ -508,12 +525,12 @@ namespace ArcaneDesktop
                     var bar = new DockPanel { Margin=new Thickness(0,12,0,0) };
                     bool canResume=new[]{".txt",".scad",".html"}.Contains(Path.GetExtension(file));
                     var extra=More("Options for "+group.Key,menu=>{
-                        if (canResume) Choice(menu,"Make a copy",()=>ContinueFile(file));
+                        if (canResume && server==null) Choice(menu,"Make a copy",()=>ContinueFile(file));
                         Choice(menu,"Open folder",()=>Reveal(file));
                     });
                     DockPanel.SetDock(extra,Dock.Right);
                     bar.Children.Add(extra);
-                    if (Design(file)!=null || Path.GetExtension(file)==".txt") {
+                    if (server==null && (Design(file)!=null || Path.GetExtension(file)==".txt")) {
                         var edit=ActionButton("Edit",()=>EditProject(file));
                         DockPanel.SetDock(edit,Dock.Right);
                         bar.Children.Add(edit);
@@ -521,7 +538,9 @@ namespace ArcaneDesktop
                     if (canResume) {
                         var resume=ActionButton("Resume",()=>{
                             if (Busy) return;
-                            if (linked!=null) OpenChat(linked);
+                            if (workspace!=null && Folder(History)==group.Key) ShowLibrary(false);
+                            else if (linked!=null) OpenChat(linked);
+                            else if (server!=null) Attempt(()=>ProjectFromFile(file));
                             else ResumeProject(file);
                         });
                         DockPanel.SetDock(resume,Dock.Right);
@@ -535,7 +554,7 @@ namespace ArcaneDesktop
                         var older = new StackPanel();
                         foreach (string version in group.Where(f=>f!=file)) {
                             older.Children.Add(FileCard(version,true));
-                            if (Design(version)!=null || Path.GetExtension(version)==".txt") {
+                            if (server==null && (Design(version)!=null || Path.GetExtension(version)==".txt")) {
                                 var edit=ActionButton("Edit this version",()=>EditProject(version));
                                 edit.HorizontalAlignment=HorizontalAlignment.Left;
                                 older.Children.Add(edit);

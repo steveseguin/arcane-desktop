@@ -65,26 +65,25 @@ namespace ArcaneDesktop
     internal sealed partial class ChatWindow
     {
         readonly List<Attachment> pending = new List<Attachment>();
-        bool CanAttach => !Options.Raw && (Caps.Images || Caps.Video || Caps.Audio);
+        bool CanAttach => workspace==null && !Options.Raw && (Caps.Images || Caps.Video || Caps.Audio);
         void InitializeAttachments()
         {
             Button("Attach").Click += (_,e) => {
                 var picker = new OpenFileDialog { Multiselect = true, Title = "Add to this message",
-                    Filter = server == null ? "Images|*.png;*.jpg;*.jpeg;*.webp" :
-                        "Media|*.png;*.jpg;*.jpeg;*.webp;*.svg;*.mp4;*.webm;*.wav;*.mp3;*.ogg;*.flac;*.m4a;*.aac" };
+                    Filter = !CanAttach ? "Project documents|*.*" : "Media or project documents|*.*|Images|*.png;*.jpg;*.jpeg;*.webp" };
                 if (picker.ShowDialog(Window) == true) ReadFiles(picker.FileNames);
             };
             var area = Get<StackPanel>("Composer");
             area.AllowDrop = true;
             area.PreviewDragOver += (_,e) => {
                 if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
-                e.Effects = CanAttach && !Busy ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Effects = (CanAttach || PlainChat) && !Busy ? DragDropEffects.Copy : DragDropEffects.None;
                 e.Handled = true;
             };
             area.PreviewDrop += (_,e) => {
                 if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
                 e.Handled = true;
-                if (CanAttach && !Busy) ReadFiles((string[])e.Data.GetData(DataFormats.FileDrop));
+                if ((CanAttach || PlainChat) && !Busy) ReadFiles((string[])e.Data.GetData(DataFormats.FileDrop));
             };
             Prompt.PreviewKeyDown += (_,e) => {
                 if (Busy || e.Key != Key.V || Keyboard.Modifiers != ModifierKeys.Control) return;
@@ -94,6 +93,7 @@ namespace ArcaneDesktop
                         ReadFiles(Clipboard.GetFileDropList().Cast<string>());
                     } else if (Clipboard.ContainsImage() && !Clipboard.ContainsText()) {
                         e.Handled = true;
+                        if (workspace!=null) { Notice("Start a regular chat to attach an image."); return; }
                         if (!Caps.Images) { Notice("Image paste requires a vision model and projector or a vision helper."); return; }
                         var image = Clipboard.GetImage();
                         if (image == null || (long)image.PixelWidth * image.PixelHeight > 16000000)
@@ -112,10 +112,17 @@ namespace ArcaneDesktop
         void ReadFiles(IEnumerable<string> files)
         {
             try {
+                var paths=files.ToArray();
+                string[] media={".png",".jpg",".jpeg",".webp",".svg",".mp4",".webm",".wav",".mp3",".ogg",".flac",".m4a",".aac"};
+                if (PlainChat && paths.Any(p=>!media.Contains(Path.GetExtension(p),StringComparer.OrdinalIgnoreCase))) {
+                    ReviewDocuments(paths);
+                    return;
+                }
+                if (workspace!=null) throw new ArgumentException("Project sources use text documents. Start a regular chat to attach media.");
                 if (!CanAttach) throw new ArgumentException("Media requires a compatible Arcane server.");
                 var items = new List<Attachment>();
                 long room = Attachment.MaxBytes - pending.Sum(f => f.Data.Length);
-                foreach (string file in files) {
+                foreach (string file in paths) {
                     if ((room -= new FileInfo(file).Length) < 0 || items.Count + pending.Count >= 16)
                         throw new IOException("Choose up to 16 files totaling at most 32 MiB.");
                     bool audio = false;

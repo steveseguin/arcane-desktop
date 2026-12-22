@@ -18,7 +18,7 @@
 
 1. For two people, open Desktop 0.9.0 or later on both computers. Follow [Ninja setup](agents.md#first-setup-for-windows) on each. Use a separate Ninja ID and state folder for each participant in the same private room. Both need Node.js 20+, Ninja P2P and the Ninja MCP adapter. Keep the room name private.
 2. On each PC, open **Apps → Agents → Pair a computer**. On 0.10.0 and later, choose **Paired work** if you’ve already saved a connection. Check the connection fields on the first visit.
-3. On one PC, select the other person's ID and choose **Invite**. On the other PC, choose **Refresh** and **Compare codes**. Refresh the first PC. From 0.10.0 onward, a waiting invitation can update automatically while this page is open. Use **Refresh** if you have a draft, a live chat or no update. Look under **Manage computers** to invite more people.
+3. On one PC, select the other person's ID and choose **Invite**. On the other PC, choose **Refresh** and **Compare codes**. Refresh the first PC. A waiting invitation can update automatically while this page is open. On Windows builds from source you can return from an idle live chat and keep its text and draft while waiting. During a live reply or while editing the paired request, use **Refresh** to check manually. Look under **Manage computers** to invite more people.
 4. Compare **all four groups** on the screens in person or over a trusted call. Never rely on a code sent through the room itself. If the codes differ, cancel. When they match, choose **Codes match** on both computers and refresh. Invitations expire after ten minutes. Keep the PC clocks in sync.
 
 Pairing is specific to these profiles and this room. The confirmation compares keys generated for this pairing. A familiar ID alone cannot prove who is at the other end. A changed key requires a new pairing. The regular **Agents** message box continues to send ordinary Ninja text. Use **Paired work** for the verified exchange.
@@ -38,6 +38,17 @@ Each request has one reply, up to 2,000 characters each way, and a deadline of 2
 **Request stop** — A requester sees **Stop requested** until the other computer processes the request. It may have already finished. A disconnected PC cannot receive a stop immediately. Expired work cannot be accepted or answered. The receiving PC reconciles deadlines when it next opens or refreshes the screen.
 
 Active requests appear first. Expand **Past requests** to read earlier replies. You can switch to **Messages** and back without losing an unsent reply. Refreshing also preserves the text. If the other person stops the request while you’re writing, your unsent reply stays on this PC at the top of **Paired work**. Copy what you want to keep before leaving the window.
+
+## Delegate from a project
+
+In Windows builds from source, start from a project to keep a link between a request and its destination on this PC.
+
+1. Prepare the task in your project and open **Paired work**. Choose a paired computer, even if only one is available. For two eligible workers you can choose **Draft and review** and select a reviewer too.
+2. Read the text in **New request**. Shorten it if needed to fit 2,000 characters. Any text you include from a document is shared. The local project name, its ID, the rest of your files and unselected messages stay private unless you include them in that text. Sending requires a click. Wait for acceptance before closing Desktop.
+3. Return through **Apps → Agents → Paired work** with the same connection. While the page is open it checks for updates to active outgoing requests. You can also use **Refresh**. A paused check leaves drafts intact.
+4. Look for the project name and read the reply under **Finished**. Choose **Import into project** to keep it. Returning to a different project first does not redirect the import. If the original project is gone, you can still save a separate copy in Creations. Imported copies remain with the project when the paired job expires.
+
+The project link stays in the local jobs journal. The worker receives a new job reference for each request. If you enabled [Share paired tasks](mcp.md#delegate-a-task), local MCP clients can read the request text and reply. If a connection drops during sending, refresh to check for the saved request before creating another one. Starting a fresh task always creates a new request.
 
 ## Ask a worker
 

@@ -65,13 +65,15 @@ namespace ArcaneDesktop
                     loaded=server!=null || Engine?.Alive==true,busy=Busy,mcp_busy=mcpWork!=null,
                     companion,panel=McpPanel,visible=Window.IsVisible,browser_api=api!=null,voice_chat=voiceStop!=null,sharing=Guiding,
                     microphone_available=Microphone.HasInput,speakers_available=Microphone.HasOutput,
-                    chat=services.McpWorkspace ? McpId(History) : null
+                    chat=services.McpWorkspace && workspace==null ? McpId(History) : null
                 });
                 if (name=="arcane_cancel") {
                     bool requested=mcpWork!=null;
                     mcpWork?.Cancel();
                     return McpTools.Success(new {requested});
                 }
+                if (workspace!=null && (tool.Control || tool.Read))
+                    return McpTools.Failure("busy","Leave the named project in Desktop before using workspace tools.");
                 if (mcpWork!=null || Busy || installing || Window.OwnedWindows.Count>0 ||
                     (Editing && !(PanelOpen("ServicesPanel") && !tool.Control)))
                     return McpTools.Failure("busy","Desktop is busy. Finish the current action or close the open dialog.");

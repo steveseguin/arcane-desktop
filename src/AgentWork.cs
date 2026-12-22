@@ -8,11 +8,21 @@ using System.Threading.Tasks;
 
 namespace ArcaneDesktop
 {
-    internal sealed partial class AgentInbox
+    internal interface IPairedInbox
     {
-        // A hint for visible invitations only. The Node helper still verifies
+        DateTime MailChanged { get; }
+        string Folder { get; }
+        string Sender { get; }
+        Task<object> Work(object action,CancellationToken cancel,Action<string> progress=null);
+    }
+
+    internal sealed partial class AgentInbox : IPairedInbox
+    {
+        string IPairedInbox.Folder => Folder;
+        string IPairedInbox.Sender => Sender;
+        // A hint for visible invitations and jobs. The Node helper still verifies
         // the session and reads all mail through Ninja's public API.
-        internal DateTime MailChanged {
+        public DateTime MailChanged {
             get {
                 try { return Directory.GetLastWriteTimeUtc(Path.Combine(stateDirectory,"handoffs")); }
                 catch (IOException) { return DateTime.MinValue; }
@@ -24,7 +34,7 @@ namespace ArcaneDesktop
         internal static FileStream LockWork(string file) => new FileStream(file+".lock",
             FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None,1,FileOptions.DeleteOnClose);
 
-        internal async Task<object> Work(object action,CancellationToken cancel,Action<string> progress=null)
+        public async Task<object> Work(object action,CancellationToken cancel,Action<string> progress=null)
         {
             if (scope==null) throw new IOException("Connect to Ninja first.");
             string path=Path.ChangeExtension(file,".jobs");

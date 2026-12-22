@@ -235,6 +235,7 @@ namespace ArcaneDesktop
             Check("EnglishVoice").IsChecked = services.EnglishVoice;
             Check("KeepTray").IsChecked = services.Tray;
             Check("GlobalCompanion").IsChecked = services.GlobalCompanion;
+            Check("GlobalAssist").IsChecked = services.GlobalAssist;
             Check("Mcp").IsChecked=services.Mcp;
             Check("McpControl").IsChecked=services.McpControl;
             Check("McpWorkspace").IsChecked=services.McpWorkspace;
@@ -306,6 +307,7 @@ namespace ArcaneDesktop
                 Native=Field("NativeSpeech").Text.Trim(), Origins=Field("Origins").Text.Trim(),
                 LoopbackApps=Check("LoopbackApps").IsChecked==true, Tray=Check("KeepTray").IsChecked==true,
                 GlobalCompanion=Check("GlobalCompanion").IsChecked==true,
+                GlobalAssist=Check("GlobalAssist").IsChecked==true,
                 Mcp=Check("Mcp").IsChecked==true, McpControl=Check("McpControl").IsChecked==true,
                 McpWorkspace=Check("McpWorkspace").IsChecked==true, McpServer=Check("McpServer").IsChecked==true,
                 McpAgents=Check("McpAgents").IsChecked==true,
@@ -338,7 +340,7 @@ namespace ArcaneDesktop
             if ((!next.Mcp || (!next.McpControl && services.McpControl) || (!next.McpWorkspace && services.McpWorkspace) ||
                 (!next.McpServer && services.McpServer) || (!next.McpAgents && services.McpAgents))) mcpWork?.Cancel();
             services = next;
-            UpdateCompanionKey();
+            UpdateShortcutKeys();
             if (next.Tray) ShowTray(); else RemoveTray();
             PopulateVoices(next.Voice);
             RefreshServices();
@@ -366,6 +368,7 @@ namespace ArcaneDesktop
                 Window.Activate();
             }
             menu.Items.Add("Open Desktop",null,(_,e) => Open());
+            menu.Items.Add("Work with text…",null,(_,e) => OpenQuickAssist());
             menu.Items.Add("Local services",null,(_,e) => { Open(); if (!Editing) ServicesPanel(true); });
             menu.Items.Add("Stop local server",null,(_,e) => { StopApi(); RefreshServices(); });
             menu.Items.Add("Exit",null,(_,e) => {

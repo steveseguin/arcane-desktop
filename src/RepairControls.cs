@@ -106,7 +106,7 @@ namespace ArcaneDesktop
                     FinishReview(History.Count-1);
                     Recents();
                     Redraw();
-                    if (server==null && saved.Enabled && !StoreHistory(localChats)) return;
+                    if (!SaveCurrentChat()) return;
                     Notice("Saved the local fix in Creations. The original is unchanged.",true);
                     Get<ScrollViewer>("Scroll").ScrollToEnd();
                 });
@@ -147,7 +147,7 @@ namespace ArcaneDesktop
                 Recents();
                 ChooseFormat(full ? FixPage : null);
                 if (full) Draft(question.Text);
-                if (server==null && saved.Enabled && !StoreHistory(localChats)) return;
+                if (!SaveCurrentChat()) return;
                 Notice(full ? "Your request is ready for a full-page repair. Review it before sending." :
                     "Discarded the proposed fix. The original page is unchanged.",true);
             }

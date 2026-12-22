@@ -6,6 +6,18 @@ On Windows 0.9.0 and later, **Apps** opens a directory. **Agents** lets you [mes
 
 In Windows preview 0.9.0, keep your Arcane conversation beside your work with the pin at the top right. Pinning keeps the same model, chat and draft. Click the pin again to return. Ctrl+Alt+Space works inside Desktop. To bring it forward from another app, enable the shortcut in **Advanced → Local services → Desktop** and save.
 
+## Work with selected text
+
+In the Windows source build, use **Work with text** to paste a passage. The tray menu also offers this action when Desktop is running in the tray. You can prepare a request before choosing a model.
+
+For a shortcut from another app, open **Advanced → Local services → Desktop**, enable **Review selected text from another app with Ctrl+Alt+Shift+Space** and save. The shortcut starts off. With Desktop running and idle, select text in another app and press **Ctrl+Alt+Shift+Space**. The separate **Ctrl+Alt+Space** shortcut still opens the companion.
+
+1. Review or edit the passage. Remove personal details you don’t want included. Desktop accepts one selection of up to 12,000 characters.
+2. Pick **Explain**, **Rewrite**, **Translate**, **Troubleshoot** or **Custom**. Edit the request to suit your task, including the target language.
+3. Choose **Prepare draft**. Arcane opens a fresh chat in **Chat only** mode. The previous draft stays with its original chat. Verify the model, destination and message before pressing **Send**. A connected model receives the text when you send it. Your usual chat saving settings apply.
+
+Only the optional shortcut asks Windows UI Automation for selected text. It skips controls marked as passwords and never triggers Copy or reads the clipboard automatically. Some apps and browser pages don’t expose a selection. If the review opens empty, copy the text yourself and paste it into the review. Close the review or press **Esc** to cancel.
+
 ## Inspect controls locally
 
 The Windows source build includes **Apps → Inspect controls**. This preview requires a separate, trusted Windows observer pack. It works without a chat model. The released installer does not include the pack.

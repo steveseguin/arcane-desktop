@@ -573,6 +573,12 @@ internal static partial class Smoke
         await DesktopChecks();
         await CreationChecks();
         await ServerCreations();
+        DocumentTests();
+        QuickAssistTests();
+        TaskGuideTests();
+        ConnectionTests();
+        await WorkspaceTests();
+        await PairedWorkTests();
         CheckLongHistory();
         await CheckChatContext();
         string file = Path.GetFullPath("build/test-" + Guid.NewGuid() + ".txt");

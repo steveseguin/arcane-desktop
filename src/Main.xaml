@@ -97,7 +97,13 @@
                 <TextBlock Text="New chat"/>
               </DockPanel>
             </Button>
-            <Button x:Name="CreationsButton" Margin="0,8,0,0" HorizontalContentAlignment="Left" FontWeight="SemiBold" ToolTip="Find the things you made in Documents">
+            <Button x:Name="Workspaces" Margin="0,8,0,0" HorizontalContentAlignment="Left" FontWeight="SemiBold" ToolTip="Keep a project across models on this PC">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Style="{StaticResource Glyph}" Text="&#xE821;" Margin="0,0,10,0"/>
+                <TextBlock Text="Projects"/>
+              </StackPanel>
+            </Button>
+            <Button x:Name="CreationsButton" HorizontalContentAlignment="Left" FontWeight="SemiBold" ToolTip="Find the things you made in Documents">
               <StackPanel Orientation="Horizontal">
                 <TextBlock Style="{StaticResource Glyph}" Text="&#xE8B7;" Margin="0,0,10,0"/>
                 <TextBlock Text="Creations"/>
@@ -225,7 +231,14 @@
           <Image Source="{StaticResource Mark}" x:Name="WelcomeMark" Width="54" Height="54"/>
           <TextBlock x:Name="WelcomeTitle" Text="What would you like to do?" FontSize="30" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,12,0,6"/>
           <TextBlock x:Name="Intro" TextAlignment="Center" TextWrapping="Wrap" HorizontalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="15"/>
-          <Button x:Name="Explore" Content="Choose a model" Style="{StaticResource Primary}" HorizontalAlignment="Center" Margin="0,15,0,0" Padding="20,9"/>
+          <WrapPanel HorizontalAlignment="Center" Margin="0,15,0,0">
+            <Button x:Name="Explore" Content="Choose a model" Style="{StaticResource Primary}" Padding="16,9"/>
+            <Button x:Name="TaskGuide" Content="Help me choose" Foreground="{StaticResource Violet}" Margin="5,0,0,0"/>
+          </WrapPanel>
+          <WrapPanel HorizontalAlignment="Center" Margin="0,6,0,0">
+            <Button x:Name="AddDocuments" Content="Ask about files" Foreground="{StaticResource Violet}" ToolTip="Add documents or a folder to a project"/>
+            <Button x:Name="WorkWithText" Content="Work with text" Foreground="{StaticResource Violet}" ToolTip="Explain, rewrite, translate or troubleshoot a selection"/>
+          </WrapPanel>
           <UniformGrid x:Name="Starters" Columns="3" Margin="0,20,0,0">
             <Button x:Name="Game" Style="{StaticResource Tile}" Margin="0,0,6,0">
               <StackPanel>
@@ -254,6 +267,12 @@
         </ScrollViewer>
 
         <StackPanel x:Name="Composer" Grid.Row="3" MaxWidth="746" Margin="36,8,36,14">
+          <DockPanel x:Name="WorkspaceStrip" Visibility="Collapsed" Margin="4,0,4,5">
+            <Button x:Name="LeaveWorkspace" Content="Leave project" DockPanel.Dock="Right" FontSize="12" Padding="6,4"/>
+            <Button x:Name="CurrentWorkspace" HorizontalContentAlignment="Stretch" Padding="6,4" Foreground="{StaticResource Violet}">
+              <TextBlock x:Name="WorkspaceTitle" FontSize="13" TextTrimming="CharacterEllipsis"/>
+            </Button>
+          </DockPanel>
           <Border Background="White" BorderBrush="#DCDDE9" BorderThickness="1" CornerRadius="18" Padding="16,13,11,10">
             <Border.Effect><DropShadowEffect Color="#291F55" Opacity="0.07" ShadowDepth="3" BlurRadius="16"/></Border.Effect>
             <StackPanel>
@@ -600,6 +619,7 @@
                 <TextBlock Text="Background activity" FontSize="17" FontWeight="SemiBold"/>
                 <CheckBox x:Name="KeepTray" Content="Keep Desktop running in the system tray when I close it"/>
                 <CheckBox x:Name="GlobalCompanion" Content="Open the companion from other apps with Ctrl+Alt+Space"/>
+                <CheckBox x:Name="GlobalAssist" Content="Review selected text from another app with Ctrl+Alt+Shift+Space" Margin="0,8,0,0"/>
                 <CheckBox x:Name="Login" Content="Start Desktop in the tray when I sign in to Windows"/>
                 <DockPanel Margin="0,13,0,10">
                   <TextBox x:Name="IdleMinutes" DockPanel.Dock="Right" Width="70" MaxLength="4" Style="{StaticResource Input}" AutomationProperties.Name="Idle minutes"/>
@@ -665,6 +685,7 @@
             </StackPanel>
           </StackPanel>
           <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
+          <StackPanel x:Name="Profiles"/>
           <TextBlock Text="Server address" Style="{StaticResource Label}"/>
           <TextBox x:Name="Address" AutomationProperties.Name="Arcane server address" Style="{StaticResource Input}" Margin="0,6,0,14" Text="http://127.0.0.1:8001"/>
           <Expander Header="Sign-in, other servers and long chats" x:Name="ConnectionDetails" Margin="0,0,0,10">
@@ -686,7 +707,7 @@
             <ComboBox x:Name="ServerModel" AutomationProperties.Name="Server model" Margin="0,5,0,0" Padding="8,6"/>
             <TextBlock x:Name="KeeperHint" Text="This +ctx model can store messages and notes on the server." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,4,0,0"/>
           </StackPanel>
-          <TextBlock Text="Only new messages and attachments go to this server. Use a trusted HTTPS address on shared networks. Disconnecting clears server chats from Desktop." TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource Muted}"/>
+          <TextBlock Text="Ordinary server chats clear on disconnect. Named projects stay on this PC. Review project messages before sending. Use HTTPS on shared networks." TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource Muted}"/>
           </StackPanel></ScrollViewer>
         </DockPanel>
       </Border>

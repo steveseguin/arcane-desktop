@@ -1,0 +1,24 @@
+# Save a server connection in Arcane Desktop
+
+On Windows, choose **Connect to server**. If a server is already connected, use the model name at the top to switch destinations. Ordinary server chats and drafts clear on a successful switch or disconnect. A named project stays on this PC. Review its contents before sending anything to a new model.
+
+1. Open **Saved connections and shortcuts** or enter your own server address. Choosing a shortcut fills in the form. Desktop waits for you to click **Connect**.
+2. Check the destination and mode. Expand **Sign-in, other servers and long chats** if needed. Put credentials only in the **API key** box. Use HTTPS to send a key outside this PC.
+3. To keep this choice, select **Remember address, model and mode on this PC** after setting up the endpoint. Click **Connect**. If several models are listed, choose one and click **Use model**.
+4. Next time, pick the saved entry, check its address and enter a fresh key if required. Desktop looks up the available models again and preselects the exact saved ID when present. Check the choice before proceeding if the model is no longer listed.
+
+| Shortcut | Address and mode |
+| --- | --- |
+| Arcane | `http://127.0.0.1:8001` with native capability discovery |
+| llama.cpp | `http://127.0.0.1:11434` with native single-model discovery. Change the port or select compatible mode if your server requires it. |
+| OpenAI | `https://api.openai.com/v1` in compatible mode. Enter your key each session. Messages go to OpenAI and may incur charges. |
+
+For a different OpenAI-compatible service, choose compatible mode and enter its base URL. Enable images only for a model that supports them. For a standalone [ctxkeeper proxy](context.md#optional-ctxkeeper-setup), choose its proxy option and verify the address. A model whose ID ends in `+ctx` on an Arcane daemon uses that daemon’s own routing.
+
+## What is remembered
+
+After a successful connection, Desktop can save up to 16 combinations of address, model ID and mode, including the compatible image option. The file at `%LOCALAPPDATA%\Arcane Desktop\settings.connections` is protected by your Windows account. Bookmarks are independent of **Save chats**. They contain no API key field, chat history or project data. Use only addresses and model IDs that are safe to remember.
+
+Selecting another entry or editing the address or mode clears the key and previous model choices. A key change also resets the discovered model list. To save another model at the same address, select the bookmark, check **Remember a different model as a new connection** and choose the other model when prompted.
+
+To remove a bookmark, select it and choose **Forget**. This removes only the local bookmark. If another Desktop window changed the list, reopen the connection dialog before trying again.

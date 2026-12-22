@@ -47,19 +47,10 @@ namespace ArcaneDesktop
             Button("ApplyOptions").Click += (_,e) => ApplyOptions();
             Button("Server").Click += (_,e) => {
                 if (server != null) {
-                    if ((chats.Count == 0 && pending.Count == 0 && Prompt.Text.Length == 0) ||
-                        MessageBox.Show(Window,"Disconnect and clear these server chats from Desktop?", "Arcane",
-                            MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No) == MessageBoxResult.Yes)
-                        SwitchServer(null);
+                    if (LeaveServer()) SwitchServer(null);
                     return;
                 }
-                Get<Grid>("Workspace").IsEnabled = false;
-                Get<Grid>("ServerOverlay").Visibility = Visibility.Visible;
-                ResetServerModels();
-                Get<Expander>("ConnectionDetails").IsExpanded=Check("Compatible").IsChecked==true || Check("Keeper").IsChecked==true;
-                Label("ConnectError").Text = "";
-                Get<TextBox>("Address").Focus();
-                Field("Address").SelectAll();
+                OpenServerDialog();
             };
             Button("CancelServer").Click += (_,e) => CloseOptions();
             Field("Address").TextChanged += (_,e) => { Get<PasswordBox>("ServerKey").Clear(); ResetServerModels(); };
@@ -84,9 +75,30 @@ namespace ArcaneDesktop
             };
             Button("Connect").Click += async (_,e) => {
                 await Connect();
-                if (server?.Keeper==true) proxy=Field("Address").Text.Trim();
-                else if (server!=null) direct=Field("Address").Text.Trim();
+                if (!PanelOpen("ServerOverlay")) {
+                    if (server?.Keeper==true) proxy=Field("Address").Text.Trim();
+                    else if (server!=null) direct=Field("Address").Text.Trim();
+                }
             };
+        }
+
+        bool LeaveServer() => server==null || (chats.Count==0 && (workspace!=null ||
+            (pending.Count==0 && Prompt.Text.Length==0))) ||
+            MessageBox.Show(Window,"Changing connections clears ordinary server chats and drafts. Use Projects to keep a text chat first. Named projects stay on this PC. Continue?",
+                "Arcane",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;
+
+        internal void OpenServerDialog()
+        {
+            if (Busy || !LeaveServer()) return;
+            FullWindow();
+            Get<Grid>("Workspace").IsEnabled=false;
+            Get<Grid>("ServerOverlay").Visibility=Visibility.Visible;
+            ResetServerModels();
+            ShowProfiles();
+            Get<Expander>("ConnectionDetails").IsExpanded=Check("Compatible").IsChecked==true || Check("Keeper").IsChecked==true;
+            Label("ConnectError").Text="";
+            Field("Address").Focus();
+            Field("Address").SelectAll();
         }
 
         void ResetServerModels()
@@ -129,6 +141,7 @@ namespace ArcaneDesktop
             Label("ConnectError").Text = "Checking server capabilities…";
             cancel = new CancellationTokenSource();
             ArcaneServer next = null;
+            bool connected=false;
             try {
                 next = new ArcaneServer(address.Text,compatible:Check("Compatible").IsChecked==true,
                     images:Check("CompatibleVision").IsChecked==true,key:Get<PasswordBox>("ServerKey").Password)
@@ -137,7 +150,7 @@ namespace ArcaneDesktop
                 cancel.Token.ThrowIfCancellationRequested();
                 if (next.Model==null && next.Models.Length>1) {
                     picker.ItemsSource=next.Models;
-                    picker.SelectedIndex=0;
+                    picker.SelectedItem=PreferredModel(next.Models);
                     Get<StackPanel>("ModelChoice").Visibility=Visibility.Visible;
                     Button("Connect").Content="Use model";
                     picker.Focus();
@@ -146,14 +159,16 @@ namespace ArcaneDesktop
                     Label("ConnectError").Text="";
                     return;
                 }
+                RememberConnection(next);
                 SwitchServer(next);
+                connected=true;
                 next = null;
             } catch (Exception ex) {
                 Label("ConnectError").Text = ex is OperationCanceledException ? "Connection cancelled or timed out." : ex.Message;
             } finally {
                 next?.Dispose();
                 Get<Expander>("ConnectionDetails").IsEnabled=address.IsEnabled = Button("Connect").IsEnabled = Check("Keeper").IsEnabled = picker.IsEnabled = true;
-                bool close = cancel.IsCancellationRequested || server != null;
+                bool close = cancel.IsCancellationRequested || connected;
                 EndOperation();
                 if (close && !closing) CloseOptions();
             }
@@ -161,26 +176,42 @@ namespace ArcaneDesktop
 
         internal void SwitchServer(ArcaneServer next)
         {
+            var active=workspace==null ? null : History;
+            if (server==null && next==null) return;
+            if (server!=null) {
+                foreach (var chat in chats) drafts.Remove(chat);
+                server.Dispose();
+            }
             if (next != null) {
                 StopQuestions();
-                ParkDraft();
-                localHistory = History;
-                localOptions = Options;
-                localLimit = sessionLimit;
+                if (server==null) {
+                    if (active==null) ParkDraft();
+                    localHistory = active==null ? History : new List<Turn>();
+                    localOptions = Options;
+                    localLimit = sessionLimit;
+                }
                 Options = new Generation();
                 sessionLimit = settings.Limit;
                 chats = new List<List<Turn>>();
                 Unload();
             } else {
-                foreach (var chat in chats) drafts.Remove(chat);
                 Options = localOptions;
                 sessionLimit = localLimit;
                 chats = localChats;
-                server.Dispose();
             }
             server = next;
             ServerContext = 0;
-            // A route change never reuses the old request, draft, attachments or system prompt.
+            // Only a named project follows the model. Server sends from a
+            // project always require a separate review of the visible inputs.
+            if (active!=null) {
+                if (server==null) localHistory=null;
+                ShowLibrary(false);
+                Redraw();
+                Recents();
+                Label("Usage").Text="";
+                Notice(server==null ? "Project switched to local chat." : "Project ready. Nothing has been sent.",true);
+                return;
+            }
             if (server != null) RestoreChat(new List<Turn>());
             else {
                 RestoreChat(localHistory);

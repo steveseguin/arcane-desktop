@@ -14,7 +14,24 @@ namespace ArcaneDesktop
     {
         internal PeerLink Connections;
 
-        void AgentPage(AppPages ui,Action home)
+        sealed class ProjectRequest
+        {
+            internal readonly string Id,Name,Text;
+            internal readonly string Nonce=Guid.NewGuid().ToString("N");
+            internal ProjectRequest(string id,string name,string text) { Id=id; Name=name; Text=text; }
+        }
+
+        internal void DelegateProject(string projectId,string task)
+        {
+            if (Busy) { Notice("Finish the current reply before delegating."); return; }
+            var name=ProjectName(projectId);
+            if (name==null) { Notice("Reopen this project before sending a task."); return; }
+            var ui=new AppPages(this);
+            AgentPage(ui,ui.Dialog.Close,new ProjectRequest(projectId,name,task ?? ""));
+            ui.Dialog.ShowDialog();
+        }
+
+        void AgentPage(AppPages ui,Action home,ProjectRequest request=null)
         {
             var dialog=ui.Dialog;
             var landing=new StackPanel();
@@ -145,7 +162,7 @@ namespace ArcaneDesktop
             var recent=new StackPanel {Name="AgentRecent"};
             page.Children.Add(recent);
             Button send=null;
-            readWork=PairedWork(ui,inbox,jobs,drafts,OpenTab,()=>!string.IsNullOrWhiteSpace(message.Text));
+            readWork=PairedWork(ui,inbox,jobs,drafts,OpenTab,()=>!string.IsNullOrWhiteSpace(message.Text),request);
             string[] Selection() => people.Children.OfType<CheckBox>().Where(c=>c.IsChecked==true).Select(c=>(string)c.Tag).ToArray();
             void Update() {
                 var recipients=Selection();
@@ -192,7 +209,7 @@ namespace ArcaneDesktop
             async Task RunAgents(bool submit,bool openWork=false) {
                 if (ui.Busy) return;
                 string[] recipients=submit ? Selection() : Array.Empty<string>();
-                string request=message.Text;
+                string body=message.Text;
                 bool first=!connected;
                 ui.Sending=submit;
                 ui.Busy=true;
@@ -208,7 +225,7 @@ namespace ArcaneDesktop
                     }
                     using (var stop=CancellationTokenSource.CreateLinkedTokenSource(ui.Closed)) {
                         stop.CancelAfter(TimeSpan.FromSeconds(15));
-                        await Task.Run(()=>inbox.Sync(recipients,request,stop.Token));
+                        await Task.Run(()=>inbox.Sync(recipients,body,stop.Token));
                     }
                     if (ui.Closed.IsCancellationRequested) return;
                     if (first) { connected=true; paired=openWork; OpenTab(); }
@@ -243,7 +260,7 @@ namespace ArcaneDesktop
                     adapter.Text=inbox.Adapter;
                     folder.Text=inbox.Folder;
                     await RunAgents(false,openWork:true);
-                },()=>AgentPage(ui,home),()=>SharePage(ui,inbox,()=>AgentPage(ui,home)));
+                },()=>AgentPage(ui,home,request),()=>SharePage(ui,inbox,()=>AgentPage(ui,home,request)));
             } else landing.Children.Insert(0,setup);
             if (File.Exists(file) || Connections.Saved) {
                 AppAction(Connections.Saved ? (Panel)landing : actions,Connections.Saved ? "Forget this room…":"Forget",()=>{
@@ -273,6 +290,12 @@ namespace ArcaneDesktop
             var connect=AppAction(actions,"Connect",async ()=>await RunAgents(false),true);
             connect.Name="AgentConnect";
             connect.IsEnabled=inbox!=null;
+            if (request!=null) {
+                connect.Visibility=Visibility.Collapsed;
+                var info=AppHint(landing,"Project · "+request.Name+"\nOpen paired work to review the text and choose a recipient. This task stays on this PC until you send it.");
+                landing.Children.Remove(info);
+                landing.Children.Insert(0,info);
+            }
 
             send=AppAction(buttons,"Send",async ()=>await RunAgents(true),true);
             send.Name="AgentSend";

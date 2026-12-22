@@ -74,13 +74,15 @@ namespace ArcaneDesktop
             };
             Button("Cancel").Click += (_, e) => Settings(false);
             Button("Apply").Click += async (_, e) => await SaveSettings();
-            Button("Model").Click += async (_, e) => await PickModel();
+            Button("Model").Click += async (_, e) => { if (server!=null) OpenServerDialog(); else await PickModel(); };
             Button("Unload").Click += (_, e) => { Unload(); model = null; Refresh(); ShowLibrary(true); };
             InitializeLibrary();
             InitializeOptions();
+            InitializeProfiles();
             InitializeAttachments();
             InitializeCreations();
             InitializeHistory();
+            InitializeWorkspaces();
             InitializeServices();
             InitializeCapture();
             InitializeApps();
@@ -102,11 +104,11 @@ namespace ArcaneDesktop
                     MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes) {
                     if (persist && !StoreHistory(new List<List<Turn>>())) return;
                     foreach (var chat in chats) drafts.Remove(chat);
-                    drafts.Remove(History);
-                    Prompt.Clear();
-                    pending.Clear();
                     chats.Clear();
-                    SelectChat(new List<Turn>());
+                    if (workspace==null) {
+                        drafts.Remove(History);
+                        RestoreChat(new List<Turn>());
+                    } else { Recents(); Refresh(); }
                 }
             };
             Button("Dismiss").Click += (_, e) => Notice("");
@@ -160,7 +162,15 @@ namespace ArcaneDesktop
                 }
                 closing = true;
                 if (Busy) { e.Cancel = true; Stop(); }
-                else { CloseServices(); Unload(); server?.Dispose(); }
+                else {
+                    if (workspace!=null && projectDirty && !SaveWorkspace() &&
+                        MessageBox.Show(Window,"Project changes could not be saved. Close and lose the unsaved changes?",
+                            "Arcane",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) {
+                        e.Cancel=true; closing=false; return;
+                    }
+                    draftSave.Stop();
+                    CloseServices(); Unload(); server?.Dispose();
+                }
             };
             Refresh();
         }
@@ -281,7 +291,9 @@ namespace ArcaneDesktop
             Get<StackPanel>("AdvancedPanel").Visibility = Get<StackPanel>("Details").Visibility =
                 Label("Usage").Visibility = Label("Inputs").Visibility = advanced ? Visibility.Visible : Visibility.Collapsed;
             Label("AdvancedLabel").Text = advanced ? "Hide advanced" : "Advanced";
-            Button("Attach").Visibility = CanAttach ? Visibility.Visible : Visibility.Collapsed;
+            Button("Attach").Visibility = CanAttach || PlainChat ? Visibility.Visible : Visibility.Collapsed;
+            Button("Attach").ToolTip=CanAttach ? "Attach media or review project documents" : "Add documents to a project";
+            System.Windows.Automation.AutomationProperties.SetName(Button("Attach"),(string)Button("Attach").ToolTip);
             Button("Attach").IsEnabled = Get<WrapPanel>("Attachments").IsEnabled = !Busy;
             Label("Inputs").Text = Options.Raw ? Options.Input + " · Single turn" : CanAttach ? Caps.Inputs : "Text only";
             Label("Hint").Text = !Options.Raw ? "Message Arcane…" : Options.Input == "Token IDs" ?
@@ -292,12 +304,12 @@ namespace ArcaneDesktop
             Button("Quick").IsEnabled = !Busy;
             RefreshApps();
             Button("Camera").IsEnabled = Button("Talk").IsEnabled = !Busy;
-            Button("ShowWindow").Visibility=!Options.Raw && Caps.Images ? Visibility.Visible : Visibility.Collapsed;
+            Button("ShowWindow").Visibility=workspace==null && !Options.Raw && Caps.Images ? Visibility.Visible : Visibility.Collapsed;
             Button("ShowWindow").IsEnabled=!Busy;
-            Button("Camera").Visibility = !Options.Raw && (!connected || Caps.Images) ? Visibility.Visible : Visibility.Collapsed;
+            Button("Camera").Visibility = workspace==null && !Options.Raw && (!connected || Caps.Images) ? Visibility.Visible : Visibility.Collapsed;
             Button("Camera").ToolTip = Caps.Images ? "Take a photo or start a camera guide" : "Save a photo to Creations";
             Button("Talk").Visibility = Options.Raw ? Visibility.Collapsed : Visibility.Visible;
-            Button("Model").IsEnabled = !connected && !Busy;
+            Button("Model").IsEnabled = !Busy;
             Button("Settings").Visibility = Button("LibraryButton").Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
             Label("ServerLabel").Text = connected ? "Disconnect" : "Connect to server";
             var toggle = Get<CheckBox>("SaveChats");
@@ -306,7 +318,7 @@ namespace ArcaneDesktop
             Button("Memory").Visibility=toggle.Visibility;
             Button("Memory").IsEnabled=!Busy;
             if (older!=null) older.IsEnabled=!Busy;
-            Button("CreationsButton").Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
+            Button("CreationsButton").Visibility = Visibility.Visible;
             ShowFeatures(ready);
             Label("Privacy").MaxWidth = 412;
             Label("Privacy").TextTrimming = TextTrimming.CharacterEllipsis;
@@ -328,7 +340,7 @@ namespace ArcaneDesktop
             if (!advanced && (connected || model != null))
                 Label("ModelName").Text = System.Text.RegularExpressions.Regex.Replace(Label("ModelName").Text,
                     @"(?i)(?:[-_.](?:instruct|it|chat))?(?:[-_.](?:i?q\d[\w]*|f16|bf16))?(?:\.gguf)?$", "").Replace('-',' ');
-            Button("Model").ToolTip = connected ? server.Model : model ?? "Open a GGUF model (Ctrl+O)";
+            Button("Model").ToolTip = connected ? "Switch model or server · "+server.Model : model ?? "Open a GGUF model (Ctrl+O)";
             Label("Status").Text = status ?? (Sharing?.Stopped==false ? "Sharing AI" : ready ? "Ready" : selected ? "Standby" : "Idle");
             Get<System.Windows.Shapes.Ellipse>("Dot").Fill = Busy ? Brush("Violet")
                 : ready ? Brushes.SeaGreen : Brushes.SlateGray;
@@ -340,6 +352,7 @@ namespace ArcaneDesktop
             RefreshServices();
             CompanionLayout();
             UpdateSend();
+            RefreshWorkspace();
         }
 
         void Recents()
@@ -384,6 +397,7 @@ namespace ArcaneDesktop
 
         void ParkDraft()
         {
+            if (workspace!=null) { SaveWorkspace(); return; }
             if (Prompt.Text.Length > 0 || pending.Count > 0) {
                 drafts[History] = CaptureDraft();
                 if (!chats.Contains(History)) chats.Insert(0,History);
@@ -398,6 +412,13 @@ namespace ArcaneDesktop
 
         internal void SelectChat(List<Turn> chat)
         {
+            if (workspace!=null && chat==History) { ShowLibrary(false); return; }
+            if (workspace!=null && chat!=History) {
+                if (projectDirty && !SaveWorkspace()) return;
+                workspace=null;
+                RestoreChat(chat);
+                return;
+            }
             if (chat != History) ParkDraft();
             RestoreChat(chat);
         }
@@ -496,7 +517,7 @@ namespace ArcaneDesktop
             }
             if (Options.Raw && pending.Count != 0) { Notice("Remove attachments or choose Chat mode."); return; }
             string text=Options.Raw ? Prompt.Text : string.IsNullOrWhiteSpace(Prompt.Text) ? "Describe the attached media." : Prompt.Text.Trim();
-            if (makeFormat==null && AppsAllowed && pending.Count==0) {
+            if (workspace==null && makeFormat==null && AppsAllowed && pending.Count==0) {
                 foreach (string name in new List<string>(profiles.Keys)) {
                     if (!AppGuide.Requests(text,name) || enabledApps.Exists(a=>a.Name==name)) continue;
                     ShowApps(name);
@@ -543,6 +564,20 @@ namespace ArcaneDesktop
             System.Windows.Media.Imaging.BitmapSource view=null,CancellationToken external=default(CancellationToken),Turn retry=null,
             int retryLimit=0,bool fromComposer=false)
         {
+            ProjectRequestReview projectInput=null;
+            string repairMode=retry!=null ? retry.RepairMode :
+                fromComposer && !spoken && Repair(makeFormat) ? makeFormat : null;
+            if (workspace!=null && (prompt!=null || continuation)) {
+                if (external.CanBeCanceled || !PlainChat || continuation || pending.Count>0 || view!=null) {
+                    Notice("Projects use text chat. Remove attachments and turn off tools or raw and structured output, or start a new chat.");
+                    return;
+                }
+                try {
+                    projectInput=PrepareProject(prompt,retry,repairMode);
+                    if (projectInput==null) return;
+                } catch (Exception ex) { Notice(ex.Message); return; }
+                allowApps=false;
+            }
             cancel = external.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(external) : new CancellationTokenSource();
             var token = cancel.Token;
             Notice("");
@@ -602,11 +637,13 @@ namespace ArcaneDesktop
                         RestoreDraft(null);
                     }
                     History.Add(question);
-                    chats.Remove(History);
-                    chats.Insert(0, History);
+                    if (workspace==null) {
+                        chats.Remove(History);
+                        chats.Insert(0, History);
+                    }
                     Recents();
                 }
-                var turns = Options.Raw ? new[] {question} : History.FindAll(t => !t.Raw).ToArray();
+                var turns = Options.Raw || projectInput?.IncludePrevious==false ? new[] {question} : History.FindAll(t => !t.Raw).ToArray();
                 if (guide!=null) turns[turns.Length-1]=guide;
                 if (appData!=null) {
                     // The picker sees only the person's words. Only the answer model gets a view.
@@ -617,7 +654,7 @@ namespace ArcaneDesktop
                 string create = null;
                 if ((fromComposer || retry!=null) && !external.CanBeCanceled && guide==null && appData==null &&
                     !spoken && PlainChat && question!=null && question.Files.Count==0) {
-                    question.RepairMode=retry!=null ? retry.RepairMode : Repair(submitted.Format) ? submitted.Format : null;
+                    question.RepairMode=repairMode;
                     question.CreationFormat=question.RepairMode!=null ? ".html" : retry!=null ? retry.CreationFormat :
                         submitted.Format ?? Creations.Intent(question.Text,CurrentFile(History));
                     if (!string.IsNullOrEmpty(question.CreationFormat)) create=question.CreationFormat;
@@ -642,9 +679,11 @@ namespace ArcaneDesktop
                 }
                 if (server == null && !external.CanBeCanceled && question != null && Options.Structured && !Options.Raw)
                     turns[turns.Length-1] = Options.ForLocalChat(turns[turns.Length-1]);
+                if (!string.IsNullOrEmpty(projectInput?.Material))
+                    turns[turns.Length-1]=new Turn("user",projectInput.Material+"\nRequest\n"+turns[turns.Length-1].Text);
                 Redraw();
                 reply = new Turn("assistant", "") { Raw = Options.Raw, Spoken=spoken, CreationFormat=create, RepairMode=question?.RepairMode,
-                    Building=create==".html" || create==".scad" };
+                    Building=create==".html" || create==".scad", Sources=projectInput?.Summary };
                 reply.ReadOnce=appData!=null && !spoken && AppStep.ReadAloud(prompt);
                 History.Add(reply);
                 update = AddMessage(reply, true);
@@ -662,6 +701,10 @@ namespace ArcaneDesktop
                 var timer = System.Diagnostics.Stopwatch.StartNew();
                 var generation=spoken ? Options.ForVoice(Caps) : Options;
                 generation=ForPersonalChat(generation,!external.CanBeCanceled && appData==null && !continuation && (allowApps || !spoken));
+                if (!string.IsNullOrWhiteSpace(projectInput?.Instructions)) {
+                    generation=generation.Copy();
+                    generation.SystemPrompt=(generation.SystemPrompt+"\nProject instructions\n"+projectInput.Instructions).TrimStart();
+                }
                 if (editLines) generation=WebEdits.Options(generation,Caps.Json || server?.Compatible==true);
                 // External API callers own their history. A keeper needs the original
                 // prefix to recognize its archived conversations and provide recall.
@@ -673,7 +716,7 @@ namespace ArcaneDesktop
                 }
                 int count;
                 if (server != null) {
-                    if (server.UsesKeeper || Options.Resume) server.Session = editLines ? "edit-"+Guid.NewGuid().ToString("N") :
+                    if (server.UsesKeeper || Options.Resume) server.Session = editLines || projectInput!=null ? "edit-"+Guid.NewGuid().ToString("N") :
                         sessionIds.GetValue(History,_=>"desktop-"+Guid.NewGuid().ToString("N"));
                     count = await server.Generate(turns,requestLimit,generation,reply,stream.Push,token,compact);
                 } else {
@@ -763,7 +806,7 @@ namespace ArcaneDesktop
                         reply.Notice="No file was saved. "+reply.Notice;
                     bool follow = scroll.ScrollableHeight - scroll.VerticalOffset < 30;
                     update(true);
-                    if (server == null && saved.Enabled) StoreHistory(localChats);
+                    SaveCurrentChat();
                     if (follow) scroll.ScrollToEnd();
                 }
                 EndOperation();
