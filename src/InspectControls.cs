@@ -37,6 +37,12 @@ namespace ArcaneDesktop
             public override string ToString() => label;
         }
 
+        static CheckBox WindowLayersOption() => new CheckBox {
+            Name="WindowLayers",Margin=new Thickness(0,8,0,5),
+            Content=new TextBlock {TextWrapping=TextWrapping.Wrap,MaxWidth=400,
+                Text="Include menus and modal dialogs owned by the selected window (updated v4 pack). Their labels may contain private information and will be included in approved goals."}
+        };
+
         void InspectControls(AppPages ui,Action home,bool navigate=false)
         {
             var page=new StackPanel {Name=navigate?"NavigateControls":"InspectControls"};
@@ -117,6 +123,8 @@ namespace ArcaneDesktop
             inspect.Name="InspectWindow";
             inspect.IsEnabled=false;
             var visual=VisualButtonLabels();
+            var layers=WindowLayersOption();
+            if (navigate) targets.Children.Add(layers);
             if (navigate && targets.Children.Contains(guide)) {
                 targets.Children.Add(visual);
                 visual.Visibility=Visibility.Collapsed;
@@ -183,6 +191,7 @@ namespace ArcaneDesktop
                 if (navigator!=null) {
                     if (selectedWindow==null) scope.Text=(current.Origin=="about:blank"?"Temporary tab":current.Origin)+
                         " · Stop or Back closes this browser.";
+                    else scope.Text="Window · "+selectedWindow.ObservationLabel+current.LayerLabel;
                     navigator.Update(scene);
                 }
             }
@@ -257,15 +266,19 @@ namespace ArcaneDesktop
                         var args=openBrowser ? new[]{"--browser"} : window.ObservationArguments();
                         bool assisted=assist.IsChecked==true;
                         assist.IsChecked=false;
-                        bool guiding=navigate && guide.IsChecked==true;
+                        bool includeLayers=navigate && !openBrowser && layers.IsChecked==true;
+                        bool allowGoals=navigate && guide.IsChecked==true;
+                        bool guiding=allowGoals || includeLayers;
                         bool recognize=guiding && !openBrowser && visual.IsChecked==true;
+                        layers.IsChecked=false;
                         guide.IsChecked=false;
                         if (navigate) {
                             args=args.Concat(new[]{guiding?"--guide":"--navigate"}).ToArray();
                             if (recognize) args=args.Concat(new[]{"--button-labels"}).ToArray();
+                            if (includeLayers) args=args.Concat(new[]{"--window-layers"}).ToArray();
                         } else if (assisted) args=args.Concat(new[]{"--assist"}).ToArray();
                         var pipe=new ObservationPipe(ObserverProgram,args);
-                        session=current=new ObservationSession(openBrowser ? "browser" : "window",pipe.ExchangeAsync,pipe.CloseAsync);
+                        session=current=new ObservationSession(openBrowser ? "browser" : "window",pipe.ExchangeAsync,pipe.CloseAsync,includeLayers);
                         selectedWindow=openBrowser ? null : window;
                         pipe.Disconnected+=()=>ui.Dialog.Dispatcher.InvokeAsync(async ()=>{
                             if (current==session) await Stop(guiding ? "Observer disconnected. Check the target and use a v4 observer pack." :
@@ -286,7 +299,7 @@ namespace ArcaneDesktop
                         if (navigate) {
                             address.Clear();
                             navigator=new ControlNavigator(this,ui,session,Reading,()=>selectedWindow?.VerifyObservation(),
-                                Publish,Stop,selectedWindow?.ObservationLabel,status);
+                                Publish,Stop,selectedWindow?.ObservationLabel,status,allowGoals);
                             live.Children.Add(navigator.Body);
                         } else if (assisted) {
                             commands=new ControlPanel(this,ui,session,controls,Reading,

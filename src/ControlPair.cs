@@ -197,6 +197,10 @@ namespace ArcaneDesktop
             if (Scene.A.Origin!=before.A.Origin || !other.Same(Scene.At(other.Side)))
                 return End("Input sent. The other app or site changed. Check both screens.");
             if (!resume || paused) return End(outcome.Message);
+            var updated=Scene.At(ReviewSide);
+            if (target.Session.WindowLayers && current.Steps.Last().Operation=="activate" &&
+                (updated.View.Waiting || target.View.Same(updated.View)))
+                return End("Click sent. Check both apps before continuing.");
             bool copy=Regex.IsMatch(heldReply,@"\A[AB][0-9]+ copy ");
             foreach (var step in current.Steps)
                 history.Add(ReviewSide+(copy ? " copied to " :
@@ -226,6 +230,9 @@ namespace ArcaneDesktop
                         reply=(await model.PlanControlsAsync(task,Scene.Labels,deadline.Token,history.ToArray(),paired:true))
                             .Replace("\r\n","\n").Trim('\n');
                     } catch (OperationCanceledException) when (!token.IsCancellationRequested) { return End(paused?Paused:Limit); }
+                    catch (Exception ex) when (ex is System.IO.IOException || ex is TimeoutException) {
+                        return End("Could not get a complete answer. Check both apps and the connection before starting again.");
+                    }
                     finally { planning=null; }
                 }
                 if (paused) return End(Paused);
@@ -260,6 +267,8 @@ namespace ArcaneDesktop
                 if (op=="done")
                     return row!=null && GoalView.IsEvidence(row) ?
                         End(target.Side+" shows “"+row.Name+"”. Check the result.",row.Name) : End(Stalled);
+                if (!transfer.Success && target.Session.WindowLayers && row?.Role=="menuitem")
+                    return Hold(target.Side+move.Groups[2].Value+" activate");
                 if (scroll ? !target.Session.Browser || !target.Session.ScrollDirections.Contains(op) : row?.Follow!=true)
                     return End(Stalled);
                 if (moves>=ControlGoal.MaxMoves) return End(Limit);
@@ -272,15 +281,31 @@ namespace ArcaneDesktop
                     await target.Session.FollowAsync(row,token);
                 if (status=="dispatched") moves++;
                 var other=target==Scene.A ? Scene.B : Scene.A;
+                Scene=await Read(verify,token);
+                if (status=="unknown") return End("Outcome unknown. Check both apps. No input was repeated.");
+                if (status=="withheld") {
+                    var current=Scene.At(target.Side);
+                    if (!other.Same(Scene.At(other.Side)) || current.Document!=target.Document ||
+                        current.Origin!=target.Origin || current.View.Waiting || current.View.Labels==target.View.Labels ||
+                        ++changes>2) return End(Changed);
+                    // Discard the entire move, including any pending transfer.
+                    // Only a new model decision can use the updated labels.
+                    history.Add("Input withheld because the controls changed. Use only the current rows.");
+                    continue;
+                }
+                if (status!="dispatched") return End(Changed);
+                string destinationDocument=scroll?target.Document:null;
                 for (int i=0;;i++) {
-                    Scene=await Read(verify,token);
-                    if (status=="unknown") return End("Outcome unknown. Check both apps. No input was repeated.");
-                    if (status!="dispatched" || Scene.A.Origin!=before.A.Origin || !other.Same(Scene.At(other.Side)))
-                        return End(Changed);
                     var after=Scene.At(target.Side);
-                    if (after.Document!=target.Document || !after.View.Same(target.View)) break;
-                    if (i==3 || paused) return End(paused?Paused:Stalled);
+                    if (after.Origin!=target.Origin || !other.Same(Scene.At(other.Side)) ||
+                        (destinationDocument!=null && after.Document!=destinationDocument)) return End(Changed);
+                    if (paused) return End(Paused);
+                    if (Expired) return End(Limit);
+                    if (after.Document!=target.Document) destinationDocument=after.Document;
+                    if (!after.View.Settling(target.View,after.Document!=target.Document)) break;
+                    if (i==GoalView.MaxSettleReads) return End(Stalled);
                     await Task.Delay(50<<i,token);
+                    Scene=await Read(verify,token);
                 }
                 var reached=Scene.At(target.Side);
                 if (!target.Session.Browser && !reached.View.Scene.Any(n=>n.Id==row.Id && n.Role=="tab" &&

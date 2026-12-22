@@ -12,7 +12,7 @@ Use **Apps → Agents** to [share a local Arcane model](docs/agents.md#share-thi
 
 Try [visual guidance and Apps](docs/guide.md). Share one window or a camera view with each spoken question, request a tip when the view changes or ask “Tell me whenever someone asks a question” with local SSNapp enabled.
 
-The Windows source build includes [Navigate with Cylon](docs/guide.md#navigate-with-cylon). Plan locally, [follow a goal](docs/guide.md#follow-a-goal) or [work across two apps](docs/guide.md#work-across-two-apps) with a connected model. The separate v4 observer pack includes an offline practice page and optional local recognition of unnamed Windows buttons.
+The Windows source build includes [Navigate with Cylon](docs/guide.md#navigate-with-cylon). Plan locally, [follow a goal](docs/guide.md#follow-a-goal) or [work across two apps](docs/guide.md#work-across-two-apps) with a connected model. The separate v4 observer pack includes an offline practice page, [Windows menus and dialogs](docs/guide.md#work-with-windows-menus-and-dialogs) and optional local recognition of unnamed buttons.
 
 For everyday chat, see [projects and creations](docs/creations.md), [voice chat](docs/services.md#voice-chat) and [context switching](docs/context.md).
 

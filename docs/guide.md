@@ -56,6 +56,19 @@ Buttons, edits, checkbox changes and other clicks pause for a separate review. *
 
 Each goal allows up to six automatic moves, eight model calls and 90 seconds including review time. These limits reset only when you approve a new goal. **Stop** or Esc ends the session and closes the temporary browser.
 
+After an automatic move, Desktop briefly rereads a blank, busy or unchanged screen before asking the model again. A withheld move can get a fresh plan if the controls changed within the approved target. An unknown outcome stops the goal. Check the app before trying again. If the model connection fails during planning, the observers remain available for another look.
+
+### Work with Windows menus and dialogs
+
+Use a [v4 observer pack with menu support](https://github.com/steveseguin/cylon/blob/main/docs/protocol.md#menus-and-owned-dialogs). Check **Include menus and modal dialogs** before choosing **Read window** or **Read both apps**. This starts off. Approved goals may share labels from the selected windows’ menus and dialogs with the model. Check each proposed click against the actual window.
+
+For a single window, try `Open "Tools", then choose "Preferences", then click "Done".` Substitute the actual labels in your app.
+
+* **Plan locally** can take up to six explicit clicks. Choose **Run and review next** to perform one click and look for the next unique name on the new screen. Each step gets a fresh review. This works without a model.
+* For **Follow a goal**, also check **Enable continuous navigation** before reading the window. Choose **Run and resume goal** after the first review. Desktop can use your exact next label when a menu or dialog opens, saving a model call. **Run once** ends the sequence after the displayed plan.
+
+Cylon uses Windows UI Automation. It can expand supported menus and follow one direct modal dialog when the original window becomes disabled. Nested dialogs, independently opened windows and some custom menus are outside this mode. If the menu closes during review or the target changes, read the controls again. No keystrokes or pointer input are injected.
+
 ### Work across two apps
 
 1. Connect a model without ctxkeeper. In **Apps → Navigate with Cylon**, choose a trusted v4 observer and select **Work across two apps…**.
@@ -92,6 +105,8 @@ The optional `--navigate-luna` variant takes the same observer path and a single
 For continuous navigation, run `build\Smoke.exe --goal <path-to-ArcaneObserver.exe>` with a v4 pack. The tests check real tab selection, scrolling and two successive links, holding a button for review, pausing, resuming and a redirect to another loopback origin. The optional `--goal-luna` variant uses the same key input as above for the synthetic tab and website tasks. The redirect and Apps dialog tests always use a local test responder.
 
 Use `--pair` for two-target navigation and `--visual` for the Apps dialog with an unnamed button. Both use the same observer path and disposable targets. The [two-app checks](control-benchmark.md#two-app-checks) describe the optional `--pair-luna` and `--visual-luna` runs.
+
+Use `--layers` to check a real WPF menu, a modal dialog and the return to the original window through Apps. The optional `--layers-luna` run uses the same key input as above. See the [additional Windows workflows](control-benchmark.md#additional-windows-workflows) for two installed-app tests.
 
 The [30-task evaluation](control-benchmark.md) covers live documentation sites, installed Windows utilities, local web apps and WPF controls. It includes per-task results and instructions for repeating the tests.
 

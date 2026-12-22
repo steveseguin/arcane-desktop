@@ -493,6 +493,10 @@ internal static partial class Smoke
             await ControlBenchmark.Run(args);
             return;
         }
+        if (args.Length==2 && (args[0]=="--layers" || args[0]=="--layers-luna")) {
+            await ControlLayers.CheckPack(Path.GetFullPath(args[1]),args[0]=="--layers-luna");
+            return;
+        }
         if (args.Length==2 && (args[0]=="--visual" || args[0]=="--visual-luna")) {
             await ControlPairDialog.CheckPack(Path.GetFullPath(args[1]),args[0]=="--visual-luna");
             return;

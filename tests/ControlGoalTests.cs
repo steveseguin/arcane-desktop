@@ -21,9 +21,10 @@ internal static class ControlGoalTests
         internal readonly List<string> Inputs=new List<string>();
         internal readonly List<string> Payloads=new List<string>();
         internal readonly string Mode;
-        internal int Screen;
+        internal int Screen,PostReads;
         internal string Origin="https://example.org";
         internal ControlGoal Active;
+        internal bool Delayed => Mode.StartsWith("arrive loading");
 
         internal Fixture(string mode)
         {
@@ -38,6 +39,7 @@ internal static class ControlGoalTests
             string payload=Json.Str(messages[1],"content");
             Payloads.Add(payload);
             string reply="1 follow";
+            if (Delayed) return ControlNavigatorModel.Reply(ControlNavigatorModel.Answer(Payloads.Count==1?"1 arrive":"none"));
             switch (Mode) {
                 case "pause": Active.Pause(); break;
                 case "injected": reply="1 follow\n2 activate"; break;
@@ -81,13 +83,28 @@ internal static class ControlGoalTests
             if (op=="hello") return Reply(new {kind="browser",version=4,
                 operations=new[]{"scene","read","apply","activate","suggest","scroll","follow"}});
             if (op=="scene") {
+                if (Delayed && Screen>0) {
+                    PostReads++;
+                    if (PostReads==1) return Reply(new {origin=Origin,scroll=new string[0],
+                        document="page1",revision=0,nodes=new object[0]});
+                    if (PostReads==2 || Mode=="arrive loading stuck") {
+                        if (Mode=="arrive loading pause") Active.Pause();
+                        if (Mode=="arrive loading redirect") Origin="https://elsewhere.test";
+                        bool replaced=Mode=="arrive loading changed" || Mode=="arrive loading redirect";
+                        return Reply(new {origin=Origin,scroll=new string[0],document=replaced?"another":"page1",
+                            revision=1,nodes=new object[]{
+                                new {id=22,role="heading",name="Library"},
+                                new {id=23,role="status",name="Loading…"}
+                            }});
+                    }
+                }
                 string heading=Screen==0?"Home":Screen==1?"Library":"Reports "+Screen;
                 if (Mode=="arrive old") heading="Library";
                 if (Origin!="https://example.org") heading="Outside scope";
                 string link=Mode.StartsWith("arrive") && Mode!="arrive mismatch" && Screen==0 ? "Library" : "Directory "+Screen;
                 if (Mode=="inline route" && Screen==1) link="Reports";
                 string document=Mode=="stale" || Mode=="arrive same" ? "same" : "page"+Screen;
-                return Reply(new {origin=Origin,scroll=new string[0],document,revision=Screen,nodes=new object[]{
+                return Reply(new {origin=Origin,scroll=new string[0],document,revision=Delayed?PostReads:Screen,nodes=new object[]{
                     new {id=91,role="link",name=link,follow=true},
                     new {id=32,role="button",name="Preview"},
                     new {id=21,role="heading",name=heading},
@@ -112,12 +129,120 @@ internal static class ControlGoalTests
         }
     }
 
+    static async Task DelayedMenu()
+    {
+        int reads=0,inputs=0;
+        Task<string> Exchange(string line,CancellationToken cancel)
+        {
+            var request=Json.Map(Json.Read(line));
+            var requestId=request["requestId"];
+            Task<string> Reply(object result) => Task.FromResult(Json.Write(new {requestId,result}));
+            string op=Json.Str(request,"op");
+            if (op=="hello") return Reply(new {kind="window",version=4,
+                operations=new[]{"scene","read","apply","activate","suggest","scroll","follow"}});
+            if (op=="scene") {
+                // The first read after Invoke still sees the old window. The
+                // next sees the menu frame before its children are ready.
+                if (++reads<=2) return Reply(new {origin="",document="doc",revision=0,layer="window",
+                    nodes=new[]{new {id=1,role="button",name="Details"}}});
+                return Reply(new {origin="",document="doc",revision=reads-2,layer="menu",
+                    nodes=reads==3?new object[0]:new object[]{new {id=2,role="menuitem",name="Properties"}}});
+            }
+            Check(op=="activate" && Equals(request["id"],1) && ++inputs==1,"unexpected menu input");
+            foreach (string prefix in new[]{@"Local\ArcanePrepare-",@"Local\ArcaneAssist-"})
+                using (var gate=EventWaitHandle.OpenExisting(prefix+Json.Str(request,"permit")))
+                    Check(gate.WaitOne(0) && !gate.WaitOne(0),"menu activation grants");
+            return Reply(new {status="dispatched"});
+        }
+        var session=new ObservationSession("window",Exchange,()=>Task.CompletedTask,windowLayers:true);
+        try {
+            var token=CancellationToken.None;
+            await session.StartGuideAsync(token);
+            var choices=new NavigationChoices(await session.SceneAsync(token));
+            var report=await choices.Local("click Details").RunAsync(session,()=>{},token);
+            Check(inputs==1 && reads==4 && report.Completed==1 && session.Layer=="menu" &&
+                report.Scene.Single().Name=="Properties","read the newly opened menu without repeating activation");
+        } finally { await session.CloseAsync(); }
+    }
+
+    sealed class MenuPlanner : HttpMessageHandler
+    {
+        internal int Calls;
+        internal string First;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token) =>
+            Task.FromResult(ControlNavigatorModel.Reply(ControlNavigatorModel.Answer(++Calls==1?First:"none")));
+    }
+
+    static async Task WindowLayers()
+    {
+        foreach (var malformed in new[]{"open File", "click File; fill Name with Paper", "click Tools; press ",
+            "select Tools then click Password","open A; open B; open C; open D; open E; open F; open G"})
+            Check(LocalClicks.Parse(malformed)==null,"invalid click sequence");
+        const string route="Open \"Tools\", then choose “Preferences”, then click Done";
+        Check(LocalClicks.Parse(route).SequenceEqual(new[]{"click Tools","click Preferences","click Done"}),"literal route");
+        foreach (var mode in new[]{"ok","follow","arrive","duplicate","mismatch","unrequested","invalid","same revision","missing"}) {
+            int sent=0;
+            Task<string> Exchange(string line,CancellationToken cancel) {
+                var request=Json.Map(Json.Read(line));
+                var requestId=request["requestId"];
+                Task<string> Reply(object result) => Task.FromResult(Json.Write(new {requestId,result}));
+                string op=Json.Str(request,"op");
+                if (op=="hello") return Reply(new {kind="window",version=4,
+                    operations=new[]{"scene","read","apply","activate","suggest","scroll","follow"}});
+                if (op=="scene") {
+                    var nodes=new List<object>{new {id=sent+1,role=sent==2?"button":"menuitem",
+                        name=sent==0?"Tools":sent==1?"Preferences":"Done"}};
+                    if (mode=="duplicate" && sent==1) nodes.Add(new {id=7,role="button",name="Preferences"});
+                    string layer=mode=="invalid"?"foreign":new[]{"window","menu","dialog"}[sent];
+                    if (mode=="missing") return Reply(new {origin="",document="doc",revision=0,nodes});
+                    return Reply(new {origin="",document="doc",revision=mode=="same revision"?0:sent,layer,nodes});
+                }
+                Check(op=="activate" && Equals(request["id"],sent+1) && sent<2,"unexpected layered action");
+                foreach (string prefix in new[]{@"Local\ArcanePrepare-",@"Local\ArcaneAssist-"})
+                    using (var gate=EventWaitHandle.OpenExisting(prefix+Json.Str(request,"permit")))
+                        Check(gate.WaitOne(0) && !gate.WaitOne(0),"layer grants");
+                sent++;
+                return Reply(new {status="dispatched"});
+            }
+            var session=new ObservationSession("window",Exchange,()=>Task.CompletedTask,windowLayers:mode!="unrequested");
+            var token=CancellationToken.None;
+            var handler=new MenuPlanner {First=mode=="follow"?"1 follow\nnext Preferences":mode=="arrive"?"1 arrive":"1 activate"};
+            using (var model=new ArcaneServer("http://127.0.0.1",handler,true){Model="fixture"}) {
+                try {
+                    await session.StartGuideAsync(token);
+                    var scene=await session.SceneAsync(token);
+                    Check(mode!="missing" && mode!="invalid" && mode!="unrequested","unapproved layer");
+                    var goal=new ControlGoal(mode=="mismatch"?route.Replace("Tools","Projects"):route,session,scene);
+                    var first=await goal.RunAsync(model,()=>{},_=>{},token);
+                    Check(first.Review?.Steps.Single().Target.Name=="Tools" && sent==0,"menu needs review");
+                    var second=await goal.RunReviewedAsync(first.Review,()=>{},_=>{},token);
+                    Check(mode!="same revision" && sent==1,"only the approved menu opened");
+                    if (mode=="duplicate" || mode=="mismatch") {
+                        Check(second.Review==null,"never infer a click from ambiguous labels or a different route");
+                        continue;
+                    }
+                    Check(second.Review?.Steps.Single().Target.Name=="Preferences" && session.Layer=="menu","menu review");
+                    var third=await goal.RunReviewedAsync(second.Review,()=>{},_=>{},token);
+                    Check(third.Review?.Steps.Single().Target.Name=="Done" && session.Layer=="dialog" &&
+                        sent==2 && handler.Calls==1,"new modal review without another call or click");
+                } catch (System.IO.IOException) {
+                    Check(session.Closed.IsCancellationRequested && (mode=="same revision"?sent==1:
+                        (mode=="invalid" || mode=="unrequested" || mode=="missing") && sent==0),"unexpected layer failure");
+                } finally { await session.CloseAsync(); }
+            }
+        }
+        Console.WriteLine("PASS opt-in menu and dialog boundaries, literal requests, separate reviews and fresh IDs");
+    }
+
     internal static async Task Run()
     {
+        await WindowLayers();
+        await DelayedMenu();
         foreach (string mode in new[]{"continued","review","pause","redirect","redirect while planning","stale","unknown",
             "withheld","stuck","cycle","limit","wrong role","unsupported","invented","injected","preview changed","wait",
             "invented route","mixed route","corrected route","review hint","bad scroll","arrive","arrive mismatch",
             "arrive button","arrive mixed","arrive duplicate","arrive old","arrive same","arrive redirect","arrive unknown",
+            "arrive loading","arrive loading stuck","arrive loading pause","arrive loading changed","arrive loading redirect",
             "inline route","inline invalid","inline mixed","inline overflow"}) {
             var fixture=new Fixture(mode);
             using (var model=new ArcaneServer("http://127.0.0.1",fixture,true){Model="fixture",Session="old chat"}) {
@@ -138,6 +263,11 @@ internal static class ControlGoalTests
                             await goal.RunReviewedAsync(approved,()=>{},_=>{},token);
                             throw new Exception("replayed review");
                         } catch (InvalidOperationException) { Check(fixture.Inputs.Count==1,"no repeated review"); }
+                    } else if (fixture.Delayed) {
+                        int reads=mode=="arrive loading"?3:mode=="arrive loading stuck"?1+GoalView.MaxSettleReads:2;
+                        Check(result.Calls==1 && result.Review==null && fixture.PostReads==reads &&
+                            result.Evidence==(mode=="arrive loading"?"Library":null) &&
+                            fixture.Inputs.SequenceEqual(new[]{"follow"}),"local settling "+mode);
                     } else if (mode.StartsWith("arrive")) {
                         // An identical pre-existing heading hides the ambiguous link.
                         bool rejected=mode=="arrive mixed" || mode=="arrive button" || mode=="arrive old";

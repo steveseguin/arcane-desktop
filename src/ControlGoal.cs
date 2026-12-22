@@ -75,6 +75,12 @@ namespace ArcaneDesktop
 
         internal bool Same(GoalView other) => Labels==other.Labels &&
             rows.Select(n=>n.Id).SequenceEqual(other.rows.Select(n=>n.Id));
+
+        // After a dispatch the new document may arrive before its contents.
+        // Only poll observations. A loading screen is never completion evidence.
+        internal const int MaxSettleReads=4;
+        internal bool Waiting => Labels=="[]" || NavigationChoices.Busy(Scene);
+        internal bool Settling(GoalView before,bool newDocument) => Waiting || (!newDocument && Same(before));
     }
 
     internal sealed class GoalResult
@@ -103,6 +109,8 @@ namespace ArcaneDesktop
         bool paused;
         CancellationTokenSource planning;
         NavigationPlan held;
+        string[] clicks;
+        int clickIndex;
         ArcaneServer connection;
         string modelId;
 
@@ -112,13 +120,15 @@ namespace ArcaneDesktop
                 throw new ArgumentException("Choose a goal and a v4 target.");
             this.task=task;
             this.session=session;
+            if (session.WindowLayers) clicks=LocalClicks.Parse(task);
             origin=session.Origin;
             document=session.Document;
             view=new GoalView(scene,session);
         }
 
+        internal TimeSpan Remaining => TimeSpan.FromSeconds(MaxSeconds)-age.Elapsed;
         internal bool CanResume => held!=null && !held.Expired && calls<MaxCalls && !Expired;
-        bool Expired => age.Elapsed.TotalSeconds>=MaxSeconds;
+        bool Expired => Remaining<=TimeSpan.Zero;
 
         // Cancelling a pipe exchange would close the temporary browser. Pause
         // cancels a model call immediately and lets any in-flight move settle.
@@ -184,16 +194,35 @@ namespace ArcaneDesktop
             held=null;
             token.ThrowIfCancellationRequested();
             verify();
+            var expected=clicks==null ? null : view.Choices.Local(clicks[clickIndex]);
+            if (expected==null || plan.Steps.Count!=1 || plan.Steps[0].Operation!="activate" ||
+                expected.Steps[0].Target!=plan.Steps[0].Target) clicks=null;
+            var before=view;
             var result=await plan.RunAsync(session,verify,token,()=>paused || Expired);
             view=new GoalView(result.Scene,session);
             document=session.Document;
             if (result.Completed!=plan.Steps.Count) return End(result.Message);
+            if (session.WindowLayers && plan.Steps.Last().Operation=="activate" &&
+                (view.Waiting || view.Same(before))) return End("Click sent. Check the window before continuing.");
             foreach (var step in plan.Steps)
                 history.Add("Reviewed "+step.Operation+" on "+step.Target.Name);
-            return await Continue(verify,progress,token);
+            // Reuse only the user's literal next click, never an old row or
+            // approval. Only an opened menu or dialog can offer a new review.
+            if (clicks!=null && ++clickIndex<clicks.Length && !paused && !Expired &&
+                (session.Layer=="menu" || session.Layer=="dialog") && !view.Waiting) {
+                var next=view.Choices.Local(clicks[clickIndex]);
+                if (next!=null && next.Steps[0].Target.Id!=plan.Steps[0].Target.Id &&
+                    (next.Steps[0].Target.Role=="button" || next.Steps[0].Target.Role=="menuitem"))
+                    return End("Review the next requested click.",review:next);
+            }
+            clicks=null;
+            // RunAsync just awaited a complete post-action UIA observation
+            // and rechecked the target. No await intervenes before planning.
+            return await Continue(verify,progress,token,justReadWindow:!session.Browser);
         }
 
-        async Task<GoalResult> Continue(Action verify,Action<string> progress,CancellationToken token)
+        async Task<GoalResult> Continue(Action verify,Action<string> progress,CancellationToken token,
+            bool justReadWindow=false)
         {
             const string boundary="The target changed. Review the new screen before sharing more labels.";
             const string limit="Goal limit reached. Check the screen before continuing.";
@@ -221,7 +250,8 @@ namespace ArcaneDesktop
                 // Confirm the approved preview before the first transfer, and
                 // refresh after each move before sending anything off this PC.
                 var previous=view;
-                view=await Read();
+                if (!justReadWindow) view=await Read();
+                justReadWindow=false;
                 if (session.Origin!=origin || session.Document!=document) return End(boundary);
                 if (calls==0 && !previous.Same(view)) return End("The preview changed. Check the updated labels and start again.");
                 if (view.Labels=="[]") return End("No eligible controls or headings are visible.");
@@ -293,6 +323,14 @@ namespace ArcaneDesktop
                         if (!GoalView.IsEvidence(target)) return End("Could not confirm the model’s result on this screen.");
                         return End("Model stopped at visible "+target.Role+" “"+target.Name+"”. Check the result.",target.Name);
                     }
+                    // A menu can look like a navigation step to the model.
+                    // Offer its ordinary reviewed action. Never carry automatic
+                    // route hints through a menu or send an unreviewed click.
+                    if (session.WindowLayers && target.Role=="menuitem") {
+                        route.Clear();
+                        var proposed=view.Choices.Suggestion(target);
+                        return proposed==null ? End(stalled) : End("Menu item requires review.",review:proposed);
+                    }
                     if (!target.Follow) return End("That control requires review. Choose a single plan.");
                 } else if (!scroll) {
                     var plan=view.Choices.Parse(task,reply);
@@ -320,19 +358,26 @@ namespace ArcaneDesktop
                 if (outcome=="unknown") return End("Outcome unknown. Check the target. No input was repeated.");
                 if (outcome=="withheld") {
                     route.Clear();
-                    if (document!=session.Document || previous.Same(view) || ++recoveries>2) return End(stalled);
+                    if (document!=session.Document || view.Waiting || previous.Labels==view.Labels || ++recoveries>2)
+                        return End(stalled);
                     history.Add("Input withheld because the controls changed");
                     continue;
                 }
                 if (outcome!="dispatched") return End(stalled);
-                // Wait briefly for delayed UIA selection or page rendering.
-                // Only reads may be repeated, never an uncertain dispatch.
-                for (int i=0;i<3 && document==session.Document && previous.Same(view);i++) {
+                // A followed link may replace the document once. Pin that
+                // destination while it renders. A scroll cannot switch pages.
+                string destination=scroll?document:null;
+                for (int i=0;;i++) {
+                    if (session.Origin!=origin || (destination!=null && session.Document!=destination))
+                        return End(boundary);
+                    if (paused) return End(pause);
+                    if (Expired) return End(limit);
+                    if (session.Document!=document) destination=session.Document;
+                    if (!view.Settling(previous,document!=session.Document)) break;
+                    if (i==GoalView.MaxSettleReads) return End(stalled);
                     await Task.Delay(50<<i,token);
                     view=await Read();
-                    if (session.Origin!=origin) return End(boundary);
                 }
-                if (document==session.Document && previous.Same(view)) return End(stalled);
                 if (!session.Browser && !view.Scene.Any(n=>n.Id==target.Id && n.Role=="tab" &&
                     n.Name==target.Name && n.Selected==true)) return End("Could not verify the selected tab. Check the window.");
                 if (match.Success && match.Groups[2].Value=="arrive") {

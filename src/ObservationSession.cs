@@ -71,6 +71,9 @@ namespace ArcaneDesktop
         bool assisted,navigating;
         internal string Origin {get; private set;}
         internal bool Browser => kind=="browser";
+        internal bool WindowLayers {get;}
+        internal string Layer {get; private set;}
+        internal string LayerLabel => Layer=="dialog" ? " · Modal dialog" : Layer=="menu" ? " · Open menu" : "";
         internal bool Guiding {get; private set;}
         internal string[] ScrollDirections {get; private set;}=Array.Empty<string>();
         IReadOnlyList<ObservedControl> published;
@@ -78,9 +81,12 @@ namespace ArcaneDesktop
         internal int Revision => revision;
         Dictionary<int,ObservedControl> controls=new Dictionary<int,ObservedControl>();
 
-        internal ObservationSession(string kind,Func<string,CancellationToken,Task<string>> exchange,Func<Task> close)
+        internal ObservationSession(string kind,Func<string,CancellationToken,Task<string>> exchange,Func<Task> close,
+            bool windowLayers=false)
         {
             if (kind!="browser" && kind!="window") throw new ArgumentException("Unknown observation target.",nameof(kind));
+            if (windowLayers && kind!="window") throw new ArgumentException("Choose a Windows target.");
+            WindowLayers=windowLayers;
             this.kind=kind;
             this.exchange=exchange ?? throw new ArgumentNullException(nameof(exchange));
             this.close=new Lazy<Task>(close);
@@ -115,7 +121,7 @@ namespace ArcaneDesktop
                 string[] allowed=version==4 ? new[]{"scene","read","apply","activate","suggest","scroll","follow"} :
                     version==3 ? new[]{"scene","read","apply","activate","suggest","scroll"} :
                     version==2 ? new[]{"scene","read","apply"} : new[]{"scene","read"};
-                if (result.Count!=3 || !Equals(Json.Get(result,"version"),version) || Json.Str(result,"kind")!=kind ||
+                if ((WindowLayers && version!=4) || result.Count!=3 || !Equals(Json.Get(result,"version"),version) || Json.Str(result,"kind")!=kind ||
                     !(Json.Get(result,"operations") is object[] ops) || !ops.SequenceEqual(allowed))
                     throw new InvalidDataException();
                 assisted=version==2;
@@ -239,10 +245,14 @@ namespace ArcaneDesktop
             string next=Json.Str(result,"document");
             bool replaced=document!=null && document!=next;
             string origin=Json.Str(result,"origin");
+            string layer=Json.Str(result,"layer");
             bool directions=Guiding && Browser;
-            if (result.Count!=(directions ? 5 : navigating ? 4 : 3) || next==null || !Regex.IsMatch(next,@"\A[A-Za-z0-9_-]{1,128}\z") ||
+            if (result.Count!=(directions || WindowLayers ? 5 : navigating ? 4 : 3) || next==null || !Regex.IsMatch(next,@"\A[A-Za-z0-9_-]{1,128}\z") ||
                 (replaced && (!navigating || kind!="browser")) || !(Json.Get(result,"revision") is int number) ||
                 number<0 || (!replaced && number<revision) || !(Json.Get(result,"nodes") is object[] nodes) || nodes.Length>4096)
+                throw new InvalidDataException();
+            if (WindowLayers ? (layer!="window" && layer!="menu" && layer!="dialog") ||
+                (Layer!=null && Layer!=layer && revision==number) : result.ContainsKey("layer"))
                 throw new InvalidDataException();
             if (navigating && ((kind=="window" ? origin!="" : origin!="about:blank" &&
                 (!WebAddress(origin) || new Uri(origin).GetLeftPart(UriPartial.Authority)!=origin)) ||
@@ -259,6 +269,7 @@ namespace ArcaneDesktop
             controls=scene.ToDictionary(node=>node.Id); // Reject duplicate IDs before publishing any controls.
             document=next;
             Origin=origin;
+            Layer=layer;
             revision=number;
             return published=scene.AsReadOnly();
         }

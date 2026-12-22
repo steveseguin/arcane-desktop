@@ -18,6 +18,7 @@ internal static class ControlBenchmark
     const string Model="gpt-6-luna";
     const string Begin="{\"op\":\"begin\"}";
     static readonly string[] Banks={"wpf","forms","installed","public"};
+    static bool Native(string bank) => bank=="installed" || bank=="utilities" || bank=="wpf";
 
     sealed class Meter : DelegatingHandler
     {
@@ -46,7 +47,7 @@ internal static class ControlBenchmark
     static ObservationPipe Worker(string python,string script,string bank,string id)
     {
         var args=new List<string>{"-I","-B",script,bank,id,"--guide"};
-        if (bank!="installed") args.Add("--browser");
+        if (!Native(bank)) args.Add("--browser");
         return new ObservationPipe(python,args.ToArray());
     }
 
@@ -73,7 +74,7 @@ internal static class ControlBenchmark
     internal static async Task Run(string[] args)
     {
         bool live=args[0]=="--control-bench-luna";
-        if (args.Length<5 || args.Length>6 || (args.Length==6 && !Banks.Contains(args[5])))
+        if (args.Length<5 || args.Length>6 || (args.Length==6 && !Banks.Contains(args[5]) && args[5]!="utilities"))
             throw new ArgumentException("Expected observer, python.exe, desktop_worker.py, new JSONL and optional bank.");
         string observer=Path.GetFullPath(args[1]),python=Path.GetFullPath(args[2]),script=Path.GetFullPath(args[3]);
         if (new[]{observer,python,script}.Any(p=>!File.Exists(p)) || Path.GetFileName(script)!="desktop_worker.py")
@@ -153,7 +154,7 @@ internal static class ControlBenchmark
                         }
                         return answer;
                     }
-                    session=new ObservationSession(bank=="installed" || bank=="wpf"?"window":"browser",Exchange,pipe.CloseAsync);
+                    session=new ObservationSession(Native(bank)?"window":"browser",Exchange,pipe.CloseAsync);
                     await session.StartGuideAsync(token);
                     var scene=await session.SceneAsync(token);
                     setupMs=wall.ElapsedMilliseconds;

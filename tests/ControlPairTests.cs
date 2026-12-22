@@ -21,7 +21,7 @@ internal static class ControlPairTests
     {
         internal readonly ObservationSession A,B;
         internal string Document="doc",Origin="https://example.org",Label="Blue River",Mode;
-        internal int Revision,Inputs,Calls,Follows;
+        internal int Revision,Inputs,Calls,Follows,PostReads;
         internal PairedGoal Goal;
         internal Fixture(string mode)
         {
@@ -39,7 +39,22 @@ internal static class ControlPairTests
             if (op=="hello") return Reply(new {kind=web?"browser":"window",version=4,
                 operations=new[]{"scene","read","apply","activate","suggest","scroll","follow"}});
             if (op=="scene") {
-                if (web) return Reply(new {origin=Origin,document=Document,revision=0,scroll=new string[0],nodes=new object[]{
+                if (web && Follows>0 && Mode.StartsWith("new loading")) {
+                    PostReads++;
+                    if (PostReads==1) return Reply(new {origin=Origin,document=Document,revision=0,
+                        scroll=new string[0],nodes=new object[0]});
+                    if (PostReads==2) {
+                        if (Mode=="new loading stale") Revision++;
+                        if (Mode=="new loading changed") Document="another";
+                        if (Mode=="new loading pause") Goal.Pause();
+                        return Reply(new {origin=Origin,document=Document,revision=1,scroll=new string[0],
+                            nodes=new object[]{
+                                new {id=9,role="heading",name="Temporary Heading"},
+                                new {id=10,role="status",name="Working..."}
+                            }});
+                    }
+                }
+                if (web) return Reply(new {origin=Origin,document=Document,revision=PostReads,scroll=new string[0],nodes=new object[]{
                     new {id=4,role="link",name="Directory",follow=true},
                     new {id=5,role="heading",name=Label},
                     new {id=6,role="text",name="Password secret"},
@@ -56,6 +71,12 @@ internal static class ControlPairTests
             }
             if (op=="follow") {
                 Check(web && Equals(message["id"],4) && Follows++==0,"wrong follow");
+                if (Mode.StartsWith("new withheld")) {
+                    if (Mode!="new withheld same") Label="Fresh heading";
+                    if (Mode=="new withheld stale") Revision++;
+                    if (Mode=="new withheld document") Document="another";
+                    return Reply(new {status="withheld"});
+                }
                 Document="next";
                 if (Mode!="new old") Label="Green Valley";
                 if (Mode=="new stale") Revision++;
@@ -82,6 +103,7 @@ internal static class ControlPairTests
             var messages=(object[])Json.Get(body,"messages");
             string payload=Json.Str(messages[1],"content");
             Calls++;
+            if (Mode=="planner failed") return new HttpResponseMessage(System.Net.HttpStatusCode.BadGateway);
             Check(!new[]{"secret","buy now","Access key","example.org","unshared"}.Any(payload.Contains) &&
                 payload.Contains("A1") && payload.Contains("B1") && payload.Contains(Label) &&
                 payload.Contains("Other note"),"only approved labels");
@@ -89,7 +111,7 @@ internal static class ControlPairTests
                 string answer=Mode=="new same"?"A1 follow\nA1 copy new text":
                     Mode=="new button"?"A1 follow\nB2 copy new heading":
                     Mode=="new mixed"?"A1 follow\nB1 copy new heading\nB2 activate":
-                    Calls==1?"A1 follow\nB1 copy new heading":"none";
+                    Calls==1?"A1 follow\nB1 copy new heading":Mode=="new withheld"?Copy:"none";
                 return ControlNavigatorModel.Reply(ControlNavigatorModel.Answer(answer));
             }
             if (Mode=="redirect") { Document="other"; Origin="https://elsewhere.test"; }
@@ -101,7 +123,9 @@ internal static class ControlPairTests
     internal static async Task Run()
     {
         foreach (string mode in new[]{"ok","changed","revision","document","preview","redirect","pause","after","mixed","unknown",
-            "new label","new old","new ambiguous","new stale","new redirect","new same","new button","new mixed"}) {
+            "new label","new old","new ambiguous","new stale","new redirect","new same","new button","new mixed",
+            "new loading","new loading stale","new loading changed","new loading pause","planner failed",
+            "new withheld","new withheld same","new withheld document","new withheld stale"}) {
             var fx=new Fixture(mode);
             var token=CancellationToken.None;
             using (var model=new ArcaneServer("http://127.0.0.1",fx,true){Model="fixture",Session="unshared"}) {
@@ -119,11 +143,23 @@ internal static class ControlPairTests
                     }
                     if (mode=="preview") fx.Label="New heading";
                     var result=await goal.RunAsync(model,()=>{},_=>{},token);
+                    if (mode=="planner failed") {
+                        Check(fx.Calls==1 && fx.Inputs==0 && fx.Follows==0 && result.Review==null &&
+                            result.Message.Contains("connection") && !fx.A.Closed.IsCancellationRequested &&
+                            !fx.B.Closed.IsCancellationRequested,"planner failure kept both apps open");
+                        Check(scene.Same(await PairScene.ReadAsync(fx.A,fx.B,()=>{},token)),"both apps still readable");
+                        continue;
+                    }
                     if (mode.StartsWith("new ")) {
                         bool refused=mode=="new same" || mode=="new button" || mode=="new mixed";
                         Check(fx.Inputs==0 && fx.Follows==(refused?0:1) && fx.Calls==(
-                            mode=="new ambiguous" || mode=="new old"?2:1),"bounded follow "+mode);
-                        Check(mode=="new label" ? result.Review?.Steps.Single().Text=="Green Valley" &&
+                            mode=="new ambiguous" || mode=="new old" || mode=="new withheld"?2:1),"bounded follow "+mode);
+                        if (mode.StartsWith("new loading"))
+                            Check(fx.PostReads==(mode=="new loading"?3:2),"bounded rereads "+mode);
+                        if (mode.StartsWith("new withheld")) Check(result.Actions==0,"withheld move not sent");
+                        string expectedLabel=mode=="new label" || mode=="new loading"?"Green Valley":
+                            mode=="new withheld"?"Fresh heading":null;
+                        Check(expectedLabel!=null ? result.Review?.Steps.Single().Text==expectedLabel &&
                             goal.ReviewSide=="B" : result.Review==null,"exact new label "+mode);
                         continue;
                     }

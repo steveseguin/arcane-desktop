@@ -66,6 +66,8 @@ namespace ArcaneDesktop
             useWeb.Checked+=(_,e)=>Mode();
             useWeb.Unchecked+=(_,e)=>Mode();
             var visual=VisualButtonLabels();
+            var layers=WindowLayersOption();
+            setup.Children.Add(layers);
             setup.Children.Add(visual);
             var open=AppAction(setup,"Read both apps",primary:true);
             open.Name="PairOpen";
@@ -152,9 +154,11 @@ namespace ArcaneDesktop
                 scene=next;
                 ClearReview();
                 string Safe(string text) => Regex.Replace(text,@"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]"," ");
-                names="A · "+Safe(left?.ObservationLabel ?? scene.A.Origin)+"\nB · "+Safe(right.ObservationLabel);
+                names="A · "+Safe(left?.ObservationLabel ?? scene.A.Origin)+a.LayerLabel+
+                    "\nB · "+Safe(right.ObservationLabel)+b.LayerLabel;
                 scope.Text=names+"\n\nApproval sends your goal, recent moves and changing labels, short visible text, "+
-                    "headings and states from both apps to "+Safe(modelId+" at "+addressLabel)+
+                    "headings and states from both apps"+(a.WindowLayers || b.WindowLayers?" including menus and dialogs":"")+
+                    " to "+Safe(modelId+" at "+addressLabel)+
                     ". They may include private text. Links, scrolling and tab selections can have effects. "+
                     "Other input pauses for review. Up to six moves, eight calls and 90 seconds.";
                 labels.Text=scene.A.View.Preview+"\n"+scene.B.View.Preview;
@@ -187,6 +191,7 @@ namespace ArcaneDesktop
                 foreach (var box in new[]{windowA,windowB}.SelectMany(p=>p.Children.OfType<TextBox>())) box.Clear();
                 address.Clear();
                 visual.IsChecked=false;
+                layers.IsChecked=false;
                 if (!detached) Tell("Closing both observers…");
                 try { await shutdown; }
                 catch (Exception) { message="Could not confirm shutdown. Check both apps."; }
@@ -215,12 +220,14 @@ namespace ArcaneDesktop
             ObservationSession Create(WindowView window,bool recognize) {
                 var args=new List<string>(window==null ? new[]{"--browser"} : window.ObservationArguments()) {"--guide"};
                 if (window!=null && recognize) args.Add("--button-labels");
+                bool includeLayers=window!=null && layers.IsChecked==true;
+                if (includeLayers) args.Add("--window-layers");
                 var pipe=new ObservationPipe(observer,args.ToArray());
                 var owner=lifetime;
                 pipe.Disconnected+=()=>ui.Dialog.Dispatcher.InvokeAsync(()=>{
                     if (owner==lifetime) _=Stop("Observer disconnected. Check both targets and your v4 pack.");
                 });
-                return new ObservationSession(window==null?"browser":"window",pipe.ExchangeAsync,pipe.CloseAsync);
+                return new ObservationSession(window==null?"browser":"window",pipe.ExchangeAsync,pipe.CloseAsync,includeLayers);
             }
             open.Click+=async (_,e)=>{
                 if (busy || detached || lifetime!=null) return;

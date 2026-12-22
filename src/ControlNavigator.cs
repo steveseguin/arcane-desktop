@@ -37,11 +37,13 @@ namespace ArcaneDesktop
             readonly ArcaneServer model;
             NavigationChoices choices;
             NavigationPlan proposal;
+            string[] localSteps;
+            readonly Button nextLocal;
             bool busy;
 
             internal ControlNavigator(ChatWindow chat,AppPages ui,ObservationSession session,Action<bool> reading,
                 Action verify,Action<IReadOnlyList<ObservedControl>> publish,Func<string,Task> stop,
-                string window,TextBlock status)
+                string window,TextBlock status,bool allowGoals)
             {
                 this.session=session;
                 windowLabel=Regex.Replace(window ?? "",@"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]"," ");
@@ -101,7 +103,7 @@ namespace ArcaneDesktop
                     modelPanel.Expanded+=(_,e)=>ask.Dispatcher.InvokeAsync(()=>{
                         if (ask.IsVisible && !token.IsCancellationRequested) ui.Body.ScrollToEnd();
                     },DispatcherPriority.Loaded);
-                    if (session.Guiding) {
+                    if (allowGoals && session.Guiding) {
                         var goal=new StackPanel();
                         goalPanel=new Expander {Header="Follow a goal…",Content=goal,Name="ReviewGoal",
                             Margin=new Thickness(0,4,0,4)};
@@ -127,18 +129,20 @@ namespace ArcaneDesktop
                 summary=chat.AppHint(review,"");
                 summary.Name="NavigationPlan";
                 summary.Foreground=chat.Brush("Ink");
-                chat.AppHint(review,"Check every step. Input can submit data or trigger other actions. Approval expires in 30 seconds.");
+                chat.AppHint(review,"Check every step. Input can submit data or trigger other actions. Approval lasts up to 30 seconds and ends when a goal times out.");
                 var buttons=new WrapPanel();
                 review.Children.Add(buttons);
                 var approve=chat.AppAction(buttons,"Run once",primary:true);
                 approve.Name="ApproveNavigation";
+                nextLocal=chat.AppAction(buttons,"Run and review next");
+                nextLocal.Name="NextLocal";
+                nextLocal.Click+=async (_,e)=>await Run(true);
                 resume=chat.AppAction(buttons,"Run and resume goal");
                 resume.Name="ResumeGoal";
                 resume.Click+=async (_,e)=>await Follow(true);
                 chat.AppAction(buttons,"Discard",()=>{ Discard(); task.Focus(); }).Name="DiscardNavigation";
                 feedback=chat.AppHint(Body,"");
                 feedback.Name="NavigationResult";
-                expiry.Interval=TimeSpan.FromSeconds(30);
                 expiry.Tick+=(_,e)=>{ Discard(); Tell("Review expired. Plan again to continue."); };
                 task.TextChanged+=(_,e)=>Discard();
                 local.Click+=async (_,e)=>await Plan(false);
@@ -147,7 +151,7 @@ namespace ArcaneDesktop
                     e.Handled=true;
                     if (!e.IsRepeat) await Plan(false);
                 };
-                approve.Click+=async (_,e)=>await Run();
+                approve.Click+=async (_,e)=>await Run(false);
                 Discard();
                 Body.Visibility=Visibility.Collapsed;
 
@@ -170,6 +174,7 @@ namespace ArcaneDesktop
                         verify();
                         NavigationPlan plan;
                         string source;
+                        string[] sequence=null;
                         if (send) {
                             Tell("Waiting for the connected model…");
                             source="Model suggestion";
@@ -179,6 +184,10 @@ namespace ArcaneDesktop
                         } else {
                             source="Local command";
                             plan=original.Local(request);
+                            if (plan==null && session.WindowLayers) {
+                                sequence=LocalClicks.Parse(request);
+                                if (sequence!=null) plan=original.Local(sequence[0]);
+                            }
                             if (plan==null && !Regex.IsMatch(request,@"[;]|\b(then|and|fill|set|check|uncheck|turn)\b",RegexOptions.IgnoreCase)) {
                                 source="Cylon suggestion";
                                 plan=original.Suggestion(await session.SuggestAsync(request,token));
@@ -191,19 +200,25 @@ namespace ArcaneDesktop
                                 "No match. Use a unique label, with one button or link at the end.");
                             return;
                         }
-                        ShowProposal(plan,source,timer);
+                        ShowProposal(plan,source,timer,sequence:sequence);
                     } catch (Exception) {
                         if (token.IsCancellationRequested) return;
                         if (session.Closed.IsCancellationRequested) await stop("Cylon disconnected. Read the target again.");
                         else Tell("Could not build a plan. Check the target and model or try a local command.");
                     } finally { if (!token.IsCancellationRequested) Busy(false); }
                 }
-                void ShowProposal(NavigationPlan plan,string source,Stopwatch timer,ControlGoal goal=null) {
+                void ShowProposal(NavigationPlan plan,string source,Stopwatch timer,ControlGoal goal=null,string[] sequence=null) {
+                    var remaining=goal?.Remaining ?? TimeSpan.FromSeconds(30);
+                    if (remaining<=TimeSpan.Zero) { Discard(); Tell("Goal expired. Check the target before starting again."); return; }
+                    expiry.Interval=remaining<TimeSpan.FromSeconds(30)?remaining:TimeSpan.FromSeconds(30);
                     proposal=plan;
                     continuation=goal;
-                    string target=session.Browser ? (session.Origin=="about:blank" ? "Temporary tab (about:blank)" : session.Origin) : windowLabel;
+                    localSteps=sequence;
+                    nextLocal.Visibility=sequence?.Length>1 ? Visibility.Visible : Visibility.Collapsed;
+                    string target=session.Browser ? (session.Origin=="about:blank" ? "Temporary tab (about:blank)" : session.Origin) : windowLabel+session.LayerLabel;
                     string timing=timer.ElapsedMilliseconds>0 ? timer.ElapsedMilliseconds+" ms" : "<1 ms";
                     summary.Text=source+" · "+timing+"\n"+target+"\n\n"+plan.Summary;
+                    if (sequence?.Length>1) summary.Text+="\n\nThe next step will need a separate review.\n"+sequence[1];
                     resume.Visibility=goal?.CanResume==true ? Visibility.Visible : Visibility.Collapsed;
                     Tell("");
                     compose.Visibility=Visibility.Collapsed;
@@ -255,10 +270,16 @@ namespace ArcaneDesktop
                         if (!token.IsCancellationRequested) Busy(false);
                     }
                 }
-                async Task Run() {
+                async Task Run(bool next) {
                     var plan=proposal;
-                    if (busy || token.IsCancellationRequested || plan==null) return;
-                    if (plan.Expired) { Discard(); Tell("Review expired. Plan again."); return; }
+                    var sequence=localSteps;
+                    string request=task.Text;
+                    if (busy || token.IsCancellationRequested || plan==null ||
+                        (next && (sequence==null || sequence.Length<2))) return;
+                    if (plan.Expired || (continuation!=null && continuation.Remaining<=TimeSpan.Zero)) {
+                        Discard(); Tell("Review expired. Plan again."); return;
+                    }
+                    var goal=continuation;
                     expiry.Stop();
                     proposal=null;
                     Pending=true;
@@ -266,11 +287,20 @@ namespace ArcaneDesktop
                     var timer=Stopwatch.StartNew();
                     try {
                         Tell("Running reviewed steps…");
-                        var result=await plan.RunAsync(session,verify,token);
+                        var result=await plan.RunAsync(session,verify,token,()=>goal!=null && goal.Remaining<=TimeSpan.Zero);
                         if (token.IsCancellationRequested) return;
                         Pending=false;
                         publish(result.Scene);
                         status.Text=result.Scene.Count+" items · Updated after input";
+                        if (next && result.Completed==plan.Steps.Count && task.Text==request) {
+                            var remaining=sequence.Skip(1).ToArray();
+                            task.Text=string.Join("; ",remaining);
+                            var following=choices.Local(remaining[0]);
+                            if (following!=null && !NavigationChoices.Busy(result.Scene)) {
+                                ShowProposal(following,"Local command",timer,sequence:remaining);
+                            } else Tell("Step sent. Check the updated controls before planning the remaining steps.");
+                            return;
+                        }
                         if (result.Completed==plan.Steps.Count) task.Clear();
                         string message=result.Message+" · "+timer.ElapsedMilliseconds+" ms";
                         var notice=result.Scene.FirstOrDefault(n=>n.Role=="status" && n.Name.Length>0 && n.Name.Length<=120);
@@ -292,6 +322,7 @@ namespace ArcaneDesktop
             internal void Discard()
             {
                 proposal=null;
+                localSteps=null;
                 continuation=null;
                 expiry.Stop();
                 summary.Text="";
@@ -308,7 +339,9 @@ namespace ArcaneDesktop
                 displayed=scene;
                 bool practice=session.Origin=="about:blank" && scene.Any(n=>n.Name=="Sound check");
                 example.Visibility=practice?Visibility.Visible:Visibility.Collapsed;
-                help.Text=practice ?
+                help.Text=session.WindowLayers ?
+                    "For a local sequence, try “click Tools then click Preferences”. Each click needs a separate review." :
+                    practice ?
                     "Load the Sound Check example to practice. To visit a site, type an address in the browser and choose Read controls." :
                     "Try “fill Profile name with Studio; check Live captions; click Preview”."+
                     (session.Browser?" Use “scroll down” for more.":"")+" Use empty fields and leave out secrets.";
@@ -330,7 +363,8 @@ namespace ArcaneDesktop
                     goalScope.Text=(session.Browser ? "Allow scrolling and following eligible links on "+
                         (practice?"the practice page":session.Origin)+
                         ". Links can have effects or redirect. A different site ends the goal." :
-                        "Allow tab selection in "+windowLabel+". This can trigger app actions.")+
+                        "Allow tab selection in "+windowLabel+session.LayerLabel+". This can trigger app actions."+
+                        (session.WindowLayers?" This includes menus and modal dialogs owned by the selected window.":""))+
                         "\nSend your goal, moves and visible labels, states, headings and status from each screen to "+
                         destination+". These may include private text. Buttons and edits pause for review."+
                         "\nUp to "+ControlGoal.MaxMoves+" moves, "+ControlGoal.MaxCalls+" model calls and "+

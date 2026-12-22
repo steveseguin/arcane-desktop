@@ -92,3 +92,27 @@ These optional live tests send only synthetic tasks and fixture data to OpenAI a
 $env:OPENAI_API_KEY | .\build\Smoke.exe --pair-luna $pack
 $env:OPENAI_API_KEY | .\build\Smoke.exe --visual-luna $pack
 ```
+
+## Additional Windows workflows
+
+On December 22, 2026, two installed applications outside the original suite ran on private Windows desktops. The [test worker](https://github.com/steveseguin/cylon/blob/main/benchmarks/desktop_utilities.py) exposes a small allowlist of labels with distractors, accepts only the expected approvals and grades the resulting state with a separate UI Automation reader. These are constrained workflows. They do not measure discovery of arbitrary installed apps.
+
+| Task | Passed | Model calls per run | Elapsed ms in run order |
+|---|---:|---:|---|
+| Visual Studio User Control Test Container, open the dropdown and choose LakeLandscape | 4/4 | 2 | 10480, 8135, 7425, 8107 |
+| Windows SDK TopoEdit, maximize the empty workspace and move one page right | 4/4 | 2 | 4668, 2966, 2697, 3417 |
+
+[All eight attempts](control-runs/utilities.jsonl) used GPT-6 Luna and two separate test approvals each. Times include the calls, dispatch and readback, excluding setup and human review. During development we added bounded retries for full observations interrupted by resizing. The fourth run also removed a duplicate full read immediately after a reviewed Windows action. A diagnostic on the first utility found that Windows UI Automation took about half a second per full snapshot. The timings vary across runs and do not establish a speedup.
+
+The Apps dialog test uses an offscreen WPF fixture and a separate packaged observer. It opens Tools, chooses Preferences, approves Done and verifies the return to the original window. An early private desktop run did not expose the submenu. The ordinary desktop exposed it. An intermittent delay before the modal window appeared required a longer bounded wait.
+
+During development Luna once treated a menu item as an automatic link. Desktop stopped before input and now converts such a proposal to a reviewed click. Four consecutive live rechecks then passed in 4219, 5299, 5581 and 4741 ms. A final check after separating menu access from continuous navigation passed in 5032 ms. Each required three distinct approvals and one model call. An explicit local sequence also passed with zero model calls. The harness approves only the expected reviews. These measurements exclude human interaction time.
+
+Use the [same paths as the main evaluation](#run-it-again) and a current observer pack. The utility bank requires both development tools installed. It is optional and stays separate from the original 30 cases. The last two commands use paid API calls.
+
+```powershell
+.\build\Smoke.exe --control-bench $pack $python $worker build\utility-preflight.jsonl utilities
+.\build\Smoke.exe --layers $pack
+$env:OPENAI_API_KEY | .\build\Smoke.exe --control-bench-luna $pack $python $worker build\utility-live.jsonl utilities
+$env:OPENAI_API_KEY | .\build\Smoke.exe --layers-luna $pack
+```

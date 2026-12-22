@@ -49,6 +49,9 @@ namespace ArcaneDesktop
         internal static bool ValidTask(string text) => !string.IsNullOrWhiteSpace(text) && text.Length<=512 &&
             !UnsafeText.IsMatch(text) && !Private.IsMatch(text);
         internal static bool ShareLabel(string text) => text?.Length<=140 && ValidTask(text);
+        internal static bool Busy(IReadOnlyList<ObservedControl> scene) =>
+            scene.Any(n=>n.Role=="status" && Regex.IsMatch(n.Name,@"^(Saving|Loading|Working)[.… ]*$",
+                RegexOptions.IgnoreCase|RegexOptions.CultureInvariant));
         internal static bool Candidate(ObservedControl row) =>
             row.Actionable && !row.Disabled && ShareLabel(row.Name) &&
             (row.Role=="checkbox" ? row.Checked=="true" || row.Checked=="false" :
@@ -165,6 +168,31 @@ namespace ArcaneDesktop
             named.TryGetValue(Normalize(before.Name),out var row) && before.SameObservation(row) ? row : null;
     }
 
+    // Only the text of subsequent requests survives a screen change. Bind
+    // exactly one unique control per screen, with a new review each time.
+    internal static class LocalClicks
+    {
+        const RegexOptions English=RegexOptions.IgnoreCase|RegexOptions.CultureInvariant;
+
+        internal static string[] Parse(string request)
+        {
+            if (!NavigationChoices.ValidTask(request)) return null;
+            var commands=Regex.Split(request.Trim(),@"\s*;\s*|,?\s+(?:and )?then\s+",English);
+            if (commands.Length<2 || commands.Length>6) return null;
+            for (int i=0;i<commands.Length;i++) {
+                var m=Regex.Match(commands[i],@"\A(?:click|press|open|select|choose|activate) (.+)\z",English);
+                if (!m.Success) return null;
+                string label=m.Groups[1].Value;
+                var quoted=Regex.Match(label,@"\A(?:""([^""]+)""|“([^”]+)”)\.?\z");
+                if (quoted.Success) label=quoted.Groups[1].Value+quoted.Groups[2].Value;
+                if (!NavigationChoices.ShareLabel(label) || label!=label.Trim() ||
+                    label.IndexOfAny(new[]{'"','“','”'})>=0) return null;
+                commands[i]="click "+label;
+            }
+            return commands;
+        }
+    }
+
     internal sealed class NavigationReport
     {
         internal int Completed;
@@ -208,6 +236,7 @@ namespace ArcaneDesktop
                     }
                     step=new NavigationStep(row,approved.Operation,approved.Text);
                 }
+                int revision=session.Revision;
                 var status=await session.NavigateAsync(step,token);
                 token.ThrowIfCancellationRequested();
                 verify();
@@ -220,11 +249,12 @@ namespace ArcaneDesktop
                     break;
                 }
                 if (step.ScrollScene!=null || step.Operation=="activate") {
-                    // Settle explicitly busy screens locally before planning
-                    // again. Only observe, never repeat an input.
+                    // A menu or dialog can appear after Invoke returns. Wait
+                    // for a fresh, populated layer without repeating input.
                     if (status=="dispatched" && step.Operation=="activate") {
-                        for (int i=0;i<3 && report.Scene.Any(n=>n.Role=="status" &&
-                            Regex.IsMatch(n.Name,@"^(Saving|Loading|Working)[.… ]*$",RegexOptions.IgnoreCase));i++) {
+                        for (int i=0;i<3;i++) {
+                            bool opening=session.WindowLayers && (session.Revision==revision || report.Scene.Count==0);
+                            if (!opening && !NavigationChoices.Busy(report.Scene)) break;
                             if (pause?.Invoke()==true) break;
                             await Task.Delay(80<<i,token);
                             verify();
