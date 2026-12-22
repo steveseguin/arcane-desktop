@@ -79,7 +79,7 @@ namespace ArcaneDesktop
         GoalView view;
         string document;
         int actions,calls,recoveries,waits;
-        bool started;
+        bool started,correctedRoute;
         bool paused;
         CancellationTokenSource planning;
         NavigationPlan held;
@@ -116,16 +116,22 @@ namespace ArcaneDesktop
             var lines=reply.Replace("\r\n","\n").Split('\n');
             if (lines.Length<2 || lines.Length>4 ||
                 !Regex.IsMatch(lines[0],@"\A(?:[1-9][0-9]{0,2} follow|0 (?:down|up))\z")) return reply;
-            int offset=0;
+            // A nonliteral route hint invalidates the whole move. Distinguish
+            // that recoverable case from mixed commands and malformed replies.
+            var stops=new List<string>();
             foreach (string line in lines.Skip(1)) {
                 if (!line.StartsWith("next ",StringComparison.Ordinal)) return "none";
                 string label=line.Substring(5);
                 if (!NavigationChoices.ShareLabel(label) || label!=label.Trim()) return "none";
-                var match=Regex.Match(task.Substring(offset),@"(?<![\p{L}\p{N}_-])"+Regex.Escape(label)+@"(?![\p{L}\p{N}_-])");
-                if (!match.Success) return "none";
-                offset+=match.Index+match.Length;
-                route.Enqueue(label);
+                stops.Add(label);
             }
+            int offset=0;
+            foreach (string label in stops) {
+                var match=Regex.Match(task.Substring(offset),@"(?<![\p{L}\p{N}_-])"+Regex.Escape(label)+@"(?![\p{L}\p{N}_-])");
+                if (!match.Success) return null;
+                offset+=match.Index+match.Length;
+            }
+            foreach (string label in stops) route.Enqueue(label);
             return lines[0];
         }
 
@@ -234,6 +240,12 @@ namespace ArcaneDesktop
                     route.Clear();
                     if (++recoveries>2) return End(stalled);
                     history.Add("Controls changed during planning. Discarded the old answer.");
+                    continue;
+                }
+                if (reply==null) {
+                    if (correctedRoute) return End(stalled);
+                    correctedRoute=true;
+                    history.Add("No move made. Future labels did not match the task. Return only one current move without next lines.");
                     continue;
                 }
                 if (reply=="none") return End(stalled);

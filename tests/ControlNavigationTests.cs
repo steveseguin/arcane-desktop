@@ -72,6 +72,17 @@ internal static class ControlNavigationTests
             "http://example.org\\@localhost","https://example.org:0","http://bad url","https://example.org/\n"})
             Check(!ObservationSession.WebAddress(url),"invalid starting address");
         Check(ObservationSession.WebAddress("https://example.org/app?q=a%20b"),"valid starting address");
+        var radios=new object[]{
+            new {id=1,role="radio",name="First",selected=true},
+            new {id=2,role="radio",name="Second",selected=false,actionable=true},
+            new {id=3,role="radio",name="Third",actionable=true},
+            new {id=4,role="radio",name="Fourth",selected=false,actionable=false},
+            new {id=5,role="radio",name="Fifth",selected=false,actionable=true,@checked=false}
+        }.Select(n=>new ObservedControl(Json.Map(Json.Read(Json.Write(n))),true)).ToList();
+        var select=new NavigationChoices(radios);
+        Check(select.Items.Single().Id==2 && select.Local("select Second").Steps.Single().Target.Id==2 &&
+            select.Parse("Choose Second","1 on")==null && select.Parse("Choose Second","1 follow")==null &&
+            select.Parse("Choose Second","1 activate")!=null,"explicit radio capability and reviewed selection only");
         Console.WriteLine("PASS bounded navigation choices, exact local commands and rejected model operations");
     }
 
@@ -82,6 +93,7 @@ internal static class ControlNavigationTests
         readonly string mode;
         readonly HashSet<string> permits=new HashSet<string>();
         bool captions;
+        internal int AfterClickReads;
         internal Fixture(string mode)
         {
             this.mode=mode;
@@ -101,6 +113,8 @@ internal static class ControlNavigationTests
             string document=changed && mode=="moved" ? "page2" : "page1";
             if (op=="scene") {
                 var nodes=Nodes(changed && mode=="rebound"?62:61,captions);
+                if (mode=="loading" && count==3)
+                    nodes[4]=new {id=15,role="status",name=++AfterClickReads<3?"Loading":"Ready"};
                 if (mode=="duplicate" && changed) nodes[4]=new {id=15,role="button",name="Preview"};
                 if (mode=="reverted" && count==2) nodes[0]=new {id=43,role="textbox",name="Different"};
                 string origin=mode=="wrong origin" && changed ? "https://other.test" : "https://example.org";
@@ -131,7 +145,7 @@ internal static class ControlNavigationTests
     internal static async Task Run()
     {
         Parsing();
-        foreach (string mode in new[]{"ok","rebound","duplicate","moved","reverted","wrong origin","unconsumed",
+        foreach (string mode in new[]{"ok","loading","rebound","duplicate","moved","reverted","wrong origin","unconsumed",
             "withheld","unknown","stale","scroll","stale scroll","cancel"}) {
             var fixture=new Fixture(mode);
             var session=fixture.Session;
@@ -145,10 +159,13 @@ internal static class ControlNavigationTests
                 if (mode.StartsWith("stale")) await session.SceneAsync(None);
                 try {
                     var report=await plan.RunAsync(session,()=>{},new CancellationToken(mode=="cancel"));
-                    int expected=mode=="ok"?3:mode=="reverted"?2:1;
-                    Check(fixture.Commands.Count==expected && (mode=="ok" ? report.Completed==3 :
+                    bool complete=mode=="ok" || mode=="loading";
+                    int expected=complete?3:mode=="reverted"?2:1;
+                    Check(fixture.Commands.Count==expected && (complete ? report.Completed==3 :
                         mode=="scroll" ? report.Completed==1 : report.Completed<3),"stop boundary "+mode);
-                    Check(mode=="ok" || !fixture.Commands.Contains("activate"),"no unexpected final input");
+                    Check(complete || !fixture.Commands.Contains("activate"),"no unexpected final input");
+                    if (mode=="loading") Check(fixture.AfterClickReads==3 && report.Scene.Any(n=>n.Name=="Ready") &&
+                        fixture.Commands.Count(op=>op=="activate")==1,"recheck loading without repeating clicks");
                     Check(mode!="unknown" || report.Message.Contains("unknown"),"no success claim");
                 } catch (OperationCanceledException) when (mode=="cancel") {
                     Check(fixture.Commands.Count==0,"cancel before dispatch");

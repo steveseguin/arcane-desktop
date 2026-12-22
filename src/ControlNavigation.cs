@@ -52,7 +52,10 @@ namespace ArcaneDesktop
         internal static bool Candidate(ObservedControl row) =>
             row.Actionable && !row.Disabled && ShareLabel(row.Name) &&
             (row.Role=="checkbox" ? row.Checked=="true" || row.Checked=="false" :
-                row.Checked==null && (row.Role=="textbox" || row.Role=="searchbox" || ActivateRoles.Contains(row.Role)));
+                row.Checked==null && (row.Role=="textbox" || row.Role=="searchbox" || CanActivate(row)));
+
+        static bool CanActivate(ObservedControl row) => ActivateRoles.Contains(row.Role) ||
+            (row.Role=="radio" && row.Selected.HasValue && row.Actionable);
 
         internal NavigationChoices(IReadOnlyList<ObservedControl> scene,bool browser=false)
         {
@@ -83,7 +86,7 @@ namespace ArcaneDesktop
         {
             switch(operation) {
                 case "activate":
-                    if (!ActivateRoles.Contains(row.Role)) return null;
+                    if (!CanActivate(row)) return null;
                     break;
                 case "on": case "off":
                     if (row.Role!="checkbox") return null;
@@ -217,15 +220,18 @@ namespace ArcaneDesktop
                     break;
                 }
                 if (step.ScrollScene!=null || step.Operation=="activate") {
-                    // Give an explicitly busy page one opportunity to settle.
-                    // This is a read only. Never repeat a click to get a result.
-                    if (status=="dispatched" && step.Operation=="activate" && report.Scene.Any(n=>
-                        n.Role=="status" && Regex.IsMatch(n.Name,@"^(Saving|Loading|Working)[.… ]*$",RegexOptions.IgnoreCase))) {
-                        await Task.Delay(80,token);
-                        verify();
-                        report.Scene=await session.SceneAsync(token);
-                        token.ThrowIfCancellationRequested();
-                        verify();
+                    // Settle explicitly busy screens locally before planning
+                    // again. Only observe, never repeat an input.
+                    if (status=="dispatched" && step.Operation=="activate") {
+                        for (int i=0;i<3 && report.Scene.Any(n=>n.Role=="status" &&
+                            Regex.IsMatch(n.Name,@"^(Saving|Loading|Working)[.… ]*$",RegexOptions.IgnoreCase));i++) {
+                            if (pause?.Invoke()==true) break;
+                            await Task.Delay(80<<i,token);
+                            verify();
+                            report.Scene=await session.SceneAsync(token);
+                            token.ThrowIfCancellationRequested();
+                            verify();
+                        }
                     }
                     outcome=status=="unchanged" ? "Already in that state." :
                         step.ScrollScene!=null ? "Scroll sent. Check the updated controls." : "Activation sent. Check the result.";
