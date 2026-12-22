@@ -22,6 +22,26 @@ namespace ArcaneDesktop
             panel.Children.Add(actions);
             return actions;
         }
+
+        // Keep the decision visible when the review grows or a section opens.
+        Window ProjectDialog(string title,out StackPanel panel,out WrapPanel actions)
+        {
+            var dialog=AppDialog(title,out panel);
+            panel.Margin=new Thickness(24,20,24,12);
+            var scroll=(ScrollViewer)dialog.Content;
+            dialog.Content=null;
+            var layout=new Grid {Background=Window.Background};
+            layout.RowDefinitions.Add(new RowDefinition());
+            layout.RowDefinitions.Add(new RowDefinition {Height=GridLength.Auto});
+            layout.Children.Add(scroll);
+            actions=new WrapPanel {HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(18,10,24,12)};
+            var footer=new Border {Child=actions,BorderBrush=Brush("Pale"),BorderThickness=new Thickness(0,1,0,0)};
+            Grid.SetRow(footer,1);
+            layout.Children.Add(footer);
+            dialog.Content=layout;
+            return dialog;
+        }
+
         TextBox ProjectField(StackPanel panel,string name,string value,int height,int limit)
         {
             var box=AppField(panel,height);
@@ -40,7 +60,7 @@ namespace ArcaneDesktop
 
         internal Window WorkspaceList()
         {
-            var dialog=AppDialog("Projects",out var panel);
+            var dialog=ProjectDialog("Projects",out var panel,out var footer);
             dialog.Width=Math.Min(580,SystemParameters.WorkArea.Width-16);
             AppHint(panel,ProjectConsent);
             AppHint(panel,"New project name").FontWeight=FontWeights.SemiBold;
@@ -132,7 +152,8 @@ namespace ArcaneDesktop
                         Padding=new Thickness(12,9,12,9)};
                     var body=new StackPanel();
                     body.Children.Add(new TextBlock {Text=p.name,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis});
-                    body.Children.Add(new TextBlock {Text=(workspace?.Id==p.id ? "Open  ·  " : "")+p.count+" exchanges  ·  "+p.sources+" sources",
+                    body.Children.Add(new TextBlock {Text=(workspace?.Id==p.id ? "Open  ·  " : "")+
+                        p.count+(p.count==1 ? " exchange" : " exchanges")+"  ·  "+p.sources+(p.sources==1 ? " source" : " sources"),
                         FontSize=12,Foreground=Brush("Muted")});
                     open.Content=body;
                     AutomationProperties.SetName(open,"Open "+p.name);
@@ -147,7 +168,7 @@ namespace ArcaneDesktop
                 filter.TextChanged+=(_,e)=>Render();
             }
             Render();
-            AppAction(ProjectActions(panel),"Close",dialog.Close);
+            AppAction(footer,"Close",dialog.Close);
             return dialog;
         }
 
@@ -174,19 +195,19 @@ namespace ArcaneDesktop
 
         void PreviewDocument(string name,string value)
         {
-            var dialog=AppDialog(name,out var panel);
+            var dialog=ProjectDialog(name,out var panel,out var footer);
             dialog.Width=Math.Min(680,SystemParameters.WorkArea.Width-16);
             var body=ProjectField(panel,"Extracted text with line numbers",
                 string.Join("\n",value.Replace("\r\n","\n").Replace('\r','\n').Split('\n').Select((s,i)=>(i+1)+"   "+s)),380,0);
             body.IsReadOnly=true;
-            AppAction(ProjectActions(panel),"Close",dialog.Close);
+            AppAction(footer,"Close",dialog.Close);
             dialog.ShowDialog();
         }
 
         internal Window SourceDialog(ProjectDocuments.Result imported=null)
         {
             var current=workspace;
-            var dialog=AppDialog(imported==null?"Project sources":"Review files",out var panel);
+            var dialog=ProjectDialog(imported==null?"Project sources":"Review files",out var panel,out var actions);
             dialog.Width=Math.Min(600,SystemParameters.WorkArea.Width-16);
             if (current==null) AppHint(panel,ProjectConsent+" This starts a new project. Your existing chat stays separate.");
             var entries=(current?.Sources ?? new List<NamedProject.Source>()).Select(CopySource).ToList();
@@ -210,7 +231,7 @@ namespace ArcaneDesktop
                 }
                 if (incoming.Count==0) {
                     AppHint(panel,"No text was imported. Choose a local document with selectable text.");
-                    AppAction(ProjectActions(panel),"Close",dialog.Close);
+                    AppAction(actions,"Close",dialog.Close);
                     return dialog;
                 }
             }
@@ -293,8 +314,6 @@ namespace ArcaneDesktop
                 AppAction(add,"Delegate…",()=>Save(()=>Attempt(()=>PrepareDelegation())));
                 if (CurrentFile(History)!=null) AppAction(add,"Open folder",()=>Reveal(CurrentFile(History)));
             }
-            var actions=ProjectActions(panel);
-            actions.HorizontalAlignment=HorizontalAlignment.Right;
             AppAction(actions,"Cancel",dialog.Close);
             AppAction(actions,imported==null?"Save changes":"Import selected",()=>Save(),true).Name="SaveSources";
             return dialog;

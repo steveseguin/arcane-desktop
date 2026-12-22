@@ -109,8 +109,10 @@ namespace ArcaneDesktop
         string FileDestination(string format)
         {
             if (server==null && model==null) return "Choose a model to create this";
-            return (server==null ? "" : "Sending to "+server.Address+"  ·  ")+FormatName(format)+"  ·  Up to "+
-                FileLimit(format).ToString("N0")+" tokens  ·  "+(server!=null || Creations.IsScript(format) || Repair(format) ? "Review before saving" : "Saves when complete");
+            string file=FormatName(format)+"  ·  Up to "+FileLimit(format).ToString("N0")+" tokens";
+            if (server!=null && workspace!=null) return "Review first · "+server.Address+" · "+file;
+            return (server==null ? "" : "Sending to "+server.Address+"  ·  ")+file+"  ·  "+
+                (server!=null || Creations.IsScript(format) || Repair(format) ? "Review before saving" : "Saves when complete");
         }
 
         void FinishFile(Turn reply)
@@ -138,7 +140,8 @@ namespace ArcaneDesktop
             if (reply.FileStatus!=null)
                 panel.Children.Add(new TextBlock { Text=reply.FileStatus, TextWrapping=TextWrapping.Wrap, Foreground=Brush("Muted") });
             if (ext==null || reply.Creation!=null || reply.Notice!=null || reply.Calls.Count!=0 ||
-                (server==null && !Creations.IsScript(ext) && reply.RepairMode==null)) {
+                (server==null && workspace==null && !Creations.IsScript(ext) && reply.RepairMode==null) ||
+                (workspace!=null && reply.FileStatus!=null)) {
                 if (actions.Children.Count>0) panel.Children.Add(actions);
                 return;
             }

@@ -21,6 +21,17 @@ internal static partial class Smoke
         var chat=new ChatWindow(prefs);
         T Field<T>(Window dialog,string name) where T:FrameworkElement => (T)LogicalTreeHelper.FindLogicalNode(dialog,name);
         void Click(Window dialog,string name) => Field<Button>(dialog,name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        void CheckFooter(Window window,string id,string shot)
+        {
+            Snapshot(window,shot,570,412);
+            var content=(Grid)window.Content;
+            var scroll=content.Children.OfType<ScrollViewer>().Single();
+            var button=Field<Button>(window,id);
+            var bottom=button.TranslatePoint(new Point(0,button.ActualHeight),content).Y;
+            Check(scroll.ScrollableHeight>0 && button.ActualHeight>0 && !scroll.IsAncestorOf(button) &&
+                bottom<=content.ActualHeight && bottom-button.ActualHeight>=scroll.ActualHeight,
+                id+" remains visible below a scrolling project review");
+        }
         try {
             Snapshot(chat.Window,"projects-welcome",900,650);
             Check(!store.Ids().Any(),"ordinary chat creates no saved project");
@@ -32,6 +43,7 @@ internal static partial class Smoke
             var docs=await Task.Run(()=>ProjectDocuments.Read(new[]{file}));
             var dialog=chat.SourceDialog(docs);
             Field<TextBox>(dialog,"WorkspaceInstructions").Text="Show crate totals in a table.";
+            CheckFooter(dialog,"SaveSources","projects-import-short");
             Snapshot(dialog,"projects-import",570,590);
             Click(dialog,"SaveSources");
             Check(chat.ActiveProject?.Sources.Single().Selected==true && chat.ActiveProject.Sources.Single().Name=="counts.csv" &&
@@ -48,6 +60,9 @@ internal static partial class Smoke
                 "changing a project model keeps the draft without sending anything");
             bool preview=false;
             chat.ReviewProject=review=>{
+                var window=chat.ProjectReviewWindow(review,()=>{throw new Exception("Unexpected send");});
+                CheckFooter(window,"SendProject","projects-send-short");
+                window.Close();
                 preview=review.Material.Contains("Monday,873") && review.Material.Contains("counts.csv") &&
                     review.Instructions.Contains("crate totals") && !review.Material.Contains("do not transmit") &&
                     review.Destination.Contains("8098");
@@ -142,6 +157,24 @@ internal static partial class Smoke
             chat.SaveProjectCopy("Recovered");
             Check(chat.ActiveProject.Id!=another && store.Load(chat.ActiveProject.Id).Draft=="Draft needs recovery" &&
                 store.Load(another).Name=="Other window","save a recovery copy after another instance updates the project");
+            var pending=chat.CreateWorkspace("Pending summary");
+            var remote=new ArcaneServer("http://127.0.0.1:8098",new Fixture {Answer="Weekly summary"});
+            await remote.Connect(CancellationToken.None);
+            chat.SwitchServer(remote);
+            chat.ReviewProject=review=>true;
+            chat.Prompt.Text="Summarize the week.";
+            chat.ChooseFormat(".txt");
+            await chat.Send();
+            chat.SwitchServer(null);
+            Check(CreationAction(chat,"SaveCreation")!=null && chat.History.Last().Creation==null,
+                "a completed project reply remains available for review after disconnect");
+            chat.Window.Close();
+            chat=new ChatWindow(prefs);
+            chat.OpenWorkspace(pending);
+            CreationAction(chat,"SaveCreation").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(chat.History.Last().Creation?.EndsWith(".txt")==true &&
+                store.Load(pending).Messages.Last().File==chat.History.Last().Creation,
+                "after restart save the pending document without reconnecting");
             var sources=new[]{
                 new NamedProject.Source {Name="first",Selected=true,Text=new string('a',4000)+"\nBlueberry note 231"},
                 new NamedProject.Source {Name="second",Selected=true,Text="Blueberry note 445\n"+new string('b',4000)},

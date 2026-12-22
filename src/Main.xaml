@@ -676,7 +676,7 @@
     <Grid x:Name="ServerOverlay" Visibility="Collapsed" Background="#550E1026">
       <Border Width="500" Margin="0,16" VerticalAlignment="Center" Background="White" CornerRadius="20" Padding="24">
         <DockPanel>
-          <TextBlock DockPanel.Dock="Top" Text="Connect to Arcane Server" FontSize="23" FontWeight="SemiBold" Margin="0,0,0,14"/>
+          <TextBlock DockPanel.Dock="Top" Text="Connect to server" FontSize="23" FontWeight="SemiBold" Margin="0,0,0,14"/>
           <StackPanel DockPanel.Dock="Bottom">
             <TextBlock x:Name="ConnectError" TextWrapping="Wrap" Foreground="#A43438" Margin="0,8,0,0" MaxHeight="64"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">

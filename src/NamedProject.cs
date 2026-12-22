@@ -38,6 +38,7 @@ namespace ArcaneDesktop
             public string Format {get;set;}
             public string Repair {get;set;}
             public string Notice {get;set;}
+            public string FileStatus {get;set;}
             public bool Building {get;set;}
             public string Sources {get;set;}
         }
@@ -48,14 +49,14 @@ namespace ArcaneDesktop
                 t.Files.Count>0 || t.Raw || t.Calls.Count>0).Any())
                 throw new InvalidOperationException("Use a text chat without media, raw prompts or tools for this project.");
             Messages=chat.Select(t=>new Message {Text=t.Text,File=t.Creation,Format=t.CreationFormat,
-                Repair=t.RepairMode,Building=t.Building,Notice=t.Notice,Sources=t.Sources}).ToList();
+                Repair=t.RepairMode,Building=t.Building,Notice=t.Notice,FileStatus=t.FileStatus,Sources=t.Sources}).ToList();
             Draft=text;
             Format=format;
         }
 
         internal List<Turn> Restore() => Messages.Select((m,i)=>new Turn(i%2==0?"user":"assistant",m.Text){
             Creation=m.File,CreationFormat=m.Format,RepairMode=m.Repair,Building=m.Building,
-            Notice=m.Notice,Sources=m.Sources}).ToList();
+            Notice=m.Notice,FileStatus=m.FileStatus,Sources=m.Sources}).ToList();
 
         internal void Validate()
         {

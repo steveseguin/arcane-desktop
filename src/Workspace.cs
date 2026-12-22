@@ -163,7 +163,14 @@ namespace ArcaneDesktop
 
         bool ReviewProjectDialog(ProjectRequestReview review)
         {
-            var dialog=AppDialog("Review project message",out var panel);
+            bool send=false;
+            ProjectReviewWindow(review,()=>send=true).ShowDialog();
+            return send;
+        }
+
+        internal Window ProjectReviewWindow(ProjectRequestReview review,Action accept)
+        {
+            var dialog=ProjectDialog("Review project message",out var panel,out var actions);
             dialog.Width=Math.Min(640,SystemParameters.WorkArea.Width-16);
             AppHint(panel,review.Destination).FontWeight=FontWeights.SemiBold;
             AppHint(panel,server==null ? "This model runs on your PC." :
@@ -177,25 +184,21 @@ namespace ArcaneDesktop
                 System.Windows.Automation.AutomationProperties.SetName(field,name);
                 panel.Children.Add(new Expander {Header=name,Content=content,IsExpanded=expanded,Margin=new Thickness(0,4,0,4)});
             }
-            Section("Message",review.Request,true);
-            Section("System prompt",Options.SystemPrompt);
-            Section("Project instructions",review.Instructions);
-            Section(review.Summary ?? "Sources",review.Material,true);
             if (review.AllowOmit) {
                 var include=new CheckBox {Content="Include previous chat for this message",IsChecked=true,Margin=new Thickness(0,9,0,4)};
                 include.Unchecked+=(_,e)=>review.IncludePrevious=false;
                 include.Checked+=(_,e)=>review.IncludePrevious=true;
                 panel.Children.Add(include);
             }
+            Section("Message",review.Request,true);
+            Section("System prompt",Options.SystemPrompt);
+            Section("Project instructions",review.Instructions);
+            Section(review.Summary ?? "Sources",review.Material,true);
             Section("Previous text available to the model",review.Previous);
             AppHint(panel,"Long chats may be shortened. Source excerpts apply to this request. Earlier replies may quote sources.");
-            bool send=false;
-            var actions=new WrapPanel {HorizontalAlignment=HorizontalAlignment.Right};
-            panel.Children.Add(actions);
             AppAction(actions,"Back",dialog.Close);
-            AppAction(actions,server==null ? "Use sources" : "Send to server",()=>{send=true;dialog.Close();},true).Name="SendProject";
-            dialog.ShowDialog();
-            return send;
+            AppAction(actions,server==null ? "Use sources" : "Send to server",()=>{accept();dialog.Close();},true).Name="SendProject";
+            return dialog;
         }
     }
 }
