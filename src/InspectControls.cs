@@ -47,7 +47,7 @@ namespace ArcaneDesktop
             status.IsVisibleChanged+=(_,e)=>{ if (status.IsVisible) status.BringIntoView(); };
             var setup=new StackPanel();
             page.Children.Add(setup);
-            setup.Children.Add(new TextBlock {Text=navigate?"Choose one target":"Read a window or browser tab",FontSize=16,
+            setup.Children.Add(new TextBlock {Text=navigate?"Choose what to navigate":"Read a window or browser tab",FontSize=16,
                 FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,12,0,0)});
             if (navigate) {
                 AppHint(setup,"Plan locally or send a preview of labels to a connected model. Use a trusted Cylon v3 or v4 pack.");
@@ -68,6 +68,10 @@ namespace ArcaneDesktop
             var guide=new CheckBox {Name="AllowGoalNavigation",Content="Enable continuous navigation (v4)",Margin=new Thickness(0,5,0,3)};
             if (navigate) {
                 if (server!=null && !server.UsesKeeper && !string.IsNullOrWhiteSpace(server.Model)) {
+                    AppAction(targets,"Work across two apps…",()=>{
+                        if (ObserverProgram!=null && server!=null && !server.UsesKeeper && !string.IsNullOrWhiteSpace(server.Model))
+                            PairNavigator(ui,()=>InspectControls(ui,home,true),server,ObserverProgram);
+                    }).Name="OpenPairNavigator";
                     targets.Children.Add(guide);
                     AppHint(targets,"You can approve one goal after reading the controls. Edits and button presses still need a separate review.");
                 }
@@ -112,6 +116,13 @@ namespace ArcaneDesktop
             var inspect=AppAction(windowButtons,"Read window",primary:!navigate);
             inspect.Name="InspectWindow";
             inspect.IsEnabled=false;
+            var visual=VisualButtonLabels();
+            if (navigate && targets.Children.Contains(guide)) {
+                targets.Children.Add(visual);
+                visual.Visibility=Visibility.Collapsed;
+                guide.Checked+=(_,e)=>visual.Visibility=Visibility.Visible;
+                guide.Unchecked+=(_,e)=>{visual.IsChecked=false; visual.Visibility=Visibility.Collapsed;};
+            }
             windows.SelectionChanged+=(_,e)=>inspect.IsEnabled=windows.SelectedItem is WindowView;
             list.Click+=(_,e)=>{
                 windows.SelectedIndex=-1;
@@ -247,9 +258,12 @@ namespace ArcaneDesktop
                         bool assisted=assist.IsChecked==true;
                         assist.IsChecked=false;
                         bool guiding=navigate && guide.IsChecked==true;
+                        bool recognize=guiding && !openBrowser && visual.IsChecked==true;
                         guide.IsChecked=false;
-                        if (navigate) args=args.Concat(new[]{guiding?"--guide":"--navigate"}).ToArray();
-                        else if (assisted) args=args.Concat(new[]{"--assist"}).ToArray();
+                        if (navigate) {
+                            args=args.Concat(new[]{guiding?"--guide":"--navigate"}).ToArray();
+                            if (recognize) args=args.Concat(new[]{"--button-labels"}).ToArray();
+                        } else if (assisted) args=args.Concat(new[]{"--assist"}).ToArray();
                         var pipe=new ObservationPipe(ObserverProgram,args);
                         session=current=new ObservationSession(openBrowser ? "browser" : "window",pipe.ExchangeAsync,pipe.CloseAsync);
                         selectedWindow=openBrowser ? null : window;

@@ -63,6 +63,7 @@ namespace ArcaneDesktop
         }
 
         public string ObservationLabel => $"#{handle.ToInt64():X}  {title}";
+        internal bool SameWindow(WindowView other) => other!=null && handle==other.handle;
 
         internal void VerifyObservation()
         {

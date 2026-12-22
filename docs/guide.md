@@ -56,6 +56,23 @@ Buttons, edits, checkbox changes and other clicks pause for a separate review. *
 
 Each goal allows up to six automatic moves, eight model calls and 90 seconds including review time. These limits reset only when you approve a new goal. **Stop** or Esc ends the session and closes the temporary browser.
 
+### Work across two apps
+
+1. Connect a model without ctxkeeper. In **Apps → Navigate with Cylon**, choose a trusted v4 observer and select **Work across two apps…**.
+2. For A, enter a website or uncheck **Use a temporary browser for A** to choose a Windows app. Choose **List open windows**, filter by title and select the windows you want. B is always a Windows app. Keep both targets open and restored.
+3. Choose **Read both apps**. Check the labels for A and B, enter a goal such as “In A open Dispatch board and copy the new heading into Route name in B,” then choose **Approve and start goal**.
+4. Check the proposed text and destination before choosing **Run once** or **Run and resume goal**. Choose **Discard** to decline the input or **Stop** to close both observers. Input already delivered can have effects even if you stop immediately.
+
+Desktop lists windows locally. It only lets the model work with the two targets you chose. Approval shares the goal, recent moves and changing control labels and states from both apps, including short visible text, headings and status messages. This can expose private data on later screens. Window lists, addresses, screenshots and field contents are excluded from the request. A label can still contain sensitive information. Use the same [navigation limits](#follow-a-goal) as for one target.
+
+For transfers, Desktop reads a unique, short plain label and proposes it for an empty, uniquely named text box in the other app. It can resolve a newly revealed heading locally after following a link. The text comes from the observed label and never goes through the system clipboard. Desktop rechecks both screens before applying a reviewed draft. A different label, page, window title or selection can invalidate a proposal. Review expires after 30 seconds or when the goal times out, whichever comes first.
+
+### Read unnamed Windows buttons
+
+Use an [updated v4 pack](https://github.com/steveseguin/cylon/blob/main/docs/protocol.md#optional-windows-button-labels). Check **Read unnamed Windows buttons with local OCR** before reading both apps or after enabling continuous navigation for one window. This option starts off. Cylon renders the selected window in memory and uses Windows OCR on eligible button regions. Pictures stay on this PC. Recognized labels appear as `Visual button: Show preview` and may be sent to your model. Check the actual button before approving an activation.
+
+This requires an English Windows OCR recognizer and a button that supports UI Automation Invoke. Icons without text, blank renders, ambiguous captions and custom controls without an accessible button may be missing. Desktop does not click guessed screen coordinates.
+
 ### Review a single plan
 
 One plan covers up to six steps on the current screen. Use unique labels, empty text or search fields, and short values copied literally from the task. Values support English letters, digits, spaces and hyphens. A button, link, tab or menu item can come last. Some Windows lists and trees support selection. Scrolling is a separate step in the main browser document. Controls inside other tabs, nested scroll areas, download links and arbitrary keyboard or pointer input are outside this mode.
@@ -73,6 +90,8 @@ From a Windows test build, run `build\Smoke.exe --navigate <path-to-ArcaneObserv
 The optional `--navigate-luna` variant takes the same observer path and a single key line through redirected standard input. It contacts OpenAI to check model availability and sends five synthetic planning requests to GPT-6 Luna. Normal tests never use this mode. The live test checks the expected labels and proposed steps before granting any input.
 
 For continuous navigation, run `build\Smoke.exe --goal <path-to-ArcaneObserver.exe>` with a v4 pack. The tests check real tab selection, scrolling and two successive links, holding a button for review, pausing, resuming and a redirect to another loopback origin. The optional `--goal-luna` variant uses the same key input as above for the synthetic tab and website tasks. The redirect and Apps dialog tests always use a local test responder.
+
+Use `--pair` for two-target navigation and `--visual` for the Apps dialog with an unnamed button. Both use the same observer path and disposable targets. The [two-app checks](control-benchmark.md#two-app-checks) describe the optional `--pair-luna` and `--visual-luna` runs.
 
 The [30-task evaluation](control-benchmark.md) covers live documentation sites, installed Windows utilities, local web apps and WPF controls. It includes per-task results and instructions for repeating the tests.
 

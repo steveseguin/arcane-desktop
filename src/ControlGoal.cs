@@ -17,23 +17,28 @@ namespace ArcaneDesktop
         internal readonly string Labels,Preview;
         internal readonly IReadOnlyList<ObservedControl> Scene;
 
-        internal GoalView(IReadOnlyList<ObservedControl> scene,ObservationSession session)
+        internal GoalView(IReadOnlyList<ObservedControl> scene,ObservationSession session,string side=null)
         {
             Scene=scene;
             Choices=new NavigationChoices(scene,session.Browser);
             var lines=new List<string>();
             var facts=scene.Where(n=>IsEvidence(n) && !Choices.Items.Contains(n) &&
-                NavigationChoices.ShareLabel(n.Name)).Take(12);
-            foreach (var row in Choices.Items.Concat(facts)) {
+                NavigationChoices.ShareLabel(n.Name));
+            // Only the two-app preview includes short, unique plain text
+            // that could be the source of a reviewed draft.
+            if (side!=null) facts=facts.Concat(scene.Where(n=>n.Role=="text" &&
+                NavigationChoices.ShareLabel(n.Name) && ControlRequest.DraftSource(n,scene)));
+            object Number(int index) => side==null ? (object)index : side+index;
+            foreach (var row in Choices.Items.Concat(facts.Take(12))) {
                 rows.Add(row);
-                var fields=new List<object>{rows.Count,row.Role=="searchbox"?"textbox":row.Role,row.Name};
+                var fields=new List<object>{Number(rows.Count),row.Role=="searchbox"?"textbox":row.Role,row.Name};
                 if (row.Follow) fields.Add("follow");
                 else if (row.Checked!=null) fields.Add(row.Checked=="true"?"on":"off");
                 else if (row.Selected.HasValue) fields.Add(row.Selected.Value?"selected":"unselected");
                 lines.Add(Json.Write(fields));
             }
             if (session.ScrollDirections.Length>0)
-                lines.Add(Json.Write(new object[]{0,"page","Scroll",string.Join(" or ",session.ScrollDirections)}));
+                lines.Add(Json.Write(new object[]{Number(0),"page","Scroll",string.Join(" or ",session.ScrollDirections)}));
             Labels="["+string.Join(",",lines)+"]";
             Preview=string.Join(Environment.NewLine,lines);
         }

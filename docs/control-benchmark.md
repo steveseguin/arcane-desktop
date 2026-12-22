@@ -66,3 +66,29 @@ Use the report with multiple JSONL paths to compare complete runs. It rejects pa
 ## Scope
 
 Public pages use fresh Chromium profiles and restricted HTTPS requests for HTML and styles. Site scripts, third-party requests, downloads, forms and account access are blocked. Offline websites run their own scripts with external requests disabled. Installed utilities run on separate, private Windows desktops with temporary working files and a fixed set of labels. No desktop screenshots are sent. This suite does not measure signed-in websites, arbitrary app discovery, pixel-only controls, cross-app handoffs, voice input or general unattended operation.
+
+## Two-app checks
+
+These three synthetic workflows are separate from the 30 goals above. Each uses two packaged [Cylon observers](https://github.com/steveseguin/cylon/tree/a36c50bcaaa03b83ea1c1df91a371f603784c32b/tools/observer_pack), disposable windows and a real GPT-6 Luna connection. The harness checks the proposed operations and automatically approves only the expected fixture inputs. It checks the resulting Windows events and final values. Times include planning, test approvals, dispatch and readback. They exclude target startup, the first preview and human review time.
+
+| Workflow | Calls per run | Three runs in ms | Final recheck in ms |
+|---|---:|---:|---:|
+| Follow Dispatch board in a loopback browser and copy the new heading into Route name in Windows | 1 | 1275, 1460, 1130 | 1643 |
+| Select Exhibitors in one Windows app and copy the company name into a second | 1 | 1155, 1062, 1179 | 1315 |
+| Use the Apps dialog to transfer a project name and review a painted Show preview button in the second window | 2 | 2452, 2764, 2780 | 2735 |
+
+All 12 completed. During development Luna stalled once on a browser handoff and once after a transfer in the button task. Desktop now lets the planner request a draft from a single new heading, status or plain label as part of a navigation step. The actual text is resolved locally and held for review. The visual fixture uses software rendering because this machine returned a blank offscreen hardware render. Its button still supports UI Automation Invoke. These checks cover three known tasks with short English labels.
+
+With `$pack` set to the full path of the updated `ArcaneObserver.exe`, run the offline tests first. The first includes a return to the original window after a reviewed edit. The second also changes a label during review and checks that no text is entered.
+
+```powershell
+.\build\Smoke.exe --pair $pack
+.\build\Smoke.exe --visual $pack
+```
+
+These optional live tests send only synthetic tasks and fixture data to OpenAI and incur API charges. Supply a key through redirected standard input.
+
+```powershell
+$env:OPENAI_API_KEY | .\build\Smoke.exe --pair-luna $pack
+$env:OPENAI_API_KEY | .\build\Smoke.exe --visual-luna $pack
+```
