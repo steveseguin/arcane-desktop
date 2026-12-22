@@ -44,6 +44,21 @@ namespace ArcaneDesktop
         internal ObservedControl Row(int number) =>
             number>0 && number<=rows.Count ? rows[number-1] : null;
 
+        // A planner may nominate a final link or tab, never its own proof.
+        // Require a fresh, unambiguous destination in the visible preview.
+        internal ObservedControl Arrival(GoalView before,ObservedControl target,bool newDocument)
+        {
+            if (!target.Follow) return null;
+            if (target.Role=="tab")
+                return rows.SingleOrDefault(n=>n.Role=="tab" && n.Selected==true &&
+                    n.Id==target.Id && n.Name==target.Name);
+            bool Matches(ObservedControl n) => n.Role=="heading" &&
+                string.Equals(n.Name.Trim(),target.Name.Trim(),StringComparison.OrdinalIgnoreCase);
+            if (target.Role!="link" || !newDocument || before.Scene.Any(Matches) ||
+                Scene.Count(Matches)!=1) return null;
+            return rows.SingleOrDefault(Matches);
+        }
+
         internal int FindStop(string label)
         {
             int index=rows.FindIndex(n=>n.Follow && string.Equals(n.Name,label,StringComparison.OrdinalIgnoreCase));
@@ -114,6 +129,13 @@ namespace ArcaneDesktop
         {
             route.Clear();
             var lines=reply.Replace("\r\n","\n").Split('\n');
+            // Some models put the optional stops on the same line. Only
+            // recognize this in a navigation reply. If the task itself uses
+            // "next" it could be part of a label, so ask for one fresh move.
+            if (lines.Length==1 && Regex.IsMatch(reply,@"\A(?:[1-9][0-9]{0,2} follow|0 (?:down|up)) next ")) {
+                if (Regex.IsMatch(task,@"\bnext\b",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)) return null;
+                lines=reply.Replace(" next ","\nnext ").Split('\n');
+            }
             if (lines.Length<2 || lines.Length>4 ||
                 !Regex.IsMatch(lines[0],@"\A(?:[1-9][0-9]{0,2} follow|0 (?:down|up))\z")) return reply;
             // A nonliteral route hint invalidates the whole move. Distinguish
@@ -250,7 +272,7 @@ namespace ArcaneDesktop
                 }
                 if (reply=="none") return End(stalled);
                 if (Expired) return End(limit);
-                var match=Regex.Match(reply,@"\A([1-9][0-9]{0,2}) (follow|done)\z");
+                var match=Regex.Match(reply,@"\A([1-9][0-9]{0,2}) (follow|arrive|done)\z");
                 bool scroll=session.Browser && (reply=="0 down" || reply=="0 up");
                 if (scroll && !session.ScrollDirections.Contains(reply.Substring(2))) {
                     route.Clear();
@@ -274,7 +296,10 @@ namespace ArcaneDesktop
                 }
 
                 if (actions>=MaxMoves) return End(limit);
-                if (!visited.Add(view.Labels+"\n"+reply)) return End("Repeated route detected. Stopped before another input.");
+                // Follow and arrive dispatch the same input. Changing the
+                // proposed stopping condition cannot authorize a repeat.
+                string move=scroll ? reply : match.Groups[1].Value+" follow";
+                if (!visited.Add(view.Labels+"\n"+move)) return End("Repeated route detected. Stopped before another input.");
                 string action=scroll ? "Scroll "+reply.Substring(2) : "Follow "+target.Role+" “"+target.Name+"”";
                 progress((actions+1)+" of "+MaxMoves+" moves · "+action);
                 Check();
@@ -305,6 +330,14 @@ namespace ArcaneDesktop
                 if (document==session.Document && previous.Same(view)) return End(stalled);
                 if (!session.Browser && !view.Scene.Any(n=>n.Id==target.Id && n.Role=="tab" &&
                     n.Name==target.Name && n.Selected==true)) return End("Could not verify the selected tab. Check the window.");
+                if (match.Success && match.Groups[2].Value=="arrive") {
+                    if (paused) return End(pause);
+                    if (Expired) return End(limit);
+                    var proof=view.Arrival(previous,target,document!=session.Document);
+                    if (proof!=null)
+                        return End("Destination matches visible "+proof.Role+" “"+proof.Name+"”. Check the result.",proof.Name);
+                    action+=". Check the current heading before navigating further.";
+                }
                 document=session.Document;
                 history.Add(action);
             }

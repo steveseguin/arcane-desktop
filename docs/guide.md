@@ -48,6 +48,8 @@ The model receives your task and up to 100 eligible control names, roles and sta
 
 Desktop can scroll the main document, follow eligible same-origin links in the same tab or select tabs in the chosen Windows app. It checks each new screen and can resolve a sequence of names from your request locally. A changed screen invalidates a pending answer. The model can try again from the current controls. A repeated route, uncertain outcome, change of site or lost target ends the run. If the model says it’s finished, Desktop looks for the heading, status or selected tab it identified and shows you that evidence.
 
+If you want Desktop to take a specific route, quote the exact link names in order. When the model marks a final destination, Desktop can save a model call by matching the selected tab or a new, unique heading to the link you followed. Check the displayed evidence. A matching heading alone cannot verify that a form submitted or a setting changed.
+
 Automatic links go directly to a visible destination. Query strings, downloads, new tabs, inline click handlers and common account or state-changing routes are excluded. Even an ordinary link can change server state, run site scripts or redirect. A redirect can leave the site. Desktop checks the scheme, host and port before sharing the new screen.
 
 Buttons, edits, checkbox changes and other clicks pause for a separate review. **Run once** ends the goal after the reviewed steps. **Run and resume goal** checks the result and continues within the original limits. **Pause** cancels a pending model request and leaves the target open. A move already in progress can finish. Check the screen before starting again.
@@ -57,6 +59,8 @@ Each goal allows up to six automatic moves, eight model calls and 90 seconds inc
 ### Review a single plan
 
 One plan covers up to six steps on the current screen. Use unique labels, empty text or search fields, and short values copied literally from the task. Values support English letters, digits, spaces and hyphens. A button, link, tab or menu item can come last. Some Windows lists and trees support selection. Scrolling is a separate step in the main browser document. Controls inside other tabs, nested scroll areas, download links and arbitrary keyboard or pointer input are outside this mode.
+
+The updated observer pack also supports selecting Windows radio buttons with a unique name and UI Automation selection support. Try `select Economy` and review the selection. After a click, Desktop briefly checks for updates while a status says Loading, Working or Saving.
 
 Each review lasts 30 seconds. A fresh read or edit discards the proposal. Desktop checks the controls between steps and stops if a target changes or an outcome is uncertain. An activation receipt means the click or selection was sent. Check the app’s response before starting another plan. Websites and apps can submit data or perform other actions on input. In single-plan mode a new page needs a new review. If it is still loading, choose **Read controls** again.
 
@@ -69,6 +73,8 @@ From a Windows test build, run `build\Smoke.exe --navigate <path-to-ArcaneObserv
 The optional `--navigate-luna` variant takes the same observer path and a single key line through redirected standard input. It contacts OpenAI to check model availability and sends five synthetic planning requests to GPT-6 Luna. Normal tests never use this mode. The live test checks the expected labels and proposed steps before granting any input.
 
 For continuous navigation, run `build\Smoke.exe --goal <path-to-ArcaneObserver.exe>` with a v4 pack. The tests check real tab selection, scrolling and two successive links, holding a button for review, pausing, resuming and a redirect to another loopback origin. The optional `--goal-luna` variant uses the same key input as above for the synthetic tab and website tasks. The redirect and Apps dialog tests always use a local test responder.
+
+The [30-task evaluation](control-benchmark.md) covers live documentation sites, installed Windows utilities, local web apps and WPF controls. It includes per-task results and instructions for repeating the tests.
 
 ## Inspect controls locally
 

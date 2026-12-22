@@ -48,8 +48,19 @@ internal static class ControlGoalTests
                         Payloads.Count==2 ? "1 follow" : "3 done";
                     break;
                 case "review hint": reply=Payloads.Count==1?"1 follow\nnext Preview":"2 activate"; break;
+                case "inline route": reply=Payloads.Count==1?"1 follow next Reports next Preview":"2 activate"; break;
+                case "inline invalid": reply="1 follow next NotInTask"; break;
+                case "inline mixed": reply="1 follow next Reports\n2 activate"; break;
+                case "inline overflow": reply="1 follow next Library next Reports next Preview next Preview"; break;
                 case "bad scroll": reply=Payloads.Count==1?"0 down":"3 done"; break;
                 case "wrong role": reply="2 follow"; break;
+                case "arrive button": reply="2 arrive"; break;
+                case "arrive mixed": reply="1 arrive\nnext Reports"; break;
+                case "cycle": reply=Payloads.Count==3 ? "1 arrive" : "1 follow"; break;
+                case "arrive": case "arrive mismatch": case "arrive duplicate": case "arrive old":
+                case "arrive redirect": case "arrive unknown": case "arrive same":
+                    reply=Payloads.Count==1 ? "1 arrive" : "none";
+                    break;
                 case "unsupported": reply="4 follow"; break;
                 case "invented": reply="2 done"; break;
                 case "stale": if (Payloads.Count==1) Screen=1; else reply="3 done"; break;
@@ -71,27 +82,32 @@ internal static class ControlGoalTests
                 operations=new[]{"scene","read","apply","activate","suggest","scroll","follow"}});
             if (op=="scene") {
                 string heading=Screen==0?"Home":Screen==1?"Library":"Reports "+Screen;
+                if (Mode=="arrive old") heading="Library";
                 if (Origin!="https://example.org") heading="Outside scope";
-                return Reply(new {origin=Origin,scroll=new string[0],document=Mode=="stale"?"same":"page"+Screen,revision=Screen,nodes=new object[]{
-                    new {id=91,role="link",name="Directory "+Screen,follow=true},
+                string link=Mode.StartsWith("arrive") && Mode!="arrive mismatch" && Screen==0 ? "Library" : "Directory "+Screen;
+                if (Mode=="inline route" && Screen==1) link="Reports";
+                string document=Mode=="stale" || Mode=="arrive same" ? "same" : "page"+Screen;
+                return Reply(new {origin=Origin,scroll=new string[0],document,revision=Screen,nodes=new object[]{
+                    new {id=91,role="link",name=link,follow=true},
                     new {id=32,role="button",name="Preview"},
                     new {id=21,role="heading",name=heading},
                     new {id=18,role="status",name="Password hint"},
                     new {id=41,role="text",name="Private card notes"},
-                    new {id=57,role="link",name="Disabled",disabled=true}
+                    new {id=57,role="link",name="Disabled",disabled=true},
+                    new {id=58,role="heading",name=Mode=="arrive duplicate" && Screen>0?"Library":"Other heading"}
                 }});
             }
             Inputs.Add(op);
             Check((op=="follow" && Equals(request["id"],91)) || (Mode=="review" && op=="activate" &&
                 Equals(request["id"],32)),"invalid dispatch");
-            if (Mode=="unknown") return Reply(new {status="unknown"});
+            if (Mode=="unknown" || Mode=="arrive unknown") return Reply(new {status="unknown"});
             if (Mode=="withheld") return Reply(new {status="withheld"});
             foreach (string prefix in new[]{@"Local\ArcanePrepare-",@"Local\ArcaneAssist-"}) {
                 using (var gate=EventWaitHandle.OpenExisting(prefix+Json.Str(request,"permit")))
                     Check(gate.WaitOne(0) && !gate.WaitOne(0),"one use per grant");
             }
             if (Mode!="stuck") Screen=Mode=="cycle" ? 1-Screen : Screen+1;
-            if (Mode=="redirect") Origin="https://elsewhere.test";
+            if (Mode=="redirect" || Mode=="arrive redirect") Origin="https://elsewhere.test";
             return Reply(new {status="dispatched"});
         }
     }
@@ -100,7 +116,9 @@ internal static class ControlGoalTests
     {
         foreach (string mode in new[]{"continued","review","pause","redirect","redirect while planning","stale","unknown",
             "withheld","stuck","cycle","limit","wrong role","unsupported","invented","injected","preview changed","wait",
-            "invented route","mixed route","corrected route","review hint","bad scroll"}) {
+            "invented route","mixed route","corrected route","review hint","bad scroll","arrive","arrive mismatch",
+            "arrive button","arrive mixed","arrive duplicate","arrive old","arrive same","arrive redirect","arrive unknown",
+            "inline route","inline invalid","inline mixed","inline overflow"}) {
             var fixture=new Fixture(mode);
             using (var model=new ArcaneServer("http://127.0.0.1",fixture,true){Model="fixture",Session="old chat"}) {
                 var session=fixture.Session;
@@ -120,6 +138,13 @@ internal static class ControlGoalTests
                             await goal.RunReviewedAsync(approved,()=>{},_=>{},token);
                             throw new Exception("replayed review");
                         } catch (InvalidOperationException) { Check(fixture.Inputs.Count==1,"no repeated review"); }
+                    } else if (mode.StartsWith("arrive")) {
+                        // An identical pre-existing heading hides the ambiguous link.
+                        bool rejected=mode=="arrive mixed" || mode=="arrive button" || mode=="arrive old";
+                        bool terminal=mode=="arrive" || mode=="arrive unknown" || mode=="arrive redirect";
+                        Check(result.Evidence==(mode=="arrive"?"Library":null) &&
+                            result.Calls==(terminal || rejected?1:2) && result.Review==null &&
+                            fixture.Inputs.Count==(rejected?0:1),"only new, matching destination evidence saves a call "+mode);
                     } else if (mode=="continued") {
                         Check(result.Actions==2 && result.Evidence=="Reports 2" && result.Calls==3 &&
                             fixture.Payloads[2].Contains("Directory 0") && fixture.Payloads[2].Contains("Directory 1"),
@@ -130,6 +155,9 @@ internal static class ControlGoalTests
                         Check(result.Evidence=="Library" && result.Calls==3 && fixture.Inputs.SequenceEqual(new[]{"follow"}) &&
                             fixture.Payloads[1].Contains("No move made") && !fixture.Payloads[1].Contains("Unlisted"),
                             "discard the whole invalid route and ask once for a fresh move");
+                    } else if (mode=="inline route") {
+                        Check(result.Review?.Steps[0].Target.Name=="Preview" && result.Calls==2 &&
+                            fixture.Inputs.SequenceEqual(new[]{"follow","follow"}),"inline stops still hold a button for review");
                     } else if (mode=="review hint") {
                         Check(result.Review?.Steps[0].Target.Name=="Preview" && result.Calls==2 &&
                             fixture.Inputs.SequenceEqual(new[]{"follow"}),"a route hint cannot click a button");
@@ -143,7 +171,8 @@ internal static class ControlGoalTests
                         if (mode.StartsWith("redirect") || mode=="pause") Check(result.Calls==1,"no additional call "+mode);
                         if (mode=="preview changed") Check(result.Calls==0,"preview changed before sharing");
                         if (mode=="wait") Check(result.Calls==3,"bounded wait");
-                        if (mode=="invented route") Check(result.Calls==2,"only one route correction");
+                        if (mode=="invented route" || mode=="inline invalid") Check(result.Calls==2,"only one route correction");
+                        if (mode=="inline mixed" || mode=="inline overflow") Check(result.Calls==1,"reject malformed inline route");
                         if (mode=="mixed route") Check(result.Calls==1,"mixed commands stop immediately");
                     }
                     Check(result.Calls==fixture.Payloads.Count && result.Calls<=ControlGoal.MaxCalls &&
