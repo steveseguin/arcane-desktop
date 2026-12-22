@@ -43,7 +43,7 @@ Active requests appear first. Expand **Past requests** to read earlier replies. 
 
 In Windows builds from source, start from a project to keep a link between a request and its destination on this PC.
 
-1. Prepare the task in your project and open **Paired work**. Choose a paired computer, even if only one is available. For two eligible workers you can choose **Draft and review** and select a reviewer too.
+1. Type a draft, click the project name above the message box and choose **Delegate…**. Choose whether to include source excerpts. Choose a paired computer, even if only one is available. For two eligible workers you can choose **Draft and review** and select a reviewer too.
 2. Read the text in **New request**. Shorten it if needed to fit 2,000 characters. Any text you include from a document is shared. The local project name, its ID, the rest of your files and unselected messages stay private unless you include them in that text. Sending requires a click. Wait for acceptance before closing Desktop.
 3. Return through **Apps → Agents → Paired work** with the same connection. While the page is open it checks for updates to active outgoing requests. You can also use **Refresh**. A paused check leaves drafts intact.
 4. Look for the project name and read the reply under **Finished**. Choose **Import into project** to keep it. Returning to a different project first does not redirect the import. If the original project is gone, you can still save a separate copy in Creations. Imported copies remain with the project when the paired job expires.

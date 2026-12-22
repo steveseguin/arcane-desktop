@@ -7,7 +7,8 @@ For everyday use, stay in local chat. You can switch chats without starting a se
 | Return to an unfinished message | Open another chat or press Ctrl+N | Draft text, caret and pending files stay with the original chat in this Desktop session, even before the first send. |
 | Get a faster follow-up | Keep the same worker loaded | Arcane can reuse matching tokens in memory across chats. Unloading, stopping generation or changing models releases that worker. |
 | Reopen a conversation after quitting | Enable **Save chats** | Eligible completed local text chats are protected by your Windows account. The model reads the conversation again on the next turn. |
-| Keep a project | Open **Creations** | The files remain in Documents independently of the chat and worker. |
+| Keep one project across models | Open [Projects](projects.md) on Windows | A named project keeps its text conversation, draft, instructions and imported sources across restarts, even with **Save chats** off. |
+| Keep a finished file | Open **Creations** | The files remain in Documents independently of the chat and worker. |
 | Continue a long chat | Leave automatic compaction on | Desktop can send a shorter history and draw on different older messages for later questions. |
 | Use a proxy with searchable archives | Connect through an existing ctxkeeper proxy | The proxy can maintain notes and search older turns. Its files and retention settings are separate from Desktop. |
 
@@ -71,7 +72,7 @@ In one Windows test with Qwen2.5 0.5B Instruct Q8_0 on a Core Ultra 7 265K iGPU,
 
 If you run the proxy from current lab source, `--fit-reply` can reserve extra space for longer requests such as a file revision. It can raise the configured reserve up to half the proxy budget. Set that budget to fit the upstream model’s actual context. Check that your version lists the option in `--help`.
 
-[ctxkeeper](https://github.com/steveseguin/b70-optimization-lab/tree/main/tools/ctxkeeper) runs separately. Desktop adds a random `X-Ctx-Session` ID per chat when you enable it, reuses the ID when you return and skips it for raw completions. Local chat and ordinary server connections require no proxy. Use a model that can write notes and reliably call the proxy’s recall tool.
+[ctxkeeper](https://github.com/steveseguin/b70-optimization-lab/tree/main/tools/ctxkeeper) runs separately. When you enable it, Desktop adds a random `X-Ctx-Session` ID per ordinary chat, reuses the ID when you return and skips it for raw completions. Named projects use a fresh session for each send so the proxy starts with the context you reviewed. Local chat and ordinary server connections require no proxy. Use a model that can write notes and reliably call the proxy’s recall tool.
 
 1. Start a trusted Arcane or single-model llama.cpp server. In this example the server already listens on port 11434.
 2. From a checkout of the optimization lab with Python 3.10 or newer, run the following in PowerShell. Port 18200 is the proxy. The small budget exercises compaction on short test chats.

@@ -6,7 +6,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Arcane Desktop")]
 [assembly: AssemblyProduct("Arcane Desktop")]
-[assembly: AssemblyVersion("0.12.0.0")]
+[assembly: AssemblyVersion("0.13.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace ArcaneDesktop

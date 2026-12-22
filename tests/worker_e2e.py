@@ -288,7 +288,7 @@ async def check(directory, engine, model, shared=False, camera=False, measure=Fa
             if upgrade:
                 journal = directory / "private-studio" / "worker.sqlite"
                 assert b"one-line party invitation" in journal.read_bytes()
-                with zipfile.ZipFile(BUILD / "Arcane-Worker-0.12.0.zip") as package:
+                with zipfile.ZipFile(BUILD / "Arcane-Worker-0.13.0.zip") as package:
                     install(package)
                 for filename in ("work.cjs", "worker.cjs"):
                     assert (scripts / filename).read_bytes() == (ROOT / "agents" / filename).read_bytes()
