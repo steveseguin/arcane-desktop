@@ -32,6 +32,27 @@ internal static class ControlNavigationTests
 
     static void Parsing()
     {
+        var context=new object[]{
+            new {id=1,role="option",name="Region (East)",selected=true,actionable=true},
+            new {id=2,role="option",name="Region (West)",selected=false,actionable=true},
+            new {id=3,role="option",name="Raw option",selected=false},
+            new {id=4,role="dropdown",name="Size",actionable=true},
+            new {id=5,role="dropdown",name="Unknown"},
+            new {id=6,role="option",name="Missing selection",actionable=true}
+        }.Select(n=>new ObservedControl(Json.Map(Json.Read(Json.Write(n))),true,true)).ToList();
+        var fields=new NavigationChoices(context);
+        Check(fields.OpenForSelection("Select Size (Small)")?.Steps.Single().Target.Id==4 &&
+            fields.OpenForSelection("Select Size (Small); check Captions")==null &&
+            fields.OpenForSelection("Select Unknown (Small)")==null && fields.RequestedOption("Select Size")==null &&
+            fields.RequestedOption("Choose Region (West)")?.Steps.Single().Target.Id==2 &&
+            fields.RequestedOption("click Region (West)")?.Steps.Single().Target.Id==2 &&
+            fields.RequestedOption("click Size")==null,
+            "open only the exact list and rebind only a real option");
+        Check(fields.Items.Select(n=>n.Id).SequenceEqual(new[]{2,4}) &&
+            fields.LocalState("Select Region (West)")?.Final==true &&
+            fields.Local("open Size")?.Steps.Single().Target.Id==4 && fields.Local("select Region (East)")==null &&
+            fields.Local("select Raw option")==null && fields.Local("open Unknown")==null,
+            "dropdown selection requires an explicit capability and a known change");
         var rows=Nodes().Select(n=>new ObservedControl(Json.Map(Json.Read(Json.Write(n))),true)).ToList();
         var choices=new NavigationChoices(rows);
         ObservedControl Status(string name) => new ObservedControl(Json.Map(Json.Read(Json.Write(new {id=1,name,role="status"}))),true);

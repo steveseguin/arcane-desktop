@@ -327,11 +327,16 @@ namespace ArcaneDesktop
                     var rows=Json.Read(controls) as object[];
                     if (rows==null || rows.Length==0 || rows.Any(r=>!(r is object[])))
                         throw new InvalidDataException();
+                    var instructions=history==null ? ControlInstructions : paired ? PairInstructions : GoalInstructions(task,rows);
+                    if (rows.Any(r=>r is object[] row && row.Length>1 && (Equals(row[1],"dropdown") || Equals(row[1],"option"))))
+                        instructions+="\nUse activate on a dropdown to open it, then wait for the next screen. "+
+                            "Use activate on an option labeled Field (Choice) to select that choice directly. "+
+                            (history==null ? "" : "Use N finish when selecting the option ends the entire goal.");
                     var payload=new Dictionary<string,object> {
                         ["model"]=Model, ["stream"]=false,
                         [OpenAI ? "max_completion_tokens" : "max_tokens"]=OpenAI ? 1024 : 256,
                         ["messages"]=new[]{
-                            new {role="system",content=history==null ? ControlInstructions : paired ? PairInstructions : GoalInstructions(task,rows)},
+                            new {role="system",content=instructions},
                             new {role="user",content=history==null ? Json.Write(new {task,controls=rows}) :
                                 Json.Write(new {task,controls=rows,history})}
                         }

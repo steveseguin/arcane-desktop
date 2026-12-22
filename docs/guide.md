@@ -30,6 +30,17 @@ The Windows source build can operate an application window, a separate Chromium 
 
 For a website, enter its full HTTP or HTTPS address before opening the temporary browser. You can also type an address in its first tab and choose **Read controls** in Desktop. For a Windows app, choose **List windows**, select one and choose **Read window**. Keep that window open and restored. Existing personal Chrome tabs stay [read-only](#inspect-a-tab-already-open-in-chrome).
 
+For a faster start in another app, open **Advanced → Local services → Desktop**, enable **Use Ctrl+Alt+F9 to choose the current window in Cylon** and save. With Arcane idle, press **Ctrl+Alt+F9** in the target app. Check the selected window, optionally type a task and press Enter or choose **Read window**. This first read stays local. You can still edit the task before you plan. Changing the selected window clears the task.
+
+### Repeated buttons and dropdowns
+
+With an updated v4 observer, check **Include row and group names and dropdown choices** before starting a single target. This option starts off each time and works with **Plan locally**, even without a connected model.
+
+- For two **Edit** buttons, try `click Edit (East Yard)`. Cylon needs distinct row headers or named groups. If both still have the same name, use the app directly. Even a link with an added qualifier requires review.
+- Try `select Region (West)`. In the temporary browser a standard dropdown can offer its choices immediately. In Windows, **Run and review next** opens the list and shows the choice for separate approval. In a goal, use **Run and resume goal**. Verify the result in the app. Some Windows lists stay open after selection.
+- Supported lists are single-choice, non-editable and have at most 40 entries. Duplicate names, hidden choices, custom widgets, grouped web options and long lists can be unavailable. Large screens have a limit on added choices.
+- Check the preview before sharing. Captions, choices in closed web lists and the current selection can reveal private information. Selecting an option can trigger scripts or submit a form. Leave this option off with older packs.
+
 ### Choose how to plan
 
 | Method | How it works |
@@ -123,6 +134,8 @@ The optional `--navigate-luna` variant takes the same observer path and a single
 For continuous navigation, run `build\Smoke.exe --goal <path-to-ArcaneObserver.exe>` with a v4 pack. The tests check real tab selection, scrolling and two successive links, holding a button for review, pausing, resuming and a redirect to another loopback origin. The optional `--goal-luna` variant uses the same key input as above for the synthetic tab and website tasks. Two additional trials use a scripted first stall, followed by a tab choice or a clarification. In the Luna variant, the model handles the remaining planning. The redirect and Apps dialog tests always use a local test responder.
 
 Use `--pair` for two-target navigation and `--visual` for the Apps dialog with an unnamed button. Both use the same observer path and disposable targets. The [two-app checks](control-benchmark.md#two-app-checks) describe the optional `--pair-luna` and `--visual-luna` runs.
+
+Run `build\Smoke.exe --context <path-to-ArcaneObserver.exe>` to test the shortcut screen, repeated buttons and dropdowns on a disposable WPF window and a loopback page. The optional `--context-luna` variant uses the same redirected key input. It checks the proposed button, list and choice before granting each input.
 
 Use `--layers` to check a real WPF menu, a modal dialog and the return to the original window through Apps. The optional `--layers-luna` run uses the same key input as above. See the [additional Windows workflows](control-benchmark.md#additional-windows-workflows) for two installed-app tests.
 

@@ -155,11 +155,12 @@ namespace ArcaneDesktop
             return button;
         }
 
-        internal Window AppLibrary(string initial=null)
+        internal Window AppLibrary(string initial=null,WindowView navigateTo=null)
         {
             var ui=new AppPages(this);
-            var found=AppDiscovery.Installed();
+            var found=navigateTo==null ? AppDiscovery.Installed() : null;
             void Home() {
+                if (found==null) found=AppDiscovery.Installed();
                 var panel=new StackPanel {Name="AppsHome"};
                 ui.Show("Apps",panel);
                 var add=AppAction(ui.Actions,"＋ Add an app",()=>Setup(null));
@@ -187,7 +188,8 @@ namespace ArcaneDesktop
             void Setup(string key) {
                 AppSettings(ui,key,found,Home,Setup);
             }
-            if (initial==null) Home(); else Setup(initial);
+            if (navigateTo!=null) InspectControls(ui,Home,navigate:true,initialWindow:navigateTo);
+            else if (initial==null) Home(); else Setup(initial);
             return ui.Dialog;
         }
 

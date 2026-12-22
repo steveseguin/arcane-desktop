@@ -505,6 +505,10 @@ internal static partial class Smoke
             await ControlPairLive.CheckPack(Path.GetFullPath(args[1]),args[0]=="--pair-luna");
             return;
         }
+        if (args.Length==2 && (args[0]=="--context" || args[0]=="--context-luna")) {
+            await ControlGoalLive.CheckPack(Path.GetFullPath(args[1]),args[0]=="--context-luna",context:true);
+            return;
+        }
         if (args.Length==2 && (args[0]=="--goal" || args[0]=="--goal-luna")) {
             await ControlGoalLive.CheckPack(Path.GetFullPath(args[1]),args[0]=="--goal-luna");
             return;

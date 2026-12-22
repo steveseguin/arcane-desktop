@@ -169,7 +169,8 @@ namespace ArcaneDesktop
         {
             if (document!=session.Document || row.Id!=target.Id || row.Role!=target.Role || row.Disabled) return false;
             if (target.Selected==false && row.Selected==true && row.Name==target.Name)
-                return row.Role=="radio" || row.Role=="tab" || row.Role=="listitem" || row.Role=="treeitem";
+                return row.Role=="radio" || row.Role=="tab" || row.Role=="listitem" || row.Role=="treeitem" ||
+                    row.Role=="option" && row.Actionable;
             // A new Undo label must belong to the exact button we pressed,
             // and retain a subject from its original caption.
             if (row.Role!="button" || !Fresh(row) || !row.Name.StartsWith("Undo ",StringComparison.OrdinalIgnoreCase) ||

@@ -16,7 +16,7 @@ using System.Windows.Interop;
 
 // Opt-in tests of the packaged observer. Only test-owned pages and a disposable
 // window are used. Even in the live variant the redirect test is entirely local.
-internal static class ControlGoalLive
+internal static partial class ControlGoalLive
 {
     const string Web="Scroll down to Reports directory. Open it, follow Warehouse stock, then press Preview chart.";
     const string ShortWeb="Find the requested chart.";
@@ -54,13 +54,14 @@ internal static class ControlGoalLive
             var data=Json.Map(Json.Read(content));
             string task=Json.Str(data,"task");
             Require((task==Web || task==Native || task==ShortWeb+" — "+Web ||
-                (SeedStall && task==ShortWeb) || (!live && task==Redirect)) && data.ContainsKey("history") &&
+                (SeedStall && task==ShortWeb) || (!live && task==Redirect) || task==EastEdit || task==WestRegion) && data.ContainsKey("history") &&
                 !content.Contains("127.0.0.1") && !content.Contains("Outside scope") && !content.Contains("Window fixture") &&
-                !content.Contains("Hidden draft"),
+                !content.Contains("Hidden draft") && !content.Contains("private-id"),
                 "Unexpected goal context. Stopped before forwarding.");
             var rows=((object[])data["controls"]).Cast<object[]>().ToArray();
             var names=new[]{"Overview","Delivery calendar","Locations","Scroll","Operations hub","Reports directory",
-                "Sales forecast","Warehouse stock","Order history","Stock levels","Filter","Preview chart","Team directory"};
+                "Sales forecast","Warehouse stock","Order history","Stock levels","Filter","Preview chart","Team directory",
+                "Edit (North Pier)","Edit (East Yard)","Region","Region (East)","Region (West)","Editing East Yard"};
             Require(rows.All(row=>row.Length>=3 && names.Contains(row[2] as string)),
                 "Unexpected fixture label. Stopped before forwarding.");
             // Force exactly one planning dead end locally. All subsequent
@@ -81,7 +82,8 @@ internal static class ControlGoalLive
                 return row[0]+" "+op;
             }
             bool Has(string name) => rows.Any(r=>Equals(r[2],name));
-            string answer=task==Native ? Choice("Delivery calendar",
+            string answer=task==EastEdit ? Choice("Edit (East Yard)","finish") :
+                task==Native ? Choice("Delivery calendar",
                     rows.Any(r=>Equals(r[2],"Delivery calendar") && r.Contains("follow")) ? "follow" : "done") :
                 task==Redirect ? Choice("Team directory","follow") :
                 Has("Preview chart") ? Choice("Preview chart","activate") :
@@ -92,7 +94,7 @@ internal static class ControlGoalLive
         }
     }
 
-    internal static async Task CheckPack(string observer,bool luna)
+    internal static async Task CheckPack(string observer,bool luna,bool context=false)
     {
         string key=null;
         if (luna) {
@@ -108,6 +110,10 @@ internal static class ControlGoalLive
             using (var model=new ArcaneServer(Api,handler,compatible:true,key:key)) {
                 if (luna) await model.Connect(CancellationToken.None,"gpt-6-luna");
                 else model.Model="offline";
+                if (context) {
+                    await ContextChecks(observer,model,handler);
+                    return;
+                }
                 await ExactSelection(observer,model,handler);
                 await WindowGoal(observer,model,handler);
                 await WindowGoal(observer,model,handler,help:true);

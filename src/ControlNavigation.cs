@@ -25,11 +25,15 @@ namespace ArcaneDesktop
         }
         internal string Describe() => ScrollScene!=null ? "Scroll "+Operation+" by 85% of the screen" :
             Operation=="fill" ? "Fill “"+Target.Name+"” with “"+Text+"”" :
+            Target.Role=="option" ? "Select “"+Target.Name+"”" :
+            Target.Role=="dropdown" ? "Open dropdown “"+Target.Name+"”" :
             Operation=="activate" ? "Activate "+Target.Role+" “"+Target.Name+"”" :
             "Turn "+Operation+" “"+Target.Name+"”";
 
         // Describe the receipt, never the current contents of a textbox.
         internal string Receipt => Operation=="fill" ? "Filled and verified “"+Target.Name+"” with the requested value" :
+            Target?.Role=="dropdown" ? "Requested dropdown “"+Target.Name+"” after approval" :
+            Target?.Role=="option" ? "Requested selection “"+Target.Name+"” after approval" :
             Operation=="activate" ? "Clicked “"+Target.Name+"” after approval" :
             "Verified “"+Target.Name+"” is "+Operation;
     }
@@ -65,7 +69,9 @@ namespace ArcaneDesktop
                 row.Checked==null && (row.Role=="textbox" || row.Role=="searchbox" || CanActivate(row)));
 
         static bool CanActivate(ObservedControl row) => ActivateRoles.Contains(row.Role) ||
-            (row.Role=="radio" && row.Selected.HasValue && row.Actionable);
+            (row.Role=="radio" && row.Selected.HasValue && row.Actionable) ||
+            (row.Role=="option" && row.Selected==false && row.Actionable) ||
+            (row.Role=="dropdown" && row.Selected==null && row.Actionable);
 
         internal NavigationChoices(IReadOnlyList<ObservedControl> scene,bool browser=false)
         {
@@ -178,6 +184,29 @@ namespace ArcaneDesktop
             return Plan(steps);
         }
 
+        // A closed native dropdown has no option IDs yet. Bind only the
+        // opening step, then require a new review of the actual option.
+        internal NavigationPlan OpenForSelection(string request)
+        {
+            if (!ValidTask(request)) return null;
+            var m=Regex.Match(request.Trim(),@"\A(?:select|choose) ([^();]+) \(([^();]+)\)\z",
+                RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+            if (!m.Success || string.IsNullOrWhiteSpace(m.Groups[2].Value)) return null;
+            var field=Normalize(m.Groups[1].Value);
+            var matches=Items.Where(n=>n.Role=="dropdown" &&
+                (string.Equals(Normalize(n.Name),field,StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(Normalize(n.Name),field+" (dropdown)",StringComparison.OrdinalIgnoreCase))).Take(2).ToArray();
+            return matches.Length==1 ? Suggestion(matches[0]) : null;
+        }
+
+        internal NavigationPlan RequestedOption(string command)
+        {
+            var next=Local(command);
+            if (next?.Steps.Count!=1 || next.Steps[0].Target?.Role!="option" ||
+                !Items.Contains(next.Steps[0].Target)) return null;
+            return new NavigationPlan(next.Steps,true);
+        }
+
         // Reuse the exact command grammar for a complete Windows request.
         // A local match can only propose a review, never grant an input.
         internal NavigationPlan LocalState(string task)
@@ -190,7 +219,7 @@ namespace ArcaneDesktop
             var row=plan.Steps[0].Target;
             bool button=row.Role=="button" &&
                 Regex.IsMatch(task.Trim(),@"^(click|press|activate) ",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
-            bool select=(row.Role=="listitem" || row.Role=="radio" || row.Role=="treeitem") &&
+            bool select=(row.Role=="listitem" || row.Role=="radio" || row.Role=="treeitem" || row.Role=="option") &&
                 row.Selected==false && Regex.IsMatch(task.Trim(),@"^(select|choose) ",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
             return button || select ? new NavigationPlan(plan.Steps,true) : null;
         }

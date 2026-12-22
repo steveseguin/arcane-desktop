@@ -619,6 +619,7 @@
                 <TextBlock Text="Background activity" FontSize="17" FontWeight="SemiBold"/>
                 <CheckBox x:Name="KeepTray" Content="Keep Desktop running in the system tray when I close it"/>
                 <CheckBox x:Name="GlobalCompanion" Content="Open the companion from other apps with Ctrl+Alt+Space"/>
+                <CheckBox x:Name="GlobalNavigate" Content="Use Ctrl+Alt+F9 to choose the current window in Cylon" Margin="0,8,0,0"/>
                 <CheckBox x:Name="GlobalAssist" Content="Review selected text from another app with Ctrl+Alt+Shift+Space" Margin="0,8,0,0"/>
                 <CheckBox x:Name="Login" Content="Start Desktop in the tray when I sign in to Windows"/>
                 <DockPanel Margin="0,13,0,10">

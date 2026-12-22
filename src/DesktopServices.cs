@@ -236,6 +236,7 @@ namespace ArcaneDesktop
             Check("KeepTray").IsChecked = services.Tray;
             Check("GlobalCompanion").IsChecked = services.GlobalCompanion;
             Check("GlobalAssist").IsChecked = services.GlobalAssist;
+            Check("GlobalNavigate").IsChecked = services.GlobalNavigate;
             Check("Mcp").IsChecked=services.Mcp;
             Check("McpControl").IsChecked=services.McpControl;
             Check("McpWorkspace").IsChecked=services.McpWorkspace;
@@ -308,6 +309,7 @@ namespace ArcaneDesktop
                 LoopbackApps=Check("LoopbackApps").IsChecked==true, Tray=Check("KeepTray").IsChecked==true,
                 GlobalCompanion=Check("GlobalCompanion").IsChecked==true,
                 GlobalAssist=Check("GlobalAssist").IsChecked==true,
+                GlobalNavigate=Check("GlobalNavigate").IsChecked==true,
                 Mcp=Check("Mcp").IsChecked==true, McpControl=Check("McpControl").IsChecked==true,
                 McpWorkspace=Check("McpWorkspace").IsChecked==true, McpServer=Check("McpServer").IsChecked==true,
                 McpAgents=Check("McpAgents").IsChecked==true,

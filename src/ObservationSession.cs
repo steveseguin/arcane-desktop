@@ -43,7 +43,7 @@ namespace ArcaneDesktop
             Disabled=Flag(node,"disabled") ?? false;
             // Older observer packs exposed radio state without supporting
             // selection. Require an explicit capability on these controls.
-            Actionable=Flag(node,"actionable") ?? (Role!="radio");
+            Actionable=Flag(node,"actionable") ?? (Role!="radio" && Role!="option" && Role!="dropdown");
             Selected=Flag(node,"selected");
             Follow=Flag(node,"follow") ?? false;
             if (Follow && (Disabled || !Actionable || Checked!=null ||

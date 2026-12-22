@@ -22,7 +22,8 @@ namespace ArcaneDesktop
             Scene=scene;
             Choices=new NavigationChoices(scene,session.Browser);
             var lines=new List<string>();
-            var facts=scene.Where(n=>IsEvidence(n) && !Choices.Items.Contains(n) &&
+            var facts=scene.Where(n=>(IsEvidence(n) || n.Role=="option" && n.Selected==true && n.Actionable) &&
+                !Choices.Items.Contains(n) &&
                 NavigationChoices.ShareLabel(n.Name));
             // Only the two-app preview includes short, unique plain text
             // that could be the source of a reviewed draft.
@@ -238,6 +239,7 @@ namespace ArcaneDesktop
                 expected.Steps[0].Target!=plan.Steps[0].Target) clicks=null;
             var before=view;
             var beforeScreen=ScreenKey();
+            var previousDocument=document;
             var layer=session.Layer;
             lastToggle=null;
             var result=await plan.RunAsync(session,verify,token,()=>paused || Expired);
@@ -263,7 +265,15 @@ namespace ArcaneDesktop
                 return End(effect.Message,effect.Proof,confirmation:"observed");
             // A literal local request has no remaining goal to plan. If its
             // effect is inconclusive, leave the result for the user to check.
-            if (calls==0) return End(result.Message);
+            if (calls==0) {
+                if (plan.Steps.Count==1 && plan.Steps[0].Target?.Role=="dropdown" &&
+                    before.Choices.OpenForSelection(task)?.Steps[0].Target==plan.Steps[0].Target &&
+                    previousDocument==session.Document && layer==session.Layer && !view.Waiting) {
+                    var choice=view.Choices.RequestedOption(task);
+                    if (choice!=null) return End("Review the requested selection.",review:choice);
+                }
+                return End(result.Message);
+            }
             if (session.WindowLayers && plan.Steps.Last().Operation=="activate" &&
                 (view.Waiting || view.Same(before) && effect?.TextProgress!=true)) return End("Click sent. Check the window before continuing.");
             foreach (var step in plan.Steps)
@@ -358,9 +368,11 @@ namespace ArcaneDesktop
                 if (effect?.Conflict(view.Scene)==true) return End("The target reported a problem. Check the result.");
                 if (paused) return End(pause);
                 if (Expired) return End(limit);
-                if (initial && !session.Browser && !view.Waiting) {
+                if (initial && !view.Waiting && (!session.Browser || view.Choices.Items.Any(n=>n.Role=="option"))) {
                     var local=view.Choices.LocalState(task);
-                    if (local!=null) return End("Review the requested change.",review:local);
+                    if (local==null && !session.Browser) local=view.Choices.OpenForSelection(task);
+                    if (local!=null && (!session.Browser || local.Steps.All(s=>s.Target.Role=="option")))
+                        return End("Review the requested change.",review:local);
                 }
                 string reply;
                 int next=route.Count==0 ? 0 : view.FindStop(route.Dequeue());

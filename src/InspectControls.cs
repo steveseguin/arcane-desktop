@@ -43,7 +43,7 @@ namespace ArcaneDesktop
                 Text="Include menus and modal dialogs owned by the selected window (updated v4 pack). Their labels may contain private information and will be included in approved goals."}
         };
 
-        void InspectControls(AppPages ui,Action home,bool navigate=false)
+        void InspectControls(AppPages ui,Action home,bool navigate=false,WindowView initialWindow=null)
         {
             var page=new StackPanel {Name=navigate?"NavigateControls":"InspectControls"};
             ui.Show(navigate?"Navigate with Cylon":"Inspect controls",page,home);
@@ -70,21 +70,35 @@ namespace ArcaneDesktop
                 Visibility=ObserverProgram==null ? Visibility.Collapsed : Visibility.Visible};
             setup.Children.Add(targets);
             var assist=new CheckBox {Name="AllowReview",Content="Review individual changes",Margin=new Thickness(0,3,0,4)};
-            TextBox address=null;
+            var context=new CheckBox {Name="ControlContext",Margin=new Thickness(0,6,0,4),
+                Content=new TextBlock {TextWrapping=TextWrapping.Wrap,MaxWidth=400,
+                    Text="Include row and group names and dropdown choices (updated v4 pack). Choices in closed web lists and the current selection may be private. Check the preview before sharing."}};
+            bool shortcut=initialWindow!=null;
+            TextBox address=null,initialTask=null;
             var guide=new CheckBox {Name="AllowGoalNavigation",Content="Enable continuous navigation (v4)",Margin=new Thickness(0,5,0,3)};
             if (navigate) {
                 if (server!=null && !server.UsesKeeper && !string.IsNullOrWhiteSpace(server.Model)) {
-                    AppAction(targets,"Work across two apps…",()=>{
+                    if (!shortcut) AppAction(targets,"Work across two apps…",()=>{
                         if (ObserverProgram!=null && server!=null && !server.UsesKeeper && !string.IsNullOrWhiteSpace(server.Model))
                             PairNavigator(ui,()=>InspectControls(ui,home,true),server,ObserverProgram);
                     }).Name="OpenPairNavigator";
                     targets.Children.Add(guide);
                     AppHint(targets,"You can approve one goal after reading the controls. Edits and button presses still need a separate review.");
                 }
-                AppHint(targets,"Enter a web address or leave it blank to try Cylon’s practice page.");
-                address=AppField(targets);
-                address.Name="NavigationAddress";
-                AutomationProperties.SetName(address,"Starting web address");
+                targets.Children.Add(context);
+                if (shortcut) {
+                    AppHint(targets,"Optional task for this window. Press Enter to read controls locally.");
+                    initialTask=AppField(targets);
+                    initialTask.Name="WindowTask";
+                    initialTask.MaxLength=512;
+                    AutomationProperties.SetName(initialTask,"Task for this window");
+                    initialTask.Loaded+=(_,e)=>initialTask.Focus();
+                } else {
+                    AppHint(targets,"Enter a web address or leave it blank to try Cylon’s practice page.");
+                    address=AppField(targets);
+                    address.Name="NavigationAddress";
+                    AutomationProperties.SetName(address,"Starting web address");
+                }
             } else {
                 targets.Children.Add(assist);
                 AppHint(targets,"Off by default. Turn this on before starting to review checkbox changes or fill an empty text box. Each change needs your approval.");
@@ -108,9 +122,12 @@ namespace ArcaneDesktop
                 targets.Visibility=Visibility.Visible;
             };
 
-            var browser=AppAction(targets,"Open temporary browser",primary:navigate);
-            browser.Name="InspectBrowser";
-            AppHint(targets,"Or list open windows and select one to read.");
+            Button browser=null;
+            if (!shortcut) {
+                browser=AppAction(targets,"Open temporary browser",primary:navigate);
+                browser.Name="InspectBrowser";
+                AppHint(targets,"Or list open windows and select one to read.");
+            }
             var windows=new ComboBox {Name="InspectWindows",Height=34,Padding=new Thickness(6),
                 DisplayMemberPath=nameof(WindowView.ObservationLabel)};
             AutomationProperties.SetName(windows,"Window to inspect");
@@ -119,7 +136,7 @@ namespace ArcaneDesktop
             targets.Children.Add(windowButtons);
             var list=AppAction(windowButtons,"List windows");
             list.Name="ListWindows";
-            var inspect=AppAction(windowButtons,"Read window",primary:!navigate);
+            var inspect=AppAction(windowButtons,"Read window",primary:shortcut || !navigate);
             inspect.Name="InspectWindow";
             inspect.IsEnabled=false;
             var visual=VisualButtonLabels();
@@ -131,7 +148,14 @@ namespace ArcaneDesktop
                 guide.Checked+=(_,e)=>visual.Visibility=Visibility.Visible;
                 guide.Unchecked+=(_,e)=>{visual.IsChecked=false; visual.Visibility=Visibility.Collapsed;};
             }
-            windows.SelectionChanged+=(_,e)=>inspect.IsEnabled=windows.SelectedItem is WindowView;
+            windows.SelectionChanged+=(_,e)=>{
+                inspect.IsEnabled=windows.SelectedItem is WindowView;
+                initialTask?.Clear();
+            };
+            if (initialWindow!=null) {
+                windows.ItemsSource=new[]{initialWindow};
+                windows.SelectedItem=initialWindow;
+            }
             list.Click+=(_,e)=>{
                 windows.SelectedIndex=-1;
                 windows.ItemsSource=WindowView.Choices();
@@ -268,12 +292,15 @@ namespace ArcaneDesktop
                         assist.IsChecked=false;
                         bool includeLayers=navigate && !openBrowser && layers.IsChecked==true;
                         bool allowGoals=navigate && guide.IsChecked==true;
-                        bool guiding=allowGoals || includeLayers;
+                        bool includeContext=navigate && context.IsChecked==true;
+                        context.IsChecked=false;
+                        bool guiding=allowGoals || includeLayers || includeContext;
                         bool recognize=guiding && !openBrowser && visual.IsChecked==true;
                         layers.IsChecked=false;
                         guide.IsChecked=false;
                         if (navigate) {
                             args=args.Concat(new[]{guiding?"--guide":"--navigate"}).ToArray();
+                            if (includeContext) args=args.Concat(new[]{"--context"}).ToArray();
                             if (recognize) args=args.Concat(new[]{"--button-labels"}).ToArray();
                             if (includeLayers) args=args.Concat(new[]{"--window-layers"}).ToArray();
                         } else if (assisted) args=args.Concat(new[]{"--assist"}).ToArray();
@@ -281,7 +308,8 @@ namespace ArcaneDesktop
                         session=current=new ObservationSession(openBrowser ? "browser" : "window",pipe.ExchangeAsync,pipe.CloseAsync,includeLayers);
                         selectedWindow=openBrowser ? null : window;
                         pipe.Disconnected+=()=>ui.Dialog.Dispatcher.InvokeAsync(async ()=>{
-                            if (current==session) await Stop(guiding ? "Observer disconnected. Check the target and use a v4 observer pack." :
+                            if (current==session) await Stop(includeContext ? "Observer disconnected. Row and dropdown support requires an updated v4 pack." :
+                                guiding ? "Observer disconnected. Check the target and use a v4 observer pack." :
                                 navigate ? "Observer disconnected. Check the target and observer pack." :
                                 "The observer disconnected. Start a new session.");
                         });
@@ -297,7 +325,7 @@ namespace ArcaneDesktop
                         else await session.StartAsync(ui.Closed);
                         if (current!=session) return;
                         if (navigate) {
-                            address.Clear();
+                            address?.Clear();
                             navigator=new ControlNavigator(this,ui,session,Reading,()=>selectedWindow?.VerifyObservation(),
                                 Publish,Stop,selectedWindow?.ObservationLabel,status,allowGoals);
                             live.Children.Add(navigator.Body);
@@ -334,6 +362,10 @@ namespace ArcaneDesktop
                         if (current!=session) return;
                         selectedWindow?.VerifyObservation();
                         Publish(scene);
+                        if (start && initialTask!=null) {
+                            navigator.StartTask(initialTask.Text);
+                            initialTask.Clear();
+                        }
                         // A change must bind to a complete scene with a current revision.
                         if (selected!=null) controls.SelectedItem=rows.Single(item=>item.Id==selected.Id &&
                             item.Node.Role==selected.Node.Role && item.Node.Name==selected.Node.Name);
@@ -347,7 +379,12 @@ namespace ArcaneDesktop
                         "Inspection ended. Check the observer and target, then start a new session.");
                 } finally { if (current==session && session!=null) Reading(false); }
             }
-            browser.Click+=async (_,e)=>await Observe(true,true);
+            if (browser!=null) browser.Click+=async (_,e)=>await Observe(true,true);
+            if (initialTask!=null) initialTask.KeyDown+=async (_,e)=>{
+                if (e.Key!=System.Windows.Input.Key.Enter) return;
+                e.Handled=true;
+                if (!e.IsRepeat && inspect.IsEnabled) await Observe(true);
+            };
             inspect.Click+=async (_,e)=>await Observe(true);
             refresh.Click+=async (_,e)=>await Observe(false);
             read.Click+=async (_,e)=>{ if (controls.SelectedItem is ControlRow row) await Observe(false,selected:row); };

@@ -21,10 +21,12 @@ internal static partial class Smoke
         try {
             var option=new ServiceOptions();
             Check(!option.GlobalAssist,"selected text shortcut is opt-in");
+            Check(!option.GlobalNavigate,"current window shortcut is opt-in");
+            option.GlobalNavigate=true;
             option.GlobalAssist=true;
             option.Save(prefs.ServicePath);
             var saved=ServiceOptions.Read(prefs.ServicePath);
-            Check(saved.GlobalAssist && !saved.GlobalCompanion,"selection shortcut saves independently from companion");
+            Check(saved.GlobalNavigate && saved.GlobalAssist && !saved.GlobalCompanion,"selection shortcut saves independently from companion");
             var previous=chat.History;
             chat.ChooseFormat(".html");
             chat.Prompt.Text="Existing draft";

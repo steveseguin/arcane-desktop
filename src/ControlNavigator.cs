@@ -133,7 +133,7 @@ namespace ArcaneDesktop
                 summary=chat.AppHint(review,"");
                 summary.Name="NavigationPlan";
                 summary.Foreground=chat.Brush("Ink");
-                chat.AppHint(review,"Check every step. Input can submit data or trigger other actions. Approval lasts up to 30 seconds and ends when a goal times out.");
+                chat.AppHint(review,"Check every step. Input, including selecting an option, can submit data or trigger other actions. Approval lasts up to 30 seconds and ends when a goal times out.");
                 var buttons=new WrapPanel();
                 review.Children.Add(buttons);
                 var approve=chat.AppAction(buttons,"Run once",primary:true);
@@ -193,9 +193,18 @@ namespace ArcaneDesktop
                         } else {
                             source="Local command";
                             plan=original.Local(request);
-                            if (plan==null && session.WindowLayers) {
-                                sequence=LocalClicks.Parse(request);
-                                if (sequence!=null) plan=original.Local(sequence[0]);
+                            if (plan==null && !session.Browser) {
+                                plan=original.OpenForSelection(request);
+                                if (plan!=null) sequence=new[]{"open "+plan.Steps[0].Target.Name,request};
+                                var steps=plan==null ? LocalClicks.Parse(request) : null;
+                                if (steps!=null) {
+                                    var first=original.Local(steps[0]);
+                                    if (first!=null && (session.WindowLayers ||
+                                        steps.Length==2 && first.Steps[0].Target?.Role=="dropdown")) {
+                                        sequence=steps;
+                                        plan=first;
+                                    }
+                                }
                             }
                             if (plan==null && !Regex.IsMatch(request,@"[;]|\b(then|and|fill|set|check|uncheck|turn)\b",RegexOptions.IgnoreCase)) {
                                 source="Cylon suggestion";
@@ -367,6 +376,7 @@ namespace ArcaneDesktop
                     var timer=Stopwatch.StartNew();
                     try {
                         Tell("Running reviewed steps…");
+                        string document=session.Document,layer=session.Layer;
                         var result=await plan.RunAsync(session,verify,token,()=>goal!=null && goal.Remaining<=TimeSpan.Zero);
                         if (token.IsCancellationRequested) return;
                         Pending=false;
@@ -375,7 +385,9 @@ namespace ArcaneDesktop
                         if (next && result.Completed==plan.Steps.Count && result.Effect?.Blocked!=true && task.Text==request) {
                             var remaining=sequence.Skip(1).ToArray();
                             task.Text=string.Join("; ",remaining);
-                            var following=choices.Local(remaining[0]);
+                            bool dropdown=plan.Steps[0].Target?.Role=="dropdown";
+                            var following=!dropdown ? choices.Local(remaining[0]) :
+                                session.Document==document && session.Layer==layer ? choices.RequestedOption(remaining[0]) : null;
                             if (following!=null && !NavigationChoices.Busy(result.Scene)) {
                                 ShowProposal(following,"Local command",timer,sequence:remaining);
                             } else Tell("Step sent. Check the updated controls before planning the remaining steps.");
@@ -415,6 +427,14 @@ namespace ArcaneDesktop
 
             string Destination() => Regex.Replace(model.Model+" at "+model.Address,@"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]"," ");
 
+            internal void StartTask(string text)
+            {
+                task.Text=text;
+                task.CaretIndex=task.Text.Length;
+                task.Focus();
+                task.BringIntoView();
+            }
+
             internal void Update(IReadOnlyList<ObservedControl> scene)
             {
                 Discard();
@@ -429,6 +449,8 @@ namespace ArcaneDesktop
                     "Load the Sound Check example to practice. To visit a site, type an address in the browser and choose Read controls." :
                     "Try “fill Profile name with Studio; check Live captions; click Preview”."+
                     (session.Browser?" Use “scroll down” for more.":"")+" Use empty fields and leave out secrets.";
+                if (choices.Items.Any(n=>n.Role=="dropdown" || n.Role=="option"))
+                    help.Text="Try “select Region (West)”. If the list is closed, review opening it first, then review the choice.";
                 if (modelPanel==null) return;
                 modelPanel.IsExpanded=false;
                 labels.Text=choices.Preview;

@@ -39,18 +39,25 @@ namespace ArcaneDesktop
         }
         public override string ToString() => title;
 
+        static readonly int Self=Process.GetCurrentProcess().Id;
+
+        internal static WindowView CurrentWindow(IntPtr h)
+        {
+            if (h==IntPtr.Zero || !IsWindowVisible(h) || IsIconic(h) ||
+                GetWindowThreadProcessId(h,out uint pid)==0 || pid==Self || pid==0) return null;
+            var name=new StringBuilder(4096);
+            int length=GetWindowText(h,name,name.Capacity);
+            if (length<=0 || length>=name.Capacity-1) return null;
+            var view=new WindowView(h,name.ToString());
+            return view.owner==pid && view.title!="Program Manager" ? view : null;
+        }
+
         internal static List<WindowView> Choices()
         {
-            int self=Process.GetCurrentProcess().Id;
             var list=new List<WindowView>();
             EnumWindows((h,d)=>{
-                if (IsWindowVisible(h) && !IsIconic(h)) {
-                    var name=new StringBuilder(4096);
-                    if (GetWindowText(h,name,name.Capacity)>0) {
-                        var view=new WindowView(h,name.ToString());
-                        if (view.owner!=self && view.title!="Program Manager") list.Add(view);
-                    }
-                }
+                var view=CurrentWindow(h);
+                if (view!=null) list.Add(view);
                 return true;
             },IntPtr.Zero);
             return list;

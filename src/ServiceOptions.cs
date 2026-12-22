@@ -18,6 +18,7 @@ namespace ArcaneDesktop
         public bool Tray { get; set; }
         public bool GlobalCompanion { get; set; }
         public bool GlobalAssist { get; set; }
+        public bool GlobalNavigate { get; set; }
         public bool Mcp { get; set; }
         public bool McpWorkspace { get; set; }
         public bool McpControl { get; set; }
