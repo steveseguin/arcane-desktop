@@ -244,6 +244,18 @@ internal static class ControlGoalTests
     {
         await WindowLayers();
         await DelayedMenu();
+        var fixtureView=new Fixture("arrive");
+        ObservedControl Row(int id,string role,string name) => new ObservedControl(Json.Map(Json.Read(
+            Json.Write(new {id,role,name,follow=role=="link"}))),true,true);
+        var link=Row(1,"link","Editing");
+        var heading=Row(2,"heading","3.1 Editing");
+        var chapter=new GoalView(new[]{link,Row(3,"heading","3 Getting started")},fixtureView.Session);
+        var section=new GoalView(new[]{heading},fixtureView.Session);
+        Check(section.Arrival(chapter,link,true)==heading && section.Arrival(chapter,link,false)==null &&
+            section.Arrival(new GoalView(new[]{link},fixtureView.Session),link,true)==null &&
+            new GoalView(new[]{heading,Row(4,"heading","Editing")},fixtureView.Session).Arrival(chapter,link,true)==null,
+            "numbered sections need a matching parent and a unique new destination");
+        await fixtureView.Session.CloseAsync();
         foreach (string mode in new[]{"continued","review","pause","redirect","redirect while planning","stale","unknown",
             "withheld","stuck","cycle","limit","wrong role","unsupported","invented","injected","preview changed","wait",
             "invented route","mixed route","corrected route","review hint","bad scroll","arrive","arrive mismatch",

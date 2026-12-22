@@ -46,9 +46,9 @@ namespace ArcaneDesktop
         internal static bool IsEvidence(ObservedControl item) => item.Role=="heading" || item.Role=="status" ||
             (item.Role=="tab" && item.Selected==true);
 
-        internal bool Supports(ObservedControl item,ActivationEffect effect) =>
-            item!=null && !Waiting && IsEvidence(item) && !ActivationEffect.Negative(item) &&
-            (effect==null || effect.Supports(item,Scene));
+        internal bool Supports(ObservedControl item,ActivationEffect effect,string task) =>
+            item!=null && !Waiting && (IsEvidence(item) || effect?.Proof?.SameObservation(item)==true) &&
+            !ActivationEffect.Negative(item) && (effect==null || effect.Supports(item,Scene,task));
 
         // Windows often presents destinations as buttons. A navigation
         // suggestion can become an ordinary proposal, never a click grant.
@@ -66,10 +66,19 @@ namespace ArcaneDesktop
             if (target.Role=="tab")
                 return rows.SingleOrDefault(n=>n.Role=="tab" && n.Selected==true &&
                     n.Id==target.Id && n.Name==target.Name);
-            bool Matches(ObservedControl n) => n.Role=="heading" &&
-                (string.Equals(n.Name.Trim(),target.Name.Trim(),StringComparison.OrdinalIgnoreCase) ||
-                 Scene.Any(a=>a.Role=="link" && (a.Name=="#" || a.Name=="¶") &&
-                    string.Equals(n.Name.Trim(),target.Name.Trim()+a.Name,StringComparison.OrdinalIgnoreCase)));
+            bool Matches(ObservedControl n) {
+                if (n.Role!="heading") return false;
+                string heading=n.Name.Trim(),label=target.Name.Trim();
+                if (string.Equals(heading,label,StringComparison.OrdinalIgnoreCase)) return true;
+                // A manual may prefix the destination with its section number.
+                // Require an actual parent section in the previous document.
+                var section=Regex.Match(heading,@"^(\d+(?:\.\d+)*)\.\d+\s+(.+)$");
+                if (section.Success && string.Equals(section.Groups[2].Value,label,StringComparison.OrdinalIgnoreCase) &&
+                    before.Scene.Any(old=>old.Role=="heading" && old.Name.StartsWith(section.Groups[1].Value+" ",StringComparison.Ordinal)))
+                    return true;
+                return Scene.Any(a=>a.Role=="link" && (a.Name=="#" || a.Name=="¶") &&
+                    string.Equals(heading,label+a.Name,StringComparison.OrdinalIgnoreCase));
+            }
             if (target.Role!="link" || !newDocument || before.Scene.Any(Matches) ||
                 Scene.Count(Matches)!=1) return null;
             return rows.SingleOrDefault(Matches);
@@ -106,7 +115,7 @@ namespace ArcaneDesktop
 
     internal sealed class GoalResult
     {
-        internal string Message,Evidence,Confirmation;
+        internal string Message,Evidence,EvidenceRole,Confirmation;
         internal NavigationPlan Review;
         internal IReadOnlyList<ObservedControl> Scene;
         internal int Actions,Calls;
@@ -131,6 +140,7 @@ namespace ArcaneDesktop
         CancellationTokenSource planning;
         NavigationPlan held;
         ActivationEffect effect;
+        internal ActivationEffect LastClick {get; private set;}
         string[] clicks;
         int clickIndex;
         ArcaneServer connection;
@@ -194,10 +204,11 @@ namespace ArcaneDesktop
             return lines[0];
         }
 
-        GoalResult End(string message,string evidence=null,NavigationPlan review=null,string confirmation=null)
+        GoalResult End(string message,ObservedControl evidence=null,NavigationPlan review=null,string confirmation=null)
         {
             held=review;
-            return new GoalResult {Message=message,Evidence=evidence,Review=review,Scene=view.Scene,Actions=actions,Calls=calls,
+            return new GoalResult {Message=message,Evidence=evidence?.Name,EvidenceRole=evidence?.Role,
+                Review=review,Scene=view.Scene,Actions=actions,Calls=calls,
                 Confirmation=confirmation ?? (evidence==null ? null : "model")};
         }
 
@@ -222,18 +233,23 @@ namespace ArcaneDesktop
                 expected.Steps[0].Target!=plan.Steps[0].Target) clicks=null;
             var before=view;
             var result=await plan.RunAsync(session,verify,token,()=>paused || Expired);
+            LastClick=result.Effect;
             view=new GoalView(result.Scene,session);
             document=session.Document;
             if (result.Completed!=plan.Steps.Count) return End(result.Message);
             effect=result.Effect;
             if (paused || Expired) return End("Goal paused or expired. Check the result.");
             if (effect?.Blocked==true) return End(result.Message);
+            if (effect==null && result.VerifiedEdit==null) return End(result.Message);
+            if (plan.Final && result.VerifiedEdit!=null)
+                return End(result.Message,result.VerifiedEdit,confirmation:"values");
             if (plan.Final && effect?.Proof!=null)
-                return End(effect.Message,effect.Proof.Name,confirmation:"observed");
+                return End(effect.Message,effect.Proof,confirmation:"observed");
             if (session.WindowLayers && plan.Steps.Last().Operation=="activate" &&
-                (view.Waiting || view.Same(before))) return End("Click sent. Check the window before continuing.");
+                (view.Waiting || view.Same(before) && effect?.TextProgress!=true)) return End("Click sent. Check the window before continuing.");
             foreach (var step in plan.Steps)
-                history.Add(step.Receipt);
+                history.Add(step.Receipt+(step.Operation=="activate" && effect?.TextProgress==true ?
+                    ". Visible text changed. Contents withheld." : ""));
             // Reuse only the user's literal next click, never an old row or
             // approval. Only an opened menu or dialog can offer a new review.
             if (clicks!=null && ++clickIndex<clicks.Length && !paused && !Expired &&
@@ -283,6 +299,7 @@ namespace ArcaneDesktop
                 if (session.Origin!=origin || session.Document!=document) return End(boundary);
                 if (calls==0 && !previous.Same(view)) return End("The preview changed. Check the updated labels and start again.");
                 if (view.Labels=="[]") return End("No eligible controls or headings are visible.");
+                if (effect?.Conflict(view.Scene)==true) return End("The target reported a problem. Check the result.");
                 if (paused) return End(pause);
                 if (Expired) return End(limit);
                 string reply;
@@ -321,6 +338,7 @@ namespace ArcaneDesktop
                 view=await Read();
                 if (session.Origin!=origin || session.Document!=document) return End(boundary);
                 if (paused) return End(pause);
+                if (effect?.Conflict(view.Scene)==true) return End("The target reported a problem. Check the result.");
                 if (!previous.Same(view)) {
                     route.Clear();
                     if (++recoveries>2) return End(stalled);
@@ -348,8 +366,8 @@ namespace ArcaneDesktop
                     target=view.Row(int.Parse(match.Groups[1].Value));
                     if (target==null) return End(stalled);
                     if (match.Groups[2].Value=="done") {
-                        if (!view.Supports(target,effect)) return End("Could not confirm the model’s result on this screen.");
-                        return End("Model stopped at visible "+target.Role+" “"+target.Name+"”. Check the result.",target.Name);
+                        if (!view.Supports(target,effect,task)) return End("Could not confirm the model’s result on this screen.");
+                        return End("Model stopped at visible "+target.Role+" “"+target.Name+"”. Check the result.",target);
                     }
                     if (GoalView.NeedsReview(session,target)) {
                         route.Clear();
@@ -432,7 +450,7 @@ namespace ArcaneDesktop
                     }
                     var proof=view.Arrival(previous,target,document!=session.Document);
                     if (proof!=null)
-                        return End("Destination matches visible "+proof.Role+" “"+proof.Name+"”. Check the result.",proof.Name,confirmation:"arrival");
+                        return End("Destination matches visible "+proof.Role+" “"+proof.Name+"”. Check the result.",proof,confirmation:"arrival");
                     action+=". Check the current heading before navigating further.";
                 }
                 document=session.Document;

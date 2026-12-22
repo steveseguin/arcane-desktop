@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -15,7 +16,11 @@ namespace ArcaneDesktop
         static readonly Regex Failure=new Regex(
             @"\b(no|not|never|cannot|unable|unsuccessful|unsaved|unavailable|invalid|denied|refused|rejected|"+
             @"failed|failure|error|errors|problem|cancelled|canceled|expired|timeout|conflict|warning|required|"+
-            @"incomplete|pending|retry|try again|timed out|[a-z]+n['’]t)\b",English);
+            @"incomplete|partial(?:ly)?|none|nothing|retry|try again|timed out|[a-z]+n['’]t)\b",English);
+        static readonly Regex Receipt=new Regex(
+            @"^(?:(.+?) )?(?:successfully )?(saved|applied|updated|submitted|sent|published|deleted)(?: successfully)?[.!]?$",English);
+        static readonly Regex ActionName=new Regex(@"^(save|apply|update|submit|send|publish|delete)(?: (.+))?$",English);
+        static readonly Regex Count=new Regex(@"(?<![\d/])\b(\d+)\s*(?:of|/|out of)\s*(\d+)\b(?!/)",English);
         readonly ObservationSession session;
         readonly ObservedControl target;
         readonly IReadOnlyList<ObservedControl> before;
@@ -25,7 +30,10 @@ namespace ArcaneDesktop
         string destination;
         ObservedControl[] facts=Array.Empty<ObservedControl>();
         internal ObservedControl Proof {get; private set;}
-        internal bool Blocked {get; private set;}=true;
+        internal string Outcome {get; private set;}="unconfirmed";
+        internal bool Blocked => Outcome!="observed" && Outcome!="changed";
+        internal bool TextProgress {get; private set;}
+        internal long CheckMs {get; private set;}
         internal string Message {get; private set;}="Could not confirm a change. Check the target before trying again.";
 
         static string Key(string name) => Regex.Replace(name.Trim(),@"\s+"," ");
@@ -35,8 +43,26 @@ namespace ArcaneDesktop
         static IEnumerable<object> Visible(IEnumerable<ObservedControl> scene) =>
             scene.Where(Relevant).Select(n=>new {n.Role,Name=Key(n.Name).ToUpperInvariant(),n.Checked,n.Selected,
                 n.Disabled,n.Actionable,n.Follow});
+        static IEnumerable<string> Text(IEnumerable<ObservedControl> scene) =>
+            scene.Where(n=>n.Role=="text" && !string.IsNullOrWhiteSpace(n.Name)).Select(n=>Key(n.Name));
         static bool SameLabel(string a,string b) => string.Equals(Key(a),Key(b),StringComparison.OrdinalIgnoreCase);
-        internal static bool Negative(ObservedControl n) => Notice(n) && Failure.IsMatch(n.Name);
+
+        // Quantities in receipts can describe a partial or empty operation.
+        // Do not infer the result from the final verb, even for a model citation.
+        static bool Incomplete(string name)
+        {
+            if (!Regex.IsMatch(name,@"\b(saved|applied|updated|submitted|sent|published|deleted|processed|completed|succeeded|changed|imported|exported|copied|synced|uploaded|delivered)\b",English))
+                return false;
+            if (Regex.IsMatch(name,@"(?:^|[\s:])(?:zero|0)(?:\s|$|[.!]$)",English))
+                return true;
+            foreach (Match match in Count.Matches(name)) {
+                if (!int.TryParse(match.Groups[1].Value,out int a) || !int.TryParse(match.Groups[2].Value,out int b) ||
+                    a==0 || a!=b) return true;
+            }
+            return false;
+        }
+        internal static bool Negative(ObservedControl n) =>
+            (Notice(n) && Failure.IsMatch(n.Name)) || ((Notice(n) || n.Role=="heading") && Incomplete(n.Name));
         bool Fresh(ObservedControl n) => !string.IsNullOrWhiteSpace(n.Name) && !prior.Contains(Key(n.Name));
 
         internal ActivationEffect(ObservationSession session,ObservedControl target)
@@ -50,31 +76,58 @@ namespace ArcaneDesktop
             revision=session.Revision;
         }
 
-        // A generic message like "Ready" or a newly visible heading needs
-        // interpretation. Only skip the final model call for a narrow match.
+        static string Past(string verb)
+        {
+            verb=verb.ToLowerInvariant();
+            return verb=="apply"?"applied":verb=="send"?"sent":verb=="submit"?"submitted":
+                verb.EndsWith("e",StringComparison.Ordinal)?verb+"d":verb+"ed";
+        }
+
+        // Only exact subjects and verbs can skip the final planner call.
         bool MatchesAction(ObservedControl item)
         {
-            if (item.Role=="button" || item.Selected==true) return true;
-            if (item.Role=="status") {
-                // Bind the requested result to a typed output, not to any new
-                // number on the page (e.g. a cart count or an unrelated price).
-                var calculation=Regex.Match(Key(target.Name),@"^(?:calculate|estimate|compute) (price|cost|total|amount|fee|tax|payment)$",English);
-                if (calculation.Success && Regex.IsMatch(Key(item.Name),
-                    @"^(?:[\p{L} -]+ )?(?:"+calculation.Groups[1].Value+@"|total)[: ]+[\p{Sc}]?\d[\d,.]*(?: [A-Z]{3})?$",English)) return true;
-                var preview=Regex.Match(Key(target.Name),@"^preview (.+)$",English);
-                if (preview.Success && Regex.IsMatch(Key(item.Name),
-                    @"^(?:now )?previewing (?:.* )?"+Regex.Escape(preview.Groups[1].Value)+@"[.!]?$",English)) return true;
+            if (Direct(item)) return true;
+            var action=ActionName.Match(Key(target.Name));
+            var result=Receipt.Match(Key(item.Name));
+            return action.Success && result.Success && !Regex.IsMatch(item.Name,@"\d") &&
+                SameLabel(Past(action.Groups[1].Value),result.Groups[2].Value) &&
+                SameLabel(action.Groups[2].Value,result.Groups[1].Value);
+        }
+
+        // A model can interpret a qualified result only if the extra subject
+        // comes from the task. "Other profile saved" is not "Profile saved".
+        bool Consistent(ObservedControl row,string task)
+        {
+            if (Direct(row)) return true;
+            string name=Key(row.Name);
+            bool InTask(string word) => Regex.IsMatch(task,@"\b"+Regex.Escape(word)+@"s?\b",English);
+            var action=ActionName.Match(Key(target.Name));
+            var result=Receipt.Match(name);
+            if (action.Success && result.Success) {
+                if (!SameLabel(Past(action.Groups[1].Value),result.Groups[2].Value)) return false;
+                string subject=action.Groups[2].Value, actual=result.Groups[1].Value;
+                var count=Count.Match(actual);
+                if (count.Success && count.Index==0) {
+                    actual=actual.Substring(count.Length).Trim();
+                    // A service can process all of a smaller batch. Compare
+                    // the stated total with an explicit quantity for this noun.
+                    if (actual!="") {
+                        var requested=Regex.Match(task,@"\b(\d+)\s+(?:selected\s+)?"+Regex.Escape(actual)+@"\b",English);
+                        if (requested.Success && requested.Groups[1].Value!=count.Groups[2].Value) return false;
+                    }
+                }
+                if (actual=="" || SameLabel(subject,actual)) return true;
+                if (subject=="") return actual.Split(' ').All(InTask);
+                if (!actual.EndsWith(" "+subject,StringComparison.OrdinalIgnoreCase)) return false;
+                return actual.Substring(0,actual.Length-subject.Length-1).Split(' ').All(InTask);
             }
-            var action=Regex.Match(Key(target.Name),@"^(save|apply|update|submit|send|publish|delete)(?: (.+))?$",English);
-            if (!action.Success) return false;
-            string verb=action.Groups[1].Value.ToLowerInvariant();
-            string past=verb=="apply"?"applied":verb=="send"?"sent":verb=="submit"?"submitted":
-                verb.EndsWith("e",StringComparison.Ordinal)?verb+"d":verb+"ed";
-            var result=Regex.Match(Key(item.Name),@"^(?:(.+?) )?(?:successfully )?"+past+@"(?: successfully)?[.!]?$",English);
-            if (!result.Success) return false;
-            string subject=action.Groups[2].Value;
-            return subject.Length==0 ? !result.Groups[1].Success :
-                Regex.IsMatch(result.Groups[1].Value,@"(?:^| )"+Regex.Escape(subject)+"$",English);
+            var calculation=Regex.Match(Key(target.Name),@"^(?:calculate|estimate|compute) (.+)$",English);
+            if (calculation.Success && Regex.IsMatch(name,@"\btotal\b",English)) {
+                if (!Regex.IsMatch(calculation.Groups[1].Value,@"\b(price|cost|total|amount)\b",English)) return false;
+                var prefix=Regex.Match(name,@"^(.+?) total\b",English);
+                if (prefix.Success && !prefix.Groups[1].Value.Split(' ').All(InTask)) return false;
+            }
+            return true;
         }
 
         bool Direct(ObservedControl row)
@@ -109,64 +162,106 @@ namespace ArcaneDesktop
                 (Direct(n) || (n.Role=="status" || n.Role=="heading") && Fresh(n))).ToArray();
         }
 
-        bool Conflict(IReadOnlyList<ObservedControl> scene)
+        internal bool Conflict(IReadOnlyList<ObservedControl> scene)
         {
             var notices=scene.Where(n=>Notice(n) && Fresh(n)).ToArray();
             return notices.Length>1 || notices.Any(n=>n.Role=="alert" || Negative(n) ||
                 !NavigationChoices.ShareLabel(n.Name) || n.Disabled) ||
-                scene.Any(n=>n.Role=="heading" && Fresh(n) && Failure.IsMatch(n.Name));
+                scene.Any(n=>n.Role=="heading" && Fresh(n) && (Failure.IsMatch(n.Name) || Negative(n)));
         }
 
         // Check the cited row again if planning or reading the other app has
         // intervened. A stale notification cannot justify a later "done".
-        internal bool Supports(ObservedControl row,IReadOnlyList<ObservedControl> scene) =>
+        internal bool Supports(ObservedControl row,IReadOnlyList<ObservedControl> scene,string task) =>
             !Blocked && row!=null && destination==session.Document && origin==session.Origin &&
             !NavigationChoices.Busy(scene) && !Conflict(scene) &&
-            facts.Any(n=>n.SameObservation(row)) && Candidates(scene).Any(n=>n.SameObservation(row));
+            facts.Any(n=>n.SameObservation(row)) && Candidates(scene).Any(n=>n.SameObservation(row)) && Consistent(row,task);
+
+        // Keep polling a quiet screen briefly. A disabled control or a busy
+        // indicator warrants a longer wait. New messages can be optimistic,
+        // so require the same result to survive a second observation.
+        const int QuietMs=1400, BusyMs=4000, MessageMs=800;
+        static bool Same(ObservedControl[] left,ObservedControl[] right) =>
+            left!=null && left.Length==right.Length && left.Select((n,i)=>n.SameObservation(right[i])).All(x=>x);
 
         internal async Task CheckAsync(NavigationReport report,Action verify,CancellationToken token,Func<bool> pause)
         {
+            var clock=Stopwatch.StartNew();
+            try { await SettleAsync(report,verify,token,pause,clock); }
+            finally { CheckMs=clock.ElapsedMilliseconds; }
+        }
+
+        async Task SettleAsync(NavigationReport report,Action verify,CancellationToken token,Func<bool> pause,Stopwatch clock)
+        {
             ObservedControl[] pending=null;
-            for (int attempt=0;;attempt++) {
+            var controls=Visible(before).ToArray();
+            var words=Text(before).ToArray();
+            long since=0;
+            int delay=50,budget=QuietMs;
+            for (;;) {
+                token.ThrowIfCancellationRequested();
                 if (pause?.Invoke()==true) return;
                 if (session.Origin!=origin || destination!=null && destination!=session.Document) {
+                    Outcome="scope";
                     Message="The target changed. Check the new screen.";
                     return;
                 }
                 if (document!=session.Document) destination=session.Document;
                 var scene=report.Scene;
                 if (Conflict(scene)) {
+                    Outcome="rejected";
                     Message="The target reported a problem or conflicting messages. Check the result before continuing.";
                     return;
                 }
                 bool opening=session.WindowLayers && (session.Revision==revision || scene.Count==0);
-                bool changed=document!=session.Document || !Visible(before).SequenceEqual(Visible(scene));
-                bool waiting=opening || !changed || scene.Count==0 || NavigationChoices.Busy(scene);
-                var next=waiting?null:Candidates(scene);
-                // Optimistic responses may revert to a failure. Re-read the
-                // same evidence after a quiet interval, including its identity.
-                if (next!=null && (next.Length==0 || pending!=null && next.Length==pending.Length &&
-                    next.Select((n,i)=>n.SameObservation(pending[i])).All(same=>same))) {
-                    facts=next;
-                    destination=session.Document;
-                    Blocked=false;
-                    var matches=facts.Where(MatchesAction).Take(2).ToList();
-                    if (matches.Count==1) Proof=matches[0];
-                    var item=Proof ?? (facts.Length==1 ? facts[0] : null);
-                    Message=item==null ? "Controls changed. Check the result." :
-                        item.Selected==true ? "Selected “"+item.Name+"”." :
-                        "Target shows "+item.Role+" “"+item.Name+"”. Check the result.";
-                    return;
+                bool changed=document!=session.Document || !controls.SequenceEqual(Visible(scene));
+                bool textOnly=!changed && !words.SequenceEqual(Text(scene),StringComparer.OrdinalIgnoreCase);
+                bool busy=NavigationChoices.Busy(scene);
+                bool disabled=scene.Any(n=>n.Id==target.Id && n.Role==target.Role && n.Disabled);
+                if (busy || disabled) budget=BusyMs;
+                var next=Candidates(scene);
+                bool waiting=opening || scene.Count==0 || busy || !(changed || textOnly) ||
+                    (disabled && next.Length==0 && document==session.Document);
+                long now=clock.ElapsedMilliseconds;
+                int wait;
+                if (waiting) {
+                    pending=null;
+                    if (now>=budget) return;
+                    wait=(int)Math.Min(delay,budget-now);
+                    delay=Math.Min(delay*2,350);
+                } else {
+                    bool same=Same(pending,next);
+                    if (!same) since=now;
+                    // A populated UIA layer is already a navigation boundary.
+                    // Ordinary text changes can advance a wizard, never prove success.
+                    bool layer=session.WindowLayers && session.Revision!=revision && next.Length==0 && !textOnly;
+                    int quiet=next.Length==0 ? 150 :
+                        next.All(n=>n.Selected==true && Direct(n)) ? 60 : MessageMs;
+                    if (layer || same && now-since>=quiet) {
+                        facts=next;
+                        destination=session.Document;
+                        TextProgress=textOnly;
+                        var matches=facts.Where(MatchesAction).Take(2).ToList();
+                        if (matches.Count==1) Proof=matches[0];
+                        Outcome=Proof!=null?"observed":"changed";
+                        var item=Proof ?? (facts.Length==1 ? facts[0] : null);
+                        Message=textOnly ? "Visible text changed. Check the result." :
+                            item==null ? "Controls changed. Check the result." :
+                            item.Selected==true ? "Selected “"+item.Name+"”." :
+                            "Target shows "+item.Role+" “"+item.Name+"”. Check the result.";
+                        return;
+                    }
+                    if (now>=BusyMs+MessageMs) return;
+                    pending=next;
+                    wait=(int)Math.Min(quiet-(now-since),250);
                 }
-                if (attempt>=4 || !session.Browser && !session.WindowLayers && !changed && attempt>=2) return;
-                pending=next;
-                await Task.Delay(waiting ? 60<<attempt : 250,token);
+                await Task.Delay(wait,token);
+                if (pause?.Invoke()==true) return;
                 verify();
                 report.Scene=await session.SceneAsync(token);
                 token.ThrowIfCancellationRequested();
                 verify();
             }
         }
-
     }
 }

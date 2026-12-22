@@ -55,7 +55,7 @@ namespace ArcaneDesktop
             !UnsafeText.IsMatch(text) && !Private.IsMatch(text);
         internal static bool ShareLabel(string text) => text?.Length<=140 && ValidTask(text);
         internal static bool Busy(IReadOnlyList<ObservedControl> scene) =>
-            scene.Any(n=>n.Role=="status" && Regex.IsMatch(n.Name,@"^\s*(Saving|Loading|Working|Processing|Submitting|Please wait)\b",
+            scene.Any(n=>n.Role=="status" && Regex.IsMatch(n.Name,@"^\s*(Saving|Loading|Working|Processing|Submitting|Pending|Please wait)\b",
                 RegexOptions.IgnoreCase|RegexOptions.CultureInvariant));
         internal static bool Candidate(ObservedControl row) =>
             row.Actionable && !row.Disabled && ShareLabel(row.Name) &&
@@ -131,14 +131,18 @@ namespace ArcaneDesktop
                 return Scroll(response.Trim('\n','\r').Substring(2));
             var steps=new List<NavigationStep>();
             bool final=false;
-            foreach (var line in response.Replace("\r\n","\n").Trim('\n').Split('\n')) {
+            string body=response.Replace("\r\n","\n").Trim('\n');
+            bool editsOnly=goal && body.EndsWith("\nfinish",StringComparison.Ordinal);
+            if (editsOnly) body=body.Substring(0,body.Length-7);
+            foreach (var line in body.Split('\n')) {
                 var m=Regex.Match(line,@"\A([1-9][0-9]{0,2}) (activate|finish|fill|on|off)(?: (.+))?\z");
                 if (!m.Success || !int.TryParse(m.Groups[1].Value,out int index) || index>Items.Count) return null;
                 final=m.Groups[2].Value=="finish";
                 if (final && !goal) return null;
                 steps.Add(Build(Items[index-1],final?"activate":m.Groups[2].Value,m.Groups[3].Success?m.Groups[3].Value:null,request));
             }
-            return Plan(steps,final);
+            if (editsOnly && steps.Any(s=>s?.Operation=="activate")) return null;
+            return Plan(steps,final || editsOnly);
         }
 
         NavigationPlan Scroll(string direction) => scrollScene==null ? null :
@@ -207,6 +211,7 @@ namespace ArcaneDesktop
         internal string Message;
         internal IReadOnlyList<ObservedControl> Scene;
         internal ActivationEffect Effect;
+        internal ObservedControl VerifiedEdit;
     }
 
     internal sealed class NavigationPlan
@@ -277,6 +282,14 @@ namespace ArcaneDesktop
                 }
                 confirmed.Add(after);
                 report.Completed++;
+            }
+            if (report.Completed==Steps.Count && confirmed.Count==Steps.Count) {
+                // Cylon checked each value in its own provider. A later input
+                // can remove a field or undo an earlier checkbox change.
+                if (confirmed.All(n=>report.Scene.Any(row=>row.SameObservation(n))) &&
+                    !NavigationChoices.Busy(report.Scene) && !report.Scene.Any(n=>n.Role=="alert" || ActivationEffect.Negative(n)))
+                    report.VerifiedEdit=confirmed.Last();
+                else outcome="Values were entered. Check the updated controls before continuing.";
             }
             report.Message=report.Completed+" of "+Steps.Count+" steps · "+(outcome ?? "Values verified.");
             return report;

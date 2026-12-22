@@ -39,6 +39,7 @@ internal static class ControlPairTests
             if (op=="hello") return Reply(new {kind=web?"browser":"window",version=4,
                 operations=new[]{"scene","read","apply","activate","suggest","scroll","follow"}});
             if (op=="scene") {
+                if (web && Mode=="finish reverted" && Inputs>0) PostReads++;
                 if (web && Follows>0 && Mode.StartsWith("new loading")) {
                     PostReads++;
                     if (PostReads==1) return Reply(new {origin=Origin,document=Document,revision=0,
@@ -63,7 +64,7 @@ internal static class ControlPairTests
                     new {id=9,role="heading",name=Follows>0 && Mode=="new ambiguous"?"Pink Lake":"Index"}
                 }});
                 if (Mode.StartsWith("finish") && Inputs>0) {
-                    string status=Mode=="finish reverted" && ++PostReads>2 ? "Update failed":"Profile saved";
+                    string status=Mode=="finish reverted" && PostReads>0 ? "Update failed":"Profile saved";
                     return Reply(new {origin="",document="doc",revision=Revision,nodes=new object[]{
                         new {id=5,role="button",name="Save profile"},new {id=8,role="status",name=status}
                     }});

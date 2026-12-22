@@ -56,9 +56,11 @@ Automatic links go directly to a visible destination. Query strings, downloads, 
 
 Buttons, edits, checkbox changes and other clicks pause for a separate review. **Run once** ends the goal after the reviewed steps. **Run and resume goal** checks the result and continues within the original limits. **Pause** cancels a pending model request and leaves the target open. A move already in progress can finish. Check the screen before starting again.
 
-After a reviewed click, Desktop compares the updated controls with the screen immediately before that click. It checks a new result twice so it can catch a brief success message followed by an error. If the planner marked the click as final, a matching selection, Undo button or result message can end the goal without another model request. For example, after **Save profile**, Desktop can show “Profile saved”. This tells you what the app displayed. A later server error or rollback can still occur.
+After a reviewed click, Desktop compares the screen with what it saw immediately before that click. It waits longer when the target is busy or the button is disabled. It watches a new message for about 0.8 seconds to catch a quick reversal. A matching selection, a change to Undo on the same button, or a message such as “Profile saved” after **Save profile** can finish a goal without another model call. A later error or rollback can still occur.
 
-If nothing visibly changes or Desktop detects an error, it stops and asks you to check. Look in the target app before retrying. Automatic message matching recognizes a limited set of English phrases. For two-app goals Desktop also reads both targets again before reporting the final change.
+For a single app, a goal that ends with changing fields or checkboxes can finish after Cylon checks the edits. This verifies the input. A separate Save or Submit still requires review. A change in ordinary page text can help Desktop continue a sequence without sharing that text with the single-app planner. It cannot prove that the task succeeded.
+
+If nothing visibly changes or Desktop detects an error, it stops and asks you to check. It also checks for conflicting messages, partial counts and unrelated results. Automatic matching recognizes a limited set of English phrases. For two-app goals Desktop reads both targets again before reporting the final change. Check the target before retrying, especially if the app hides the result.
 
 Each goal allows up to six automatic moves, eight model calls and 90 seconds including review time. These limits reset only when you approve a new goal. **Stop** or Esc ends the session and closes the temporary browser.
 

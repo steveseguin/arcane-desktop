@@ -2,6 +2,36 @@
 
 Arcane Desktop and Cylon ran the same 30 goals on Windows on December 21, 2026. The requests were new for this evaluation. The existing Cylon fixtures and some utility workflows were familiar. After the baseline, these tasks became a development set. The results describe this machine, this model endpoint and these tasks.
 
+## How often can Desktop confirm the result?
+
+On December 22, 2026 the final build reached the expected state on all 34 tasks in the stricter evaluation. **26 passed**. Desktop confirmed 19 successes and withheld success on all seven deliberate failures. Eight Windows tasks reached the right state but lacked a confirmation. No run below produced a success claim contradicted by its grader. Each run includes stalls and unsuccessful attempts.
+
+Two checks answer different questions. The independent grader inspects the resulting state and events, including state unavailable to Desktop. Desktop must decide when it has enough evidence to finish. In the two offline web suites the grader also checks the role and exact label Desktop cited for a success. It receives the citation only after the trial stops. The recorded results include the role and verdict, never the label. Windows and live sites check the task outcome independently without checking the exact citation.
+
+| Run | New offline apps | Earlier offline apps | Live routes | Windows | Expected states | Passes | Model calls | Median task time |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| First check | [8/8](control-runs/verification/first-outcomes.jsonl) | [8/8](control-runs/verification/first-fresh.jsonl) | [3/4](control-runs/verification/first-routes.jsonl) | [4/14](control-runs/verification/first-windows.jsonl) | 34/34 | 23/34 | 59 | 3.374 s |
+| Trial, default reasoning | [7/8](control-runs/verification/trial-outcomes.jsonl) | [8/8](control-runs/verification/trial-fresh.jsonl) | [4/4](control-runs/verification/trial-routes.jsonl) | [6/14](control-runs/verification/trial-windows.jsonl) | 34/34 | 25/34 | 54 | 3.102 s |
+| Same build, low reasoning | [8/8](control-runs/verification/trial-low-outcomes.jsonl) | [7/8](control-runs/verification/trial-low-fresh.jsonl) | [4/4](control-runs/verification/trial-low-routes.jsonl) | [6/14](control-runs/verification/trial-low-windows.jsonl) | 33/34 | 25/34 | 53 | 2.962 s |
+| Final, default reasoning | [8/8](control-runs/verification/final-outcomes.jsonl) | [8/8](control-runs/verification/final-fresh.jsonl) | [4/4](control-runs/verification/final-routes.jsonl) | [6/14](control-runs/verification/final-windows.jsonl) | 34/34 | 26/34 | 55 | 3.252 s |
+
+The [eight new apps](https://github.com/steveseguin/cylon/blob/238c0949a65c48f1490e2413445b25232c63c914/benchmarks/desktop_outcomes.py) were written independently and held back until the first test build was frozen. Only that first run was blind to these cases. It confirmed four successes. It caught a delayed rollback, a partial update and an empty update. It stalled safely when a different theatre reported saving its schedule. The first run also reached the right GNU Make section without confirming it. Desktop can now recognize a numbered subsection when the previous page showed the parent number and the destination heading uniquely matches the link.
+
+The Windows group always resumes after approval. The first build confirmed four tasks. Cylon’s verified field and checkbox results added two confirmations for the archive and installer drafts. A final edit can finish a single-app goal when the planner explicitly marks the edits as sufficient and those controls still match. The remaining eight Windows cases include three test windows whose buttons have no visible result, restricted views of installed utilities and a category selection the planner could not confirm.
+
+**Time and model settings.** Timing starts after setup, includes simulated approvals and excludes human review time. The final 34 tasks spent 79.877 of 117.156 seconds waiting for 55 model replies. Each reply includes request time through validation and available token counts. Each reviewed click records time spent checking its effect after the first observation. The comparison used one run per setting on the same build with overlapping local work. Lower reasoning missed Character Map and stalled after getting a rental quote. Default reasoning stalled on a library return. These samples cannot establish a reliable speed advantage. The app keeps the normal setting. A [four-route check of the test-only low setting](control-runs/verification/final-low-routes.jsonl) passed on the final build.
+
+The [original 30 tasks](control-runs/verification/final-standard.jsonl) scored 29/30 on the final build. All 30 reached the expected state. Luna stalled on the correct SQLite window functions page. This suite accepts **Run once** for 17 reviewed outcomes. An independent state check can pass even when Desktop has no confirmation. The two evaluations overlap on 14 Windows tasks.
+
+**Reproduce the checks.** Follow [Run it again](#run-it-again) with Cylon `238c094` or a compatible newer worker. Append `outcomes`, `fresh`, `routes` or `windows` after the output path. Omit the group for the original 30. Add `--low` last for the optional live comparison. The test client applies that change only to GPT-6 Luna planning requests. Use a new filename each time.
+
+```powershell
+$env:OPENAI_API_KEY | .\build\Smoke.exe --control-bench-luna $pack $python $worker build\outcomes.jsonl outcomes
+& $python tests\control_report.py docs\control-runs\verification\first-outcomes.jsonl build\outcomes.jsonl
+```
+
+The local runs used the focused Desktop runner with the packaged v4 menu observer. The first runner’s SHA256 was `e3ce61c5977a7e714beb22b11cc7303b6810de414ff3fad4318fe7daa9fd5ceb`. The trial runner’s was `ab44dc30ae36834db678736bc1f61bab4ab97c10e623455fa96ddbc811572826` and the final runner’s was `e5eebfbd1a2c89d079685082cfc21f65bfe9d0004e95f32b73466a051651a3f6`. All three ran the same benchmark entry point as Smoke. Later offline test additions did not change the final product code.
+
 ## Checking results after approval
 
 On December 22, 2026 we added [eight offline web apps](https://github.com/steveseguin/cylon/blob/19dd35a92f8412e0b3607c6bd2845d88cadf3bd4/benchmarks/desktop_fresh.py) and [four live documentation routes](https://github.com/steveseguin/cylon/blob/19dd35a92f8412e0b3607c6bd2845d88cadf3bd4/benchmarks/desktop_routes.py). These tasks were new at baseline. Subsequent changes were developed against them. All complete runs are below. They use GPT-6 Luna with the same goals and independent checks. Timing includes failures and excludes human review time.
@@ -21,7 +51,7 @@ The planner can mark a click as final. That click still needs the usual review. 
 
 On the public sites the original planner bypassed an intermediate page on curl and left the right Matplotlib page when the navigation menu obscured its heading. The updated planner is told to respect intermediate stops. Desktop can use one of its six moves to scroll below a repeated menu and look for the destination. A separate diagnostic replay of the price calculation, search and Matplotlib tasks helped identify the hidden field values and an extra toolbar button. The replay is excluded from the table. Site layout, model choices, network response times and concurrent local work vary.
 
-**Reproduce the extra runs.** Use the setup in [Run it again](#run-it-again) and the Cylon checkout at `19dd35a`. The published records used the same focused Desktop runner as the original evaluation. Run each group separately with a new filename. Omit `-luna` and the key input for preflight. The report compares complete files from the same group.
+**Reproduce the extra runs.** Use the setup in [Run it again](#run-it-again) and Cylon `238c094` for the current Desktop runner. The earlier builds used Cylon `19dd35a`. The published records used the same focused Desktop runner as the original evaluation. Run each group separately with a new filename. Omit `-luna` and the key input for preflight. The report compares complete files from the same group.
 
 ```powershell
 $env:OPENAI_API_KEY | .\build\Smoke.exe --control-bench-luna $pack $python $worker build\apps.jsonl fresh

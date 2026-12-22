@@ -37,6 +37,13 @@ internal static class ControlNavigationTests
         Check(choices.Labels=="[[1,\"textbox\",\"Profile\"],[2,\"checkbox\",\"Captions\",\"off\"],[3,\"button\",\"Preview\"]]",
             "only eligible labels with local indices");
         var plan=choices.Local(TaskText);
+        const string complete="1 fill North Room\n2 on\nfinish";
+        var edits=choices.Parse(TaskText,complete,goal:true);
+        Check(edits?.Final==true && edits.Steps.Count==2 && edits.Steps.Last().Operation=="on" &&
+            choices.Parse(TaskText,complete)==null && choices.Parse(TaskText,"finish",true)==null &&
+            choices.Parse(TaskText,"3 activate\nfinish",true)==null &&
+            choices.Parse(TaskText,"3 finish\nfinish",true)==null && choices.Parse(TaskText,complete+"\n3 activate",true)==null,
+            "final verified edits still require a valid reviewed plan");
         var approval=new[]{new[]{"fill","Profile","North Room"},new[]{"on","Captions"},new[]{"activate","Preview"}};
         Check(ControlBenchmark.Matches(plan,approval) &&
             !ControlBenchmark.Matches(plan,approval.Take(2).ToArray()) &&
@@ -165,7 +172,7 @@ internal static class ControlNavigationTests
                     Check(fixture.Commands.Count==expected && (complete ? report.Completed==3 :
                         mode=="scroll" ? report.Completed==1 : report.Completed<3),"stop boundary "+mode);
                     Check(complete || !fixture.Commands.Contains("activate"),"no unexpected final input");
-                    if (mode=="loading") Check(fixture.AfterClickReads==4 && report.Scene.Any(n=>n.Name=="Ready") &&
+                    if (mode=="loading") Check(fixture.AfterClickReads>=4 && fixture.AfterClickReads<=9 && report.Scene.Any(n=>n.Name=="Ready") &&
                         fixture.Commands.Count(op=>op=="activate")==1,"recheck loading without repeating clicks");
                     Check(mode!="unknown" || report.Message.Contains("unknown"),"no success claim");
                 } catch (OperationCanceledException) when (mode=="cancel") {

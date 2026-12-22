@@ -145,6 +145,7 @@ namespace ArcaneDesktop
             if (lines.Length>6 || (reply[0]!='A' && reply[0]!='B') ||
                 lines.Any(s=>s.Length<2 || s[0]!=reply[0])) return null;
             var target=scene.At(reply.Substring(0,1));
+            if (lines.Any(s=>s.Substring(1)=="finish")) return null;
             var plan=target.View.Choices.Parse(task,string.Join("\n",lines.Select(s=>s.Substring(1))),goal:true);
             if (plan==null || plan.Steps.Any(s=>s.ScrollScene!=null)) return null;
             summary=target.Side+" · "+plan.Summary;
@@ -205,12 +206,14 @@ namespace ArcaneDesktop
             effectSide=ReviewSide;
             if (Expired) return End(Limit);
             if (effect?.Blocked==true) return End(outcome.Message);
+            if (effect==null && outcome.VerifiedEdit==null) return End(outcome.Message);
+            if (effect?.Conflict(updated.View.Scene)==true) return End(Changed);
             if (current.Final && effect?.Proof!=null) {
-                if (!effect.Supports(effect.Proof,updated.View.Scene)) return End(Changed);
+                if (!effect.Supports(effect.Proof,updated.View.Scene,task)) return End(Changed);
                 return End(ReviewSide+" · "+effect.Message,effect.Proof.Name);
             }
             if (target.Session.WindowLayers && current.Steps.Last().Operation=="activate" &&
-                (updated.View.Waiting || target.View.Same(updated.View)))
+                (updated.View.Waiting || target.View.Same(updated.View) && effect?.TextProgress!=true))
                 return End("Click sent. Check both apps before continuing.");
             bool copy=Regex.IsMatch(heldReply,@"\A[AB][0-9]+ copy ");
             foreach (var step in current.Steps)
@@ -253,6 +256,7 @@ namespace ArcaneDesktop
                 if (Expired) return End(Limit);
                 if (before.A.Document!=Scene.A.Document || before.A.Origin!=Scene.A.Origin ||
                     before.B.Document!=Scene.B.Document) return End(Changed);
+                if (effect?.Conflict(Scene.At(effectSide).View.Scene)==true) return End(Changed);
                 if (!before.Same(Scene)) {
                     if (++changes>2) return End(Changed);
                     history.Add("Screen changed. Previous answer discarded.");
@@ -275,7 +279,7 @@ namespace ArcaneDesktop
                 var row=scroll ? null : target.View.Row(int.Parse(move.Groups[2].Value));
                 string op=scroll ? reply.Substring(3) : move.Groups[3].Value;
                 if (op=="done")
-                    return (effect==null || target.Side==effectSide) && target.View.Supports(row,effect) ?
+                    return (effect==null || target.Side==effectSide) && target.View.Supports(row,effect,task) ?
                         End(target.Side+" shows “"+row.Name+"”. Check the result.",row.Name) : End(Stalled);
                 if (!transfer.Success && GoalView.NeedsReview(target.Session,row))
                     return Hold(target.Side+move.Groups[2].Value+" activate");

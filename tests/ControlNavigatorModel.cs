@@ -60,16 +60,22 @@ internal static class ControlNavigatorModel
 
     static async Task Request(bool hosted)
     {
-        var handler=new Handler { Reply=Reply(Answer().Insert(1,"\n  \"id\": \"fixture: \\\"quoted\\\" \\\\path\", ")) };
+        string usage=hosted?"\"usage\":{\"prompt_tokens\":45,\"completion_tokens\":11,\"completion_tokens_details\":{\"reasoning_tokens\":7}},":"";
+        var handler=new Handler { Reply=Reply(Answer().Insert(1,usage+"\n  \"id\": \"fixture: \\\"quoted\\\" \\\\path\", ")) };
         string url=hosted ? "https://api.openai.com" : "http://127.0.0.1:8099/proxy";
         using (var server=new ArcaneServer(url+"/v1",handler,compatible:true) {
             Model=hosted ? "gpt-6-luna" : "fixture",Session="private history",CanResume=true,
             Restored=19,Status="prior generation"
         }) {
             server.Caps.PromptTokens=91;
+            bool metered=false;
+            server.ControlUsage=(ms,input,output,reasoning)=>metered=ms>=0 && (hosted ?
+                input==45 && output==11 && reasoning==7 : input==null && output==null && reasoning==null);
             var result=await server.PlanControlsAsync(Goal,Rows,CancellationToken.None);
+            Check(metered,"optional timing and token counts");
             Check(handler.Calls==1 && handler.Path=="POST "+url+"/v1/chat/completions" && result==Plan,"route");
             var body=Json.Map(Json.Read(handler.Body));
+            Check(!body.ContainsKey("reasoning_effort"),"keep the planner's normal reasoning setting");
             Check(Equals(body["model"],server.Model) && Equals(body["stream"],false) &&
                 body[hosted ? "max_completion_tokens" : "max_tokens"] is int limit && limit>0 &&
                 !body.ContainsKey(hosted ? "max_tokens" : "max_completion_tokens"),"limits");
