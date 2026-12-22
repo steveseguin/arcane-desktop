@@ -78,6 +78,34 @@ async function pair() {
 async function run() {
     {
         const [desk, host] = await pair();
+        const task = { text: 'Summarize the selected notes.', localProject: 'a'.repeat(32), localRequest: 'b'.repeat(32) };
+        await desk.run('send', { ...task, localProject: '../folder' });
+        assert.equal(desk.view.applied, false);
+        assert.equal(desk.view.jobs.length, 0);
+        await assert.rejects(desk.run('send', task, 'saved'), /power loss/);
+        await desk.run('send', task);
+        assert.equal(desk.view.applied, false);
+        assert.equal(desk.view.jobs.length, 1);
+        const { job } = desk.job;
+        assert.notEqual(desk.job.project, task.localProject);
+        assert(!JSON.stringify(desk.state.jobs[0].spec).includes(task.localProject));
+        desk.deliver(host);
+        await host.run();
+        assert.equal(host.job.prompt, task.text);
+        assert(!host.journal.includes(task.localProject) && !host.journal.includes(task.localRequest));
+        await host.run('accept', host.job);
+        await host.run('finish', { ...host.job, text: 'Only the summary.' });
+        host.deliver(desk);
+        await desk.run();
+        await desk.run();
+        assert.equal(desk.job.job, job);
+        assert.equal(desk.job.localRequest, task.localRequest);
+        assert.equal(desk.job.localProject, task.localProject);
+        assert.equal(desk.job.result, 'Only the summary.');
+        console.log('PASS local project association survives a lost acknowledgement and restart without reaching peers');
+    }
+    {
+        const [desk, host] = await pair();
         await desk.run('send', {text:'Which day?'});
         desk.deliver(host);
         await host.run();

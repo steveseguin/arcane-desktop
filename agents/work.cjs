@@ -368,6 +368,13 @@ class Work {
             p.label = action.label.trim();
             return;
         }
+        // Keep the Desktop destination in the local journal only. Neither the
+        // request specification nor any queued packet needs that identity.
+        const { localProject, localRequest } = action;
+        if ((type === 'send' || type === 'team') && (localProject !== undefined || localRequest !== undefined)) {
+            requireValid(id(localProject) && id(localRequest) &&
+                !this.db.jobs.some(j => j.localRequest === localRequest));
+        }
         if (type === 'team') {
             const r = this.pair(action.reviewer);
             requireValid(r && r !== p && this.ready(r) && !p.incoming && !r.incoming && permits(p, 'team') &&
@@ -377,7 +384,8 @@ class Work {
                 until: Math.min(this.now + day, Math.min(p.created, r.created) + lifetime) };
             for (const link of [p, r]) {
                 const spec = specification(link, this.self, link.b, action.text, this.now, job, project, team);
-                const j = { spec, digest: hash(JSON.stringify(spec)), seq: 0, status: 'waiting', incoming: false };
+                const j = { spec, digest: hash(JSON.stringify(spec)), seq: 0, status: 'waiting', incoming: false,
+                    localProject, localRequest };
                 this.db.jobs.push(j);
                 this.request(j);
             }
@@ -386,7 +394,8 @@ class Work {
         if (type === 'send') {
             requireValid((!p.model || !p.incoming) && text(action.text) && this.db.jobs.length < 64);
             const spec = specification(p, this.self, this.peer(p), action.text, this.now);
-            const j = { spec, digest: hash(JSON.stringify(spec)), seq: 0, status: 'waiting', incoming: false };
+            const j = { spec, digest: hash(JSON.stringify(spec)), seq: 0, status: 'waiting', incoming: false,
+                localProject, localRequest };
             this.db.jobs.push(j);
             return this.request(j);
         }
@@ -432,6 +441,7 @@ class Work {
             warning: this.warning, jobs: this.db.jobs.map(j => ({
                 pair: j.spec.pair, job: j.spec.job, project: j.spec.project, digest: j.digest, seq: j.seq,
                 incoming: j.incoming, prompt: j.spec.prompt, result: j.result, deadline: j.spec.deadline,
+                localProject: j.localProject, localRequest: j.localRequest,
                 role: j.spec.team && (j.spec.team.writer === j.spec.to ? 'writer' : 'reviewer'),
                 partner: j.spec.team && (j.spec.team.writer === j.spec.to ? j.spec.team.reviewer : j.spec.team.writer),
                 draft: j.draft, feedback: j.feedback, reviewerReady: j.reviewerReady,

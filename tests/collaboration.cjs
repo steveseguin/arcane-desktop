@@ -51,8 +51,8 @@ async function exercise(folder, server, calls) {
         send();
         assert.equal(pair(peer).phase,'paired');
     }
-    const team = (reviewer = 'editor') => send({type:'team',pair:pair('pen').id,
-        reviewer:pair(reviewer).id, text:'Describe a penguin.'});
+    const team = (reviewer = 'editor', extra = {}) => send({type:'team',pair:pair('pen').id,
+        reviewer:pair(reviewer).id, text:'Describe a penguin.', ...extra});
     const jobs = () => desk.view([]).jobs.slice(0,2);
     try {
         await pairWith('pen',' both');
@@ -68,13 +68,17 @@ async function exercise(folder, server, calls) {
         assert.notEqual(new Work(original,'desk',hash(room)).view([]).pairs[0].code,
             new Work(changed,'desk',hash(room)).view([]).pairs[0].code);
         console.log('PASS both grants and distinct workers required, capabilities bound to comparison');
-        team();
+        const localGrant = {localProject:'c'.repeat(32),localRequest:'d'.repeat(32)};
+        team('editor',localGrant);
         const pen = workers.pen, editor = workers.editor;
         await pen.tick();
         assert.equal(calls.length,0);
         await editor.tick();
         send();
         assert(jobs().every(j => j.status === 'accepted'));
+        assert(jobs().every(j => j.localProject===localGrant.localProject && j.localRequest===localGrant.localRequest));
+        for (const peer of [pen,editor]) assert(!peer.store.read().journal.includes(localGrant.localProject));
+        assert.throws(()=>team('editor',localGrant));
         // Restart after the draft is committed. A model request alone can
         // still be in flight, in which case recovery may retry that step.
         const savedDraft = () => JSON.parse(pen.store.read().journal).jobs[0]?.draft;
