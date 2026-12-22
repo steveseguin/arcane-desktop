@@ -14,10 +14,13 @@ On December 22, 2026 we repeated the 14 Windows tasks using the existing six [WP
 | [Local planning, repeat](control-runs/native/state-windows-2.jsonl) | 13/14 | 7/14 | 18 | 2.528 s | 870 ms |
 | [Revised instructions, first run](control-runs/native/final-windows-1.jsonl) | 14/14 | 8/14 | 18 | 2.658 s | 894 ms |
 | [Revised instructions, repeat](control-runs/native/final-windows-2.jsonl) | 14/14 | 8/14 | 17 | 2.680 s | 839 ms |
+| [Multi-step checkbox check](control-runs/native/guard-windows.jsonl) | 14/14 | 8/14 | 17 | 2.511 s | 833 ms |
 
 **What changed.** The playback check builds on [Cylon’s transport control logic](https://github.com/steveseguin/cylon/blob/238c0949a65c48f1490e2413445b25232c63c914/cylon/selection.py#L92). Desktop requires the same unique Play, Pause and Stop buttons, including any shared label suffix. Play must become disabled, Stop must become available and Pause must stay available for at least 800 ms. This verifies the visible state. The test uses an empty graph and cannot tell whether media would play.
 
 The planner can also cite a checkbox just verified by Cylon. Desktop checks the control identity, requested state and window layer again. Two runs stalled on Character Map before proposing an edit. The revised instructions explain when a checkbox can reveal hidden options. A separate prompt comparison with synthetic rows tried 15 requests per setting, including repeated prompts. The new prompt proposed the requested checkbox on all seven positive trials and declined all eight ambiguous, already enabled, forbidden or unrelated cases. Those checks did not run actions or count toward the Windows score.
+
+A follow-up test caught a premature completion when the planner cited a verified checkbox after the first sentence of “Reveal the details. Open Reports.” The last Windows run includes a check for additional commands, both when the planner marks the edit as final and when it cites the checkbox later. This safeguard uses a limited set of English phrases.
 
 **What remains unconfirmed.** Three WPF buttons only change internal state. The installed-app tests hide generated identifiers, error explanations and the drop-area instructions from the planner. The independent grader can check these results. Desktop still needs the user to check them. We kept the original evidence boundaries.
 

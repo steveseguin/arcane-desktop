@@ -25,7 +25,7 @@ internal static class ControlEffectTests
     {
         foreach (string mode in new[]{"check","choice","duplicate","busy","new preview","retained","revert","replaced",
             "late alert","wrong layer","multi","all","old check","transport","rollback","status bar","play click",
-            "play intermediate","offline","loading clears","no receipt"}) {
+            "play intermediate","offline","loading clears","no receipt","two sentences","early finish","preserve"}) {
             int sent=0,reads=0,after=0;
             bool play=mode=="transport" || mode=="rollback" || mode.StartsWith("play ");
             bool button=mode=="status bar" || mode=="no receipt";
@@ -35,7 +35,7 @@ internal static class ControlEffectTests
             var elapsed=new Stopwatch();
             string label=play?"Play preview":choice?"North":"Show details";
             var handler=new Planner {First=mode=="old check"?"1 done":mode=="play intermediate"?"1 activate":
-                play || button?"1 finish":"1 on",
+                play || button?"1 finish":mode=="early finish"?"1 on\nfinish":"1 on",
                 Second=button || mode=="play intermediate"?"none":"1 done"};
             Task<string> Exchange(string line,CancellationToken cancel)
             {
@@ -91,6 +91,8 @@ internal static class ControlEffectTests
                     await session.StartGuideAsync(token);
                     var scene=await session.SceneAsync(token);
                     string request=choice?"Choose North":mode=="play click"?"Click Play preview":mode=="no receipt"?"Click Save settings":
+                        mode=="two sentences" || mode=="early finish"?"Reveal the details. Open Reports":
+                        mode=="preserve"?"Reveal the details. Leave the selection alone.":
                         mode=="all"?"Enable all options":play?"Start playback of the preview":
                         mode=="status bar"?"Save settings":mode=="multi"?"Show the details then save":
                         local || skip && mode!="old check"?"Turn on Show details":"Reveal the details";
@@ -103,7 +105,7 @@ internal static class ControlEffectTests
                     }
                     Check(result.Review!=null && handler.Calls==(local?0:1),"review before action "+mode);
                     result=await goal.RunReviewedAsync(result.Review,()=>{},_=>{},token);
-                    bool success=local && mode!="no receipt" || mode=="retained" || mode=="transport";
+                    bool success=local && mode!="no receipt" || mode=="retained" || mode=="preserve" || mode=="transport";
                     Check(sent==1 && result.Review==null && (result.Evidence!=null)==success,"state "+mode);
                     if (local) Check(handler.Calls==0,"local command used model");
                     if (mode=="status bar") Check(handler.Calls==2 && !handler.LastRequest.Contains("Hidden result"),

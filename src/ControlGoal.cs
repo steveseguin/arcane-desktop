@@ -246,12 +246,14 @@ namespace ArcaneDesktop
             if (effect?.Blocked==true) return End(result.Message);
             if (effect==null && result.VerifiedEdit==null) return End(result.Message);
             if (result.VerifiedEdit!=null && layer!=session.Layer) return End("The window changed. Check the edited controls.");
+            if (!session.Browser && calls>0 && plan.Steps.Count==1 && result.VerifiedEdit?.Role=="checkbox") {
+                if (SingleOptionGoal(task)) {
+                    lastToggle=result.VerifiedEdit;
+                    toggleLayer=layer;
+                } else if (plan.Final) return End("The checkbox was verified. Check the remaining steps.");
+            }
             if (plan.Final && result.VerifiedEdit!=null)
                 return End(result.Message,result.VerifiedEdit,confirmation:"values");
-            if (!session.Browser && plan.Steps.Count==1 && result.VerifiedEdit?.Role=="checkbox") {
-                lastToggle=result.VerifiedEdit;
-                toggleLayer=layer;
-            }
             if (plan.Final && effect?.Proof!=null)
                 return End(effect.Message,effect.Proof,confirmation:"observed");
             // A literal local request has no remaining goal to plan. If its
@@ -279,14 +281,22 @@ namespace ArcaneDesktop
             return await Continue(verify,progress,token,justRead:!session.Browser || effect!=null);
         }
 
+        // A checkbox can show its own state, never the completion of another
+        // command. A trailing preservation constraint requests no extra input.
+        static bool SingleOptionGoal(string request)
+        {
+            const RegexOptions english=RegexOptions.IgnoreCase|RegexOptions.CultureInvariant;
+            string goal=Regex.Replace(request.Trim(),@"[.!?]\s+leave (?:the |my )?[\w -]+ alone[.!?]?$","",english);
+            return !Regex.IsMatch(goal,@"[;,&]|[.!?]\s*\S|\b(and|then|also|apply|save|submit|send|click|press|before|after|"+
+                @"both|all|every|each|plus)\b|\s+(open|choose|select|set)\b",english);
+        }
+
         // A model may cite only the immediately preceding, reviewed checkbox.
         // Rebind after planning, even when the new row looks identical.
         bool VerifiedToggle(ObservedControl row) =>
             lastToggle!=null && lastToggle.SameObservation(row) && session.Layer==toggleLayer &&
             view.Choices.Match(lastToggle)!=null && !view.Waiting &&
-            !view.Scene.Any(n=>n.Role=="alert" || ActivationEffect.Negative(n)) &&
-            !Regex.IsMatch(task,@"[;,&]|\b(and|then|also|apply|save|submit|send|click|press|before|after|both|all|every|each|plus)\b",
-                RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+            !view.Scene.Any(n=>n.Role=="alert" || ActivationEffect.Negative(n));
 
         async Task<GoalResult> Continue(Action verify,Action<string> progress,CancellationToken token,
             bool justRead=false)
