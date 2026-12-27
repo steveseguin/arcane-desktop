@@ -62,7 +62,7 @@ namespace ArcaneDesktop
             internal long Length;
             internal bool Warning;
             internal readonly Catalog Match;
-            internal Local(string path, string edition)
+            internal Local(string path, EngineProfile edition)
             {
                 Path = path;
                 Detail = Gguf.Inspect(path, edition, out Warning);

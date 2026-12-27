@@ -197,9 +197,9 @@ internal static partial class Smoke
             writer.Write(6);
             writer.Write(0UL);
         }
-        string problem = Gguf.Inspect(file, Preferences.LegacyLpg, out bool warn);
+        string problem = Gguf.Inspect(file, new EngineProfile(Preferences.LegacyLpg), out bool warn);
         Check(warn && problem.Contains("Q5_0"), "identify mixed Q5_0 embeddings before launching a worker");
-        Check(Gguf.Inspect(file,"xe-lpg",out warn)=="qwen2" && !warn,"new Xe-LPG handles Q5_0 embeddings");
+        Check(Gguf.Inspect(file,new EngineProfile("xe-lpg"),out warn)=="qwen2" && !warn,"new Xe-LPG handles Q5_0 embeddings");
     }
 
     static async Task CheckDownloads()
@@ -229,7 +229,7 @@ internal static partial class Smoke
                 throw new Exception("Replaced existing model");
             } catch (IOException) { }
             Check(File.ReadAllText(path) == "existing", "preserve existing files");
-            Gguf.Inspect(path, "xe-lpg", out bool warn);
+            Gguf.Inspect(path, new EngineProfile("xe-lpg"), out bool warn);
             Check(warn && Gguf.Find(new[] {dir, dir}).Single() == path, "bounded scan, deduplication and incomplete GGUF warning");
             CheckHeader(path);
         } finally {
@@ -257,21 +257,61 @@ internal static partial class Smoke
         var dir = Directory.CreateDirectory(Path.GetFullPath("build/check-" + Guid.NewGuid())).FullName;
         var file = Path.Combine(dir,"settings.chats");
         var model = Path.Combine(dir,"Gemma4-12B-Q8_0.gguf");
-        string Match(string edition = null) => Gguf.ProjectorFor(model,edition,"gemma4");
+        string Match(string edition = null) => Gguf.ProjectorFor(model,new EngineProfile(edition),"gemma4");
         var exact = Path.Combine(dir,"mmproj-Gemma4-12B-Q8_0.gguf");
         var f16 = Path.Combine(dir,"mmproj-Gemma4-12B-F16.gguf");
         var other = Path.Combine(dir,"mmproj-Gemma4-12B-Q4_K_M.gguf");
         try {
             File.WriteAllBytes(f16,new byte[24]);
-            Check(Match() == f16 && Match("xe-lpg") == "" && Gguf.ProjectorFor(model,null,"qwen2") == "",
+            Check(Match() == f16 && Match("xe-lpg") == "" && Gguf.ProjectorFor(model,default,"qwen2") == "",
                 "pair unique model-matched projector only on compatible engines");
-            Check(Gguf.ProjectorFor(model,"xe-lpg","lfm2")==f16 &&
-                Gguf.ProjectorFor(model,Preferences.LegacyLpg,"lfm2")=="","LFM2-VL projectors require newer Xe-LPG");
+            Check(Gguf.ProjectorFor(model,new EngineProfile("xe-lpg"),"lfm2")==f16 &&
+                Gguf.ProjectorFor(model,new EngineProfile(Preferences.LegacyLpg),"lfm2")=="","LFM2-VL projectors require newer Xe-LPG");
             var portable=Path.Combine(dir,"arcane.exe");
             var portableSettings=new Preferences(Path.Combine(dir,"test.txt"),@"Software\ArcaneNoInstallTest") { Engine=portable };
             File.WriteAllBytes(portable,new byte[1]);
             File.WriteAllText(Path.Combine(dir,"arcane-build-provenance.json"),"{\"xe_lpg\":true}");
-            Check(portableSettings.ModelTarget=="xe-lpg","portable build metadata keeps Gemma text-only");
+            var prior = portableSettings.ModelTarget;
+            Check(prior.Edition=="xe-lpg" && !prior.Muse && !prior.AllowsProjector("gemma4"),
+                "older portable build metadata keeps Gemma text-only");
+            File.WriteAllText(Path.Combine(dir,"arcane-build-provenance.json"),
+                Json.Write(new {xe_lpg=true, gemma4uv=true, muse_glimmer=true}));
+            var current = portableSettings.ModelTarget;
+            Check(current.Muse && Gguf.ProjectorFor(model,current,"gemma4")==f16 &&
+                !current.AllowsProjector("muse-glimmer") && !current.AllowsProjector("qwen35"),
+                "new Xe-LPG build selects a matching Gemma projector and allows Muse text");
+            bool AutoGemma(int width, int perLayer) {
+                using (var w = new BinaryWriter(File.Create(model))) {
+                    void Text(string s) { w.Write((ulong)s.Length); w.Write(System.Text.Encoding.ASCII.GetBytes(s)); }
+                    w.Write(0x46554747); w.Write(3); w.Write(1UL); w.Write(3UL);
+                    Text("general.architecture"); w.Write(8); Text("gemma4");
+                    Text("gemma4.embedding_length"); w.Write(4); w.Write(width);
+                    Text("gemma4.embedding_length_per_layer_input"); w.Write(4); w.Write(perLayer);
+                    Text("token_embd.weight"); w.Write(1); w.Write(32UL); w.Write(8); w.Write(0UL);
+                }
+                Check(Gguf.Inspect(model, current, out bool warn, out bool pair)=="gemma4" && !warn,
+                    "dense Gemma remains available for text");
+                return pair;
+            }
+            Check(AutoGemma(3840,0) && !AutoGemma(2560,256) && !AutoGemma(3840,256) && !AutoGemma(2560,0),
+                "only unified 12B auto-pairs on Xe-LPG, including when an E4B projector exists");
+            byte[] Token(string piece) => System.Text.Encoding.UTF8.GetBytes(piece);
+            Check(Worker.GemmaEndToken(new[] {Token("<turn|>"),Token("<eos>")})==1 &&
+                Worker.GemmaEndToken(new[] {Token("<"),Token("eos"),Token(">")})==-1,
+                "E4B uses the exact end marker from the vocabulary when special encoding splits it");
+            string Visible(string family, params string[] pieces) {
+                string text = "";
+                var output = Worker.ChatOutput(family, s => text += s);
+                foreach (var piece in pieces) output(piece);
+                return text;
+            }
+            Check(Visible("gemma4","<|channel>","thought","\n","private","<channel|>","63")=="63" &&
+                Visible("gemma4","63")=="63","Gemma 4 returns only the answer");
+            Check(Visible("muse-glimmer"," to","=self","<|message|>","private","<|eom|>","<|start|>",
+                "assistant"," to=user","<|message|>","63","<|eom|>","<|start|>","assistant"," to")=="63" &&
+                Visible("muse-glimmer","<|message|>","Hello")=="Hello" &&
+                Visible("muse-glimmer"," to=tool","<|message|>","private")=="",
+                "Muse filters hidden channels, incomplete headers and tool calls");
             File.WriteAllBytes(other,new byte[24]);
             Check(Match() == "", "skip ambiguous projector");
             File.WriteAllBytes(exact,new byte[24]);
@@ -341,7 +381,7 @@ internal static partial class Smoke
             Check(prompts == 5 && !File.Exists(file),"closing before history confirmation prevents a prompt or write");
         } finally {
             foreach (string name in new[] {file,f16,other,exact,Path.Combine(dir,"arcane.exe"),
-                Path.Combine(dir,"arcane-build-provenance.json")}) File.Delete(name);
+                Path.Combine(dir,"arcane-build-provenance.json"),model}) File.Delete(name);
             Directory.Delete(dir);
         }
     }
@@ -452,6 +492,10 @@ internal static partial class Smoke
 
     static async Task Run(string[] args)
     {
+        if (args.Length==3 && (args[0]=="--local-chat" || args[0]=="--local-vision")) {
+            await LocalModelCheck(args[1],args[2],args[0]=="--local-vision");
+            return;
+        }
         if (args.Length>0 && args[0]=="--revision-benchmark") {
             await RevisionBenchmark(args);
             return;
@@ -756,7 +800,7 @@ internal static partial class Smoke
             chat.SelectChat(new List<Turn>());
             if (args.Length == 0) return;
             foreach (var path in args.Skip(1)) {
-                var family = Gguf.Inspect(path, "xe-lpg", out bool warning);
+                var family = Gguf.Inspect(path, settings.ModelTarget, out bool warning);
                 Check(!warning, "GGUF preflight " + family);
             }
             string testKey = @"Software\ArcaneDesktopTest-" + Guid.NewGuid();
@@ -816,7 +860,8 @@ internal static partial class Smoke
             chat.Prompt.Text = longPrompt;
             await chat.Send();
             Check(chat.History.Count == 0 && chat.Prompt.Text == longPrompt &&
-                Label("Notice").Text.StartsWith("Context is full"), "context error preserves draft");
+                Label("Notice").Text == new ContextFullException().Message && chat.Engine?.Alive == true,
+                "context error preserves the draft and worker " + Label("Notice").Text);
             chat.Prompt.Text = "What is 2 + 2?";
             await chat.Send();
             Check(chat.History.Count == 2 && chat.History[1].Text.Length > 0, "first answer " + Label("Notice").Text);

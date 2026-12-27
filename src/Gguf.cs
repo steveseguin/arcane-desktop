@@ -16,6 +16,7 @@ namespace ArcaneDesktop
         readonly long end;
         string arch, tokenizer;
         bool q5Embedding;
+        uint gemmaWidth, gemmaPerLayer;
         static readonly int[] Width = {1,1,2,2,4,4,4,1,0,0,8,8,8};
 
         Gguf(MemoryMappedViewAccessor data)
@@ -32,6 +33,8 @@ namespace ArcaneDesktop
                 uint type = UInt();
                 if (type == 8 && name == "general.architecture") arch = Text();
                 else if (type == 8 && name == "tokenizer.ggml.pre") tokenizer = Text();
+                else if (type == 4 && name == "gemma4.embedding_length") gemmaWidth = UInt();
+                else if (type == 4 && name == "gemma4.embedding_length_per_layer_input") gemmaPerLayer = UInt();
                 else if (type == 9) {
                     uint element = UInt();
                     Skip(element, Count(2000000));
@@ -80,8 +83,13 @@ namespace ArcaneDesktop
             }
         }
 
-        internal static string Inspect(string path, string edition, out bool warning)
+        internal static string Inspect(string path, EngineProfile target, out bool warning) =>
+            Inspect(path, target, out warning, out _);
+
+        internal static string Inspect(string path, EngineProfile target, out bool warning, out bool autoProjector)
         {
+            autoProjector = false;
+            string edition = target.Edition;
             warning = true;
             try {
                 using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
@@ -95,14 +103,19 @@ namespace ArcaneDesktop
                             return family + " is not a standalone chat model";
                         if ((edition=="xe-lpg" || edition==Preferences.LegacyLpg) && family != "llama" && family != "qwen2" &&
                             family != "qwen3" && family != "phi3" && family != "minicpm5" &&
-                            !(edition=="xe-lpg" && (family=="gemma4" || family=="lfm2")))
+                            !(edition=="xe-lpg" && (family=="gemma4" || family=="lfm2" ||
+                                (family=="muse-glimmer" && target.Muse))))
                             return family + " is unsupported by this Xe-LPG engine";
                         if (model.q5Embedding && edition!="xe-lpg")
                             return "Q5_0 token embeddings can fail on Arcane 0.1.0. Try Q8_0.";
                         if (family == "llama" && model.tokenizer == "smollm") family = "SmolLM";
                         else if (!Worker.ChatML(family) && family != "gemma4" && family != "phi3" && family != "minicpm5" &&
-                            family != "lfm2" && family != "lfm2moe" && family != "lfm3")
+                            family != "lfm2" && family != "lfm2moe" && family != "lfm3" &&
+                            !(family=="muse-glimmer" && target.Muse))
                             return family + " needs native chat support from the engine";
+                        // Gemma4UV requires the unified 3840-wide model without per-layer embeddings.
+                        autoProjector = family != "gemma4" || edition != "xe-lpg" ||
+                            (model.gemmaWidth == 3840 && model.gemmaPerLayer == 0);
                         warning = false;
                         return family;
                     }
@@ -114,9 +127,9 @@ namespace ArcaneDesktop
             catch (ArgumentException) { return "Invalid GGUF directory"; }
         }
 
-        internal static string ProjectorFor(string path, string edition, string family)
+        internal static string ProjectorFor(string path, EngineProfile target, string family)
         {
-            if (edition==Preferences.LegacyLpg || (edition=="xe-lpg" && family!="lfm2") ||
+            if (!target.AllowsProjector(family) ||
                 (family != "gemma4" && family != "qwen35" && family != "qwen35moe"
                 && family != "qwen4exp" && family != "lfm2" && family != "lfm2moe" && family != "lfm3")) return "";
             // Match model identity, including size and instruction variant. Projector

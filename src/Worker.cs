@@ -170,8 +170,20 @@ namespace ArcaneDesktop
         string Special(string text)
         {
             var id = Encode(text, true);
-            if (!int.TryParse(id, out _)) throw new NotSupportedException("Missing template token " + text);
-            return id;
+            if (int.TryParse(id, out _)) return id;
+            // Some E4B files mark <turn|> as EOS. E then splits the literal
+            // <eos> into ordinary pieces, but V still contains its exact token.
+            if (arch == "gemma4" && text == "<eos>") {
+                int index = GemmaEndToken(pieces);
+                if (index >= 0) return index.ToString(CultureInfo.InvariantCulture);
+            }
+            throw new NotSupportedException("Missing template token " + text);
+        }
+
+        internal static int GemmaEndToken(byte[][] vocabulary)
+        {
+            var marker = Encoding.UTF8.GetBytes("<eos>");
+            return Array.FindIndex(vocabulary, piece => piece.SequenceEqual(marker));
         }
 
         string Encode(string s, bool special) => Ask((special ? "E " : "E0 ") + Hex(s), "@@IDS");
@@ -212,14 +224,18 @@ namespace ArcaneDesktop
                     }
                     return t.Role + ":" + Hex(content.Append(t.Text).ToString());
                 }
-                var result = Ask("TC " + (opt.Thinking == "On" ? "1 " : "0 ") +
+                // Muse has no disabled reasoning mode. TC 0 selects the template's
+                // highest effort, so use its lowest setting for ordinary local chats.
+                string effort = arch == "muse-glimmer" ? (opt.Thinking == "On" ? "high " : "low ")
+                    : opt.Thinking == "On" ? "1 " : "0 ";
+                var result = Ask("TC " + effort +
                     string.Join(" ", turns.Select(FormatTurn)), "@@CHAT");
                 int split = result.IndexOf(' ');
                 if (split < 1) throw new InvalidDataException("Invalid native chat template.");
                 stops = result.Substring(0, split).Replace(',', ' ');
                 if (stops == "-") stops = "";
                 string ids = result.Substring(split + 1);
-                if (Caps.Thinking) {
+                if (Caps.Thinking && arch != "muse-glimmer") {
                     var opening = Encode("<think>", true);
                     startsThinking = opening.Length > 0 && ids.EndsWith(" " + opening, StringComparison.Ordinal);
                     if (startsThinking && (opt.Thinking == "Off" || opt.Structured)) {
@@ -292,6 +308,39 @@ namespace ArcaneDesktop
             return string.Join(" ", fields.Where(s => s.Length > 0));
         }
 
+        // V exposes each channel delimiter as a single token. Keep hidden channels
+        // out of both streamed text and history, even if generation ends mid-header.
+        internal static Action<string> ChatOutput(string family, Action<string> append)
+        {
+            if (family == "gemma4") {
+                bool hidden = false;
+                return piece => {
+                    if (piece == "<|channel>") hidden = true;
+                    else if (piece == "<channel|>") hidden = false;
+                    else if (!hidden) append(piece);
+                };
+            }
+            if (family != "muse-glimmer") return append;
+            // ATEM starts after "assistant". Only the user and commentary
+            // recipients are public, as in GGUFTokenizer::muse_reply_text.
+            var header = new StringBuilder();
+            bool readingHeader = true, visible = false;
+            return piece => {
+                if (piece == "<|eom|>" || piece == "<|start|>" || piece == "<|eot|>") {
+                    header.Clear();
+                    readingHeader = true;
+                    visible = false;
+                } else if (readingHeader && piece == "<|message|>") {
+                    string name = header.ToString();
+                    if (name.StartsWith("assistant", StringComparison.Ordinal)) name = name.Substring(9);
+                    visible = name == "" || name == " to=user" || name == " to=commentary";
+                    readingHeader = false;
+                } else if (readingHeader) {
+                    if (header.Length < 64) header.Append(piece);
+                } else if (visible) append(piece);
+            };
+        }
+
         internal int Generate(IList<Turn> history, int limit, Action<string> append, Generation options = null,
             Action openThought = null, Action beforePrefill = null, ChatContext compact = null)
         {
@@ -331,6 +380,7 @@ namespace ArcaneDesktop
             if (int.Parse(fed.Split(' ')[0]) != count) throw new InvalidDataException("Incomplete prompt.");
             int budget = Math.Min(room, limit);
             input.WriteLine(((g2 ? "G2 " : "G ") + budget + " " + stops).TrimEnd());
+            if (!opt.Raw && !opt.Structured) append = ChatOutput(arch, append);
             var decoder = Encoding.UTF8.GetDecoder();
             var tokenCount = 0;
             char[] chars = new char[128];

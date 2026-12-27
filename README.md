@@ -98,7 +98,9 @@ Load a model, then open **Advanced → Chat options** in the sidebar. **Automati
 
 **Local vision is experimental.** For a supported vision family, Desktop looks beside the model for an exact `mmproj-<model filename>` match, then accepts a unique match with a different quantization suffix. Verify the pairing in **Engine settings**, choose manually or clear the selection for this model. Overrides last for the session and reset on a model switch. In Windows builds from source, the paperclip also accepts project documents. Image attachments in ordinary chats require a vision-capable model. Drop files on the composer, use the paperclip or paste a screenshot with Ctrl+V. PNG and JPEG work through Windows imaging. WebP needs a compatible Windows codec. Desktop stages packed RGB temporarily for the engine and removes the file after registration. The current pipe requires a temp path without spaces.
 
-**Xe-LPG** users with the bundled 0.1.0 worker can save photos or connect to a vision server. [Newer engine source](https://github.com/steveseguin/b70-optimization-lab/blob/22bb177ac08ca02ac8699e11a20e6690ca49bc71/docs/windows-port-and-validation-plan.md#gemma-4-and-lfm2-vl-on-xe-lpg) adds experimental LFM2-VL with a matching projector and dense Gemma 4 text chat. Keep `arcane-build-provenance.json` next to a portable build so Desktop can identify Xe-LPG and avoid loading a Gemma projector. Hardware validation of those two native paths is pending.
+**Xe-LPG** users with the bundled 0.1.0 worker can save photos or connect to a vision server. For local Gemma 4 and Muse Glimmer, use the [current Windows source build](https://github.com/steveseguin/b70-optimization-lab/blob/main/docs/windows-port-and-validation-plan.md#xe-lpg-dense-worker) with `-XeLpg -StageRuntime`. Keep `arcane-build-provenance.json` next to `arcane.exe` so Desktop can identify the build. Choose this engine in **Engine settings** or pass `--engine` at startup.
+
+On the Core Ultra 7 265K, direct chat worked with Gemma 4 E4B and 12B Q8_0, and Muse Glimmer 1.5 30B INT4 Q4_K. For image input, place `mmproj-gemma-4-12B-it-Q8_0.gguf` beside `gemma-4-12B-it-Q8_0.gguf`. The native 12B test recognized red and blue pictures. Initial driver compilation can take several minutes. E4B and Muse on this worker are text-only. Muse uses low reasoning effort by default. Increase the reply limit if reasoning fills the budget before the answer appears.
 
 **Choosing a server model.** If an Arcane daemon lists multiple model IDs, select one and click **Use model**. A model ending in `+ctx` uses the server’s ctxkeeper and may store messages or notes. Desktop checks the selected model’s input types. The primary worker handles standalone transcription.
 
@@ -187,6 +189,10 @@ $test = @{
     SecondModel = 'C:\Models\Qwen3-0.6B-Q4_K_M.gguf'
 }
 .\build.ps1 -Test @test
+
+# Check the native chat and image paths with local GGUFs and the current portable worker.
+.\build\Smoke.exe --local-chat $test.Engine 'C:\Models\Arcane\Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf'
+.\build\Smoke.exe --local-vision $test.Engine 'C:\Models\gemma-4-12B-it-Q8_0.gguf'
 
 # After installing both packages, run in an unlocked Windows session.
 .\tests\installed.ps1 -Models @($test.Model, $test.SecondModel)

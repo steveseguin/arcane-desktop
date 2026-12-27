@@ -214,10 +214,10 @@ internal static partial class Smoke
         }
     }
 
-    static Attachment TestImage(Features caps,int width=1)
+    static Attachment TestImage(Features caps,int width=1,int channel=0)
     {
         var rgb=new byte[width*width*3];
-        for (int i=0;i<rgb.Length;i+=3) rgb[i]=255;
+        for (int i=channel;i<rgb.Length;i+=3) rgb[i]=255;
         var image = System.Windows.Media.Imaging.BitmapSource.Create(width,width,96,96,
             System.Windows.Media.PixelFormats.Rgb24,null,rgb,width*3);
         var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
@@ -369,6 +369,35 @@ internal static partial class Smoke
                 Console.WriteLine("{0} asr={1} first={2} generated={3} audio={4} ms, {5} chars",subject,asr,first,done,audio,turn.Text.Length);
             }
         }
+    }
+
+    // Run with a real portable worker and a matching projector beside Gemma 4 12B.
+    // No installed preferences, saved conversations or remote connections are used.
+    static async Task LocalModelCheck(string engine, string model, bool vision)
+    {
+        var prefs = new Preferences(Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".txt"),
+            @"Software\ArcaneNoInstallTest") {Engine=Path.GetFullPath(engine), Context=1024, Limit=128};
+        var chat = new ChatWindow(prefs);
+        try {
+            using (var loading = new CancellationTokenSource())
+                await chat.OpenModel(Path.GetFullPath(model), loading.Token);
+            var notice = (TextBlock)chat.Window.FindName("Notice");
+            Check(chat.Engine?.Alive==true, "worker ready " + notice.Text);
+            Console.WriteLine(chat.Engine.Device + " " + chat.Engine.Architecture);
+            if (vision) Check(chat.Engine.Caps.Images,"detected projector and worker vision capability");
+            for (int i=0; i<(vision ? 2 : 1); i++) {
+                chat.SelectChat(new List<Turn>());
+                string answer = vision ? (i==0 ? "red" : "blue") : "63";
+                if (vision) chat.AddFiles(new[]{TestImage(chat.Engine.Caps,384,i*2)});
+                chat.Prompt.Text = vision ? "What color fills the image? Reply with one word." :
+                    "What is 9 times 7? Answer with just the number.";
+                await chat.Send();
+                Check(chat.History.Count==2,"completed chat " + notice.Text);
+                var text = chat.History.Last().Text.Trim().TrimEnd('.','!','*').TrimStart('*');
+                Check(text.Equals(answer,StringComparison.OrdinalIgnoreCase), "expected "+answer+", received "+text);
+                Snapshot(chat.Window,"local-"+chat.Engine.Architecture+"-"+answer);
+            }
+        } finally { chat.Unload(); chat.Window.Close(); }
     }
 
     static async Task CheckVision()

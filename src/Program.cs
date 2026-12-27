@@ -52,6 +52,22 @@ namespace ArcaneDesktop
         }
     }
 
+    // Build hints only. The live worker still has to advertise image support.
+    internal readonly struct EngineProfile
+    {
+        internal readonly string Edition;
+        internal readonly bool GemmaVision, Muse;
+        internal EngineProfile(string edition, object metadata = null)
+        {
+            Edition = edition;
+            GemmaVision = Json.Flag(metadata, "gemma4uv");
+            Muse = Json.Flag(metadata, "muse_glimmer");
+        }
+
+        internal bool AllowsProjector(string family) => Edition != Preferences.LegacyLpg &&
+            (Edition != "xe-lpg" || family == "lfm2" || (family == "gemma4" && GemmaVision));
+    }
+
     // Keep model names and all conversation data out of the preferences file.
     internal sealed class Preferences
     {
@@ -68,20 +84,21 @@ namespace ArcaneDesktop
         internal const string LegacyLpg = "xe-lpg-0.1.0";
         internal bool TextOnly(string exe) => string.Equals(exe,Installed,StringComparison.OrdinalIgnoreCase)
             && Target=="xe-lpg" && installedVersion=="0.1.0";
-        // This is a hint for choosing a projector. Only the worker can enable image input.
-        internal string ModelTarget {
+        internal EngineProfile ModelTarget {
             get {
-                if (TextOnly(Engine)) return LegacyLpg;
-                if (Edition!=null || !IsEngine(Engine)) return Edition;
+                if (TextOnly(Engine)) return new EngineProfile(LegacyLpg);
+                if (!IsEngine(Engine)) return new EngineProfile(Edition);
                 var path=Path.Combine(Path.GetDirectoryName(Engine),"arcane-build-provenance.json");
                 try {
-                    if (File.Exists(path) && new FileInfo(path).Length<=4096 &&
-                        Json.Flag(Json.Read(File.ReadAllText(path)),"xe_lpg")) return "xe-lpg";
+                    if (File.Exists(path) && new FileInfo(path).Length<=4096) {
+                        var metadata = Json.Read(File.ReadAllText(path));
+                        return new EngineProfile(Edition ?? (Json.Flag(metadata,"xe_lpg") ? "xe-lpg" : null), metadata);
+                    }
                 } catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
                 catch (ArgumentException) { }
                 catch (InvalidOperationException) { }
-                return null;
+                return new EngineProfile(Edition);
             }
         }
         readonly string file, uninstallKey;

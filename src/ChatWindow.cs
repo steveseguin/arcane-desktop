@@ -211,7 +211,8 @@ namespace ArcaneDesktop
             }
             int context = (int)Get<ComboBox>("Context").SelectedItem;
             string vision = settings.TextOnly(selected) ? "" : Get<TextBox>("Projector").Text;
-            bool changed = selected != settings.Engine || card != settings.Card || context != settings.Context || projector != vision;
+            bool engineChanged = selected != settings.Engine;
+            bool changed = engineChanged || card != settings.Card || context != settings.Context || projector != vision;
             try {
                 settings.Save(Path.GetFullPath(selected), card, context, (int)Get<ComboBox>("Limit").SelectedItem);
             } catch (Exception ex) { error.Text = ex.Message; return; }
@@ -222,6 +223,11 @@ namespace ArcaneDesktop
                 overrideProjector = true;
                 projectorModel = model;
                 projector = vision;
+            }
+            if (engineChanged && model != null) {
+                var target = settings.ModelTarget;
+                var family = Gguf.Inspect(model, target, out _, out var autoProjector);
+                SelectProjector(model, target, family, autoProjector);
             }
             sessionLimit = settings.Limit;
             string resume = pendingModel;
@@ -457,23 +463,28 @@ namespace ArcaneDesktop
                 Notice("Choose an existing .gguf file.");
                 return;
             }
-            string target=settings.ModelTarget;
-            var summary = Gguf.Inspect(path, target, out var warning);
+            var target=settings.ModelTarget;
+            var summary = Gguf.Inspect(path, target, out var warning, out var autoProjector);
             if (warning && external.CanBeCanceled) throw new ArgumentException("Review this model in the Desktop library first.");
             if (warning && MessageBox.Show(Window, summary + "\n\nTry loading this model anyway?",
                 "Check model compatibility", MessageBoxButton.YesNo, MessageBoxImage.Warning,
                 MessageBoxResult.No) != MessageBoxResult.Yes) return;
             ShowLibrary(false);
             Unload();
-            if (target==Preferences.LegacyLpg || (target=="xe-lpg" && summary!="lfm2") || !overrideProjector ||
-                (projectorModel != null && !string.Equals(projectorModel, path, StringComparison.OrdinalIgnoreCase))) {
-                overrideProjector = false;
-                projector = Gguf.ProjectorFor(path, target, summary);
-            }
-            projectorModel = path;
+            SelectProjector(path, target, summary, autoProjector);
             browserModel = null;
             model = path;
             await Run(null,external:external);
+        }
+
+        void SelectProjector(string path, EngineProfile target, string summary, bool autoProjector)
+        {
+            if (!target.AllowsProjector(summary) || !overrideProjector ||
+                (projectorModel != null && !string.Equals(projectorModel, path, StringComparison.OrdinalIgnoreCase))) {
+                overrideProjector = false;
+                projector = autoProjector ? Gguf.ProjectorFor(path, target, summary) : "";
+            }
+            projectorModel = path;
         }
 
         internal Task Send() => SendMessage(null);
@@ -742,6 +753,13 @@ namespace ArcaneDesktop
                     reply.Metrics += "   ·   " + server.Restored.Value.ToString("N0") + " prompt tokens reused";
                 stream.Finish();
                 var reason = server == null ? Engine.LimitReason : server.Status;
+                if (server == null && create == null && reply.Text.Length == 0 &&
+                    reply.Reasoning.Length == 0 && reply.Calls.Count == 0) {
+                    if (reason == "Reply limit reached")
+                        throw new ArgumentException("Reply limit reached before an answer. Increase the reply limit and try again.");
+                    if (reason == "Context full")
+                        throw new ArgumentException("Context full before an answer. Start a new chat or use a larger context.");
+                }
                 if (server == null && generation.Structured && reply.Text.Length == 0 && reply.Reasoning.Length == 0)
                     throw new ArgumentException("The model returned no JSON. Ask for a JSON object and name the fields you need.");
                 if (retry!=null && string.IsNullOrWhiteSpace(reply.Text) && reply.Calls.Count==0)
