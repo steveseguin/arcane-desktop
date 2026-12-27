@@ -201,9 +201,15 @@ $test = @{
 .\build\Smoke.exe --local-chat $test.Engine 'C:\Models\Arcane\Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf'
 .\build\Smoke.exe --local-vision $test.Engine 'C:\Models\gemma-4-12B-it-Q8_0.gguf'
 
+# Time first visible text and follow-ups with the model kept in memory.
+.\build\Smoke.exe --local-latency $test.Engine 'C:\Models\gemma-4-E4B-it-Q8_0.gguf'
+.\build\Smoke.exe --local-image-latency $test.Engine 'C:\Models\gemma-4-12B-it-Q8_0.gguf'
+
 # After installing both packages, run in an unlocked Windows session.
 .\tests\installed.ps1 -Models @($test.Model, $test.SecondModel)
 ```
+
+The latency checks print model load time separately. Each turn reports the first nonblank answer in Desktop chat history (sampled about every 15 ms), completion time, prompt reuse and the expected answer. These are short greedy checks. Hidden reasoning is excluded from the text, and timing includes the wait for it. The image check uses a generated red square and asks for the color in French on the next turn. For local follow-ups, Desktop uses the image token count measured by the current worker when deciding how much history fits. Images are registered again after reset.
 
 The [installed test](tests/installed.ps1) uses Windows UI Automation to drive the app targeted by the Start menu shortcut. It opens the file picker, invokes **Test GPU**, sends two messages per GGUF, checks for nonempty answers, unloads each model and checks shutdown. It uses your current engine selection. Windows may remember the most recent model folder.
 

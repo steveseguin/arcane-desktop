@@ -507,6 +507,10 @@ internal static partial class Smoke
 
     static async Task Run(string[] args)
     {
+        if (args.Length==3 && (args[0]=="--local-latency" || args[0]=="--local-image-latency")) {
+            await LocalLatency(args[1],args[2],args[0]=="--local-image-latency");
+            return;
+        }
         if (args.Length==3 && (args[0]=="--local-chat" || args[0]=="--local-vision")) {
             await LocalModelCheck(args[1],args[2],args[0]=="--local-vision");
             return;

@@ -371,8 +371,67 @@ internal static partial class Smoke
         }
     }
 
-    // Run with a real portable worker and a matching projector beside Gemma 4 12B.
     // No installed preferences, saved conversations or remote connections are used.
+    // Time the normal Desktop chat path. Read the assistant's visible answer on
+    // the dispatcher. Worker setup and hidden reasoning are separate from text.
+    static async Task LocalLatency(string engine, string model, bool vision)
+    {
+        var prefs = new Preferences(Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".txt"),
+            @"Software\ArcaneNoInstallTest") { Engine=Path.GetFullPath(engine), Context=1024, Limit=256 };
+        var chat = new ChatWindow(prefs);
+        try {
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            using (var loading = new CancellationTokenSource())
+                await chat.OpenModel(Path.GetFullPath(model), loading.Token);
+            long load = timer.ElapsedMilliseconds;
+            Check(chat.Engine?.Alive==true && (!vision || chat.Engine.Caps.Images), "local model ready");
+            int pid = chat.Engine.ProcessId;
+            Console.WriteLine("LOAD " + Json.Write(new { model=Path.GetFileName(model), vision, load_ms=load, pid }));
+            bool allCorrect = true;
+            async Task Ask(string label, string prompt, string expected) {
+                int before = chat.History.Count;
+                chat.Prompt.Text = prompt;
+                timer.Restart();
+                var send = chat.Send();
+                long first = -1;
+                while (!send.IsCompleted) {
+                    if (chat.History.Count==before+2 && !string.IsNullOrWhiteSpace(chat.History.Last().Text)) {
+                        first = timer.ElapsedMilliseconds;
+                        break;
+                    }
+                    await Task.WhenAny(send, Task.Delay(15));
+                }
+                await send;
+                long done = timer.ElapsedMilliseconds;
+                Check(chat.History.Count==before+2 && chat.Engine.Alive && chat.Engine.ProcessId==pid,
+                    "same worker and completed exchange " + label);
+                var turn = chat.History.Last();
+                var answer = turn.Text.Trim();
+                bool correct = answer.Trim('*','.','!',' ').Equals(expected,StringComparison.OrdinalIgnoreCase);
+                Console.WriteLine("TURN " + Json.Write(new {
+                    label, first_ms=first<0 && answer.Length>0 ? done : first, done_ms=done,
+                    prompt_tokens=chat.Engine.Caps.PromptTokens, reused=chat.Engine.Restored,
+                    generated=turn.OutputTokens, answer, expected, correct
+                }));
+                allCorrect &= correct;
+                Check(answer.Length>0, "nonempty visible answer " + label);
+            }
+            chat.SelectChat(new List<Turn>());
+            if (vision) {
+                chat.AddFiles(new[]{TestImage(chat.Engine.Caps,384,0)});
+                await Ask("image","What color fills the image? Reply with one word.","red");
+                await Ask("image follow-up","Translate that color into French. Reply with one word.","rouge");
+            } else {
+                await Ask("arithmetic","What is 9 times 7? Answer with just the number.","63");
+                await Ask("arithmetic follow-up","Add 8 to that result. Answer with just the number.","71");
+                chat.SelectChat(new List<Turn>());
+                await Ask("geography","What is the capital of France? Reply with just the city name.","Paris");
+                await Ask("geography follow-up","Which river runs through that city? Reply with just the river name.","Seine");
+            }
+            Check(allCorrect, "local replies match expected answers");
+        } finally { chat.Unload(); chat.Window.Close(); }
+    }
+
     static async Task LocalModelCheck(string engine, string model, bool vision)
     {
         var prefs = new Preferences(Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".txt"),
