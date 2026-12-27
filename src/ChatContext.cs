@@ -26,8 +26,17 @@ namespace ArcaneDesktop
         // Used to select candidates. A local worker checks the actual template
         // and tokenizer before prefill. A remote endpoint may count differently.
         static long Estimate(string text) => (Encoding.UTF8.GetByteCount(text)+2L)/3;
-        static long Cost(Turn t) => 10+Estimate(t.Text)+1024L*t.Files.Count+
-            t.Calls.Sum(c=>12+Estimate(c.Name)+Estimate(c.Arguments));
+        static long Cost(Turn t) => Cost(t,null);
+        static long Cost(Turn t,Func<Attachment,int?> imageTokens)
+        {
+            long total=10+Estimate(t.Text)+t.Calls.Sum(c=>12+Estimate(c.Name)+Estimate(c.Arguments));
+            // Only the current local worker knows how many tokens a picture used.
+            foreach (var file in t.Files) {
+                int? count=imageTokens?.Invoke(file);
+                total+=count>0 ? count.Value : 1024;
+            }
+            return total;
+        }
 
         sealed class Exchange
         {
@@ -55,14 +64,14 @@ namespace ArcaneDesktop
 
         // Never separate tool results from their calls. An edit also needs the
         // last complete source, even when several unrelated turns followed it.
-        List<Exchange> Group(IList<Turn> history)
+        List<Exchange> Group(IList<Turn> history, Func<Attachment,int?> imageTokens)
         {
             var groups=new List<Exchange>();
             foreach (var turn in history) {
                 if (turn.Role=="user") groups.Add(new Exchange());
                 var group=groups[groups.Count-1];
                 group.Turns.Add(turn);
-                group.Size+=Cost(turn);
+                group.Size+=Cost(turn,imageTokens);
             }
             groups.Last().Required=true;
             if (format!=null) {
@@ -161,14 +170,14 @@ namespace ArcaneDesktop
         // Local measurement also prepares the exact IDs that Generate will use.
         // Recheck a smaller selection if an estimate was optimistic.
         internal IList<Turn> Prepare(IList<Turn> history,int reply,Generation opt,
-            Func<IList<Turn>,int> measure=null,IList<Turn> rejected=null)
+            Func<IList<Turn>,int> measure=null,IList<Turn> rejected=null,Func<Attachment,int?> imageTokens=null)
         {
             Shortened=0;
             if (opt.Raw || history.Count<3 || history[0].Role!="user") {
                 measure?.Invoke(history);
                 return history;
             }
-            var groups=Group(history);
+            var groups=Group(history,imageTokens);
             long overhead=16+Estimate(opt.SystemPrompt)+(opt.Structured ? Estimate(opt.SchemaText) : 0)+Estimate(opt.ToolText);
             long estimate=overhead+groups.Sum(g=>g.Size);
             int trigger=Math.Min((int)(capacity*.8),capacity-Math.Min(reply,capacity/2));

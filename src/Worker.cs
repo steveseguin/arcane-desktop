@@ -369,7 +369,7 @@ namespace ArcaneDesktop
             }
             if (compact==null) Measure(history);
             // Image registration changes worker state. Format those turns only once.
-            else if (history.Any(t=>t.Files.Count!=0)) Measure(compact.Prepare(history,limit,opt));
+            else if (history.Any(t=>t.Files.Count!=0)) Measure(compact.Prepare(history,limit,opt,imageTokens:PictureTokens));
             else compact.Prepare(history,limit,opt,Measure);
             Caps.PromptTokens = count;
             int room = context - count;

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Media;
@@ -59,6 +60,13 @@ namespace ArcaneDesktop
             } finally { File.Delete(path); }
         }
 
+        // Keep only the count for this worker. Never reuse the registered IDs
+        // after a reset or keep a closed chat's image bytes alive.
+        readonly ConditionalWeakTable<Attachment,StrongBox<int>> pictureSizes =
+            new ConditionalWeakTable<Attachment,StrongBox<int>>();
+        int? PictureTokens(Attachment file) =>
+            pictureSizes.TryGetValue(file,out var size) ? size.Value : (int?)null;
+
         string Picture(Attachment file)
         {
             var ids = RegisterImage(file,context,command => Ask(command,"@@IMG"));
@@ -66,9 +74,10 @@ namespace ArcaneDesktop
             bool imageTags = lfm || arch == "muse-glimmer";
             string start = Encode(imageTags ? "<|image_start|>" : arch == "gemma4" ? "<|image>" : "<|vision_start|>",true);
             string end = Encode(imageTags ? "<|image_end|>" : arch == "gemma4" ? "<image|>" : "<|vision_end|>",true);
-            if (int.TryParse(start,out _) && int.TryParse(end,out _)) return start + " " + ids + " " + end;
-            if (lfm) return ids;
-            throw new InvalidDataException("No matching vision delimiters in this model.");
+            if (int.TryParse(start,out _) && int.TryParse(end,out _)) ids = start + " " + ids + " " + end;
+            else if (!lfm) throw new InvalidDataException("No matching vision delimiters in this model.");
+            pictureSizes.GetOrCreateValue(file).Value = 1 + ids.Count(c => c == ' ');
+            return ids;
         }
 
         // Replace a unique literal placeholder after native TC formatting. Only splice at token

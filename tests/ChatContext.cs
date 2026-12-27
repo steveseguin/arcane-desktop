@@ -25,6 +25,17 @@ internal static partial class Smoke
     static async Task CheckChatContext()
     {
         var opt=new Generation {SystemPrompt="Use metric units."};
+        var picture=TestImage(new Features { Images=true });
+        var visual=new[] { new Turn("user","What color?"), new Turn("assistant","Red"),
+                           new Turn("user","Translate that color into French.") };
+        visual[0].Files.Add(picture);
+        var smallContext=new ChatContext(1024);
+        Check(smallContext.Prepare(visual,256,opt,imageTokens:f=>f==picture ? (int?)80 : null).Count==3 &&
+            smallContext.Shortened==0, "retain a measured small picture for a local follow-up");
+        Check(smallContext.Prepare(visual,256,opt).Count==1 &&
+            smallContext.Prepare(visual,256,opt,imageTokens:f=>null).Count==1 &&
+            smallContext.Prepare(visual,256,opt,imageTokens:f=>950).Count==1,
+            "unknown and oversized pictures still use conservative compaction");
         var turns=LongChat();
         var last=new Turn("user","Which gate is the parcel going to?");
         turns.Add(last);
