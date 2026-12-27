@@ -100,7 +100,14 @@ Load a model, then open **Advanced → Chat options** in the sidebar. **Automati
 
 **Xe-LPG** users with the bundled 0.1.0 worker can save photos or connect to a vision server. For local Gemma 4 and Muse Glimmer, use the [current Windows source build](https://github.com/steveseguin/b70-optimization-lab/blob/main/docs/windows-port-and-validation-plan.md#xe-lpg-dense-worker) with `-XeLpg -StageRuntime`. Keep `arcane-build-provenance.json` next to `arcane.exe` so Desktop can identify the build. Choose this engine in **Engine settings** or pass `--engine` at startup.
 
-On the Core Ultra 7 265K, direct chat worked with Gemma 4 E4B and 12B Q8_0, and Muse Glimmer 1.5 30B INT4 Q4_K. For image input, place `mmproj-gemma-4-12B-it-Q8_0.gguf` beside `gemma-4-12B-it-Q8_0.gguf`. The native 12B test recognized red and blue pictures. Initial driver compilation can take several minutes. E4B and Muse on this worker are text-only. Muse uses low reasoning effort by default. Increase the reply limit if reasoning fills the budget before the answer appears.
+On the Core Ultra 7 265K, direct chat worked with Gemma 4 E4B and 12B Q8_0, and Muse Glimmer 1.5 30B INT4 Q4_K. E4B supports text only. For local images, build Desktop and the Xe-LPG worker from current sources and put the matching files together.
+
+| Model | Projector |
+| --- | --- |
+| `gemma-4-12B-it-Q8_0.gguf` | `mmproj-gemma-4-12B-it-Q8_0.gguf` |
+| `Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf` | `mmproj-Muse-Glimmer-1.5-30B-INT4.gguf` |
+
+Both combinations recognized red and blue images in the native chat test. Muse needs a worker whose build manifest includes both `muse_glimmer` and `muse_vision`. Earlier text-only builds do not load the projector automatically. For faster text-only startup, keep the projector in another directory. Initial driver compilation and Muse image processing can take several minutes. Muse uses low reasoning effort by default. Increase the reply limit if reasoning fills the budget before the answer appears.
 
 **Choosing a server model.** If an Arcane daemon lists multiple model IDs, select one and click **Use model**. A model ending in `+ctx` uses the server’s ctxkeeper and may store messages or notes. Desktop checks the selected model’s input types. The primary worker handles standalone transcription.
 

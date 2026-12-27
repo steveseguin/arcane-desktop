@@ -63,8 +63,9 @@ namespace ArcaneDesktop
         {
             var ids = RegisterImage(file,context,command => Ask(command,"@@IMG"));
             bool lfm = arch.StartsWith("lfm",StringComparison.Ordinal);
-            string start = Encode(lfm ? "<|image_start|>" : arch == "gemma4" ? "<|image>" : "<|vision_start|>",true);
-            string end = Encode(lfm ? "<|image_end|>" : arch == "gemma4" ? "<image|>" : "<|vision_end|>",true);
+            bool imageTags = lfm || arch == "muse-glimmer";
+            string start = Encode(imageTags ? "<|image_start|>" : arch == "gemma4" ? "<|image>" : "<|vision_start|>",true);
+            string end = Encode(imageTags ? "<|image_end|>" : arch == "gemma4" ? "<image|>" : "<|vision_end|>",true);
             if (int.TryParse(start,out _) && int.TryParse(end,out _)) return start + " " + ids + " " + end;
             if (lfm) return ids;
             throw new InvalidDataException("No matching vision delimiters in this model.");

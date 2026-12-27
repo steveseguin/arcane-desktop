@@ -129,8 +129,9 @@ namespace ArcaneDesktop
 
         internal static string ProjectorFor(string path, EngineProfile target, string family)
         {
+            if (family == "muse-glimmer" && !target.MuseVision) return "";
             if (!target.AllowsProjector(family) ||
-                (family != "gemma4" && family != "qwen35" && family != "qwen35moe"
+                (family != "muse-glimmer" && family != "gemma4" && family != "qwen35" && family != "qwen35moe"
                 && family != "qwen4exp" && family != "lfm2" && family != "lfm2moe" && family != "lfm3")) return "";
             // Match model identity, including size and instruction variant. Projector
             // precision can differ. Never guess based on a generic mmproj filename.

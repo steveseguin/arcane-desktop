@@ -56,16 +56,18 @@ namespace ArcaneDesktop
     internal readonly struct EngineProfile
     {
         internal readonly string Edition;
-        internal readonly bool GemmaVision, Muse;
+        internal readonly bool GemmaVision, Muse, MuseVision;
         internal EngineProfile(string edition, object metadata = null)
         {
             Edition = edition;
             GemmaVision = Json.Flag(metadata, "gemma4uv");
             Muse = Json.Flag(metadata, "muse_glimmer");
+            MuseVision = edition == "xe-lpg" && Muse && Json.Flag(metadata, "muse_vision");
         }
 
         internal bool AllowsProjector(string family) => Edition != Preferences.LegacyLpg &&
-            (Edition != "xe-lpg" || family == "lfm2" || (family == "gemma4" && GemmaVision));
+            (Edition != "xe-lpg" || family == "lfm2" || (family == "gemma4" && GemmaVision) ||
+             (family == "muse-glimmer" && MuseVision));
     }
 
     // Keep model names and all conversation data out of the preferences file.

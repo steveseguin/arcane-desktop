@@ -140,7 +140,8 @@ namespace ArcaneDesktop
             } while (!line.StartsWith("@@READY "));
             arch = Field(line, "arch");
             native = !string.IsNullOrEmpty(Field(line, "native_text_chat"));
-            Caps.Images &= arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "gemma4" || arch.StartsWith("lfm", StringComparison.Ordinal);
+            Caps.Images &= arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "gemma4" ||
+                (arch == "muse-glimmer" && native) || arch.StartsWith("lfm", StringComparison.Ordinal);
             Caps.Thinking = arch == "qwen3" || arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || native && Field(line, "native_text_chat") != "smollm";
             if (Field(line, "tok") != "1") throw new InvalidDataException("This GGUF has no embedded tokenizer.");
             Caps.Context = context = int.Parse(Field(line, "ctx"));

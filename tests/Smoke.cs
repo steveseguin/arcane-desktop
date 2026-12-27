@@ -261,6 +261,7 @@ internal static partial class Smoke
         var exact = Path.Combine(dir,"mmproj-Gemma4-12B-Q8_0.gguf");
         var f16 = Path.Combine(dir,"mmproj-Gemma4-12B-F16.gguf");
         var other = Path.Combine(dir,"mmproj-Gemma4-12B-Q4_K_M.gguf");
+        var museProjector = Path.Combine(dir,"mmproj-Muse-Glimmer-1.5-30B-INT4.gguf");
         try {
             File.WriteAllBytes(f16,new byte[24]);
             Check(Match() == f16 && Match("xe-lpg") == "" && Gguf.ProjectorFor(model,default,"qwen2") == "",
@@ -280,6 +281,20 @@ internal static partial class Smoke
             Check(current.Muse && Gguf.ProjectorFor(model,current,"gemma4")==f16 &&
                 !current.AllowsProjector("muse-glimmer") && !current.AllowsProjector("qwen35"),
                 "new Xe-LPG build selects a matching Gemma projector and allows Muse text");
+            string museModel=Path.Combine(dir,"Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf");
+            File.WriteAllBytes(museProjector,new byte[32]);
+            Check(Gguf.ProjectorFor(museModel,current,"muse-glimmer")=="",
+                "older Xe-LPG workers never auto-pair a Muse projector");
+            Check(Gguf.ProjectorFor(museModel,new EngineProfile("b70"),"muse-glimmer")=="" &&
+                !new EngineProfile("xe-lpg",Json.Read("{\"muse_vision\":true}")).AllowsProjector("muse-glimmer"),
+                "Muse auto-pairing requires a Xe-LPG worker with both model and vision support");
+            File.WriteAllText(Path.Combine(dir,"arcane-build-provenance.json"),
+                Json.Write(new {xe_lpg=true, gemma4uv=true, muse_glimmer=true, muse_vision=true}));
+            var visualMuse = portableSettings.ModelTarget;
+            Check(visualMuse.AllowsProjector("muse-glimmer") &&
+                Gguf.ProjectorFor(museModel,visualMuse,"muse-glimmer")==museProjector &&
+                Gguf.ProjectorFor(museModel.Replace("30B","7B"),visualMuse,"muse-glimmer")=="",
+                "Muse vision selects only a matching model and projector");
             bool AutoGemma(int width, int perLayer) {
                 using (var w = new BinaryWriter(File.Create(model))) {
                     void Text(string s) { w.Write((ulong)s.Length); w.Write(System.Text.Encoding.ASCII.GetBytes(s)); }
@@ -380,7 +395,7 @@ internal static partial class Smoke
             await System.Windows.Threading.Dispatcher.Yield();
             Check(prompts == 5 && !File.Exists(file),"closing before history confirmation prevents a prompt or write");
         } finally {
-            foreach (string name in new[] {file,f16,other,exact,Path.Combine(dir,"arcane.exe"),
+            foreach (string name in new[] {file,f16,other,exact,museProjector,Path.Combine(dir,"arcane.exe"),
                 Path.Combine(dir,"arcane-build-provenance.json"),model}) File.Delete(name);
             Directory.Delete(dir);
         }
