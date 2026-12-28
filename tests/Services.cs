@@ -28,6 +28,7 @@ internal static partial class Smoke
 
     static async Task CheckServices(ChatWindow chat)
     {
+        await CheckTinyAsr(false);
         var cfg = new ServiceOptions { Port=FreePort(),Origins="https://example.org" };
         Check(!cfg.ReadReplies,"automatic playback starts off");
         cfg.ReadReplies=true;
@@ -127,8 +128,9 @@ internal static partial class Smoke
                         form.Add(new ByteArrayContent(await speech.Content.ReadAsByteArrayAsync()),"file","clip.wav");
                         var words = await client.PostAsync("v1/audio/transcriptions",form);
                         var transcript = await words.Content.ReadAsStringAsync();
-                        Check(words.IsSuccessStatusCode && transcript.ToLowerInvariant().Contains("blue train"),
-                            "Piper WAV to multipart Whisper transcription");
+                        bool recognized=words.IsSuccessStatusCode && transcript.ToLowerInvariant().Contains("blue train");
+                        Check(recognized,"Piper WAV to multipart Whisper transcription" +
+                            (recognized ? "" : " received HTTP "+(int)words.StatusCode+" "+transcript));
                     }
                     chat.ExpireIdle(DateTime.UtcNow.AddDays(2));
                     Check(!chat.speech.Whisper.Loaded && !chat.speech.Piper.Loaded,"idle speech packs released");

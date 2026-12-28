@@ -128,7 +128,7 @@ namespace ArcaneDesktop
                     RefreshChat();
                     try {
                         if (listening) {
-                            if (!speech.Whisper.Ready) { note="Install Whisper in Speech settings to dictate."; return; }
+                            if (!RecognitionReady) { note="Choose an installed recognizer in Speech settings to dictate."; return; }
                             if (!Microphone.HasInput) { note="Connect a microphone to dictate."; return; }
                             var text=await PeerWords(cancel.Token);
                             cancel.Token.ThrowIfCancellationRequested();

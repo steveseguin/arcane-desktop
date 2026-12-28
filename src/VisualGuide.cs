@@ -241,12 +241,12 @@ namespace ArcaneDesktop
             Label("VoiceIcon").Visibility=Visibility.Collapsed;
             Label("VoiceTitle").Text=camera!=null ? "Camera guide" : "Window guide";
             Button("Dictate").Visibility=Visibility.Collapsed;
-            if (speech.Whisper.Ready && !recordingOnly && !dictateOnly) {
+            if (RecognitionReady && Microphone.HasInput && !dictateOnly) {
                 Label("VoiceHint").Text="Start to share one current "+(camera!=null ? "camera view" : "view of this window")+
                     " per question with "+(server?.Address ?? "the local model")+". Views stay out of chat history. Stop to end sharing.";
                 Button("StartVoice").Content="Start sharing";
                 Check("OfferTip").Visibility=Visibility.Visible;
-            } else if (dictateOnly && !recordingOnly && speech.Whisper.Ready) {
+            } else if (dictateOnly && Microphone.HasInput && RecognitionReady) {
                 Label("VoiceHint").Text="Connect speakers to use the guide. Dictation won't share this view.";
             }
         }

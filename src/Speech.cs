@@ -14,7 +14,9 @@ namespace ArcaneDesktop
     {
         internal const string Auto = "Automatic", Neural = "Piper · LJ Speech", Native = "Arcane server";
         internal readonly SpeechPack Piper = new SpeechPack("piper"), Whisper = new SpeechPack("whisper"), Tiny=new SpeechPack("tiny");
-        internal SpeechPack Recognizer(bool english) => english && Tiny.Ready ? Tiny : Whisper;
+        internal readonly SpeechPack TinyAsr = new SpeechPack("tinyasr");
+        internal SpeechPack Recognizer(bool english,bool tinyAsr=false) =>
+            tinyAsr ? TinyAsr : english && Tiny.Ready ? Tiny : Whisper;
         internal const int Rate = 22050;
         readonly Lazy<string[]> windows = new Lazy<string[]>(() => {
             try {
@@ -187,18 +189,21 @@ namespace ArcaneDesktop
             return result;
         }
 
-        internal string LiveWords(byte[] data,bool english,CancellationToken token)
+        internal string LiveWords(byte[] data,bool english,CancellationToken token,SpeechPack pack=null)
         {
-            if (!english) return Transcribe(data,token);
-            var header=Encoding.ASCII.GetBytes("ARCANE-EN\n");
-            var input=new byte[data.Length+header.Length];
-            header.CopyTo(input,0);
-            data.CopyTo(input,header.Length);
+            pack=pack ?? Recognizer(english);
+            var input=data;
+            if (english && pack!=TinyAsr) {
+                var header=Encoding.ASCII.GetBytes("ARCANE-EN\n");
+                input=new byte[data.Length+header.Length];
+                header.CopyTo(input,0);
+                data.CopyTo(input,header.Length);
+            }
             string words="";
-            Recognizer(true).Run(input,b=>words=Encoding.UTF8.GetString(b).Trim(),token);
+            pack.Run(input,b=>words=Encoding.UTF8.GetString(b).Trim(),token);
             return words;
         }
 
-        public void Dispose() { Piper.Dispose(); Whisper.Dispose(); Tiny.Dispose(); client.Dispose(); }
+        public void Dispose() { Piper.Dispose(); Whisper.Dispose(); Tiny.Dispose(); TinyAsr.Dispose(); client.Dispose(); }
     }
 }

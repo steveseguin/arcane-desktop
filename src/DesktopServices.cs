@@ -67,6 +67,8 @@ namespace ArcaneDesktop
             Button("InstallPiper").Click += async (_,e) => await InstallPack(speech.Piper,"Piper","64 MB");
             Button("InstallWhisper").Click += async (_,e) => await InstallPack(speech.Whisper,"Whisper Small","486 MB");
             Button("InstallTiny").Click += async (_,e) => await InstallPack(speech.Tiny,"Whisper Tiny English","78 MB");
+            Button("TinyAsrGuide").Click += (_,e) => Browse("https://github.com/steveseguin/arcane-desktop/tree/main/speech/tinyasr");
+            Get<ComboBox>("Recognition").SelectionChanged += (_,e) => RecognitionHint();
             Button("VoiceSetup").Click+=async (_,e)=>await SetupVoice();
             Button("PreviewVoice").Click += async (_,e) => {
                 try {
@@ -112,6 +114,7 @@ namespace ArcaneDesktop
             speech.Piper.Expire(cutoff);
             speech.Whisper.Expire(cutoff);
             speech.Tiny.Expire(cutoff);
+            speech.TinyAsr.Expire(cutoff);
         }
 
         internal void StartApi(ServiceOptions opt)
@@ -232,7 +235,8 @@ namespace ArcaneDesktop
             Field("Origins").Text = services.Origins;
             Check("LoopbackApps").IsChecked = services.LoopbackApps;
             Check("ReadReplies").IsChecked = services.ReadReplies;
-            Check("EnglishVoice").IsChecked = services.EnglishVoice;
+            Get<ComboBox>("Recognition").SelectedItem = Get<ComboBoxItem>(
+                services.TinyAsr ? "TinyAsrChoice" : services.EnglishVoice ? "WhisperEnglish" : "WhisperAuto");
             Check("KeepTray").IsChecked = services.Tray;
             Check("GlobalCompanion").IsChecked = services.GlobalCompanion;
             Check("GlobalAssist").IsChecked = services.GlobalAssist;
@@ -267,14 +271,30 @@ namespace ArcaneDesktop
                     "\n" + string.Join("\n",devices.Select(g => g.Details)) + "\n" + Hardware.Guide(devices,settings.Edition) +
                     "\nWorker " + (Engine?.Device ?? "idle") + " " + Engine?.Architecture + " " + Engine?.Memory +
                     "\nPiper " + PackState(speech.Piper) + " · Whisper " + PackState(speech.Whisper) +
+                    " · TinyASR " + PackState(speech.TinyAsr) +
                     "\n" + Label("ListenerStatus").Text;
             } catch (Exception) { Field("DiagnosticReport").Text = "Hardware details unavailable."; }
             finally { Button("CopyReport").IsEnabled=true; }
         }
 
         static string PackState(SpeechPack pack) => pack.Loaded ? "loaded" : pack.Ready ? "installed" : "optional";
+        void RecognitionHint()
+        {
+            bool available=speech.TinyAsr.Ready;
+            var tiny=Get<ComboBoxItem>("TinyAsrChoice");
+            tiny.IsEnabled=available;
+            Button("TinyAsrGuide").Visibility=available ? Visibility.Collapsed : Visibility.Visible;
+            Label("RecognitionHint").Text=tiny.IsSelected ?
+                (available ? "Runs locally on the CPU. Recordings still use Whisper Small." :
+                    "TinyASR is missing. Restore the pack or choose Whisper.") :
+                Get<ComboBoxItem>("WhisperEnglish").IsSelected ?
+                    "Uses Whisper Tiny when installed. Dictation stays on Whisper Small." :
+                    "Whisper detects the spoken language for chat and dictation.";
+        }
+
         void PopulateVoices(string choice)
         {
+            RecognitionHint();
             var list = Get<ComboBox>("Voice");
             list.ItemsSource = speech.Voices(services.Native).ToArray();
             list.SelectedItem = choice;
@@ -290,9 +310,9 @@ namespace ArcaneDesktop
             var setup=Button("VoiceSetup");
             setup.Visibility=speech.Whisper.Ready && speech.Piper.Ready && speech.Tiny.Ready ? Visibility.Collapsed : Visibility.Visible;
             setup.IsEnabled=!installing;
-            setup.Content=speech.Whisper.Ready ? "Finish setup" : "Set up voice";
+            setup.Content="Set up Whisper and Piper";
             Label("VoiceSetupHint").Text=setup.Visibility==Visibility.Visible ?
-                "Get local recognition and an English voice. Requires Python 3.11+." :
+                "Optional voice packs require Python 3.11+. TinyASR runs separately." :
                 "Voice packs installed." + (!Microphone.HasInput ? " Connect a microphone to talk." :
                     !Microphone.HasOutput ? " Connect speakers to hear replies." : " Choose Voice in chat to start.");
         }
@@ -304,7 +324,8 @@ namespace ArcaneDesktop
             var opt = new ServiceOptions {
                 Port=port, Idle=idle, Voice=(string)Get<ComboBox>("Voice").SelectedItem,
                 ReadReplies=Check("ReadReplies").IsChecked==true,
-                EnglishVoice=Check("EnglishVoice").IsChecked==true,
+                EnglishVoice=Get<ComboBoxItem>("WhisperEnglish").IsSelected,
+                TinyAsr=Get<ComboBoxItem>("TinyAsrChoice").IsSelected,
                 Native=Field("NativeSpeech").Text.Trim(), Origins=Field("Origins").Text.Trim(),
                 LoopbackApps=Check("LoopbackApps").IsChecked==true, Tray=Check("KeepTray").IsChecked==true,
                 GlobalCompanion=Check("GlobalCompanion").IsChecked==true,

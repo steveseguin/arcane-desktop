@@ -71,8 +71,8 @@ namespace ArcaneDesktop
                 example.Name="NavigationExample";
                 dictate.Click+=async (_,e)=>{
                     if (busy || token.IsCancellationRequested || proposal!=null) return;
-                    if (!chat.speech.Whisper.Ready || !Microphone.HasInput) {
-                        Tell("Set up local Whisper and a microphone to dictate.");
+                    if (!chat.RecognitionReady || !Microphone.HasInput) {
+                        Tell("Choose a recognizer in Speech settings and connect a microphone to dictate.");
                         return;
                     }
                     Busy(true);

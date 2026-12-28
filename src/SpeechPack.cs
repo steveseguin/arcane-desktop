@@ -10,7 +10,7 @@ namespace ArcaneDesktop
 {
     internal sealed class SpeechPack : IDisposable
     {
-        readonly string name, root, python;
+        readonly string name, root, executable;
         readonly object gate = new object();
         Process process;
         bool disposed;
@@ -22,9 +22,12 @@ namespace ArcaneDesktop
             root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "Arcane Desktop", "Speech", name);
             var runtime=name=="tiny" ? Path.Combine(Path.GetDirectoryName(root),"whisper") : root;
-            python = Path.Combine(runtime, "env", "Scripts", "python.exe");
+            executable = name=="tinyasr" ? Path.Combine(root,"worker.exe") :
+                Path.Combine(runtime, "env", "Scripts", "python.exe");
         }
-        internal bool Ready => File.Exists(python) && File.Exists(Path.Combine(root, "ready"));
+        internal bool Ready => File.Exists(executable) && File.Exists(Path.Combine(root, "ready")) &&
+            (name!="tinyasr" || (File.Exists(Path.Combine(root,"models","en-ru-uk.tzf")) &&
+                File.Exists(Path.Combine(root,"models","silero_vad.onnx"))));
         internal bool Loaded => process != null;
 
         internal static byte[] Resource(string name)
@@ -38,11 +41,15 @@ namespace ArcaneDesktop
 
         Process Start(bool install)
         {
-            var script = Convert.ToBase64String(Resource(install ? "install.py" : "worker.py"));
+            string args="";
+            if (name!="tinyasr") {
+                var script = Convert.ToBase64String(Resource(install ? "install.py" : "worker.py"));
+                args = (install ? "-3 " : "") + "-I -u -c \"import base64;exec(base64.b64decode('" + script + "'))\" " + name;
+            }
             AppConnection.PlainInput();
             var info = new ProcessStartInfo {
-                FileName = install ? "py.exe" : python,
-                Arguments = (install ? "-3 " : "") + "-I -u -c \"import base64;exec(base64.b64decode('" + script + "'))\" " + name,
+                FileName = install ? "py.exe" : executable,
+                Arguments = args,
                 WorkingDirectory = install ? Environment.SystemDirectory : root,
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
                 RedirectStandardOutput = true, RedirectStandardError = true
@@ -53,6 +60,7 @@ namespace ArcaneDesktop
         internal async Task Install()
         {
             if (Ready) return;
+            if (name=="tinyasr") throw new InvalidOperationException("Use the separate TinyASR setup guide.");
             using (var p = Start(true)) {
                 p.StandardInput.Close();
                 var errors = p.StandardError.ReadToEndAsync();
@@ -78,7 +86,9 @@ namespace ArcaneDesktop
             if (!Monitor.TryEnter(gate)) throw new ServiceError(429, "Speech model busy. Try again shortly.","worker_busy");
             try {
                 if (disposed) throw new OperationCanceledException();
-                if (!Ready) throw new ServiceError(503, "Install the " + name + " pack in Local services.","model_not_found");
+                if (!Ready) throw new ServiceError(503, name=="tinyasr" ?
+                    "Restore TinyASR or choose Whisper in Speech settings." :
+                    "Install the " + name + " pack in Local services.","model_not_found");
                 token.ThrowIfCancellationRequested();
                 if (process == null || process.HasExited) {
                     Close();
@@ -101,6 +111,8 @@ namespace ArcaneDesktop
                         output(block);
                     }
                 }
+                // Cancellation can race a buffered end frame after the last callback.
+                token.ThrowIfCancellationRequested();
                 last = DateTime.UtcNow;
             } catch {
                 Close();

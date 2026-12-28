@@ -42,7 +42,9 @@ For local AI chat on Intel graphics, follow these steps.
 
 ## Local services
 
-Use **Advanced → Local services → Start server → Open demo** to try speech, transcription and streamed chat from your browser. Windows voices work with **Desktop only**, without an Intel GPU or Python. For a neural voice or speech recognition, install the optional Piper or Whisper pack under **Speech**. In chat, use **Read aloud** or **••• → Save WAV** on the answer.
+Use **Advanced → Local services → Start server → Open demo** to try speech, transcription and streamed chat from your browser. Windows voices work with **Desktop only**, without an Intel GPU or Python. In chat, use **Read aloud** or **••• → Save WAV** on the answer.
+
+Under **Local services → Speech**, choose the microphone recognizer separately from the reply voice. [TinyASR](speech/tinyasr/) is an optional, locally built CPU pack for English voice chat and dictation on Windows x64. Whisper Small handles multilingual speech, imported recordings and API transcription. Install Whisper and the optional Piper neural voice from the Speech tab.
 
 [Setup, JavaScript examples, browser access, tray mode and updates](docs/services.md) · [JavaScript SDK](web/arcane.js)
 

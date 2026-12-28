@@ -20,6 +20,7 @@ namespace ArcaneDesktop
         Attachment pickedPhoto;
         bool frozen;
         bool recordingOnly, dictateOnly;
+        internal bool RecognitionReady => speech.Recognizer(false,services.TinyAsr).Ready;
         Image Viewfinder => Get<Image>("Viewfinder");
         ComboBox Cameras => Get<ComboBox>("Cameras");
 
@@ -263,15 +264,18 @@ namespace ArcaneDesktop
             Label("VoiceTitle").Text=!talk ? "Dictate a message" : pending.Count>0 ? "Ask about your photo"+(pending.Count==1 ? "" : "s") : "Voice chat";
             string share=server==null ? "the model on this PC" : server.Address;
             string subject=pending.Count==0 ? "your words" : "your words and "+(pending.Count==1 ? "this photo" : pending.Count+" photos");
-            recordingOnly=!needsModel && speech.Whisper.Ready && !Microphone.HasInput;
-            bool silent=!needsModel && speech.Whisper.Ready && !Microphone.HasOutput;
+            bool ready=RecognitionReady, mic=Microphone.HasInput;
+            bool canImport=!mic && speech.Whisper.Ready;
+            recordingOnly=!needsModel && canImport;
+            bool silent=!needsModel && ready && !Microphone.HasOutput;
             dictateOnly=!talk || silent;
-            bool recordingDraft=needsModel && speech.Whisper.Ready && !Microphone.HasInput;
+            bool recordingDraft=needsModel && canImport;
             Label("VoiceHint").Text=recordingDraft ? "No microphone found. Open a recording to make a draft, or choose a model for chat." :
-                needsModel ? (speech.Whisper.Ready ? "Choose a model to talk with, or dictate a draft on this PC." :
+                needsModel ? (ready && mic ? "Choose a model to talk with, or dictate a draft on this PC." :
                 "Choose a model for chat. You can set up speech after it loads.") :
-                !speech.Whisper.Ready ? "Install Whisper in Speech settings to hear you on this PC." :
                 recordingOnly ? "No microphone found. Connect one and reopen Voice, or transcribe a recording on this PC. You can review the draft before sending." :
+                !ready ? "Set up Whisper or choose an installed TinyASR pack in Speech settings." :
+                !mic ? "Connect a microphone and reopen Voice. To import a recording, install Whisper Small in Speech settings." :
                 silent && talk ? "Connect speakers or headphones for voice chat. You can still dictate a draft for review." :
                 !talk ? "Speak, then pause. Your words will go into your draft for review. Nothing is sent." :
                 "Pause to send "+subject+" to "+share+". Arcane listens again after each reply. "+
@@ -279,22 +283,35 @@ namespace ArcaneDesktop
                 "Dictate adds words to your draft without sending.";
             Get<ProgressBar>("VoiceLevel").Visibility=Visibility.Collapsed;
             Button("Dictate").Content=recordingDraft ? "Open recording" : "Dictate";
-            Button("Dictate").Visibility=recordingDraft || talk && speech.Whisper.Ready && Microphone.HasInput && !silent ? Visibility.Visible : Visibility.Collapsed;
+            Button("Dictate").Visibility=recordingDraft || talk && ready && mic && !silent ? Visibility.Visible : Visibility.Collapsed;
             Check("InterruptVoice").IsChecked=false;
             Check("InterruptVoice").Visibility=needsModel ? Visibility.Collapsed : Button("Dictate").Visibility;
             Button("SkipVoice").Visibility=Visibility.Collapsed;
-            Button("StartVoice").Content=needsModel ? "Choose model" : !speech.Whisper.Ready ? "Speech settings" :
-                recordingOnly ? "Open recording" : dictateOnly ? "Dictate" : "Start listening";
+            Button("StartVoice").Content=needsModel ? "Choose model" : recordingOnly ? "Open recording" :
+                !ready || !mic ? "Speech settings" : dictateOnly ? "Dictate" : "Start listening";
             Button("StartVoice").Visibility=Visibility.Visible;
             Button("EndVoice").Content="Cancel";
             Button("StartVoice").Focus();
+        }
+
+        // Keep the same model for previews and the final transcript. The warm-up
+        // and actual decoding run off the audio capture thread.
+        internal Func<byte[],string> MicrophoneDecoder(bool english,CancellationToken token,bool warm=false)
+        {
+            var pack=speech.Recognizer(english,services.TinyAsr);
+            var ready=warm && !pack.Loaded ? Task.Run(()=>pack.Run(Array.Empty<byte>(),_=>{},token),token) :
+                Task.CompletedTask;
+            return data=>{
+                ready.GetAwaiter().GetResult();
+                return speech.LiveWords(data,english,token,pack);
+            };
         }
 
         async Task BeginVoice(bool dictate)
         {
             if (voiceStop!=null || Busy || !PanelOpen("VoiceOverlay")) return;
             if (!dictate && model==null && server==null) { CloseCapture(); ShowLibrary(true); return; }
-            if (!speech.Whisper.Ready) {
+            if (!RecognitionReady || !Microphone.HasInput) {
                 CloseCapture(); ServicesPanel(true);
                 Get<TabControl>("ServiceTabs").SelectedIndex=1;
                 return;
@@ -310,12 +327,7 @@ namespace ArcaneDesktop
                     guideFrame=null;
                     _=Watch(token);
                 }
-                // Load only after the user chooses to listen. Keep model startup off the audio thread.
-                bool english=!dictate && services.EnglishVoice;
-                var recognizer=speech.Recognizer(english);
-                var warm=Task.Run(()=>{
-                    if (!recognizer.Loaded) recognizer.Run(Array.Empty<byte>(),_=>{},token);
-                },token);
+                var decode=MicrophoneDecoder(!dictate && services.EnglishVoice,token,warm:true);
                 Task speechReady=Task.CompletedTask;
                 if (!dictate && speech.Piper.Ready && !speech.Piper.Loaded &&
                     (services.Voice==Speech.Neural || (services.Voice==Speech.Auto && string.IsNullOrEmpty(services.Native))))
@@ -336,10 +348,7 @@ namespace ArcaneDesktop
                     meter.Visibility=Visibility.Visible;
                     IProgress<double> level=new Progress<double>(value=>{ if (!token.IsCancellationRequested) meter.Value=value; });
                     bool listening=true;
-                    var transcript=new LiveTranscript(data=>{
-                        warm.GetAwaiter().GetResult();
-                        return speech.LiveWords(data,english,token);
-                    },partial=>Window.Dispatcher.BeginInvoke(new Action(()=>{
+                    var transcript=new LiveTranscript(decode,partial=>Window.Dispatcher.BeginInvoke(new Action(()=>{
                         if (listening && !token.IsCancellationRequested) ShowVoiceText(partial);
                     })),token);
                     Action interrupt=null;
