@@ -511,8 +511,9 @@ internal static partial class Smoke
             await LocalHandoff(args);
             return;
         }
-        if (args.Length==3 && (args[0]=="--local-latency" || args[0]=="--local-image-latency")) {
-            await LocalLatency(args[1],args[2],args[0]=="--local-image-latency");
+        if (args.Length==3 && (args[0]=="--local-latency" || args[0]=="--local-image-latency" ||
+            args[0]=="--local-context")) {
+            await LocalLatency(args[1],args[2],args[0]=="--local-image-latency",args[0]=="--local-context");
             return;
         }
         if (args.Length==3 && (args[0]=="--local-chat" || args[0]=="--local-vision")) {

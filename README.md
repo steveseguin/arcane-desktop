@@ -215,6 +215,8 @@ $test = @{
 
 The latency checks print model load time separately. Each turn reports the first nonblank answer in Desktop chat history (sampled about every 15 ms), completion time, prompt reuse and the expected answer. These are short greedy checks. Hidden reasoning is excluded from the text, and timing includes the wait for it. The image check uses a generated red square and asks for the color in French on the next turn. For local follow-ups, Desktop uses the image token count measured by the current worker when deciding how much history fits. Images are registered again after reset.
 
+For a text worker with host prompt caching, run `.\build\Smoke.exe --local-context $engine $model` to request 2,048 tokens. The test sends a warehouse log over 1,024 tokens, checks three answers and requires the same worker to reuse the full original prompt on both follow-ups. This test expects the tokenizer to keep the log within the 2,048-token window.
+
 The [installed test](tests/installed.ps1) uses Windows UI Automation to drive the app targeted by the Start menu shortcut. It opens the file picker, invokes **Test GPU**, sends two messages per GGUF, checks for nonempty answers, unloads each model and checks shutdown. It uses your current engine selection. Windows may remember the most recent model folder.
 
 The optional `.\build\Smoke.exe --clipboard` test **replaces your clipboard contents** with sample text. Run it with your remote desktop client connected to check ten real copies, their exact Unicode contents and how long the Copy button takes. The default suite leaves the clipboard alone.

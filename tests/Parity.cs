@@ -374,10 +374,10 @@ internal static partial class Smoke
     // No installed preferences, saved conversations or remote connections are used.
     // Time the normal Desktop chat path. Read the assistant's visible answer on
     // the dispatcher. Worker setup and hidden reasoning are separate from text.
-    static async Task LocalLatency(string engine, string model, bool vision)
+    static async Task LocalLatency(string engine, string model, bool vision, bool longChat)
     {
         var prefs = new Preferences(Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".txt"),
-            @"Software\ArcaneNoInstallTest") { Engine=Path.GetFullPath(engine), Context=1024, Limit=256 };
+            @"Software\ArcaneNoInstallTest") { Engine=Path.GetFullPath(engine), Context=longChat ? 2048 : 1024, Limit=256 };
         var chat = new ChatWindow(prefs);
         try {
             var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -417,7 +417,23 @@ internal static partial class Smoke
                 Check(answer.Length>0, "nonempty visible answer " + label);
             }
             chat.SelectChat(new List<Turn>());
-            if (vision) {
+            if (longChat) {
+                Check(chat.Engine.Caps.Context>=2048,"worker accepted a 2048-token context");
+                var log = new StringBuilder("Use this warehouse log to look up locker assignments.\n")
+                    .Append("Avery Quinn was assigned locker 47 in the east hall.\n");
+                for (int i=1; i<=60; ++i)
+                    log.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
+                        "Worker {0:D3} was assigned locker {1} in the west hall.\n",i,120+i);
+                log.Append("What is Avery Quinn's locker number? Answer only with the two digits.");
+                await Ask("long prompt",log.ToString(),"47");
+                int initial = chat.Engine.Caps.PromptTokens;
+                Check(initial>1024 && initial<2048,"prompt reached the second half of the context");
+                await Ask("middle lookup","Which locker did worker 038 get? Answer only with the number.","158");
+                Check(chat.Engine.Caps.PromptTokens>initial && chat.Engine.Restored>=initial,
+                    "worker retained the long prompt and restored its prefix");
+                await Ask("early lookup","What is Quinn's first name? Answer with one word.","Avery");
+                Check(chat.Engine.Restored>=initial,"worker reused the original prompt again");
+            } else if (vision) {
                 chat.AddFiles(new[]{TestImage(chat.Engine.Caps,384,0)});
                 await Ask("image","What color fills the image? Reply with one word.","red");
                 await Ask("image follow-up","Translate that color into French. Reply with one word.","rouge");
