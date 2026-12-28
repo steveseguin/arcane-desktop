@@ -667,6 +667,10 @@ internal static partial class Smoke
             }
             return;
         }
+        if ((args.Length==1 || args.Length==3) && args[0]=="--streaming-asr") {
+            await CheckStreamingAsr(args);
+            return;
+        }
         if (args.Length==3 && args[0]=="--voice-timing") { await VoiceTiming(args[1],args[2]); return; }
         if (args.Length==3 && args[0]=="--memory-check") { await MemoryCheck(args[1],args[2]); return; }
         if (args.Length==1 && args[0]=="--docs-mcp") {
@@ -818,6 +822,7 @@ internal static partial class Smoke
                     "final recognition preserves interior pauses, new speech and the trimmed preview audio");
             }
             await LiveChecks();
+            await CheckStreamingAsr(null);
             detector=new Microphone.Utterance();
             for (int i=0;i<150;i++) detector.Add(silence);
             Check(!detector.HasSpeech && detector.Complete,"idle timeout without sending silence");

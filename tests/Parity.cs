@@ -956,17 +956,19 @@ internal static partial class Smoke
         Click("Talk");
         chat.ListeningControls(false);
         var barge=chat.VoiceTurn("Answer once",CancellationToken.None,(answer,v,url,ct)=>{
+            chat.Window.Dispatcher.BeginInvoke(new Action(()=>Click("SkipVoice")));
             if (!ct.WaitHandle.WaitOne(3000)) throw new Exception("Interrupt timed out.");
             ct.ThrowIfCancellationRequested();
         },()=>{
             monitorStarts++;
-            chat.Window.Dispatcher.BeginInvoke(new Action(()=>Click("SkipVoice")));
         });
         await barge;
         Check(monitorStarts==1 && chat.History.Last().Text=="Ready","headset listening begins once and interruption keeps the reply");
         fixture.WaitForStop=true;
         int prior=chat.History.Count;
-        var thinking=chat.VoiceTurn("Skip before playback",CancellationToken.None,(a,v,url,ct)=>{});
+        bool listening=false;
+        var thinking=chat.VoiceTurn("Skip before playback",CancellationToken.None,(a,v,url,ct)=>{},()=>listening=true);
+        Check(listening,"headset is armed before the first reply token");
         Click("SkipVoice");
         await thinking;
         fixture.WaitForStop=false;

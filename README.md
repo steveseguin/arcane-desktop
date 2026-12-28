@@ -46,7 +46,7 @@ For local AI chat on Intel graphics, follow these steps.
 
 Use **Advanced → Local services → Start server → Open demo** to try speech, transcription and streamed chat from your browser. Windows voices work with **Desktop only**, without an Intel GPU or Python. In chat, use **Read aloud** or **••• → Save WAV** on the answer.
 
-Under **Local services → Speech**, choose the microphone recognizer separately from the reply voice. [TinyASR](speech/tinyasr/) is an optional, locally built CPU pack for English voice chat and dictation on Windows x64. Whisper Small handles multilingual speech, imported recordings and API transcription. Install Whisper and the optional Piper neural voice from the Speech tab.
+Under **Local services → Speech**, choose the microphone recognizer separately from the reply voice. For live conversation, try **Live · Nemotron Speech** for English or **Live · X-ASR** for English and Chinese. **Nemotron 3.5** offers experimental multilingual recognition. [Compare the live models and set up interruptions](docs/services.md#live-microphone-models). [TinyASR](speech/tinyasr/) is an optional, locally built CPU pack for English voice chat and dictation on Windows x64. Whisper Small handles multilingual speech, imported recordings and API transcription. Install Whisper and the optional Piper neural voice from the Speech tab.
 
 [Setup, JavaScript examples, browser access, tray mode and updates](docs/services.md) · [JavaScript SDK](web/arcane.js)
 
@@ -100,7 +100,7 @@ While a local worker reads the prompt, the status shows its token count. In **Ad
 
 **Camera** opens a local preview. Take a photo and review it. Choose **Retake**, **Add to message** to type a question, or **Ask by voice** to speak it. You can also **Save to Creations** in a local chat with no model loaded. The camera stops after capture. Only the selected still is attached. It stays in the draft if you cancel Voice before sending.
 
-**Voice** works with a local model or a connected chat server. Choose **… → Voice settings → Set up voice** to install the optional speech packs. Use **Dictate** to review your words first, or **Start listening** to send when you pause. **Skip to listening** interrupts a spoken reply. [Voice setup, privacy and stopping](docs/services.md#voice-chat).
+**Voice** works with a local model or a connected chat server. Choose **… → Voice settings → Set up voice** to install the optional speech packs. Use **Dictate** to review your words first, or **Start listening** to send when you pause. With headphones, enable **Speak to interrupt** before listening to interrupt by voice, even while the model is thinking. **Skip to listening** also stops a reply. [Voice setup, privacy and stopping](docs/services.md#voice-chat).
 
 **Local vision is experimental.** For a supported vision family, Desktop looks beside the model for an exact `mmproj-<model filename>` match, then accepts a unique match with a different quantization suffix. Verify the pairing in **Engine settings**, choose manually or clear the selection for this model. Overrides last for the session and reset on a model switch. In Windows Desktop 0.13, the paperclip also accepts project documents. Image attachments in ordinary chats require a vision-capable model. Drop files on the composer, use the paperclip or paste a screenshot with Ctrl+V. PNG and JPEG work through Windows imaging. WebP needs a compatible Windows codec. Desktop stages packed RGB temporarily for the engine and removes the file after registration. The current pipe requires a temp path without spaces.
 
