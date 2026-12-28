@@ -138,10 +138,30 @@ namespace ArcaneDesktop
             internal bool IncludePrevious=true,AllowOmit;
             internal string WebSources;
             internal bool OfferFreshData,FreshBrowserData;
+            internal string FocusLabel;
+            string broad,broadSummary,focused,focusedSummary;
+
+            internal void OfferFocus(IEnumerable<NamedProject.Source> sources,int budget)
+            {
+                if (Material.Length<2000) return;
+                focused=ProjectExcerpts.Focus(sources,Request,Math.Min(2400,Math.Min(budget,Material.Length/2)),
+                    out focusedSummary,out string key);
+                if (focused==null) return;
+                broad=Material;
+                broadSummary=Summary;
+                FocusLabel="Focus on “"+key+"”  ·  "+focused.Length.ToString("N0")+" characters instead of "+broad.Length.ToString("N0");
+                ChooseFocus(true);
+            }
+
+            internal void ChooseFocus(bool useFocus)
+            {
+                Material=useFocus ? focused : broad;
+                Summary=useFocus ? focusedSummary : broadSummary;
+            }
         }
         internal Func<ProjectRequestReview,bool> ReviewProject;
 
-        ProjectRequestReview PrepareProject(string prompt,Turn retry,string repairMode,bool webPage)
+        ProjectRequestReview PrepareProject(string prompt,Turn retry,string repairMode,bool webPage,bool lookup)
         {
             bool editLines=repairMode==EditLines;
             var view=new ProjectRequestReview {
@@ -159,6 +179,7 @@ namespace ArcaneDesktop
             int context=FileContext>0 ? FileContext : ServerContext>0 ? ServerContext : DefaultServerContext;
             int budget=(int)Math.Min(32000,Math.Max(400L,(long)context*6/5 - prompt.Length - view.Instructions.Length));
             view.Material=editLines ? "" : ProjectExcerpts.Select(workspace.Sources,prompt,budget,out view.Summary);
+            if (lookup) view.OfferFocus(workspace.Sources,budget);
             if (webPage) {
                 var savedPage=LastWebPage(past);
                 if (view.Material.Length!=0) {
@@ -191,14 +212,31 @@ namespace ArcaneDesktop
             AppHint(panel,review.Destination).FontWeight=FontWeights.SemiBold;
             AppHint(panel,server==null ? "This model runs on your PC." :
                 "This server can retain what you send. Check the destination and remove sensitive material first.");
-            void Section(string name,string text,bool expanded=false) {
+            void Section(string name,string text,bool expanded=false,bool sources=false) {
                 if (string.IsNullOrEmpty(text)) return;
                 var content=new StackPanel();
                 var field=AppField(content,140);
                 field.IsReadOnly=true;
                 field.Text=text;
                 System.Windows.Automation.AutomationProperties.SetName(field,name);
-                panel.Children.Add(new Expander {Header=name,Content=content,IsExpanded=expanded,Margin=new Thickness(0,4,0,4)});
+                var section=new Expander {Header=name,Content=content,IsExpanded=expanded,Margin=new Thickness(0,4,0,4)};
+                if (sources && review.FocusLabel!=null) {
+                    var focus=new CheckBox {Name="FocusSources",IsChecked=true,Margin=new Thickness(0,8,0,4),
+                        Content=new TextBlock {Text=review.FocusLabel,TextWrapping=TextWrapping.Wrap}};
+                    field.Name="SourcePreview";
+                    void Refresh() {
+                        review.ChooseFocus(focus.IsChecked==true);
+                        section.Header=review.Summary;
+                        field.Text=review.Material;
+                        field.ScrollToHome();
+                        System.Windows.Automation.AutomationProperties.SetName(field,review.Summary);
+                    }
+                    focus.Checked+=(_,e)=>Refresh();
+                    focus.Unchecked+=(_,e)=>Refresh();
+                    panel.Children.Add(focus);
+                    AppHint(panel,"Uncheck to review the broader excerpts. Only the source text shown below goes into this request.");
+                }
+                panel.Children.Add(section);
             }
             if (review.AllowOmit) {
                 var include=new CheckBox {Content="Include previous chat for this message",IsChecked=true,Margin=new Thickness(0,9,0,4)};
@@ -217,7 +255,7 @@ namespace ArcaneDesktop
             Section("Message",review.Request,true);
             Section("System prompt",Options.SystemPrompt);
             Section("Project instructions",review.Instructions);
-            Section(review.Summary ?? "Sources",review.Material,true);
+            Section(review.Summary ?? "Sources",review.Material,true,true);
             Section("Previous text available to the model",review.Previous);
             AppHint(panel,"Long chats may be shortened. Source excerpts apply to this request. Earlier replies may quote sources.");
             AppAction(actions,"Back",dialog.Close);

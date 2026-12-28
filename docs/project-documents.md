@@ -25,3 +25,11 @@ Folder scans skip hidden and system entries, dotfiles, offline files, links, com
 Each import can include up to 32 documents and 524,288 characters in total, with up to 131,072 characters per file. Scans examine up to 512 entries across eight folder levels. Office and PDF inputs are limited to 16 MiB per file, and a selection can read up to 64 MiB. Office packages have additional limits on expanded XML and part counts. Split large files by topic or export a smaller sheet if necessary.
 
 These are import limits. The model's [context window](context.md#automatic-compaction) can be much smaller. For a precise question, select only the relevant documents or excerpts.
+
+## Look up a record locally
+
+In a local project chat, try **What is Avery Quinn’s locker number?** or **Find “Worker 038”**. For a specific name, record ID or quoted phrase, Desktop can focus a large selection on matching lines and their immediate neighbors. Search ignores capitalization. It uses the checked snapshots on your PC and makes no extra model call.
+
+Review the **Focus on** checkbox, the filenames and the numbered text before sending. Uncheck it to see the broader selection. The character counts compare these two previews. Either may contain only part of the source. A follow-up gets a new selection based on its own wording, so repeat the name or ID when needed.
+
+Focus keeps the first row of CSV and TSV files and the sheet name and first nonempty row for Excel. Check that these rows contain the headings you need. A name split across lines or an alternative spelling can be missed. For summaries, totals or comparisons, review the broader excerpts and check coverage. Server requests continue to use the regular selection.

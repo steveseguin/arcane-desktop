@@ -586,7 +586,7 @@ namespace ArcaneDesktop
                 try {
                     var format=retry!=null ? retry.CreationFormat : makeFormat ?? Creations.Intent(prompt,CurrentFile(History));
                     projectInput=PrepareProject(prompt,retry,repairMode,!spoken && (fromComposer || retry!=null) &&
-                        (repairMode!=null || format==".html"));
+                        (repairMode!=null || format==".html"),server==null && !spoken && format==null && repairMode==null);
                     if (projectInput==null) return;
                 } catch (Exception ex) { Notice(ex.Message); return; }
                 allowApps=false;

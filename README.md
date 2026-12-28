@@ -219,6 +219,8 @@ For a text worker with host prompt caching, run `.\build\Smoke.exe --local-conte
 
 Use `--local-context-32k` in place of `--local-context` to verify the 32,768-token handshake and the same follow-ups with a prompt over 2,052 tokens. This exercises the Qwen4 sparse attention transition without filling the entire window.
 
+Run `.\build\Smoke.exe --local-document $engine $model` with a 32K text worker to compare [focused document lookups](docs/project-documents.md#look-up-a-record-locally) against the broader preview. It uses temporary projects and reports actual prompt tokens and time to visible text for the same question on a 90-row file, then checks two records in a 1,700-row file.
+
 The [installed test](tests/installed.ps1) uses Windows UI Automation to drive the app targeted by the Start menu shortcut. It opens the file picker, invokes **Test GPU**, sends two messages per GGUF, checks for nonempty answers, unloads each model and checks shutdown. It uses your current engine selection. Windows may remember the most recent model folder.
 
 The optional `.\build\Smoke.exe --clipboard` test **replaces your clipboard contents** with sample text. Run it with your remote desktop client connected to check ten real copies, their exact Unicode contents and how long the Copy button takes. The default suite leaves the clipboard alone.

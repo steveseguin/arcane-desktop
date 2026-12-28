@@ -518,6 +518,10 @@ internal static partial class Smoke
 
     static async Task Run(string[] args)
     {
+        if (args.Length==3 && args[0]=="--local-document") {
+            await LocalDocument(args[1],args[2]);
+            return;
+        }
         if (args.Length==5 && args[0]=="--local-handoff") {
             await LocalHandoff(args);
             return;

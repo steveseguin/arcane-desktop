@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -11,6 +12,128 @@ using System.Windows.Controls;
 
 internal static partial class Smoke
 {
+    static string LockerLog(int rows)
+    {
+        return string.Join("\r\n",Enumerable.Range(1,rows).Select(i=>i==rows-5
+            ? "Avery Quinn was assigned locker 47 in the east hall."
+            : "Worker "+i.ToString("D3")+" was assigned locker "+(120+i)+" in the west hall."));
+    }
+
+    const string LockerQuestion="What is Avery Quinn's locker number? Answer only with the two digits.";
+
+    // Exercise the actual local Project review, worker prompt and visible WPF
+    // answer. Each comparison starts in a separate empty project.
+    static async Task LocalDocument(string engine,string model)
+    {
+        var root=Directory.CreateDirectory(Path.GetFullPath("build/document-"+Guid.NewGuid())).FullName;
+        var prefs=new Preferences(Path.Combine(root,"settings.txt"),@"Software\ArcaneNoInstallTest") {
+            Engine=Path.GetFullPath(engine),Context=32768,Limit=64
+        };
+        var chat=new ChatWindow(prefs);
+        try {
+            using (var load=new CancellationTokenSource())
+                await chat.OpenModel(Path.GetFullPath(model),load.Token);
+            Check(chat.Engine?.Alive==true && chat.Engine.Caps.Context==32768,"local document model ready at 32K");
+            int pid=chat.Engine.ProcessId;
+            async Task<int> Lookup(int rows,bool focus,string question,string expected,bool follow=false) {
+                if (!follow) {
+                    chat.CreateWorkspace("Warehouse "+rows+" "+focus);
+                    var file=Path.Combine(root,"assignments.txt");
+                    File.WriteAllText(file,LockerLog(rows));
+                    var docs=ProjectDocuments.Read(new[]{file});
+                    var doc=docs.Files.Single();
+                    chat.ActiveProject.Sources.Add(new NamedProject.Source {Name=doc.Name,Text=doc.Text,Selected=true});
+                }
+                int chars=0;
+                chat.ReviewProject=review=>{
+                    if (review.FocusLabel==null || !review.Destination.Contains("This PC")) return false;
+                    if (!focus) review.ChooseFocus(false);
+                    chars=review.Material.Length;
+                    return true;
+                };
+                int before=chat.History.Count;
+                chat.Prompt.Text=question;
+                var timer=System.Diagnostics.Stopwatch.StartNew();
+                var send=chat.Send();
+                long first=-1;
+                while (!send.IsCompleted) {
+                    if (chat.History.Count==before+2 && !string.IsNullOrWhiteSpace(chat.History.Last().Text)) {
+                        first=timer.ElapsedMilliseconds;
+                        break;
+                    }
+                    await Task.WhenAny(send,Task.Delay(15));
+                }
+                await send;
+                long done=timer.ElapsedMilliseconds;
+                Check(chars>0 && chat.History.Count==before+2 && chat.Engine.Alive && chat.Engine.ProcessId==pid,
+                    "reviewed document question completed in the same worker");
+                var answer=chat.History.Last().Text.Trim();
+                int tokens=chat.Engine.Caps.PromptTokens;
+                Console.WriteLine("LOOKUP "+Json.Write(new {rows,focus,follow,chars,tokens,reused=chat.Engine.Restored,
+                    first_ms=first<0 ? done : first,done_ms=done,answer,expected}));
+                // A sentence can precede the answer. Ignore record numbers and
+                // line citations, then check the first independent number.
+                var content=Regex.Replace(answer,@"\b(?:worker|lines?)\s+#?\d+\b","",RegexOptions.IgnoreCase);
+                Check(Regex.Match(content,@"\b\d+\b").Value==expected &&
+                    !chat.History[before].Text.Contains("assigned locker"),"correct lookup without saving excerpts in the question");
+                return tokens;
+            }
+            int broad=await Lookup(90,false,LockerQuestion,"47");
+            int focused=await Lookup(90,true,LockerQuestion,"47");
+            Check(focused*4<broad,"focus cuts the measured document prompt by at least 75 percent");
+            await Lookup(1700,true,LockerQuestion,"47");
+            await Lookup(1700,true,"Which locker did Worker 038 get? Answer only with the number.","158",true);
+        } finally {
+            chat.Unload();
+            chat.Window.Close();
+            Directory.Delete(root,true);
+        }
+    }
+
+    static void FocusedSources(ChatWindow chat)
+    {
+        var file=new NamedProject.Source {Name="assignments.txt",Selected=true,Text=LockerLog(1700)};
+        var hidden=new NamedProject.Source {Name="private",Text="Avery Quinn hidden assignment"};
+        var sources=new[] {file,hidden};
+        string broad=ProjectExcerpts.Select(sources,LockerQuestion,32000,out string label);
+        var review=new ChatWindow.ProjectRequestReview {Request=LockerQuestion,Destination="This PC",Material=broad,Summary=label};
+        review.OfferFocus(sources,32000);
+        var focused=review.Material;
+        Check(review.FocusLabel!=null && focused.Length<600 && broad.Length>25000 &&
+            focused.Contains("1695  Avery Quinn") && focused.Contains("1694  Worker") && focused.Contains("1696  Worker") &&
+            !focused.Contains("hidden") && !focused.Contains("Worker 001") && !focused.Contains("Worker 1697"),
+            "local lookup keeps the named record and numbered neighbors, excluding unchecked sources");
+        var window=chat.ProjectReviewWindow(review,()=>{throw new Exception("Unexpected send");});
+        var toggle=(CheckBox)LogicalTreeHelper.FindLogicalNode(window,"FocusSources");
+        var preview=(TextBox)LogicalTreeHelper.FindLogicalNode(window,"SourcePreview");
+        Check(toggle.IsChecked==true && preview.Text.Trim()==focused.Trim(),"source preview starts focused");
+        toggle.IsChecked=false;
+        Check(review.Material==broad && review.Summary==label && preview.Text.Trim()==broad.Trim(),
+            "review can restore the original wider selection and attribution");
+        toggle.IsChecked=true;
+        Check(review.Material==focused && preview.Text.Trim()==focused.Trim(),"preview and outgoing lines switch together");
+        window.Close();
+        string Match(string question,int budget=2000) => ProjectExcerpts.Focus(sources,question,budget,out _,out _);
+        Check(Match("Which locker did Worker 038 get?").Contains("38  Worker 038 was assigned locker 158") &&
+            Match("Find Worker 03")==null && Match(@"Find ""worker 1700""").Contains("1700  Worker 1700"),
+            "identifiers use whole terms and quoted text matches without case");
+        Check(Match("Compare Avery Quinn and Worker 038")==null && Match("What is the total for Avery Quinn?")==null &&
+            Match("What about someone else?")==null && Match(@"Find ""west hall""")==null && Match(LockerQuestion,100)==null &&
+            Match("What happened in 2026?")==null,
+            "broad, absent, frequent and oversized matches fall back to regular excerpts");
+        file.Name="log.csv";
+        file.Text="name,room\nB,1\nC,2\nD,3\nAvery Quinn,4\nAvery Quinn,5\nZ,6";
+        var rows=Match(LockerQuestion);
+        Check(rows.Contains("1  name,room") && !rows.Contains("C,2") && rows.Contains("5  Avery Quinn,4") &&
+            rows.Contains("6  Avery Quinn,5") && rows.Contains("4  D,3") && rows.IndexOf("D,3")==rows.LastIndexOf("D,3"),
+            "CSV keeps header and merges adjacent matching rows");
+        file.Name="log.xlsx";
+        file.Text="Sheet West\nA1=hidden\n\nSheet East\n\nA1=Name\tB1=Locker\nA2=B\nA3=C\nA4=D\nA5=Avery Quinn\tB5=47";
+        rows=Match(LockerQuestion);
+        Check(rows.Contains("4  Sheet East") && rows.Contains("6  A1=Name") && rows.Contains("10  A5=Avery Quinn") &&
+            !rows.Contains("Sheet West"),"spreadsheet excerpts keep the corresponding sheet and column labels");
+    }
+
     static async Task WorkspaceTests()
     {
         await ProjectBrowserData();
@@ -34,6 +157,7 @@ internal static partial class Smoke
                 id+" remains visible below a scrolling project review");
         }
         try {
+            FocusedSources(chat);
             Snapshot(chat.Window,"projects-welcome",900,650);
             Check(!store.Ids().Any(),"ordinary chat creates no saved project");
             chat.Prompt.Text="ordinary local draft";
