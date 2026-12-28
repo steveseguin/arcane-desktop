@@ -1,6 +1,6 @@
 # Make something with Arcane Desktop
 
-Start with **New chat**. Choose a card, edit its message if you like, then press **Enter**. The first three projects work offline without downloading a model. The **Make** menu, connected model file saves and updated web app viewer below are in Windows builds from source.
+Start with **New chat**. Choose a card, edit its message if you like, then press **Enter**. The first three projects work offline without downloading a model. The **Make** menu, connected model file saves and updated web app viewer below are in Windows Desktop 0.13.
 
 ![The three project starters in a compact window](starters.png)
 

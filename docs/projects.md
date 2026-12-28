@@ -1,6 +1,6 @@
 # Windows projects in Arcane Desktop 0.13.0
 
-These features are available in Windows builds from source. A project keeps one text conversation, a text draft, instructions, selected document copies and links to files in Creations. You can open it with a different model tomorrow.
+These features are available in Windows Desktop 0.13. A project keeps one text conversation, a text draft, instructions, selected document copies and links to files in Creations. You can open it with a different model tomorrow.
 
 ![Arcane Desktop with Projects and Help me choose](projects-welcome.png)
 

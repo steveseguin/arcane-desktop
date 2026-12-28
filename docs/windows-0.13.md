@@ -16,11 +16,21 @@ Start with **Ask about files**. Choose a spreadsheet and a short brief. Check th
 
 [Automatic compaction](context.md#automatic-compaction) gives long conversations more room by selecting relevant history for each request. The original transcript stays readable. A single reply still has a limit. [Creations](creations.md) gives file requests more space, explains cutoffs and supports scripts, documents and web apps with connected models. You can check a web app in a temporary browser copy and review proposed changes before saving a revision.
 
-Windows also gains automatic software rendering for headless sessions, a direct Unicode clipboard copy path and a deferred **Save chats** confirmation for accessibility tools.
+### Local models and documents
+
+- New local profiles request a [32K window](context.md#local-context-and-reply-limits). **Engine settings** shows how the reply limit affects room for input. Existing profiles keep their saved size.
+- Use **Find lines** to [look up a record](project-documents.md#look-up-a-record-locally) in checked snapshots. Review the numbered excerpts before sending. You can restore the wider selection with one click.
+- Desktop shows when the worker is reading a prompt. After a local reply, open **Advanced → Save performance data…** and [compare with ML Bottleneck](benchmarks.md). Check the model, context, prompt reuse and speed. The JSON excludes messages and file paths.
+- [TinyASR](../speech/tinyasr/) is an optional CPU microphone pack for English. Whisper remains available for multilingual speech and recorded files.
+- The bundled Xe-LPG 0.1.0 engine supports text only. Local Gemma 4 and Muse Glimmer images require a [newer compatible worker](../README.md#images-audio-video-and-tools) and the matching vision projector. A different Desktop build cannot add vision to an older engine.
+
+### Other Windows changes
+
+Use [Navigate with Cylon](guide.md#navigate-with-cylon) with a separate trusted observer pack. Review each proposed action before it runs. Windows also gains automatic software rendering for headless sessions, direct Unicode clipboard copy and a deferred **Save chats** confirmation for accessibility tools.
 
 ## Before upgrading
 
-Close Desktop first. The unsigned per-user installer built here includes Desktop alone. Keep your existing engine installation if you use local models. The optional headless worker is packaged separately.
+Save drafts and quit Desktop from the tray first. Choose **Desktop only** in combined setup to keep your installed engine. The Desktop-only installer built from source is unsigned. Models, GPU drivers, voice packs, the observer and the optional [headless worker](../agents/README.md) are separate downloads.
 
 Ordinary server conversations are temporary. Use **Projects → Keep current chat** before switching connections to retain a text conversation. Named projects save independently of **Save chats** under your Windows account. Clearing chats leaves projects and files in Creations in place.
 

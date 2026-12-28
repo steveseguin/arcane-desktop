@@ -8,7 +8,7 @@ In Windows preview 0.9.0, keep your Arcane conversation beside your work with th
 
 ## Work with selected text
 
-In the Windows source build, use **Work with text** to paste a passage. The tray menu also offers this action when Desktop is running in the tray. You can prepare a request before choosing a model.
+In Windows Desktop 0.13, use **Work with text** to paste a passage. The tray menu also offers this action when Desktop is running in the tray. You can prepare a request before choosing a model.
 
 For a shortcut from another app, open **Advanced → Local services → Desktop**, enable **Review selected text from another app with Ctrl+Alt+Shift+Space** and save. The shortcut starts off. With Desktop running and idle, select text in another app and press **Ctrl+Alt+Shift+Space**. The separate **Ctrl+Alt+Space** shortcut still opens the companion.
 
@@ -20,7 +20,7 @@ Only the optional shortcut asks Windows UI Automation for selected text. It skip
 
 ## Navigate with Cylon
 
-The Windows source build can operate an application window, a separate Chromium tab or [two selected apps together](#work-across-two-apps). Use a trusted [Cylon observer pack](https://github.com/steveseguin/cylon/tree/main/tools/observer_pack). The v4 pack supports single plans, continuous navigation and two-app goals. A v3 pack supports single plans. Keep the whole pack together. It runs with your Windows permissions. The signed 0.12 preview predates this feature.
+Windows Desktop 0.13 can operate an application window, a separate Chromium tab or [two selected apps together](#work-across-two-apps). Use a trusted [Cylon observer pack](https://github.com/steveseguin/cylon/tree/main/tools/observer_pack). The v4 pack supports single plans, continuous navigation and two-app goals. A v3 pack supports single plans. Keep the whole pack together. It runs with your Windows permissions. The signed 0.12 preview predates this feature.
 
 ### Try the practice page
 
@@ -145,7 +145,7 @@ The [control evaluations](control-benchmark.md) cover live documentation sites, 
 
 ## Inspect controls locally
 
-The Windows source build includes **Apps → Inspect controls**. This preview requires a separate, trusted Windows observer pack. It works without a chat model. The released installer does not include the pack.
+Windows Desktop 0.13 includes **Apps → Inspect controls**. This preview requires a separate, trusted Windows observer pack. It works without a chat model. The released installer does not include the pack.
 
 1. Choose **Choose observer…** and select the pack's `ArcaneObserver.exe`. Keep the rest of its folder intact. This program runs with your Windows permissions. Desktop remembers the path only until you exit.
 2. For a desktop app, choose **List windows**, select a visible window, then **Read window**. For a website, choose **Open temporary browser**, navigate in its first tab, then choose **Read controls** in Desktop. The browser has its own temporary profile.

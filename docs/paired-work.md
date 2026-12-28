@@ -2,7 +2,7 @@
 
 **Windows preview.** Pair two people for a manual exchange, or [pair with an optional text worker](../agents/README.md) on Windows or Linux. Only the worker needs a model. An ordinary pairing always asks a person to review the request. Files and computer controls stay private.
 
-**Using Desktop 0.12?** On two Windows PCs you can [share a local model for automatic answers](agents.md#share-this-pcs-ai) or [pair two people for manual review](agents.md#connect-two-windows-pcs) without running commands. For a manual exchange, confirm the code and skip to [Ask, accept and reply](#ask-accept-and-reply).
+**Using Desktop 0.12 or 0.13?** On two Windows PCs you can [share a local model for automatic answers](agents.md#share-this-pcs-ai) or [pair two people for manual review](agents.md#connect-two-windows-pcs) without running commands. For a manual exchange, confirm the code and skip to [Ask, accept and reply](#ask-accept-and-reply).
 
 ## New in 0.11
 
@@ -18,7 +18,7 @@
 
 1. For two people, open Desktop 0.9.0 or later on both computers. Follow [Ninja setup](agents.md#first-setup-for-windows) on each. Use a separate Ninja ID and state folder for each participant in the same private room. Both need Node.js 20+, Ninja P2P and the Ninja MCP adapter. Keep the room name private.
 2. On each PC, open **Apps → Agents → Pair a computer**. On 0.10.0 and later, choose **Paired work** if you’ve already saved a connection. Check the connection fields on the first visit.
-3. On one PC, select the other person's ID and choose **Invite**. On the other PC, choose **Refresh** and **Compare codes**. Refresh the first PC. A waiting invitation can update automatically while this page is open. On Windows builds from source you can return from an idle live chat and keep its text and draft while waiting. During a live reply or while editing the paired request, use **Refresh** to check manually. Look under **Manage computers** to invite more people.
+3. On one PC, select the other person's ID and choose **Invite**. On the other PC, choose **Refresh** and **Compare codes**. Refresh the first PC. A waiting invitation can update automatically while this page is open. On Windows Desktop 0.13 you can return from an idle live chat and keep its text and draft while waiting. During a live reply or while editing the paired request, use **Refresh** to check manually. Look under **Manage computers** to invite more people.
 4. Compare **all four groups** on the screens in person or over a trusted call. Never rely on a code sent through the room itself. If the codes differ, cancel. When they match, choose **Codes match** on both computers and refresh. Invitations expire after ten minutes. Keep the PC clocks in sync.
 
 Pairing is specific to these profiles and this room. The confirmation compares keys generated for this pairing. A familiar ID alone cannot prove who is at the other end. A changed key requires a new pairing. The regular **Agents** message box continues to send ordinary Ninja text. Use **Paired work** for the verified exchange.
@@ -41,7 +41,7 @@ Active requests appear first. Expand **Past requests** to read earlier replies. 
 
 ## Delegate from a project
 
-In Windows builds from source, start from a project to keep a link between a request and its destination on this PC.
+In Windows Desktop 0.13, start from a project to keep a link between a request and its destination on this PC.
 
 1. Type a draft, click the project name above the message box and choose **Delegate…**. Choose whether to include source excerpts. Choose a paired computer, even if only one is available. For two eligible workers you can choose **Draft and review** and select a reviewer too.
 2. Read the text in **New request**. Shorten it if needed to fit 2,000 characters. Any text you include from a document is shared. The local project name, its ID, the rest of your files and unselected messages stay private unless you include them in that text. Sending requires a click. Wait for acceptance before closing Desktop.

@@ -6,7 +6,7 @@ Open **Apps → Agents** beside your message. The requesting PC needs no model, 
 
 ## Connect two Windows PCs
 
-**Use Desktop 0.12 on both Windows PCs.** For automatic answers, go to [Share this PC’s AI](#share-this-pcs-ai). For two people reviewing requests, follow the steps below. Neither needs a model. For the older 0.11 preview, a Mac or a separate [headless worker](../agents/README.md), use the [existing Ninja setup](#if-you-already-use-ninja).
+**Use Desktop 0.12 or 0.13 on both Windows PCs.** For automatic answers, go to [Share this PC’s AI](#share-this-pcs-ai). For two people reviewing requests, follow the steps below. Neither needs a model. For the older 0.11 preview, a Mac or a separate [headless worker](../agents/README.md), use the [existing Ninja setup](#if-you-already-use-ninja).
 
 1. Open **Apps → Agents** on both computers. On the first PC choose **Create invite**, then **Copy private invite**. Send it privately to the other person. Leave **Paired work** open.
 2. On the second PC expand **Join with an invite**, paste it and choose **Join and compare codes**. A computer invite begins with `arcane:join/`. A worker’s `arcane:pair/` shortcut belongs in the worker.
@@ -21,7 +21,7 @@ The first **Create invite**, **Join and compare codes** or **Start sharing** act
 
 ## Share this PC’s AI
 
-Use **Desktop 0.12 for Windows** on both PCs. Only the host needs the Arcane engine and a local GGUF chat model. The host must stay awake with Desktop running. Sharing starts off. No terminal, worker ZIP, browser API, port forwarding or separate model server is required.
+Use **Desktop 0.12 or 0.13 for Windows** on both PCs. Only the host needs the Arcane engine and a local GGUF chat model. The host must stay awake with Desktop running. Sharing starts off. No terminal, worker ZIP, browser API, port forwarding or separate model server is required.
 
 1. **On the host**, open **Apps → Agents → Share this PC’s AI**. Check the selected model or choose a local one. Select **Start sharing**, then **Copy private invite**. Send it privately to the other person. The invite is reusable and gives room access, so treat it like a password.
 2. **On the other PC**, choose **Apps → Agents → Join with an invite**. Paste the invite and choose **Join and compare codes**. Already in the same room? Open **Paired work → Manage computers → Already in the room?**, select the host’s `ai-` ID and choose **Invite**. With no existing pairings, look directly under **Paired work**.
@@ -36,7 +36,7 @@ Desktop passes just the request to the selected local model through a private pi
 
 ## If you already use Ninja
 
-For existing manual profiles, the connection settings stay in place. On a fresh 0.12 build expand **Use an existing Ninja setup** for these steps.
+For existing manual profiles, the connection settings stay in place. On a new installation expand **Use an existing Ninja setup** for these steps.
 
 1. Start your [Ninja P2P](https://github.com/steveseguin/ninja-p2p#start-two-agents) sidecar in a private room. A sidecar is the helper that keeps your connection and inbox available when Desktop closes. Use one ID and state folder per room and agent.
 2. Check this PC’s Ninja ID. Desktop fills in a single saved ID or offers a list when it finds several. For a custom state folder, browse to its `session.json`. In **Connection settings**, check the full paths to Node.js and [Ninja MCP](https://steveseguin.github.io/ninjamcp/ninja-p2p.html) before choosing **Connect**. The adapter runs as your Windows user. Choose only software you trust.

@@ -22,7 +22,7 @@ A 32K window doesn’t mean every question needs a 32K prompt. For a large docum
 
 ## Automatic compaction
 
-Windows builds from source enable **Advanced → Chat options → Automatically compact long chats** by default. This works in Desktop chat with local workers and connected models, including direct OpenAI chat. The setting is remembered on this PC. Turn it off to send the original history even if that may fill the context.
+Windows Desktop 0.13 enables **Advanced → Chat options → Automatically compact long chats** by default. This works in Desktop chat with local workers and connected models, including direct OpenAI chat. The setting is remembered on this PC. Turn it off to send the original history even if that may fill the context.
 
 When the conversation gets close to the limit, Desktop gives the model a shorter view. It keeps your system instructions and current request. For a file edit it also keeps the latest complete answer for that file type from the chat. When space allows, it includes recent exchanges and excerpts of older messages selected for relevance to your question, the opening request and preferences. Desktop uses spare room to restore selected user messages in full. Tool calls and their results stay together. Older attachments can drop out of the model’s view.
 

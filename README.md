@@ -6,13 +6,15 @@ A desktop app for the [Arcane inference engine](https://github.com/steveseguin/b
 
 **[Windows 0.13.0 is in source](docs/windows-0.13.md)**. Keep a [project](docs/projects.md) as you change models, ask questions about a folder, [save connections](docs/connections.md), [work with selected text](docs/guide.md#work-with-selected-text) or [delegate a task](docs/paired-work.md#delegate-from-a-project). The signed preview above is still 0.12.0.
 
-**Desktop 0.12 for Windows** makes it easier to start a local chat, interrupt a voice reply or attach a photo when a camera is unavailable. Try the [voice and camera guide](docs/guide.md), [resume a project](docs/creations.md) or ask “Remember that I prefer metric units.” You can [review or forget notes](docs/context.md#memory) on this PC.
+**Measuring local performance?** Under a completed reply, use **Advanced → Save performance data…**. [Compare the JSON file with ML Bottleneck](docs/benchmarks.md). You can separate time to first text from decode speed and see how many input tokens were reused.
+
+**New to Desktop?** Start a local chat, interrupt a voice reply or attach a photo when a camera is unavailable. Try the [voice and camera guide](docs/guide.md), [resume a project](docs/creations.md) or ask “Remember that I prefer metric units.” You can [review or forget notes](docs/context.md#memory) on this PC.
 
 Use **Apps → Agents** to [share a local Arcane model](docs/agents.md#share-this-pcs-ai) or [pair two people](docs/agents.md#connect-two-windows-pcs) without a terminal. The requesting PC needs no model. Sharing starts off.
 
 Try [visual guidance and Apps](docs/guide.md). Share one window or a camera view with each spoken question, request a tip when the view changes or ask “Tell me whenever someone asks a question” with local SSNapp enabled.
 
-The Windows source build includes [Navigate with Cylon](docs/guide.md#navigate-with-cylon). Plan locally, [follow a goal](docs/guide.md#follow-a-goal) or [work across two apps](docs/guide.md#work-across-two-apps) with a connected model. The separate v4 observer pack includes an offline practice page, [Windows menus and dialogs](docs/guide.md#work-with-windows-menus-and-dialogs) and optional local recognition of unnamed buttons.
+Windows Desktop 0.13 includes [Navigate with Cylon](docs/guide.md#navigate-with-cylon). Plan locally, [follow a goal](docs/guide.md#follow-a-goal) or [work across two apps](docs/guide.md#work-across-two-apps) with a connected model. The separate v4 observer pack includes an offline practice page, [Windows menus and dialogs](docs/guide.md#work-with-windows-menus-and-dialogs) and optional local recognition of unnamed buttons.
 
 For everyday chat, see [projects and creations](docs/creations.md), [voice chat](docs/services.md#voice-chat) and [context switching](docs/context.md).
 
@@ -28,7 +30,7 @@ For everyday chat, see [projects and creations](docs/creations.md), [voice chat]
 
 The three offline starters work with Desktop alone. Click **Make a game**, **Plan a month** or **Design in 3D**, edit the message and press Enter. Open the result in your browser. Look in **Creations** or `Documents\Arcane Creations` to find it later.
 
-**On Windows builds from source**, use **Make** beside the message box to request a web app, document, script or 3D design from a local or connected model. Server replies, scripts and proposed repairs require a click to save. [Check a web app](docs/creations.md#check-a-web-app) with sample data or [preview a fix](docs/creations.md#repair-a-web-app) before saving a version.
+**On Windows Desktop 0.13**, use **Make** beside the message box to request a web app, document, script or 3D design from a local or connected model. Server replies, scripts and proposed repairs require a click to save. [Check a web app](docs/creations.md#check-a-web-app) with sample data or [preview a fix](docs/creations.md#repair-a-web-app) before saving a version.
 
 **Upgrading from an earlier preview?** Exit Desktop, including the tray icon. Run the new installer and choose **Desktop only** to keep your existing engine and preferences. The bundled engine version remains 0.1.0. Save any drafts before exiting.
 
@@ -68,7 +70,7 @@ Catalog downloads contact Hugging Face only after a click. Each uses a fixed rev
 
 Press **Enter** to send, **Shift+Enter** for a new line and **Ctrl+N** for a new chat. **Esc** stops loading or generation. A stopped reply stays visible and the app reloads the model on your next message. **Advanced → Unload** frees the worker and lets you choose another model. Switching models keeps the current conversation, so start a new chat for a fresh context.
 
-Switching chats keeps drafts, cursor position and unsent attachments in memory until you quit or delete the chat. Windows builds from source [automatically shorten long chats for the model](docs/context.md#automatic-compaction) while keeping the full conversation visible. A configured ctxkeeper connection manages its own history.
+Switching chats keeps drafts, cursor position and unsent attachments in memory until you quit or delete the chat. Windows Desktop 0.13 [automatically shortens long chats for the model](docs/context.md#automatic-compaction) while keeping the full conversation visible. A configured ctxkeeper connection manages its own history.
 
 On Windows, **Retry** keeps the previous exchange if you stop it or the connection drops. If an answer hits the reply limit, choose **Change limit**, increase **Reply limit (tokens)** and apply the change before retrying.
 
@@ -76,7 +78,7 @@ If a new message fails before the first response arrives, Desktop restores your 
 
 Chats stay in memory by default. **Save chats** opts in to a Windows account-protected file at `%LOCALAPPDATA%\Arcane Desktop\settings.chats` using DPAPI. It keeps up to 30 recent, complete local text conversations within 2 MiB. The snapshot includes eligible open chats. Chats with media, raw turns, tool calls or interrupted replies are skipped. Server sessions, separate reasoning, system prompts and unsent drafts are excluded. A response can still quote sensitive content.
 
-Windows builds from source support 4,096 messages per saved chat. A snapshot containing a chat longer than 512 messages needs a reader that supports version 3 of the file format. Older Desktop builds cannot reopen that snapshot. If a save would exceed the message or size limit, Desktop warns you and leaves the previous file in place.
+Windows Desktop 0.13 supports 4,096 messages per saved chat. A snapshot containing a chat longer than 512 messages needs a reader that supports version 3 of the file format. Older Desktop builds cannot reopen that snapshot. If a save would exceed the message or size limit, Desktop warns you and leaves the previous file in place.
 
 Reopen a saved chat and choose a model to continue. The next message includes prior visible turns. Turn saving off to delete the file, or use the trash icon to clear the active chat list including saved chats in local mode. Uninstalling leaves user data, models and the separate engine in place. `settings.txt` contains only the engine path, GPU index, context size and reply limit.
 
@@ -100,7 +102,7 @@ While a local worker reads the prompt, the status shows its token count. In **Ad
 
 **Voice** works with a local model or a connected chat server. Choose **… → Voice settings → Set up voice** to install the optional speech packs. Use **Dictate** to review your words first, or **Start listening** to send when you pause. **Skip to listening** interrupts a spoken reply. [Voice setup, privacy and stopping](docs/services.md#voice-chat).
 
-**Local vision is experimental.** For a supported vision family, Desktop looks beside the model for an exact `mmproj-<model filename>` match, then accepts a unique match with a different quantization suffix. Verify the pairing in **Engine settings**, choose manually or clear the selection for this model. Overrides last for the session and reset on a model switch. In Windows builds from source, the paperclip also accepts project documents. Image attachments in ordinary chats require a vision-capable model. Drop files on the composer, use the paperclip or paste a screenshot with Ctrl+V. PNG and JPEG work through Windows imaging. WebP needs a compatible Windows codec. Desktop stages packed RGB temporarily for the engine and removes the file after registration. The current pipe requires a temp path without spaces.
+**Local vision is experimental.** For a supported vision family, Desktop looks beside the model for an exact `mmproj-<model filename>` match, then accepts a unique match with a different quantization suffix. Verify the pairing in **Engine settings**, choose manually or clear the selection for this model. Overrides last for the session and reset on a model switch. In Windows Desktop 0.13, the paperclip also accepts project documents. Image attachments in ordinary chats require a vision-capable model. Drop files on the composer, use the paperclip or paste a screenshot with Ctrl+V. PNG and JPEG work through Windows imaging. WebP needs a compatible Windows codec. Desktop stages packed RGB temporarily for the engine and removes the file after registration. The current pipe requires a temp path without spaces.
 
 **Xe-LPG** users with the bundled 0.1.0 worker can save photos or connect to a vision server. For local Gemma 4 and Muse Glimmer, use the [current Windows source build](https://github.com/steveseguin/b70-optimization-lab/blob/main/docs/windows-port-and-validation-plan.md#xe-lpg-dense-worker) with `-XeLpg -StageRuntime`. Keep `arcane-build-provenance.json` next to `arcane.exe` so Desktop can identify the build. Choose this engine in **Engine settings** or pass `--engine` at startup.
 
@@ -117,7 +119,7 @@ Both combinations recognized red and blue images in the native chat test. Muse n
 
 **Sign-in, other servers and long chats** accepts an optional bearer key for this connection. Use HTTPS outside loopback when sending a key. The optional compatible mode uses `/v1/models` and streaming `/v1/chat/completions`. Enter a base URL with or without the final `/v1`, select a chat model and enable images only if it accepts them. Use the default Arcane mode for automatic capability checks, audio and context controls.
 
-For OpenAI in Windows builds from source, use compatible mode with `https://api.openai.com/v1`, enter the key for the session and select a chat model. Requests go to OpenAI and may incur API charges. See the [20-project GPT-6 Luna test](docs/creation-benchmark.md) for results, limitations and instructions.
+For OpenAI in Windows Desktop 0.13, use compatible mode with `https://api.openai.com/v1`, enter the key for the session and select a chat model. Requests go to OpenAI and may incur API charges. See the [20-project GPT-6 Luna test](docs/creation-benchmark.md) for results, limitations and instructions.
 
 **Connect to server** uses an already running [Arcane server](https://github.com/steveseguin/b70-optimization-lab/blob/main/arcane/README.md#http-and-multimodal-inputs) on this PC or a trusted host. Enter its root URL, for example `http://127.0.0.1:8001`. Desktop checks `/health` and shows the destination under the composer. For a single-model llama.cpp server returning `status=ok`, Desktop reads `/v1/models` and enables images when the server advertises `multimodal`. Use HTTPS on shared networks. Server sessions have separate chat lists and settings. Sending transmits that conversation, including previous attachments, to the selected server. A server can use other helpers and retain data. Disconnecting clears ordinary server chats and leaves the server running. An open [named project](docs/projects.md) stays open. Otherwise Desktop returns to your local chat.
 
