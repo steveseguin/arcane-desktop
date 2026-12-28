@@ -432,6 +432,52 @@ internal static partial class Smoke
         } finally { chat.Unload(); chat.Window.Close(); }
     }
 
+    // Exercise an interrupted stream followed by a change of engine and model.
+    // Preferences are scoped to this test. No user settings or chats are changed.
+    static async Task LocalHandoff(string[] args)
+    {
+        var prefs = new Preferences(Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".txt"),
+            @"Software\ArcaneNoInstallTest") {Engine=Path.GetFullPath(args[1]), Context=4096, Limit=256};
+        var chat = new ChatWindow(prefs);
+        try {
+            using (var loading = new CancellationTokenSource())
+                await chat.OpenModel(Path.GetFullPath(args[2]),loading.Token);
+            Check(chat.Engine?.Alive==true,"initial worker ready for handoff");
+            using (var first = System.Diagnostics.Process.GetProcessById(chat.Engine.ProcessId)) {
+                chat.SelectChat(new List<Turn>());
+                chat.Prompt.Text = "List 100 English nouns, one per line. Start with apple.";
+                var send = chat.Send();
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                while (!send.IsCompleted && timer.ElapsedMilliseconds<60000 &&
+                       (chat.History.Count<2 || chat.History.Last().Text.Length<24))
+                    await Task.WhenAny(send,Task.Delay(15));
+                bool streaming = !send.IsCompleted && chat.History.Count==2 && chat.History.Last().Text.Length>=24;
+                chat.Stop();
+                await send;
+                Check(streaming && first.WaitForExit(5000) && chat.Engine==null,"stop releases streaming worker");
+            }
+            prefs.Engine = Path.GetFullPath(args[3]);
+            chat.Options = new Generation();
+            chat.SelectChat(new List<Turn>());
+            using (var loading = new CancellationTokenSource())
+                await chat.OpenModel(Path.GetFullPath(args[4]),loading.Token);
+            Check(chat.Engine?.Alive==true,"replacement worker ready");
+            if (chat.Engine.Caps.Thinking) chat.Options.Thinking = "Off";
+            using (var second = System.Diagnostics.Process.GetProcessById(chat.Engine.ProcessId)) {
+                chat.Prompt.Text = "What is 9 times 7? Answer with just the number.";
+                await chat.Send();
+                Check(chat.History.Count==2 && chat.Engine?.ProcessId==second.Id,
+                    "replacement worker completes a turn " + ((TextBlock)chat.Window.FindName("Notice")).Text);
+                string answer = chat.History.Last().Text.Trim().TrimEnd('.','*').TrimStart('*');
+                Console.WriteLine("Replacement answer " + answer);
+                // Small models sometimes show the equation despite the requested format.
+                Check(answer=="63" || answer=="9 \u00d7 7 = 63" || answer=="9 * 7 = 63","replacement answers correctly");
+                chat.Unload();
+                Check(second.WaitForExit(5000),"unload releases replacement worker");
+            }
+        } finally { chat.Unload(); chat.Window.Close(); }
+    }
+
     static async Task LocalModelCheck(string engine, string model, bool vision)
     {
         var prefs = new Preferences(Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".txt"),

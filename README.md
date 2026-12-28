@@ -205,6 +205,10 @@ $test = @{
 .\build\Smoke.exe --local-latency $test.Engine 'C:\Models\gemma-4-E4B-it-Q8_0.gguf'
 .\build\Smoke.exe --local-image-latency $test.Engine 'C:\Models\gemma-4-12B-it-Q8_0.gguf'
 
+# Stop a streaming answer, then load a second model and verify its answer.
+# The second engine can also be a different local worker.
+.\build\Smoke.exe --local-handoff $test.Engine $test.Model $test.Engine $test.SecondModel
+
 # After installing both packages, run in an unlocked Windows session.
 .\tests\installed.ps1 -Models @($test.Model, $test.SecondModel)
 ```
