@@ -736,17 +736,30 @@ namespace ArcaneDesktop
                         sessionIds.GetValue(History,_=>"desktop-"+Guid.NewGuid().ToString("N"));
                     count = await server.Generate(turns,requestLimit,generation,reply,stream.Push,token,compact);
                 } else {
+                    bool reading=false;
+                    void Reading() => Window.Dispatcher.Invoke(() => {
+                        if (token.IsCancellationRequested) return;
+                        reading=true;
+                        Label("Status").Text="Reading "+Caps.PromptTokens.ToString("N0")+" tokens…";
+                    });
                     void Push(string text) => Window.Dispatcher.Invoke(() => {
-                        if (!token.IsCancellationRequested) stream.Push(text);
+                        if (token.IsCancellationRequested) return;
+                        if (reading) {
+                            Label("Status").Text="Generating…";
+                            reading=false;
+                        }
+                        stream.Push(text);
                     });
                     using (token.Register(Engine.Abort))
-                        count = await Task.Run(() => Engine.Generate(turns, requestLimit, Push, generation, () => Push("<think>"),compact:compact), token);
+                        count = await Task.Run(() => Engine.Generate(turns, requestLimit, Push, generation, () => Push("<think>"),
+                            beforePrefill:Reading,compact:compact), token);
                 }
                 token.ThrowIfCancellationRequested();
                 reply.ShortenedExchanges = compact?.Shortened ?? 0;
                 reply.ReplyBudget = requestLimit;
                 reply.OutputTokens = count;
-                reply.Metrics = Caps.Metrics(count, timer.Elapsed.TotalSeconds);
+                reply.Metrics = Caps.Metrics(count, timer.Elapsed.TotalSeconds,
+                    server==null ? Engine.DecodeRate : null,server==null ? Engine.PromptMs : null);
                 if (server == null && Engine.Restored.HasValue)
                     reply.Metrics += "   ·   " + Engine.Restored.Value.ToString("N0") + " prompt tokens reused";
                 if (server?.Restored!=null && server.Restored.Value<=Caps.PromptTokens)

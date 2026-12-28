@@ -128,7 +128,7 @@ namespace ArcaneDesktop
                 if (advanced && !string.IsNullOrEmpty(turn.Metrics))
                     panel.Children.Add(new TextBlock { Text = turn.Metrics, Foreground = Brush("Muted"),
                         FontSize = 12, Margin = new Thickness(2,9,2,0), TextWrapping = TextWrapping.Wrap,
-                        ToolTip = "Output tokens per second including prompt processing. Context includes prompt and output tokens." });
+                        ToolTip = "Decode measures generation after the prompt. Prompt time includes cache restoration. Overall includes prompt processing. Context includes prompt and output tokens." });
                 if (turn.Calls.Count != 0) ToolRequests(panel, turn, last);
                 if (!string.IsNullOrEmpty(turn.Notice)) {
                     var warning=new DockPanel();

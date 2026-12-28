@@ -29,6 +29,30 @@ namespace ArcaneDesktop
         internal string Memory { get; private set; }
         internal string LimitReason { get; private set; }
         internal int? Restored { get; private set; }
+        internal double? PromptMs { get; private set; }
+        internal double? DecodeRate { get; private set; }
+
+        // Ask has already removed @@FED. Old workers may omit the timing fields.
+        internal static double? PromptTime(string fed)
+        {
+            var fields=fed.Split(' ');
+            if (fields.Length>=3 && double.TryParse(fields[2],NumberStyles.AllowDecimalPoint,
+                CultureInfo.InvariantCulture,out var ms) && ms>=0 && !double.IsInfinity(ms)) return ms;
+            return null;
+        }
+
+        internal static double? DecodeSpeed(string done,int count,bool stopped)
+        {
+            // Prefill predicts token one. An explicit end-of-turn costs one
+            // additional step, whereas a token limit leaves the last token pending.
+            var fields=done.Split(' ');
+            int steps=count-(stopped ? 0 : 1);
+            if (steps<=0 || fields.Length<3 || fields[0]!="@@DONE" ||
+                !int.TryParse(fields[1],out int reported) || reported!=count ||
+                !double.TryParse(fields[2],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out double ms) ||
+                !(ms>0) || double.IsInfinity(ms)) return null;
+            return steps*1000.0/ms;
+        }
 
         internal static int? RestoredCount(string response,int total)
         {
@@ -347,6 +371,7 @@ namespace ArcaneDesktop
         {
             LimitReason = null;
             Restored = null;
+            PromptMs = DecodeRate = null;
             var opt = options ?? new Generation();
             opt.Validate(Caps);
             Ask("R", "@@OK");
@@ -377,6 +402,7 @@ namespace ArcaneDesktop
             if (startsThinking) openThought?.Invoke();
             beforePrefill?.Invoke();
             var fed = Ask("F " + ids, "@@FED");
+            PromptMs = PromptTime(fed);
             Restored = RestoredCount(fed,count);
             if (int.Parse(fed.Split(' ')[0]) != count) throw new InvalidDataException("Incomplete prompt.");
             int budget = Math.Min(room, limit);
@@ -384,16 +410,18 @@ namespace ArcaneDesktop
             if (!opt.Raw && !opt.Structured) append = ChatOutput(arch, append);
             var decoder = Encoding.UTF8.GetDecoder();
             var tokenCount = 0;
+            bool stopped=false;
             char[] chars = new char[128];
             while (true) {
                 string line = Read();
                 if (line.StartsWith("@@DONE ")) {
+                    DecodeRate=DecodeSpeed(line,tokenCount,stopped);
                     if (Field(line, "reason") == "context" || (room <= limit && tokenCount == budget))
                         LimitReason = "Context full";
                     else if (tokenCount == limit) LimitReason = "Reply limit reached";
                     break;
                 }
-                if (line.StartsWith("@@EOS ")) continue;
+                if (line.StartsWith("@@EOS ")) { stopped=true; continue; }
                 if (!line.StartsWith("@@TOK ")) throw new InvalidDataException("Unexpected generation response.");
                 int id = int.Parse(line.Substring(6));
                 if (id == eos) continue;

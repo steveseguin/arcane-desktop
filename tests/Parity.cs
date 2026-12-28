@@ -395,7 +395,9 @@ internal static partial class Smoke
                 timer.Restart();
                 var send = chat.Send();
                 long first = -1;
+                bool sawReading = false;
                 while (!send.IsCompleted) {
+                    if (((TextBlock)chat.Window.FindName("Status")).Text.StartsWith("Reading ")) sawReading=true;
                     if (chat.History.Count==before+2 && !string.IsNullOrWhiteSpace(chat.History.Last().Text)) {
                         first = timer.ElapsedMilliseconds;
                         break;
@@ -412,7 +414,7 @@ internal static partial class Smoke
                 Console.WriteLine("TURN " + Json.Write(new {
                     label, first_ms=first<0 && answer.Length>0 ? done : first, done_ms=done,
                     prompt_tokens=chat.Engine.Caps.PromptTokens, reused=chat.Engine.Restored,
-                    generated=turn.OutputTokens, answer, expected, correct
+                    generated=turn.OutputTokens, answer, expected, correct, sawReading, metrics=turn.Metrics
                 }));
                 allCorrect &= correct;
                 Check(answer.Length>0, "nonempty visible answer " + label);
@@ -666,6 +668,22 @@ internal static partial class Smoke
         Check(Worker.RestoredCount("@@FED 17 0 2.3 restored=12 eval=5 restore_ms=0.4",17)==12 &&
             Worker.RestoredCount("@@FED 17 0 2.3 restored=9 eval=5",17)==null &&
             Worker.RestoredCount("@@FED 17 0 2.3",17)==null,"trust only matching prefix cache receipts");
+        Check(Worker.PromptTime("32760 19 1075201.00 restored=0 eval=32760")==1075201 &&
+            Worker.PromptTime("101 332 10.17 restored=101 eval=0")==10.17 &&
+            Worker.PromptTime("17")==null && Worker.PromptTime("2 1 NaN")==null,
+            "read prompt milliseconds independently of cache use or missing legacy fields");
+        Check(Worker.DecodeSpeed("@@DONE 5 400.00",5,false)==10 &&
+            Worker.DecodeSpeed("@@DONE 5 500.00",5,true)==10 &&
+            Worker.DecodeSpeed("@@DONE 5 400.00 reason=context",5,false)==10,
+            "decode excludes the first pending token and includes an explicit stop step");
+        Check(Worker.DecodeSpeed("@@DONE 1 0.01",1,false)==null &&
+            Worker.DecodeSpeed("@@DONE 3 12.3",4,false)==null && Worker.DecodeSpeed("@@DONE 2 0.00",2,false)==null &&
+            Worker.DecodeSpeed("@@DONE reason=stop",1,true)==null,
+            "ignore invalid, empty and legacy decode timings");
+        var metrics=new Features {Context=32768,PromptTokens=2009};
+        Check(metrics.Metrics(5,75,10,73500).Contains("tok/s decode") &&
+            metrics.Metrics(5,75,10,73500).Contains("s prompt") &&
+            metrics.Metrics(5,75).Contains("tok/s overall"),"label decode, prompt and fallback throughput separately");
         using (var compatible=new ArcaneServer("http://127.0.0.1:11434",new Fixture {SingleModel=true})) {
             await compatible.Connect(CancellationToken.None);
             Check(compatible.Caps.Images && !compatible.Caps.Video && !compatible.Caps.Tools && compatible.Model=="vision.gguf",

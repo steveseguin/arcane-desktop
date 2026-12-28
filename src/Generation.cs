@@ -33,10 +33,13 @@ namespace ArcaneDesktop
         internal bool Sampling, Json, Thinking, Images, Video, Audio, Tools;
         internal int Context, PromptTokens;
         internal int SuggestedLimit => Thinking && Context >= 2048 ? 1024 : Context > 0 && Context <= 1024 ? 256 : 512;
-        internal string Metrics(int count, double seconds)
+        internal string Metrics(int count, double seconds, double? decodeRate=null, double? promptMs=null)
         {
             var values = new List<string>();
-            if (count > 0 && seconds > 0) values.Add((count / seconds).ToString("0.0") + " tok/s");
+            if (decodeRate.HasValue) values.Add(decodeRate.Value.ToString("0.0")+" tok/s decode");
+            else if (count > 0 && seconds > 0) values.Add((count / seconds).ToString("0.0") + " tok/s overall");
+            if (promptMs.HasValue) values.Add((promptMs.Value<1000 ? promptMs.Value.ToString("0")+" ms" :
+                (promptMs.Value/1000).ToString("0.0")+" s")+" prompt");
             if (PromptTokens > 0 && Context > 0 && count > 0)
                 values.Add(((long)PromptTokens + count).ToString("N0") + " / " + Context.ToString("N0") + " context");
             return string.Join("   ·   ", values);
