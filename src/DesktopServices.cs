@@ -68,6 +68,11 @@ namespace ArcaneDesktop
             Button("InstallWhisper").Click += async (_,e) => await InstallPack(speech.Whisper,"Whisper Small","486 MB");
             Button("InstallTiny").Click += async (_,e) => await InstallPack(speech.Tiny,"Whisper Tiny English","78 MB");
             Button("TinyAsrGuide").Click += (_,e) => Browse("https://github.com/steveseguin/arcane-desktop/tree/main/speech/tinyasr");
+            Button("InstallLive").Click += async (_,e) => {
+                var item=(ComboBoxItem)Get<ComboBox>("Recognition").SelectedItem;
+                var key=(string)item.Tag;
+                await InstallPack(speech.Streaming[key],(string)item.Content,LiveSize(key));
+            };
             Get<ComboBox>("Recognition").SelectionChanged += (_,e) => RecognitionHint();
             Button("VoiceSetup").Click+=async (_,e)=>await SetupVoice();
             Button("PreviewVoice").Click += async (_,e) => {
@@ -115,6 +120,7 @@ namespace ArcaneDesktop
             speech.Whisper.Expire(cutoff);
             speech.Tiny.Expire(cutoff);
             speech.TinyAsr.Expire(cutoff);
+            foreach (var pack in speech.Streaming.Values) pack.Expire(cutoff);
         }
 
         internal void StartApi(ServiceOptions opt)
@@ -236,6 +242,7 @@ namespace ArcaneDesktop
             Check("LoopbackApps").IsChecked = services.LoopbackApps;
             Check("ReadReplies").IsChecked = services.ReadReplies;
             Get<ComboBox>("Recognition").SelectedItem = Get<ComboBoxItem>(
+                speech.Streaming.ContainsKey(services.StreamingAsr ?? "") ? "Live_"+services.StreamingAsr :
                 services.TinyAsr ? "TinyAsrChoice" : services.EnglishVoice ? "WhisperEnglish" : "WhisperAuto");
             Check("KeepTray").IsChecked = services.Tray;
             Check("GlobalCompanion").IsChecked = services.GlobalCompanion;
@@ -272,18 +279,34 @@ namespace ArcaneDesktop
                     "\nWorker " + (Engine?.Device ?? "idle") + " " + Engine?.Architecture + " " + Engine?.Memory +
                     "\nPiper " + PackState(speech.Piper) + " · Whisper " + PackState(speech.Whisper) +
                     " · TinyASR " + PackState(speech.TinyAsr) +
+                    "\nLive speech " + string.Join(" · ",speech.Streaming.Select(p=>p.Key+" "+PackState(p.Value))) +
                     "\n" + Label("ListenerStatus").Text;
             } catch (Exception) { Field("DiagnosticReport").Text = "Hardware details unavailable."; }
             finally { Button("CopyReport").IsEnabled=true; }
         }
 
         static string PackState(SpeechPack pack) => pack.Loaded ? "loaded" : pack.Ready ? "installed" : "optional";
+        static string LiveSize(string key) => key=="xasr" ? "134 MB" : key=="nemotron" ? "464 MB" : "475 MB";
+        string LiveSelection => (Get<ComboBox>("Recognition").SelectedItem as ComboBoxItem)?.Tag as string;
+
         void RecognitionHint()
         {
             bool available=speech.TinyAsr.Ready;
             var tiny=Get<ComboBoxItem>("TinyAsrChoice");
             tiny.IsEnabled=available;
-            Button("TinyAsrGuide").Visibility=available ? Visibility.Collapsed : Visibility.Visible;
+            var key=LiveSelection;
+            Button("TinyAsrGuide").Visibility=available || key!=null ? Visibility.Collapsed : Visibility.Visible;
+            var install=Button("InstallLive");
+            install.Visibility=Visibility.Collapsed;
+            if (key!=null) {
+                bool installed=speech.Streaming[key].Ready;
+                install.Visibility=installed ? Visibility.Collapsed : Visibility.Visible;
+                install.IsEnabled=!installing;
+                install.Content="Install · "+LiveSize(key);
+                Label("RecognitionHint").Text=(installed ? "Installed. " : "Install, then save settings. ")+
+                    "Live text for chat and dictation on this CPU. Use headphones to interrupt.";
+                return;
+            }
             Label("RecognitionHint").Text=tiny.IsSelected ?
                 (available ? "Runs locally on the CPU. Recordings still use Whisper Small." :
                     "TinyASR is missing. Restore the pack or choose Whisper.") :
@@ -326,6 +349,7 @@ namespace ArcaneDesktop
                 ReadReplies=Check("ReadReplies").IsChecked==true,
                 EnglishVoice=Get<ComboBoxItem>("WhisperEnglish").IsSelected,
                 TinyAsr=Get<ComboBoxItem>("TinyAsrChoice").IsSelected,
+                StreamingAsr=LiveSelection,
                 Native=Field("NativeSpeech").Text.Trim(), Origins=Field("Origins").Text.Trim(),
                 LoopbackApps=Check("LoopbackApps").IsChecked==true, Tray=Check("KeepTray").IsChecked==true,
                 GlobalCompanion=Check("GlobalCompanion").IsChecked==true,
@@ -343,6 +367,8 @@ namespace ArcaneDesktop
         void ApplyServices(bool run)
         {
             var next = FormOptions();
+            if (next.StreamingAsr!=null && next.StreamingAsr!=services.StreamingAsr && !speech.Streaming[next.StreamingAsr].Ready)
+                throw new ArgumentException("Install the selected live microphone model in Speech first.");
             // Saving unrelated preferences must leave active speech and chat requests alone.
             bool restart = api != null && !api.Uses(next);
             if (restart && Busy) throw new ArgumentException("Finish the active request before restarting the server.");

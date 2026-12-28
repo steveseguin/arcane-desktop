@@ -21,6 +21,52 @@ if sys.argv[1] == 'piper':
             if chunk.sample_rate != 22050 or chunk.sample_channels != 1 or chunk.sample_width != 2:
                 raise ValueError('Unexpected Piper audio format')
             emit(chunk.audio_int16_bytes)
+elif sys.argv[1] in ('xasr', 'nemotron', 'nemotron35'):
+    import numpy as np
+    import sherpa_onnx
+
+    pack = sys.argv[1]
+    model = sherpa_onnx.OnlineRecognizer.from_transducer(
+        tokens='tokens.txt', encoder='encoder.int8.onnx', joiner='joiner.int8.onnx',
+        decoder='decoder.onnx' if pack == 'xasr' else 'decoder.int8.onnx',
+        num_threads=2 if pack == 'xasr' else 4, provider='cpu')
+    stream = None
+    padding = np.zeros(3840, dtype=np.float32)
+    short_tail = np.zeros(6400, dtype=np.float32)
+
+    def run(data):
+        global stream, previous, received
+        # A whole turn uses one decoder cache. Raw mono PCM16 frames always
+        # have even lengths, so the one-byte controls cannot occur in audio.
+        if data == b'B':
+            stream = model.create_stream()
+            if pack == 'nemotron35':
+                stream.set_option('language', 'auto')
+            previous = ''
+            received = 0
+            # Keep single-word commands at the start of the stream audible.
+            stream.accept_waveform(16000, padding)
+        elif stream is None:
+            raise ValueError('Missing start of turn')
+        elif data == b'F':
+            # The multilingual decoder can emit a final subword more than
+            # 240 ms after endpointing a short command. Flush offline.
+            tail = short_tail if pack == 'nemotron35' and received < 32000 else padding
+            stream.accept_waveform(16000, tail)
+            stream.input_finished()
+        else:
+            samples = np.frombuffer(data, dtype='<i2').astype(np.float32)
+            received += len(samples)
+            samples *= 1.0 / 32768
+            stream.accept_waveform(16000, samples)
+        while model.is_ready(stream):
+            model.decode_stream(stream)
+        text = model.get_result(stream).strip()
+        if data == b'F' or text != previous:
+            emit(text.encode('utf-8') or b' ')
+            previous = text
+        if data == b'F':
+            stream = None
 else:
     from faster_whisper import WhisperModel
     model = WhisperModel('.', device='cpu', compute_type='int8', cpu_threads=4, local_files_only=True)

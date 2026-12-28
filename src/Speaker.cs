@@ -20,6 +20,8 @@ namespace ArcaneDesktop
 
         readonly AutoResetEvent signal=new AutoResetEvent(false);
         readonly CancellationToken token;
+        readonly object playback=new object();
+        readonly CancellationTokenRegistration interrupt;
         readonly WaitHandle[] events;
         readonly IntPtr[] buffers=new IntPtr[4];
         readonly int size=Marshal.SizeOf<Header>();
@@ -30,6 +32,13 @@ namespace ArcaneDesktop
         {
             this.token=token;
             events=new WaitHandle[] {token.WaitHandle,signal};
+            // Discard queued audio immediately, even if synthesis or generation
+            // is still unwinding. Serialize reset with the last possible write.
+            interrupt=token.Register(()=>{
+                lock (playback) {
+                    if (device!=IntPtr.Zero) waveOutReset(device);
+                }
+            });
         }
 
         static void Check(int result)
@@ -68,7 +77,10 @@ namespace ArcaneDesktop
             var h=buffers[next];
             // dwBufferLength is immediately after lpData in WAVEHDR.
             Marshal.WriteInt32(h,IntPtr.Size,used);
-            Check(waveOutWrite(device,h,size));
+            lock (playback) {
+                token.ThrowIfCancellationRequested();
+                Check(waveOutWrite(device,h,size));
+            }
             used=0;
             next=(next+1)%buffers.Length;
         }
@@ -100,6 +112,7 @@ namespace ArcaneDesktop
 
         public void Dispose()
         {
+            interrupt.Dispose();
             if (device!=IntPtr.Zero) {
                 waveOutReset(device);
                 foreach (var h in buffers) if (h!=IntPtr.Zero) {

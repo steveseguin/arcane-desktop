@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -26,9 +27,13 @@ namespace ArcaneDesktop
                 Path.Combine(runtime, "env", "Scripts", "python.exe");
         }
         internal bool Ready => File.Exists(executable) && File.Exists(Path.Combine(root, "ready")) &&
+            (!Streaming || (ModelFile("tokens.txt") && ModelFile("encoder.int8.onnx") && ModelFile("joiner.int8.onnx") &&
+                ModelFile(name=="xasr" ? "decoder.onnx" : "decoder.int8.onnx"))) &&
             (name!="tinyasr" || (File.Exists(Path.Combine(root,"models","en-ru-uk.tzf")) &&
                 File.Exists(Path.Combine(root,"models","silero_vad.onnx"))));
         internal bool Loaded => process != null;
+        internal bool Streaming => name=="xasr" || name=="nemotron" || name=="nemotron35";
+        bool ModelFile(string file) => File.Exists(Path.Combine(root,file));
 
         internal static byte[] Resource(string name)
         {
@@ -81,7 +86,11 @@ namespace ArcaneDesktop
 
         // Only one outstanding command per model. Never reuse a pipe after cancellation
         // or a failed output write, since unread frames belong to the previous caller.
-        internal void Run(byte[] input, Action<byte[]> output, CancellationToken token)
+        internal void Run(byte[] input, Action<byte[]> output, CancellationToken token) =>
+            Run(new[] {input},output,token);
+
+        // Hold the same worker and pipe for every frame in a streaming turn.
+        internal void Run(IEnumerable<byte[]> frames, Action<byte[]> output, CancellationToken token)
         {
             if (!Monitor.TryEnter(gate)) throw new ServiceError(429, "Speech model busy. Try again shortly.","worker_busy");
             try {
@@ -99,16 +108,19 @@ namespace ArcaneDesktop
                 using (token.Register(() => Kill(p))) {
                     var writer = new BinaryWriter(p.StandardInput.BaseStream, Encoding.UTF8, true);
                     var reader = new BinaryReader(p.StandardOutput.BaseStream, Encoding.UTF8, true);
-                    writer.Write(input.Length);
-                    writer.Write(input);
-                    writer.Flush();
-                    while (true) {
-                        int size = reader.ReadInt32();
-                        if (size == 0) break;
-                        if (size < 0 || size > 32 * 1024 * 1024) throw new InvalidDataException();
-                        byte[] block = reader.ReadBytes(size);
-                        if (block.Length != size) throw new EndOfStreamException();
-                        output(block);
+                    foreach (var input in frames) {
+                        token.ThrowIfCancellationRequested();
+                        writer.Write(input.Length);
+                        writer.Write(input);
+                        writer.Flush();
+                        while (true) {
+                            int size = reader.ReadInt32();
+                            if (size == 0) break;
+                            if (size < 0 || size > 32 * 1024 * 1024) throw new InvalidDataException();
+                            byte[] block = reader.ReadBytes(size);
+                            if (block.Length != size) throw new EndOfStreamException();
+                            output(block);
+                        }
                     }
                 }
                 // Cancellation can race a buffered end frame after the last callback.

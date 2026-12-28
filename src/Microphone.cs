@@ -2,13 +2,15 @@ using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace ArcaneDesktop
 {
-    // Short, queued 100 ms buffers. Close the input before transcribing or playing a reply.
+    // Queue short buffers for live recognition. Legacy previews use 100 ms frames.
     internal static class Microphone
     {
         const int Rate=16000, Chunk=Rate/10*2;
+        internal const int LiveMs=40;
         [StructLayout(LayoutKind.Sequential,Pack=2)]
         internal struct Format {
             internal ushort Tag,Channels;
@@ -42,15 +44,23 @@ namespace ArcaneDesktop
 
         internal sealed class Utterance
         {
+            readonly bool streaming, dictate;
+            readonly int ms;
             int frames,voiced,quiet,consecutive,leading;
+            internal Utterance(bool streaming=false,bool dictate=false) {
+                this.streaming=streaming;
+                this.dictate=dictate;
+                ms=streaming ? LiveMs : 100;
+            }
             internal int LastWord => frames-quiet;
-            internal bool Interrupt => consecutive>=3;
+            internal bool Interrupt => consecutive*ms>=(streaming ? 160 : 300);
             internal bool Preview => HasSpeech && (quiet==2 || (quiet==0 && voiced%24==0));
             internal bool WaitForInterrupt;
-            internal bool HasSpeech => !WaitForInterrupt && voiced>=2;
-            internal bool CanOfferTip => voiced==0 && quiet>=35;
+            internal bool HasSpeech => !WaitForInterrupt && voiced*ms>=(streaming ? 120 : 200);
+            internal bool CanOfferTip => voiced==0 && quiet*ms>=3500;
             internal double Level { get; private set; }
-            internal bool Complete => !WaitForInterrupt && (HasSpeech ? quiet>=(voiced>=12 ? 7 : 11) || frames>=450 : frames>=150);
+            int Pause => streaming ? (dictate ? 800 : voiced*ms>=800 ? 400 : 560) : (voiced>=12 ? 700 : 1100);
+            internal bool Complete => !WaitForInterrupt && (HasSpeech ? quiet*ms>=Pause || frames*ms>=45000 : frames*ms>=15000);
             // Waiting through a spoken answer must not consume the user's
             // listening time or feed a long silent prefix to recognition.
             internal bool TrimPlayback(bool finished) {
@@ -60,6 +70,17 @@ namespace ArcaneDesktop
                 frames=voiced=quiet=leading=0;
                 return true;
             }
+            internal bool ReadFrame(byte[] pcm,bool finished,Action interrupt)
+            {
+                bool trim=TrimPlayback(finished);
+                Add(pcm);
+                if (WaitForInterrupt && Interrupt) {
+                    WaitForInterrupt=false;
+                    interrupt();
+                }
+                return trim;
+            }
+
             internal void Add(byte[] pcm)
             {
                 long energy=0;
@@ -95,28 +116,33 @@ namespace ArcaneDesktop
             }
         }
 
-        internal static byte[] Listen(CancellationToken token,Action<double> level,bool dictate,LiveTranscript transcript,Action interrupt=null,
-            Func<bool> tipReady=null,CancellationToken reply=default(CancellationToken))
+        internal static Task<string> Listen(CancellationToken token,Action<double> level,bool dictate,
+            LiveTranscript transcript,Action interrupt=null,Func<bool> tipReady=null,CancellationToken reply=default(CancellationToken)) =>
+            transcript.Listen(()=>Capture(token,level,dictate,transcript,interrupt,tipReady,reply));
+
+        static bool? Capture(CancellationToken token,Action<double> level,bool dictate,LiveTranscript transcript,
+            Action interrupt,Func<bool> tipReady,CancellationToken reply)
         {
             token.ThrowIfCancellationRequested();
             if (!dictate && !HasOutput) throw new IOException("Connect speakers or headphones, or use Dictate.");
             var format=new Format { Tag=1, Channels=1, Hz=Rate, Bytes=Rate*2, Align=2, Bits=16 };
-            var buffers=new IntPtr[5];
+            int chunk=transcript.Streaming ? Rate*2*LiveMs/1000 : Chunk;
+            var buffers=new IntPtr[transcript.Streaming ? 12 : 5];
             int size=Marshal.SizeOf<Header>();
             using (var signal=new AutoResetEvent(false))
             using (var audio=new MemoryStream()) {
                 var events=new WaitHandle[] {token.WaitHandle,signal};
-                var speech=new Utterance {WaitForInterrupt=interrupt!=null};
+                var speech=new Utterance(transcript.Streaming,dictate) {WaitForInterrupt=interrupt!=null};
                 Check(waveInOpen(out var input,-1,ref format,signal.SafeWaitHandle.DangerousGetHandle(),IntPtr.Zero,0x50000));
                 try {
                     for (int i=0;i<buffers.Length;i++) {
-                        IntPtr h=buffers[i]=Marshal.AllocHGlobal(size+Chunk);
-                        Marshal.StructureToPtr(new Header { Data=IntPtr.Add(h,size),Length=Chunk },h,false);
+                        IntPtr h=buffers[i]=Marshal.AllocHGlobal(size+chunk);
+                        Marshal.StructureToPtr(new Header { Data=IntPtr.Add(h,size),Length=chunk },h,false);
                         Check(waveInPrepareHeader(input,h,size));
                         Check(waveInAddBuffer(input,h,size));
                     }
                     Check(waveInStart(input));
-                    var pcm=new byte[Chunk];
+                    var pcm=new byte[chunk];
                     int next=0;
                     while (!speech.Complete) {
                         token.ThrowIfCancellationRequested();
@@ -127,23 +153,23 @@ namespace ArcaneDesktop
                                 throw new IOException("The microphone stopped responding.");
                             continue;
                         }
-                        if (info.Recorded!=Chunk) throw new IOException("The microphone disconnected.");
-                        Marshal.Copy(info.Data,pcm,0,Chunk);
-                        if (speech.TrimPlayback(reply.IsCancellationRequested)) audio.SetLength(0);
-                        if (!speech.WaitForInterrupt) interrupt=null;
-                        speech.Add(pcm);
-                        // Empty audio signals an opted-in tip. Null still means a quiet timeout.
-                        if (speech.CanOfferTip && tipReady?.Invoke()==true) return Array.Empty<byte>();
-                        if (interrupt!=null && speech.Interrupt) { speech.WaitForInterrupt=false; interrupt(); interrupt=null; }
+                        if (info.Recorded!=chunk) throw new IOException("The microphone disconnected.");
+                        Marshal.Copy(info.Data,pcm,0,chunk);
+                        if (speech.ReadFrame(pcm,reply.IsCancellationRequested,interrupt)) audio.SetLength(0);
+                        if (speech.CanOfferTip && tipReady?.Invoke()==true) return null;
                         level(speech.Level);
-                        audio.Write(pcm,0,Chunk);
                         Check(waveInAddBuffer(input,h,size));
-                        if (speech.Preview && transcript.Available)
-                            transcript.Start(speech.RecognitionWave(audio),speech.LastWord);
+                        if (transcript.Streaming) transcript.Push(pcm,speech.HasSpeech);
+                        else {
+                            audio.Write(pcm,0,chunk);
+                            if (speech.Preview && transcript.Available)
+                                transcript.Start(speech.RecognitionWave(audio),speech.LastWord);
+                        }
                         next=(next+1)%buffers.Length;
                     }
                     transcript.FinalWord=speech.LastWord;
-                    return speech.HasSpeech ? speech.RecognitionWave(audio) : null;
+                    if (speech.HasSpeech && !transcript.Streaming) transcript.FinalWave=speech.RecognitionWave(audio);
+                    return speech.HasSpeech;
                 } finally {
                     waveInReset(input);
                     foreach (var h in buffers) if (h!=IntPtr.Zero) {

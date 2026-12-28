@@ -13,6 +13,7 @@ namespace ArcaneDesktop
         public bool ReadReplies { get; set; }
         public bool EnglishVoice { get; set; }
         public bool TinyAsr { get; set; }
+        public string StreamingAsr { get; set; }
         public string Native { get; set; } = "";
         public bool LoopbackApps { get; set; } = true;
         public string Origins { get; set; } = "";

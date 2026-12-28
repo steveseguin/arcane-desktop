@@ -5,9 +5,55 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.request
 import venv
+
+# Archive names and SHA-256 digests from the sherpa-onnx asr-models release.
+STREAMING = {
+    'xasr': ('x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05',
+             '8a6fca056e1a342546edd78be4d50274e2c01898e7b8ae8fc336f6410319c399'),
+    'nemotron': ('nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25',
+                 '0ae73a41cd51599dc7cac9ac083d9d35de53d762ca45923505fde47a3751814b'),
+    'nemotron35': ('nemotron-3.5-asr-streaming-0.6b-160ms-int8-2026-06-11',
+                   'a81909a1780d84cff16d73c15e13e67d9d81d8839faf14870d507d8499f7a61a'),
+}
+
+def install_streaming(pack, dest, python):
+    model, digest = STREAMING[pack]
+    folder = 'sherpa-onnx-' + model
+    files = ['tokens.txt', 'encoder.int8.onnx', 'joiner.int8.onnx',
+             'decoder.onnx' if pack == 'xasr' else 'decoder.int8.onnx']
+    ready = dest / 'ready'
+    if (ready.is_file() and ready.read_text() == digest and python.is_file()
+            and all((dest / name).is_file() for name in files)):
+        return
+    ready.unlink(missing_ok=True)
+    venv.create(dest / 'env', with_pip=True)
+    subprocess.run([str(python), '-I', '-m', 'pip', '--disable-pip-version-check', 'install',
+                    '--only-binary=:all:', '--quiet', 'sherpa-onnx==2.0.4', 'numpy>=1.26,<3'], check=True)
+    subprocess.run([str(python), '-I', '-c', 'import sherpa_onnx, numpy'], check=True)
+    url = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/' + folder + '.tar.bz2'
+    with tempfile.TemporaryDirectory(dir=dest) as temp:
+        archive = Path(temp) / 'download'
+        with urllib.request.urlopen(url, timeout=120) as response, archive.open('wb') as out:
+            shutil.copyfileobj(response, out)
+        if checksum(archive) != digest:
+            raise ValueError('SHA-256 mismatch for ' + model)
+        # Only copy the named model files. Never extract archive paths or scripts.
+        wanted = {folder + '/' + name: name for name in files}
+        with tarfile.open(archive, 'r|bz2') as tar:
+            for member in tar:
+                if member.isfile() and member.name in wanted:
+                    target = Path(temp) / wanted.pop(member.name)
+                    with tar.extractfile(member) as src, target.open('wb') as out:
+                        shutil.copyfileobj(src, out)
+        if wanted:
+            raise ValueError('Incomplete model archive')
+        for name in files:
+            (Path(temp) / name).replace(dest / name)
+    ready.write_text(digest)
 
 PACKS = {
     'tiny': (
@@ -45,9 +91,13 @@ def checksum(path):
 def install(pack):
     if sys.version_info < (3, 11) or sys.maxsize < 2**32:
         sys.exit('Use 64-bit Python 3.11 or newer.')
-    package, repo, revision, prefix, files = PACKS[pack]
+    if pack not in STREAMING and pack not in PACKS:
+        sys.exit('Unknown speech pack.')
     dest = Path(os.environ['LOCALAPPDATA']) / 'Arcane Desktop' / 'Speech' / pack
     dest.mkdir(parents=True, exist_ok=True)
+    if pack in STREAMING:
+        return install_streaming(pack, dest, dest / 'env' / 'Scripts' / 'python.exe')
+    package, repo, revision, prefix, files = PACKS[pack]
     if (dest / 'ready').exists():
         print('Already installed')
         return

@@ -1,11 +1,15 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace ArcaneDesktop
 {
-    // A single pending recognition can overlap the pause. A later word invalidates
-    // the preview, so only the final complete utterance ever reaches the model.
+    // Live packs stream each frame once. Legacy packs may reuse a complete
+    // preview after a pause. Only final text can leave the microphone session.
     internal sealed class LiveTranscript
     {
         readonly Func<byte[],string> decode;
@@ -15,6 +19,81 @@ namespace ArcaneDesktop
         int last=-1;
         internal int FinalWord;
         internal bool Available => preview.IsCompleted;
+        internal byte[] FinalWave;
+        internal Action Captured;
+        readonly SpeechPack pack;
+        readonly BlockingCollection<byte[]> frames;
+        readonly Queue<byte[]> lead;
+        Task<string> reader;
+        internal bool Streaming => pack!=null;
+
+        internal LiveTranscript(SpeechPack pack,Action<string> display,CancellationToken token)
+        {
+            if (!pack.Streaming) throw new ArgumentException("Choose a streaming recognizer.");
+            this.pack=pack;
+            this.display=display;
+            this.token=token;
+            frames=new BlockingCollection<byte[]>(5000/Microphone.LiveMs);
+            lead=new Queue<byte[]>();
+        }
+
+        // Capture never waits on model loading, the decoder or the dispatcher.
+        // Until speech is confirmed keep only the last 400 ms, including a
+        // possible interruption that began while the assistant was speaking.
+        internal void Push(byte[] pcm,bool confirmed)
+        {
+            if (reader.IsCompleted) reader.GetAwaiter().GetResult();
+            lead.Enqueue((byte[])pcm.Clone());
+            if (!confirmed) {
+                if (lead.Count>400/Microphone.LiveMs) lead.Dequeue();
+                return;
+            }
+            while (lead.Count!=0) {
+                if (!frames.TryAdd(lead.Dequeue()))
+                    throw new IOException("Speech recognition fell behind. Try a smaller microphone model.");
+            }
+        }
+
+        string ReadStream()
+        {
+            bool final=false;
+            string text="";
+            IEnumerable<byte[]> Input() {
+                yield return new[]{(byte)'B'};
+                foreach (var block in frames.GetConsumingEnumerable(token)) yield return block;
+                final=true;
+                text=null; // A missing final response must never commit a preview.
+                yield return new[]{(byte)'F'};
+            }
+            pack.Run(Input(),block=>{
+                text=Encoding.UTF8.GetString(block).Trim();
+                if (!final && !token.IsCancellationRequested) display(text);
+            },token);
+            return text;
+        }
+
+        internal async Task<string> Listen(Func<bool?> capture)
+        {
+            if (Streaming) reader=Task.Run((Func<string>)ReadStream,token);
+            bool? heard;
+            string result=null;
+            try {
+                heard=await Task.Run(capture,token).ConfigureAwait(false);
+                if (heard==true) Captured?.Invoke();
+            } finally {
+                if (Streaming) {
+                    frames.CompleteAdding();
+                    try { result=await reader.ConfigureAwait(false); }
+                    finally { frames.Dispose(); }
+                }
+            }
+            token.ThrowIfCancellationRequested();
+            if (!heard.HasValue) return null; // Opted-in guide tip.
+            if (!heard.Value) throw new IOException("Listening paused. Start again when you’re ready.");
+            if (!Streaming) result=await Finish(FinalWave).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(result)) throw new IOException("I didn’t catch that. Try again closer to the microphone.");
+            return result;
+        }
 
         internal LiveTranscript(Func<byte[],string> decode,Action<string> display,CancellationToken token)
         {

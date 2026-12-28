@@ -408,7 +408,7 @@
           <TextBlock x:Name="VoiceIcon" Style="{StaticResource Glyph}" Foreground="{StaticResource Violet}" Text="&#xE720;" FontSize="30" HorizontalAlignment="Center"/>
           <TextBlock x:Name="VoiceTitle" Text="Voice chat" TextAlignment="Center" FontSize="22" FontWeight="SemiBold" Margin="0,10,0,6" AutomationProperties.LiveSetting="Polite"/>
           <TextBlock x:Name="VoiceHint" TextWrapping="Wrap" TextAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,0,12"/>
-          <CheckBox x:Name="InterruptVoice" Content="Keep the mic on during replies to interrupt (headphones)" FontSize="13" HorizontalAlignment="Center" Margin="0,0,0,6" Visibility="Collapsed"/>
+          <CheckBox x:Name="InterruptVoice" Content="Speak to interrupt while Arcane thinks or talks (headphones)" FontSize="13" HorizontalAlignment="Center" Margin="0,0,0,6" Visibility="Collapsed"/>
           <CheckBox x:Name="OfferTip" Content="Send one extra view for a tip if the scene changes" FontSize="13" HorizontalAlignment="Center" Margin="0,0,0,6" Visibility="Collapsed" ToolTip="Once per session, after a change settles and you are quiet. Stop sharing to cancel."/>
           <ProgressBar x:Name="VoiceLevel" Visibility="Collapsed" Foreground="{StaticResource Violet}" Background="#EFEEFA" BorderThickness="0" Width="136" Height="5" Maximum="1" AutomationProperties.Name="Microphone level"/>
           <ScrollViewer x:Name="VoiceScroll" MaxHeight="134" VerticalScrollBarVisibility="Auto">
@@ -598,8 +598,12 @@
                   <ComboBoxItem x:Name="WhisperAuto" Content="Whisper Small · Detect language"/>
                   <ComboBoxItem x:Name="WhisperEnglish" Content="Whisper · Faster English chat"/>
                   <ComboBoxItem x:Name="TinyAsrChoice" Content="TinyASR · English chat and dictation"/>
+                  <ComboBoxItem x:Name="Live_xasr" Tag="xasr" Content="Live · X-ASR · English and Chinese"/>
+                  <ComboBoxItem x:Name="Live_nemotron" Tag="nemotron" Content="Live · Nemotron Speech · English"/>
+                  <ComboBoxItem x:Name="Live_nemotron35" Tag="nemotron35" Content="Live · Nemotron 3.5 · Multilingual (experimental)"/>
                 </ComboBox>
                 <DockPanel Margin="0,6,0,0">
+                  <Button x:Name="InstallLive" DockPanel.Dock="Right" Content="Install" Visibility="Collapsed" Style="{StaticResource Tile}" Padding="10,5" Margin="8,0,0,0"/>
                   <Button x:Name="TinyAsrGuide" DockPanel.Dock="Right" Content="TinyASR setup" Style="{StaticResource Tile}" Padding="10,5" Margin="8,0,0,0"/>
                   <TextBlock x:Name="RecognitionHint" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource Muted}"/>
                 </DockPanel>
