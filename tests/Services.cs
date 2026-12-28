@@ -303,8 +303,9 @@ internal static partial class Smoke
                     Check(result.IsSuccessStatusCode && raw.Contains("\\\"answer\\\""),"browser constrained sampling " +
                         (result.IsSuccessStatusCode ? "" : raw));
                 }
+                string oversized = OversizedPrompt((int)Json.Get(health,"max_context"));
                 var overflow = await client.PostAsync("v1/chat/completions",Post(new {
-                    messages=new[]{new {role="user",content=new string('字',6000)}},stream=true }));
+                    messages=new[]{new {role="user",content=oversized}},stream=true,max_tokens=1 }));
                 Check(overflow.StatusCode==HttpStatusCode.BadRequest &&
                     (await overflow.Content.ReadAsStringAsync()).Contains("context_length_exceeded"),
                     "context errors precede SSE headers");

@@ -175,6 +175,10 @@ internal static partial class Smoke
         return result;
     }
 
+    // The local Qwen fixtures encode each 字 as one token. The old fixed 6,000
+    // characters fit in a 32K context and accidentally started real inference.
+    static string OversizedPrompt(int context) => new string('字',checked(context+1));
+
     static void CheckHeader(string file)
     {
         using (var writer = new BinaryWriter(File.Create(file))) {
@@ -910,7 +914,7 @@ internal static partial class Smoke
                 Check(Array.FindAll(formatted.Split(' '), id => id == stop).Length == (smol ? 2 : 1),
                     "literal chat controls in user text stay ordinary text");
             }
-            var longPrompt = new string('字', 6000);
+            var longPrompt = OversizedPrompt(chat.Engine.Caps.Context);
             chat.Prompt.Text = longPrompt;
             await chat.Send();
             Check(chat.History.Count == 0 && chat.Prompt.Text == longPrompt &&
