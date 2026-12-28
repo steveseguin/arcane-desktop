@@ -408,6 +408,17 @@ internal static partial class Smoke
         File.WriteAllLines(file,new[] {"","1","2048","256"});
         var original = File.ReadAllBytes(file);
         var settings = new Preferences(file,key);
+        var preview = new Preferences(file,key);
+        string selected = Program.ApplyLaunchOptions(preview,new[] {"--model","chat.gguf","--context","32768","--engine","arcane.exe"});
+        Check(preview.Context==32768 && preview.Engine==Path.GetFullPath("arcane.exe") &&
+            selected==Path.GetFullPath("chat.gguf") && new Preferences(file,key).Context==2048 &&
+            original.SequenceEqual(File.ReadAllBytes(file)), "32K startup override leaves saved choices alone");
+        foreach (var args in new[] {new[] {"--context"}, new[] {"--context","32769"}, new[] {"--context","large"}}) {
+            bool rejected = false;
+            try { Program.ApplyLaunchOptions(preview,args); }
+            catch (ArgumentException) { rejected = true; }
+            Check(rejected && preview.Context==32768,"reject invalid context option " + string.Join(" ",args));
+        }
         var chat = new ChatWindow(settings);
         var win = chat.Window;
         var toggle = (CheckBox)win.FindName("AutoCompact");
@@ -512,8 +523,9 @@ internal static partial class Smoke
             return;
         }
         if (args.Length==3 && (args[0]=="--local-latency" || args[0]=="--local-image-latency" ||
-            args[0]=="--local-context")) {
-            await LocalLatency(args[1],args[2],args[0]=="--local-image-latency",args[0]=="--local-context");
+            args[0]=="--local-context" || args[0]=="--local-context-32k")) {
+            int context = args[0]=="--local-context-32k" ? 32768 : args[0]=="--local-context" ? 2048 : 1024;
+            await LocalLatency(args[1],args[2],args[0]=="--local-image-latency",context);
             return;
         }
         if (args.Length==3 && (args[0]=="--local-chat" || args[0]=="--local-vision")) {

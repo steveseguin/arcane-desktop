@@ -374,10 +374,11 @@ internal static partial class Smoke
     // No installed preferences, saved conversations or remote connections are used.
     // Time the normal Desktop chat path. Read the assistant's visible answer on
     // the dispatcher. Worker setup and hidden reasoning are separate from text.
-    static async Task LocalLatency(string engine, string model, bool vision, bool longChat)
+    static async Task LocalLatency(string engine, string model, bool vision, int context)
     {
         var prefs = new Preferences(Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".txt"),
-            @"Software\ArcaneNoInstallTest") { Engine=Path.GetFullPath(engine), Context=longChat ? 2048 : 1024, Limit=256 };
+            @"Software\ArcaneNoInstallTest") { Limit=256 };
+        model = Program.ApplyLaunchOptions(prefs,new[] {"--engine",engine,"--model",model,"--context",context.ToString()});
         var chat = new ChatWindow(prefs);
         try {
             var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -417,17 +418,18 @@ internal static partial class Smoke
                 Check(answer.Length>0, "nonempty visible answer " + label);
             }
             chat.SelectChat(new List<Turn>());
-            if (longChat) {
-                Check(chat.Engine.Caps.Context>=2048,"worker accepted a 2048-token context");
+            if (context>=2048) {
+                Check(chat.Engine.Caps.Context>=context,"worker accepted a " + context + "-token context");
                 var log = new StringBuilder("Use this warehouse log to look up locker assignments.\n")
                     .Append("Avery Quinn was assigned locker 47 in the east hall.\n");
-                for (int i=1; i<=60; ++i)
+                int records = context==32768 ? 132 : 60;
+                for (int i=1; i<=records; ++i)
                     log.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
                         "Worker {0:D3} was assigned locker {1} in the west hall.\n",i,120+i);
                 log.Append("What is Avery Quinn's locker number? Answer only with the two digits.");
                 await Ask("long prompt",log.ToString(),"47");
                 int initial = chat.Engine.Caps.PromptTokens;
-                Check(initial>1024 && initial<2048,"prompt reached the second half of the context");
+                Check(initial>(context==32768 ? 2052 : 1024) && initial<context,"prompt crossed the test boundary");
                 await Ask("middle lookup","Which locker did worker 038 get? Answer only with the number.","158");
                 Check(chat.Engine.Caps.PromptTokens>initial && chat.Engine.Restored>=initial,
                     "worker retained the long prompt and restored its prefix");

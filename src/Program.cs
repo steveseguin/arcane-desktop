@@ -13,6 +13,22 @@ namespace ArcaneDesktop
 {
     internal static class Program
     {
+        internal static string ApplyLaunchOptions(Preferences settings, string[] args)
+        {
+            string model = null;
+            for (int i = 0; i < args.Length; i += 2) {
+                if (i + 1 >= args.Length || (args[i] != "--engine" && args[i] != "--model" && args[i] != "--context"))
+                    throw new ArgumentException("Usage: ArcaneDesktop.exe [--software-rendering] [--engine arcane.exe] [--model model.gguf] [--context tokens] or ArcaneDesktop.exe [--software-rendering] --tray");
+                if (args[i] == "--context") {
+                    if (!int.TryParse(args[i + 1], out var size) || Array.IndexOf(Preferences.Contexts, size) < 0)
+                        throw new ArgumentException("Choose a context size from " + string.Join(", ", Preferences.Contexts) + ".");
+                    settings.Context = size;
+                } else if (args[i] == "--engine") settings.Engine = Path.GetFullPath(args[i + 1]);
+                else model = Path.GetFullPath(args[i + 1]);
+            }
+            return model;
+        }
+
         [STAThread]
         static int Main(string[] args)
         {
@@ -27,15 +43,8 @@ namespace ArcaneDesktop
                 var settings = new Preferences(Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "Arcane Desktop", "settings.txt"));
-                string model = null;
                 bool tray = args.Length == 1 && args[0] == "--tray";
-                for (int i = 0; !tray && i < args.Length; i += 2) {
-                    if (i + 1 >= args.Length || (args[i] != "--engine" && args[i] != "--model"))
-                        throw new ArgumentException("Usage: ArcaneDesktop.exe [--software-rendering] [--engine arcane.exe] [--model model.gguf] or ArcaneDesktop.exe [--software-rendering] --tray");
-                    var path = Path.GetFullPath(args[i + 1]);
-                    if (args[i] == "--engine") settings.Engine = path;
-                    else model = path;
-                }
+                var model = tray ? null : ApplyLaunchOptions(settings, args);
                 var chat = new ChatWindow(settings);
                 bool initialized = false;
                 chat.Window.Loaded += async (_, e) => {
@@ -74,7 +83,7 @@ namespace ArcaneDesktop
     internal sealed class Preferences
     {
         const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ArcaneEngine";
-        internal static readonly int[] Contexts = { 1024, 2048, 4096, 8192 };
+        internal static readonly int[] Contexts = { 1024, 2048, 4096, 8192, 16384, 32768 };
         internal static readonly int[] Limits = { 128, 256, 512, 1024, 2048, 4096, 8192 };
         internal const int DefaultLimit = 512;
         internal int Card, Context = 4096, Limit = DefaultLimit;
