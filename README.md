@@ -106,7 +106,7 @@ While a local worker reads the prompt, the status shows its token count. In **Ad
 
 **Xe-LPG** users with the bundled 0.1.0 worker can save photos or connect to a vision server. For local Gemma 4 and Muse Glimmer, use the [current Windows source build](https://github.com/steveseguin/b70-optimization-lab/blob/main/docs/windows-port-and-validation-plan.md#xe-lpg-dense-worker) with `-XeLpg -StageRuntime`. Keep `arcane-build-provenance.json` next to `arcane.exe` so Desktop can identify the build. Choose this engine in **Engine settings** or pass `--engine` at startup.
 
-On the Core Ultra 7 265K, direct chat worked with Gemma 4 E4B and 12B Q8_0, and Muse Glimmer 1.5 30B INT4 Q4_K. E4B supports text only. For local images, build Desktop and the Xe-LPG worker from current sources and put the matching files together.
+On the Core Ultra 7 265K, direct chat worked with Gemma 4 E4B and 12B Q8_0, and Muse Glimmer 1.5 30B INT4 Q4_K. E4B supports text only. For local images, pair the signed Desktop 0.13.0 preview with a separately built Xe-LPG worker. Place the model and projector in the same directory. The signed app recognized red and blue images with Gemma 4 12B and a 32,768-token context.
 
 | Model | Projector |
 | --- | --- |
