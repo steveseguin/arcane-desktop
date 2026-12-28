@@ -112,6 +112,25 @@ internal static partial class Smoke
             "review can restore the original wider selection and attribution");
         toggle.IsChecked=true;
         Check(review.Material==focused && preview.Text.Trim()==focused.Trim(),"preview and outgoing lines switch together");
+        var query=(TextBox)LogicalTreeHelper.FindLogicalNode(window,"SourcePhrase");
+        var find=(Button)LogicalTreeHelper.FindLogicalNode(window,"FindSourceLines");
+        var note=(TextBlock)LogicalTreeHelper.FindLogicalNode(window,"SourceFindStatus");
+        void Search(string phrase) {
+            query.Text=phrase;
+            find.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        toggle.IsChecked=false;
+        Search("worker 038");
+        string changed=review.Material;
+        Check(toggle.IsChecked==true && changed.Contains("38  Worker 038") && !changed.Contains("Avery Quinn") &&
+            preview.Text.Trim()==changed.Trim(),"manual search covers checked snapshots and updates preview and outgoing material");
+        Search("hidden assignment");
+        Check(review.Material==changed && note.Visibility==Visibility.Visible && note.Text.Contains("No whole"),
+            "failed searches never include unchecked material or replace the approved selection");
+        Search("Worker");
+        Check(review.Material==changed && note.Text.Contains("eight"),"manual lookup warns on ambiguous results");
+        toggle.IsChecked=false;
+        Check(review.Material==broad,"broader preview survives repeated lookups");
         window.Close();
         string Match(string question,int budget=2000) => ProjectExcerpts.Focus(sources,question,budget,out _,out _);
         Check(Match("Which locker did Worker 038 get?").Contains("38  Worker 038 was assigned locker 158") &&
@@ -132,6 +151,22 @@ internal static partial class Smoke
         rows=Match(LockerQuestion);
         Check(rows.Contains("4  Sheet East") && rows.Contains("6  A1=Name") && rows.Contains("10  A5=Avery Quinn") &&
             !rows.Contains("Sheet West"),"spreadsheet excerpts keep the corresponding sheet and column labels");
+        file.Name="manual.pdf";
+        file.Text="Page 1\r\nAvery  \r\n  Quinn\r\nLocker 52\r\nOverleaf";
+        rows=Match(LockerQuestion);
+        Check(rows.Contains("2  Avery") && rows.Contains("3    Quinn") && rows.Contains("4  Locker 52") &&
+            !rows.Contains("Overleaf"),"wrapped prose keeps raw lines and one neighbor on each side");
+        file.Text="Avery\n\nQuinn";
+        Check(Match(LockerQuestion)==null,"wrapped names cannot join separate paragraphs");
+        file.Name="assignments.tsv";
+        file.Text="Name\tRoom\nAvery\nQuinn";
+        Check(Match(LockerQuestion)==null,"separate table records never combine into a name");
+        file.Text="Name\tRoom\nAvery\t  Quinn\t19\nAvery-Q\t12";
+        Check(Match(LockerQuestion).Contains("Quinn\t19"),"search tolerates tabs and uneven spaces");
+        Check(ProjectExcerpts.FocusOn(sources,"Avery.*",2000,out _,out _)==null,"manual search treats punctuation literally");
+        file.Text=new string('a',8000)+"\nAvery Quinn";
+        string bounded=ProjectExcerpts.Select(sources,LockerQuestion,800,out _);
+        Check(bounded.Length<=800 && bounded.Contains("Avery Quinn"),"source budget includes instructions and numbered references");
     }
 
     static async Task WorkspaceTests()

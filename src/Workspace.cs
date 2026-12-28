@@ -138,18 +138,39 @@ namespace ArcaneDesktop
             internal bool IncludePrevious=true,AllowOmit;
             internal string WebSources;
             internal bool OfferFreshData,FreshBrowserData;
-            internal string FocusLabel;
+            internal string FocusLabel,FocusKey;
+            internal bool CanFind => snapshots!=null;
+            NamedProject.Source[] snapshots;
+            int maxFocus;
             string broad,broadSummary,focused,focusedSummary;
 
             internal void OfferFocus(IEnumerable<NamedProject.Source> sources,int budget)
             {
-                if (Material.Length<2000) return;
-                focused=ProjectExcerpts.Focus(sources,Request,Math.Min(2400,Math.Min(budget,Material.Length/2)),
-                    out focusedSummary,out string key);
-                if (focused==null) return;
+                if (string.IsNullOrEmpty(Material)) return;
+                snapshots=sources.Where(s=>s.Selected).ToArray();
                 broad=Material;
                 broadSummary=Summary;
-                FocusLabel="Focus on “"+key+"”  ·  "+focused.Length.ToString("N0")+" characters instead of "+broad.Length.ToString("N0");
+                maxFocus=budget;
+                if (Material.Length<2000) return;
+                string found=ProjectExcerpts.Focus(snapshots,Request,Math.Min(2400,Math.Min(budget,Material.Length/2)),
+                    out string summary,out string key);
+                if (found!=null) SetFocus(key,found,summary);
+            }
+
+            internal bool Find(string phrase,out string problem)
+            {
+                string found=ProjectExcerpts.FocusOn(snapshots,phrase,maxFocus,out string summary,out problem);
+                if (found==null) return false;
+                SetFocus(phrase.Trim(),found,summary);
+                return true;
+            }
+
+            void SetFocus(string key,string text,string summary)
+            {
+                focused=text;
+                focusedSummary=summary;
+                FocusKey=key;
+                FocusLabel="Focus on “"+key+"”  ·  "+focused.Length.ToString("N0")+" characters (broader preview "+broad.Length.ToString("N0")+")";
                 ChooseFocus(true);
             }
 
@@ -220,9 +241,28 @@ namespace ArcaneDesktop
                 field.Text=text;
                 System.Windows.Automation.AutomationProperties.SetName(field,name);
                 var section=new Expander {Header=name,Content=content,IsExpanded=expanded,Margin=new Thickness(0,4,0,4)};
-                if (sources && review.FocusLabel!=null) {
-                    var focus=new CheckBox {Name="FocusSources",IsChecked=true,Margin=new Thickness(0,8,0,4),
-                        Content=new TextBlock {Text=review.FocusLabel,TextWrapping=TextWrapping.Wrap}};
+                if (sources && review.CanFind) {
+                    AppHint(panel,"Find a name, ID or phrase in checked sources. Only the source text shown below goes into this request.");
+                    var row=new DockPanel();
+                    panel.Children.Add(row);
+                    var find=AppAction(row,"Find lines");
+                    find.Name="FindSourceLines";
+                    DockPanel.SetDock(find,Dock.Right);
+                    var input=new StackPanel {Margin=new Thickness(0,0,6,0)};
+                    row.Children.Add(input);
+                    var query=AppField(input);
+                    query.Name="SourcePhrase";
+                    query.TextWrapping=TextWrapping.NoWrap;
+                    query.Text=review.FocusKey ?? "";
+                    System.Windows.Automation.AutomationProperties.SetName(query,"Phrase in checked sources");
+                    var note=AppHint(panel,"");
+                    note.Name="SourceFindStatus";
+                    note.Visibility=Visibility.Collapsed;
+                    var label=new TextBlock {Text=review.FocusLabel,TextWrapping=TextWrapping.Wrap};
+                    var focus=new CheckBox {Name="FocusSources",IsChecked=review.FocusLabel!=null,Margin=new Thickness(0,8,0,4),
+                        Content=label,Visibility=review.FocusLabel==null ? Visibility.Collapsed : Visibility.Visible,
+                        ToolTip="Uncheck to restore the broader excerpts."};
+                    panel.Children.Add(focus);
                     field.Name="SourcePreview";
                     void Refresh() {
                         review.ChooseFocus(focus.IsChecked==true);
@@ -231,10 +271,23 @@ namespace ArcaneDesktop
                         field.ScrollToHome();
                         System.Windows.Automation.AutomationProperties.SetName(field,review.Summary);
                     }
+                    void Search() {
+                        if (!review.Find(query.Text,out string problem)) {
+                            note.Text=problem+" Preview unchanged.";
+                            note.Visibility=Visibility.Visible;
+                            return;
+                        }
+                        note.Visibility=Visibility.Collapsed;
+                        label.Text=review.FocusLabel;
+                        focus.Visibility=Visibility.Visible;
+                        focus.IsChecked=true;
+                        section.IsExpanded=true;
+                        Refresh();
+                    }
+                    find.Click+=(_,e)=>Search();
+                    query.KeyDown+=(_,e)=>{ if (e.Key==System.Windows.Input.Key.Enter) { e.Handled=true; Search(); } };
                     focus.Checked+=(_,e)=>Refresh();
                     focus.Unchecked+=(_,e)=>Refresh();
-                    panel.Children.Add(focus);
-                    AppHint(panel,"Uncheck to review the broader excerpts. Only the source text shown below goes into this request.");
                 }
                 panel.Children.Add(section);
             }
