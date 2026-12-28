@@ -129,6 +129,13 @@ namespace ArcaneDesktop
                     panel.Children.Add(new TextBlock { Text = turn.Metrics, Foreground = Brush("Muted"),
                         FontSize = 12, Margin = new Thickness(2,9,2,0), TextWrapping = TextWrapping.Wrap,
                         ToolTip = "Decode measures generation after the prompt. Prompt time includes cache restoration. Overall includes prompt processing. Context includes prompt and output tokens." });
+                if (advanced && turn.Measurement!=null) {
+                    var save=ActionButton("Save performance data…",()=>BenchmarkExport.Save(Window,turn.Measurement));
+                    AutomationProperties.SetAutomationId(save,"SavePerformanceData");
+                    save.HorizontalAlignment=HorizontalAlignment.Left;
+                    save.ToolTip="Save timings, token counts, GPU class and model hints to JSON for ML Bottleneck. No chat text, paths or automatic uploads.";
+                    panel.Children.Add(save);
+                }
                 if (turn.Calls.Count != 0) ToolRequests(panel, turn, last);
                 if (!string.IsNullOrEmpty(turn.Notice)) {
                     var warning=new DockPanel();

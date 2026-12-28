@@ -721,7 +721,11 @@ namespace ArcaneDesktop
                 update = AddMessage(reply, true);
                 Refresh("Generating…");
                 scroll.ScrollToEnd();
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                double? firstVisibleMs=null;
                 stream = new ReplyStream(reply, () => {
+                    if (!firstVisibleMs.HasValue && !string.IsNullOrWhiteSpace(reply.Text))
+                        firstVisibleMs=timer.Elapsed.TotalMilliseconds;
                     if (spoken && PanelOpen("VoiceOverlay") && reply.Text.Length>0) {
                         ShowVoiceText(reply.Text);
                         liveSpeech?.Push(reply.Text,false);
@@ -730,7 +734,6 @@ namespace ArcaneDesktop
                     update(false);
                     if (follow) scroll.ScrollToEnd();
                 });
-                var timer = System.Diagnostics.Stopwatch.StartNew();
                 var generation=spoken ? Options.ForVoice(Caps) : Options;
                 generation=ForPersonalChat(generation,!external.CanBeCanceled && appData==null && !continuation && (allowApps || !spoken));
                 if (!string.IsNullOrWhiteSpace(projectInput?.Instructions)) {
@@ -781,6 +784,13 @@ namespace ArcaneDesktop
                 if (server?.Restored!=null && server.Restored.Value<=Caps.PromptTokens)
                     reply.Metrics += "   ·   " + server.Restored.Value.ToString("N0") + " prompt tokens reused";
                 stream.Finish();
+                if (server==null && !external.CanBeCanceled && count>0 && Caps.PromptTokens>0) {
+                    double elapsedMs=timer.Elapsed.TotalMilliseconds;
+                    if (!firstVisibleMs.HasValue && !string.IsNullOrWhiteSpace(reply.Text)) firstVisibleMs=elapsedMs;
+                    reply.Measurement=BenchmarkExport.Create(Engine.ModelFile,Engine.ModelBytes,Engine.Architecture,
+                        Engine.Device,Engine.Baseline,Caps.Context,Caps.PromptTokens,Engine.Restored,Engine.PromptMs,
+                        count,Engine.DecodeRate,firstVisibleMs,elapsedMs,Array.Exists(turns,t=>t.Files.Count!=0));
+                }
                 var reason = server == null ? Engine.LimitReason : server.Status;
                 if (server == null && create == null && reply.Text.Length == 0 &&
                     reply.Reasoning.Length == 0 && reply.Calls.Count == 0) {

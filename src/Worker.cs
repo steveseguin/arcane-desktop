@@ -25,6 +25,9 @@ namespace ArcaneDesktop
         int context, eos;
         internal string Device { get; private set; }
         internal string Architecture => arch;
+        internal readonly string ModelFile;
+        internal readonly long ModelBytes;
+        internal bool Baseline { get; private set; }
         internal bool SupportsChat => !rawOnly;
         internal string Memory { get; private set; }
         internal string LimitReason { get; private set; }
@@ -68,6 +71,8 @@ namespace ArcaneDesktop
             this.allowRaw = allowRaw;
             if (!File.Exists(exe)) throw new FileNotFoundException("Select arcane.exe in Engine settings.");
             if (!File.Exists(model)) throw new FileNotFoundException("Choose a local GGUF file.");
+            ModelFile=Path.GetFileName(model);
+            ModelBytes=new FileInfo(model).Length;
             if (!string.IsNullOrEmpty(projector) && !File.Exists(projector)) throw new FileNotFoundException("Choose a matching vision projector in Engine settings.");
             var info = new ProcessStartInfo {
                 FileName = Path.GetFullPath(exe), WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(exe)),
@@ -163,6 +168,8 @@ namespace ArcaneDesktop
                 }
             } while (!line.StartsWith("@@READY "));
             arch = Field(line, "arch");
+            Baseline = Field(line,"kv")=="f16" && Field(line,"spec")=="none" && Field(line,"mode")=="lossless" &&
+                Field(line,"tp")=="1" && Field(line,"slots")=="1" && Field(line,"mtp")=="0";
             native = !string.IsNullOrEmpty(Field(line, "native_text_chat"));
             Caps.Images &= arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || arch == "gemma4" ||
                 (arch == "muse-glimmer" && native) || arch.StartsWith("lfm", StringComparison.Ordinal);

@@ -520,6 +520,10 @@ internal static partial class Smoke
                 Check(chat.History.Count==2,"completed chat " + notice.Text);
                 var text = chat.History.Last().Text.Trim().TrimEnd('.','!','*').TrimStart('*');
                 Check(text.Equals(answer,StringComparison.OrdinalIgnoreCase), "expected "+answer+", received "+text);
+                var saved=Json.Read(chat.History.Last().Measurement);
+                Check(Json.Flag(saved,"images")==vision && Json.Get(saved,"firstVisibleMs")!=null &&
+                    Convert.ToInt32(Json.Get(saved,"promptTokens"))==chat.Engine.Caps.PromptTokens,
+                    "local performance data matches this turn");
                 Snapshot(chat.Window,"local-"+chat.Engine.Architecture+"-"+answer);
             }
         } finally { chat.Unload(); chat.Window.Close(); }
@@ -680,6 +684,16 @@ internal static partial class Smoke
             Worker.DecodeSpeed("@@DONE 3 12.3",4,false)==null && Worker.DecodeSpeed("@@DONE 2 0.00",2,false)==null &&
             Worker.DecodeSpeed("@@DONE reason=stop",1,true)==null,
             "ignore invalid, empty and legacy decode timings");
+        var receipt=BenchmarkExport.Create(@"C:\private\gemma-4-12B-it-Q8_0.gguf",12669645728,"gemma4",
+            "private · Xe-LPG",true,32768,2009,12,73500,5,10,73550,74000,false);
+        var parsed=Json.Read(receipt);
+        Check(Json.Str(parsed,"schema")=="arcane.desktop.measurement.v1" && !receipt.Contains("private") &&
+            Json.Str(parsed,"model")=="google/gemma-4-12B-it" && Json.Str(parsed,"gpu")=="xe_lpg" &&
+            Json.Flag(parsed,"baseline") && Convert.ToInt32(Json.Get(parsed,"reusedTokens"))==12,"export timing and hints only");
+        var hidden=BenchmarkExport.Create("gemma-4-12B-it-Q8_0.gguf",123456,"private","private",false,1024,
+            3,null,null,1,null,null,1,true);
+        Check(!hidden.Contains("private") && !hidden.Contains("123456") && Json.Get(Json.Read(hidden),"model")==null,
+            "ignore mismatched architecture and unrecognized names");
         var metrics=new Features {Context=32768,PromptTokens=2009};
         Check(metrics.Metrics(5,75,10,73500).Contains("tok/s decode") &&
             metrics.Metrics(5,75,10,73500).Contains("s prompt") &&
