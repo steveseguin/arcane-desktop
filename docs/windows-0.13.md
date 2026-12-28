@@ -1,6 +1,8 @@
 # Arcane Desktop 0.13.0 for Windows
 
-This is a preview candidate you can [build from source](../README.md#build). The [signed 0.12.0 preview](https://github.com/steveseguin/arcane-desktop/releases/tag/v0.12.0-preview.1) remains available separately.
+[Download signed Windows x64 setup](https://github.com/steveseguin/arcane-desktop/releases/download/v0.13.0-preview.1/Arcane-Setup-x64-0.13.0.exe) · [All packages and checksums](https://github.com/steveseguin/arcane-desktop/releases/tag/v0.13.0-preview.1) · [Build from source](../README.md#build)
+
+The combined installer is signed by **Steve Seguin**. Its SHA-256 is `e8ab4975e0f3c7cf9213f027a7d7a548b9480e2a5699630fcaeafaaf52d57254`. The [clean Windows checks](https://github.com/steveseguin/arcane-desktop/actions/runs/52228780103) cover both bundled engine installations and removal.
 
 ## Try a project
 
