@@ -140,7 +140,7 @@ Use 64-bit Windows PowerShell 5.1 and Visual Studio 2022 or Build Tools with the
 
 When Windows reports no active monitor, Arcane Desktop uses software rendering from startup. This avoids a blank window on headless PCs without capturing the screen. **Services > Diagnostics** shows the rendering mode. If the window is blank on another display setup, run `.\build\ArcaneDesktop.exe --software-rendering`. The model still uses the selected GPU.
 
-Optionally pass an engine, model or context size for this launch. Use `--context 32768` for a 32K window on a worker that supports it. The prompt, history and reply share this space. Larger contexts can use more memory. Launch options leave saved preferences unchanged.
+New Windows profiles request a [32K context](docs/context.md#local-context-and-reply-limits). Upgrades keep your existing size. Change **Engine settings → Context tokens**, or try `--context 32768` for one launch on a compatible worker. Instructions, sources, history and the reply share this space. For faster lookups, use [Find lines](docs/project-documents.md#look-up-a-record-locally) in the local source preview. You can also pass an engine or model for this launch. Launch options leave saved preferences unchanged.
 
 ```powershell
 .\build\ArcaneDesktop.exe --engine 'C:\Arcane\arcane.exe' --model 'C:\Models\chat.gguf'

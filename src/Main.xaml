@@ -723,6 +723,7 @@
     </Grid>
     <Grid x:Name="Overlay" Visibility="Collapsed" Background="#550E1026">
       <Border Width="490" VerticalAlignment="Center" HorizontalAlignment="Center" CornerRadius="20" Background="White" Padding="26">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel>
           <TextBlock Text="Engine settings" FontWeight="SemiBold" FontSize="23"/>
           <TextBlock x:Name="EngineDetails" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,6,0,21"/>
@@ -745,6 +746,7 @@
               <ComboBox x:Name="Limit" AutomationProperties.Name="Reply limit" Height="36" Margin="0,7,0,0" Padding="7,6"/>
             </StackPanel>
           </UniformGrid>
+          <TextBlock x:Name="LocalContextHint" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,6,0,0"/>
           <TextBlock Text="Vision projector · optional for compatible engines" Style="{StaticResource Label}" Margin="0,12,0,6"/>
           <DockPanel>
             <Button x:Name="PickProjector" DockPanel.Dock="Right" Style="{StaticResource Tile}" Content="Browse…" Padding="10,5" Margin="6,0,0,0"/>
@@ -758,6 +760,7 @@
             <Button x:Name="Apply" Style="{StaticResource Primary}" Padding="18,9" Content="Save settings"/>
           </StackPanel>
         </StackPanel>
+        </ScrollViewer>
       </Border>
     </Grid>
   </Grid>

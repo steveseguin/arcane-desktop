@@ -12,6 +12,14 @@ For everyday use, stay in local chat. You can switch chats without starting a se
 | Continue a long chat | Leave automatic compaction on | Desktop can send a shorter history and draw on different older messages for later questions. |
 | Use a proxy with searchable archives | Connect through an existing ctxkeeper proxy | The proxy can maintain notes and search older turns. Its files and retention settings are separate from Desktop. |
 
+## Local context and reply limits
+
+A new Windows profile requests **32,768 tokens**. Desktop keeps your previous context size on upgrade. Select **Engine settings → Context tokens** to change it, or launch with `--context 32768` to try 32K once. This setting applies to local workers. A connected server controls its own context.
+
+The reply shares the window with instructions, documents, chat history and attachments. Engine settings shows the space left if the reply uses its full limit. The running worker reports its actual window in the context indicator. Check the tooltip if the worker reports a different size. A larger window uses more memory. If loading fails, try a smaller size and load the model again.
+
+A 32K window doesn’t mean every question needs a 32K prompt. For a large document, [look up a record](project-documents.md#look-up-a-record-locally) and check the numbered lines before sending. A shorter prompt can get you to the first word much sooner.
+
 ## Automatic compaction
 
 Windows builds from source enable **Advanced → Chat options → Automatically compact long chats** by default. This works in Desktop chat with local workers and connected models, including direct OpenAI chat. The setting is remembered on this PC. Turn it off to send the original history even if that may fill the context.

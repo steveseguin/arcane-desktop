@@ -55,6 +55,8 @@ namespace ArcaneDesktop
             Prompt = Get<TextBox>("Prompt");
             Get<ComboBox>("Context").ItemsSource = Preferences.Contexts;
             Get<ComboBox>("Limit").ItemsSource = Preferences.Limits;
+            Get<ComboBox>("Context").SelectionChanged += (_, e) => LocalContextHint();
+            Get<ComboBox>("Limit").SelectionChanged += (_, e) => LocalContextHint();
             Button("Browse").Click += (_, e) => {
                 var dialog = new OpenFileDialog { Title = "Choose a trusted Arcane engine",
                     Filter = "Arcane engine|arcane.exe;b70_engine.exe" };
@@ -182,6 +184,17 @@ namespace ArcaneDesktop
             Prompt.Focus();
         }
 
+        void LocalContextHint()
+        {
+            if (!(Get<ComboBox>("Context").SelectedItem is int context) ||
+                !(Get<ComboBox>("Limit").SelectedItem is int limit)) return;
+            string available = context > limit
+                ? (context - limit).ToString("N0") + " tokens for instructions, sources and chat if the reply uses its full limit."
+                : "The reply limit fills this context. Reduce it or choose a larger context.";
+            Label("LocalContextHint").Text = available + (context == Preferences.DefaultContext
+                ? " 32K uses more memory. Choose a smaller context if loading fails." : "");
+        }
+
         internal void Settings(bool open)
         {
             if (open) FullWindow();
@@ -281,7 +294,10 @@ namespace ArcaneDesktop
                 if (caps.Tools) Chip("Tools", "Review calls and enter tool results manually.");
             }
             if (caps.Json) Chip("JSON");
-            if (caps.Context > 0) Chip(caps.Context.ToString("N0") + " context", "Maximum prompt and output tokens combined.");
+            if (caps.Context > 0) Chip(caps.Context.ToString("N0") + " context",
+                server == null && caps.Context != settings.Context
+                    ? "The worker reports " + caps.Context.ToString("N0") + " tokens. Settings requested " + settings.Context.ToString("N0") + "."
+                    : "Maximum prompt and output tokens combined.");
             if (Engine?.Memory != null) Chip("≈ " + Engine.Memory, "Worker memory estimate at load. Integrated GPUs use shared memory.");
         }
 

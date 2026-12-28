@@ -86,7 +86,8 @@ namespace ArcaneDesktop
         internal static readonly int[] Contexts = { 1024, 2048, 4096, 8192, 16384, 32768 };
         internal static readonly int[] Limits = { 128, 256, 512, 1024, 2048, 4096, 8192 };
         internal const int DefaultLimit = 512;
-        internal int Card, Context = 4096, Limit = DefaultLimit;
+        internal const int DefaultContext = 32768;
+        internal int Card, Context = DefaultContext, Limit = DefaultLimit;
         internal bool AutoCompact = true;
         internal string Engine = "";
         internal string Installed, Description, Target;

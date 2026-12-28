@@ -405,6 +405,7 @@ internal static partial class Smoke
     {
         string file = Path.GetFullPath(Path.Combine("build",Guid.NewGuid()+".txt"));
         const string key = @"Software\ArcaneNoInstallTest";
+        Check(new Preferences(file,key).Context==32768 && !File.Exists(file),"new local profiles start at 32K without writing settings");
         File.WriteAllLines(file,new[] {"","1","2048","256"});
         var original = File.ReadAllBytes(file);
         var settings = new Preferences(file,key);
@@ -429,6 +430,17 @@ internal static partial class Smoke
         void Edit() => chat.EditOptions(chat.Options,256);
         void Cancel() => ((Button)win.FindName("CloseOptions")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         try {
+            chat.Settings(true);
+            var context=(ComboBox)win.FindName("Context");
+            var guidance=(TextBlock)win.FindName("LocalContextHint");
+            Check(guidance.Text.Contains((2048-256).ToString("N0")),"local settings reserve room for replies");
+            context.SelectedItem=32768;
+            Check(guidance.Text.Contains((32768-256).ToString("N0")) && guidance.Text.Contains("32K"),"32K settings explain memory and usable context");
+            ((ComboBox)win.FindName("Limit")).SelectedItem=8192;
+            context.SelectedItem=2048;
+            Check(guidance.Text.Contains("fills"),"excessive reply limit is visible");
+            chat.Settings(false);
+            Check(settings.Context==2048 && settings.Limit==256,"cancel leaves local context alone");
             Edit();
             Check(settings.AutoCompact && toggle.IsChecked == true && toggle.IsEnabled && area.Visibility == Visibility.Collapsed,
                 "existing profiles default to automatic compaction with no server estimate locally");
