@@ -6,7 +6,7 @@ A desktop app for the [Arcane inference engine](https://github.com/steveseguin/b
 
 **[What’s new in Windows Desktop 0.13.0](docs/windows-0.13.md)** · Keep a [project](docs/projects.md) as you change models, ask questions about a folder, [save connections](docs/connections.md), [work with selected text](docs/guide.md#work-with-selected-text) or [delegate a task](docs/paired-work.md#delegate-from-a-project).
 
-[Windows production roadmap](docs/production-roadmap.md) · Proposed improvements and release tests for voice, computer control and project work with Arcane on this PC or a private B70 server.
+[Try the current Windows source build](docs/windows-live-preview.md) · Float voice beside your work, check project progress during a reply and see [voice timing](docs/services.md#check-voice-response-time) with a local model or private B70 server. See the [production roadmap](docs/production-roadmap.md) for the remaining release tests.
 
 **Measuring local performance?** Under a completed reply, use **Advanced → Save performance data…**. [Compare the JSON file with ML Bottleneck](docs/benchmarks.md). You can separate time to first text from decode speed and see how many input tokens were reused.
 

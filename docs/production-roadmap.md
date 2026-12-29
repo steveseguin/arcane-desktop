@@ -2,6 +2,8 @@
 
 Product and UX review · December 28, 2026 · **Proposed scope and release criteria**
 
+**[Windows implementation checkpoint](windows-live-preview.md)** · See the working first-run screen, floating voice controls, local and paired check-ins, session timing, Xe1 model measurements and remaining limitations. This review describes the earlier baseline. The checklist tracks complete release criteria, including physical tests.
+
 **Build a companion that stays beside the work.** From an editor, browser or desktop app, press one shortcut, ask by voice or text, see what Arcane means, let it perform a bounded task, interrupt it, and inspect the result. Keep the same experience with a model on this PC or a B70 on the private network. The user decides what each computer can see and do.
 
 The useful reference is [OpenAI Skydive](https://openai.com/index/meet-skydive/). It combines speech, typing, on-screen guidance, observable actions and mid-task corrections. Its [Windows and Mac guide](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows) distinguishes muting from stopping and describes how user input affects control. Adopt the continuous session. For Arcane, make takeover stick until the user resumes. Add two reasons to choose Arcane specifically — offline or private LAN inference, and a reliable way to check several projects without disturbing them.
@@ -22,9 +24,9 @@ This is a review of [Desktop source](https://github.com/steveseguin/arcane-deskt
 
 Ship the first **guided** task sooner. Use the offline practice page and a disposable Windows app to demonstrate “show me → do it → wait → resume → verify” on both compute routes. Add repository writes only after the separate project permissions and recovery tests pass.
 
-## What gets in the way today
+## Gaps at the time of review
 
-| Surface | What works today | Change for the user |
+| Surface | Original baseline | Change for the user |
 | --- | --- | --- |
 | Home | Clean typography, clear chat composer, offline starter examples and a setup action | Put **Run on this PC** and **Connect to my B70** together. After setup, replace the game, planning and 3D examples with Resume, Talk and Help with this window. Keep examples in Creations. |
 | Companion | Pinning keeps the chat and draft. [Shortcuts](../src/Companion.cs#L56-L61) exist for chat, selection and navigation. | The compact window still feels like a smaller chat window. Offer one discoverable, remappable shortcut, a small movable strip and an expandable transcript. Preserve selection and focus. |
