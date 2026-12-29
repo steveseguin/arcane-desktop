@@ -304,7 +304,7 @@ namespace ArcaneDesktop
                 install.IsEnabled=!installing;
                 install.Content="Install · "+LiveSize(key);
                 Label("RecognitionHint").Text=(installed ? "Installed. " : "Install, then save settings. ")+
-                    "Live text for chat and dictation on this CPU. Use headphones to interrupt.";
+                    "Live text for chat and dictation on this CPU. Enable Speak to interrupt in Voice.";
                 return;
             }
             Label("RecognitionHint").Text=tiny.IsSelected ?

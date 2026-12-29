@@ -1,0 +1,304 @@
+using ArcaneDesktop;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+
+internal static partial class Smoke
+{
+    static void EchoCore()
+    {
+        if (!DuplexAudio.Available) return;
+        using (var audio=new DuplexAudio()) {
+            var pcm=new byte[1280];
+            audio.BeginCapture();
+            Check(!audio.Filter(pcm),"embedded WebRTC starts and rejects silence");
+            Check(!audio.Filter(new byte[3200]),"WebRTC accepts the 100 ms legacy microphone buffer");
+            var test=new SpeakerCheck();
+            test.Measure(pcm,audio);
+            Check(test.Result().Contains("very little"),"the speaker test does not claim success with a muted mic");
+            try {
+                audio.Filter(new byte[322]);
+                throw new Exception("Processed an incomplete PCM frame");
+            } catch (InvalidDataException) { }
+        }
+    }
+
+    // Synthetic room. Submit the *queued* playback four 80 ms buffers ahead
+    // just like waveOut. Only the delayed, reflected microphone mix is heard
+    // by the recognizer. Do not use the physical microphone or speakers.
+    sealed class Room
+    {
+        internal readonly List<byte[]> Frames=new List<byte[]>();
+        internal int Cut=-1,Start=-1,Interrupts;
+        internal double Attenuation;
+        internal bool Speech;
+        internal long Ticks;
+        internal int Blocks;
+
+        static int Read(byte[] data,int pos) => pos<0 || 2*pos>=data.Length ? 0 : BitConverter.ToInt16(data,2*pos);
+        static short Clamp(double value) => (short)Math.Max(-32768,Math.Min(32767,Math.Round(value)));
+
+        internal Room(byte[] far,byte[] near,int delay,int rate,double scale,int noise,int onset=1800,int jitter=0,bool legacy=false,byte[] original=null)
+        {
+            const int begin=640*16;
+            int length=far.Length/2;
+            var samples=new short[original==null ? (int)((long)length*rate/16000) : original.Length/2];
+            if (original!=null) {
+                Buffer.BlockCopy(original,0,samples,0,original.Length);
+                length=(int)((long)samples.Length*16000/rate);
+                far=new byte[length*2];
+                for (int i=0;i<length;i++) {
+                    int pos=(int)((long)i*rate/16000);
+                    far[2*i]=original[2*pos];
+                    far[2*i+1]=original[2*pos+1];
+                }
+            } else for (int i=0;i<samples.Length;i++) {
+                double f=i*16000.0/rate;
+                int at=(int)f;
+                samples[i]=Clamp(Read(far,at)*(1-(f-at))+Read(far,at+1)*(f-at));
+            }
+            var rng=new Random(1709+delay);
+            var vad=new Microphone.Utterance(!legacy,false,true) {WaitForInterrupt=true};
+            int submitted=0,buffer=rate*80/1000;
+            int playing=length;
+            int step=legacy ? 1600 : 640;
+            int Echo(int n) => n>=playing ? 0 : Read(far,n);
+            long before=0,after=0;
+            using (var audio=new DuplexAudio()) {
+                var data=GCHandle.Alloc(samples,GCHandleType.Pinned);
+                try {
+                    for (int n=0;n<begin+length+16000;n+=step) {
+                        if (n+step>begin && Cut<0) {
+                            while (submitted<samples.Length && (long)submitted*16000/rate < n+step-begin+3*1280) {
+                                int count=Math.Min(buffer,samples.Length-submitted);
+                                long time=Math.Max(begin,begin+(long)(submitted-3*buffer)*16000/rate);
+                                // Clock phase of the output start within a capture buffer.
+                                audio.Append(this,IntPtr.Add(data.AddrOfPinnedObject(),2*submitted),2*count,rate,time+jitter*16);
+                                submitted+=count;
+                            }
+                        }
+                        var mix=new byte[step*2];
+                        long local=0;
+                        for (int i=0;i<step;i++) {
+                            int t=n+i-begin-delay*16;
+                            int self=near==null ? 0 : Read(near,n+i-onset*16);
+                            local+=(long)self*self;
+                            double speaker=scale*(Echo(t)+0.32*Echo(t-59)-0.18*Echo(t-333)+0.08*Echo(t-956));
+                            short sample=Clamp(speaker+self*.65+rng.Next(-noise,noise+1));
+                            mix[2*i]=(byte)sample;
+                            mix[2*i+1]=(byte)(sample>>8);
+                            if (n>=begin+16000) before+=sample*sample;
+                        }
+                        if (Start<0 && local>=350L*350*step) Start=n/16;
+                        long ticks=Stopwatch.GetTimestamp();
+                        vad.ReadFrame(mix,n>begin+length,()=>{
+                            Interrupts++;
+                            Cut=(n+step)/16;
+                            playing=Cut*16-begin;
+                            audio.Trim(this,n+step);
+                        },audio);
+                        Ticks+=Stopwatch.GetTimestamp()-ticks;
+                        Blocks++;
+                        if (n>=begin+16000) for (int i=0;i<step;i++) after+=(long)Read(mix,i)*Read(mix,i);
+                        Frames.Add(mix);
+                        Speech|=vad.HasSpeech;
+                        if (vad.Complete) break;
+                    }
+                } finally { data.Free(); }
+            }
+            Attenuation=10*Math.Log10((before+1.0)/(after+1.0));
+        }
+    }
+
+    static void NoiseAndGain(byte[] voice)
+    {
+        // Ignore startup while the suppressor estimates stationary noise.
+        using (var audio=new DuplexAudio()) {
+            var random=new Random(973);
+            long raw=0,output=0;
+            int positive=0;
+            for (int n=0;n<100;n++) {
+                byte[] pcm=new byte[1280];
+                for (int i=0;i<pcm.Length;i+=2) {
+                    int s=random.Next(-1000,1001);
+                    pcm[i]=(byte)s;
+                    pcm[i+1]=(byte)(s>>8);
+                    if (n>=25) raw+=s*s;
+                }
+                if (audio.Filter(pcm) && n>=25) positive++;
+                if (n>=25) for (int i=0;i<pcm.Length;i+=2) {
+                    int s=BitConverter.ToInt16(pcm,i);
+                    output+=s*s;
+                }
+            }
+            double noise=10*Math.Log10(raw/(output+1.0));
+            Console.WriteLine("noise_reduction_db="+noise.ToString("F1")+" noise_activity="+positive);
+            Check(noise>10 && positive==0,"stationary background noise falls below speech threshold");
+        }
+        using (var audio=new DuplexAudio()) {
+            long raw=0,output=0;
+            for (int n=0;n+1280<=voice.Length;n+=1280) {
+                var pcm=new byte[1280];
+                for (int i=0;i<pcm.Length;i+=2) {
+                    int s=BitConverter.ToInt16(voice,n+i)/20;
+                    pcm[i]=(byte)s;
+                    pcm[i+1]=(byte)(s>>8);
+                    if (n>=voice.Length/2) raw+=s*s;
+                }
+                audio.Filter(pcm);
+                if (n>=voice.Length/2) for (int i=0;i<pcm.Length;i+=2) {
+                    int s=BitConverter.ToInt16(pcm,i);
+                    output+=s*s;
+                }
+            }
+            double gain=10*Math.Log10(output/(raw+1.0));
+            Console.WriteLine("quiet_speech_gain_db="+gain.ToString("F1"));
+            Check(gain>3 && gain<=19,"automatic gain raises quiet speech within the configured ceiling");
+        }
+    }
+
+    // Piper varies its waveform on each synthesis. Report variation separately
+    // from the fixed room suite. Keep all generated speech in memory.
+    static async Task EchoStress()
+    {
+        var stop=SpeechSamples("Stop talking.");
+        var question=SpeechSamples("Wait, I have a different question.");
+        int falseStops=0,missed=0,late=0;
+        using (var voice=new Speech()) {
+            if (!voice.Piper.Ready) throw new IOException("Install Piper before running the speaker stress test.");
+            for (int trial=0;trial<36;trial++) {
+                using (var output=new MemoryStream()) {
+                    await Task.Run(()=>voice.Speak("I have finished reviewing the documents and I am starting the next task.",
+                        Speech.Neural,"",(rate,pcm)=>output.Write(pcm,0,pcm.Length),CancellationToken.None));
+                    var original=output.ToArray();
+                    Parallel.ForEach(new[]{10,30,70,110,160,232},delay=>{
+                        Room Replay(byte[] near) => new Room(Array.Empty<byte>(),near,delay,Speech.Rate,.52,90,original:original);
+                        var quiet=Replay(null);
+                        if (quiet.Cut>=0 || quiet.Speech) Interlocked.Increment(ref falseStops);
+                        foreach (var near in new[]{stop,question}) {
+                            var r=Replay(near);
+                            if (r.Interrupts!=1 || r.Start<0 || r.Cut<r.Start) Interlocked.Increment(ref missed);
+                            else if (r.Cut-r.Start>400) Interlocked.Increment(ref late);
+                        }
+                    });
+                }
+            }
+        }
+        Console.WriteLine("Piper echo triggers "+falseStops+"/216, incorrect interruptions "+missed+"/432, over 400 ms "+late+"/432");
+    }
+
+    static async Task EchoReplay(bool recognize)
+    {
+        Check(DuplexAudio.Available,"echo cancellation included");
+        EchoCore();
+        var far=SpeechSamples("An update on your project. I have finished reviewing the documents and I am starting the next task.");
+        NoiseAndGain(far);
+        var stop=SpeechSamples("Stop talking.");
+        var question=SpeechSamples("Wait, I have a different question.");
+        using (var audio=new DuplexAudio()) {
+            var check=new SpeakerCheck();
+            var buffer=new byte[1280];
+            for (int i=0;i+buffer.Length<question.Length;i+=buffer.Length) {
+                Buffer.BlockCopy(question,i,buffer,0,buffer.Length);
+                check.Measure(buffer,audio);
+            }
+            Check(check.Result().Contains("interrupted"),"the speaker test warns on a voice trigger");
+        }
+        int failed=0,runs=0,clean=0,overlap=0,max=0,blocks=0;
+        long ticks=0;
+        double minimum=100;
+        foreach (int delay in new[]{10,27,50,80,120,173,225,280}) {
+            foreach (int rate in new[]{16000,22050,24000,48000}) {
+                int phase=(rate/100)%37;
+                int noise=rate==24000 ? 440 : 90;
+                double strength=rate==48000 ? .8 : .48;
+                foreach (byte[] spoken in new[]{null,stop,question}) {
+                    var r=new Room(far,spoken,delay,rate,strength,noise,1800,phase);
+                    runs++;
+                    ticks+=r.Ticks;
+                    blocks+=r.Blocks;
+                    if (spoken==null) {
+                        if (r.Interrupts!=0 || r.Speech || r.Attenuation<12) {
+                            Console.WriteLine("Echo only delay="+delay+" rate="+rate+" cut="+r.Cut+" speech="+r.Speech+" dB="+r.Attenuation);
+                            failed++;
+                        } else clean++;
+                        minimum=Math.Min(minimum,r.Attenuation);
+                    } else if (r.Interrupts!=1 || r.Cut<r.Start || r.Cut-r.Start>400) {
+                        Console.WriteLine("Overlap delay="+delay+" rate="+rate+" stop="+(spoken==stop)+" onset="+r.Start+" cut="+r.Cut);
+                        failed++;
+                    } else {
+                        if (r.Cut-r.Start>350) Console.WriteLine("Late delay="+delay+" rate="+rate+" stop="+(spoken==stop)+" cut_ms="+(r.Cut-r.Start));
+                        max=Math.Max(max,r.Cut-r.Start);
+                        overlap++;
+                    }
+                }
+            }
+        }
+        Console.WriteLine("rooms="+runs+" echo_only_ok="+clean+" double_talk_ok="+overlap+" max_cut_ms="+max+
+            " min_echo_reduction_db="+minimum.ToString("F1")+" mean_processing_ms_per_40ms="+(ticks*1000.0/Stopwatch.Frequency/blocks).ToString("F3"));
+        int early=0,late=0,missed=0,falseTriggers=0,total=0;
+        var random=new Random(456);
+        for (int i=0;i<128;i++) {
+            int delay=random.Next(5,315),onset=random.Next(690,4400);
+            int rate=new[]{16000,22050,24000,48000}[i%4];
+            double scale=.1+.85*random.NextDouble();
+            int noise=random.Next(30,600);
+            int jitter=random.Next(0,39);
+            var quiet=new Room(far,null,delay,rate,scale,noise,onset,jitter);
+            if (quiet.Speech || quiet.Cut>=0) { falseTriggers++; Console.WriteLine($"False i={i} ms={quiet.Cut} delay={delay} jitter={jitter}"); }
+            var pair=new Room(far,i%3==0 ? question : stop,delay,rate,scale,noise,onset,jitter);
+            total++;
+            if (pair.Cut<0) { missed++; Console.WriteLine($"Miss i={i} onset={onset} delay={delay} noise={noise} scale={scale}"); }
+            else if (pair.Start<0 || pair.Cut<pair.Start) early++;
+            else if (pair.Cut-pair.Start>400) late++;
+        }
+        Console.WriteLine($"Random {total} early={early} missed={missed} late={late} falseTriggers={falseTriggers}");
+        Check(early==0 && missed==0 && falseTriggers==0 && late<=total/10,"randomized echo and overlap with timing skew");
+        Check(failed==0,"echo-only cannot start an ASR turn and a new voice interrupts once");
+        var thinking=new Room(new byte[far.Length],question,0,22050,0,90);
+        Check(thinking.Interrupts==1 && thinking.Cut>=thinking.Start && thinking.Cut-thinking.Start<=400,
+            "speaking while the model is thinking still interrupts");
+        var legacy=new Room(far,null,90,22050,.5,140,legacy:true);
+        Check(!legacy.Speech && legacy.Interrupts==0,"no echo trigger on legacy 100 ms microphone path");
+        if (!recognize) return;
+        byte[] piper=null;
+        using (var voice=new Speech())
+        using (var output=new MemoryStream()) {
+            if (voice.Piper.Ready) {
+                await Task.Run(()=>voice.Speak("I have finished reviewing the documents and I am starting the next task.",
+                    Speech.Neural,"",(rate,pcm)=>output.Write(pcm,0,pcm.Length),CancellationToken.None));
+                piper=output.ToArray();
+                var silent=new Room(far,null,70,22050,.52,90,original:piper);
+                Check(silent.Cut<0 && !silent.Speech,"Piper alone does not interrupt or send a transcript");
+            }
+        }
+        int tested=0;
+        foreach (var key in new[]{"xasr","nemotron","nemotron35"}) {
+            using (var pack=new SpeechPack(key)) {
+                if (!pack.Ready) continue;
+                foreach (var phrase in new[]{stop,question}) {
+                    var r=new Room(far,phrase,70,22050,.52,90,original:piper);
+                    Check(r.Interrupts==1 && r.Cut>=r.Start,key+" detects double-talk over the assistant");
+                    var mic=new LiveTranscript(pack,_=>{},CancellationToken.None);
+                    string words=await mic.Listen(()=>{
+                        int n=0;
+                        foreach (var frame in r.Frames) {
+                            n+=40;
+                            mic.Push(frame,n>=r.Cut,true);
+                        }
+                        return r.Speech;
+                    });
+                    Console.WriteLine(key+" mixed voice: "+words);
+                    Check(phrase==stop ? CheckIn.Quiet(words) : words.IndexOf("question",StringComparison.OrdinalIgnoreCase)>=0,
+                        key+" recognizes the person during playback");
+                }
+                tested++;
+            }
+        }
+        Check(tested>0,"one or more live models tested with double-talk audio");
+    }
+}

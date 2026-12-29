@@ -20,6 +20,7 @@ namespace ArcaneDesktop
 
         readonly AutoResetEvent signal=new AutoResetEvent(false);
         readonly CancellationToken token;
+        readonly DuplexAudio duplex;
         readonly object playback=new object();
         readonly CancellationTokenRegistration interrupt;
         readonly WaitHandle[] events;
@@ -28,15 +29,19 @@ namespace ArcaneDesktop
         IntPtr device;
         int rate,capacity,next,used;
 
-        internal Speaker(CancellationToken token)
+        internal Speaker(CancellationToken token,DuplexAudio duplex=null)
         {
+            this.duplex=duplex;
             this.token=token;
             events=new WaitHandle[] {token.WaitHandle,signal};
             // Discard queued audio immediately, even if synthesis or generation
             // is still unwinding. Serialize reset with the last possible write.
             interrupt=token.Register(()=>{
                 lock (playback) {
-                    if (device!=IntPtr.Zero) waveOutReset(device);
+                    if (device!=IntPtr.Zero) {
+                        waveOutReset(device);
+                        duplex?.Reset(this);
+                    }
                 }
             });
         }
@@ -80,6 +85,7 @@ namespace ArcaneDesktop
             lock (playback) {
                 token.ThrowIfCancellationRequested();
                 Check(waveOutWrite(device,h,size));
+                duplex?.Submit(this,IntPtr.Add(h,size),used,rate);
             }
             used=0;
             next=(next+1)%buffers.Length;
@@ -115,6 +121,7 @@ namespace ArcaneDesktop
             interrupt.Dispose();
             if (device!=IntPtr.Zero) {
                 waveOutReset(device);
+                duplex?.Reset(this);
                 foreach (var h in buffers) if (h!=IntPtr.Zero) {
                     if (waveOutUnprepareHeader(device,h,size)==0) Marshal.FreeHGlobal(h);
                 }

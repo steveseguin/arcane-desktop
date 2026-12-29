@@ -49,6 +49,7 @@ namespace ArcaneDesktop
                 if (!Microphone.HasInput && speech.Whisper.Ready) { CloseCapture(); await LocalTranscript(); }
                 else await BeginVoice(true);
             };
+            Button("TestSpeakers").Click+=async (_,e)=>await CheckSpeakers();
             Button("SkipVoice").Click += (_,e) => InterruptReply();
             Button("CancelCamera").Click += (_,e) => CloseCapture();
             Button("EndVoice").Click += (_,e) => CloseCapture();
@@ -284,8 +285,12 @@ namespace ArcaneDesktop
             Get<ProgressBar>("VoiceLevel").Visibility=Visibility.Collapsed;
             Button("Dictate").Content=recordingDraft ? "Open recording" : "Dictate";
             Button("Dictate").Visibility=recordingDraft || talk && ready && mic && !silent ? Visibility.Visible : Visibility.Collapsed;
+            Button("TestSpeakers").Visibility=DuplexAudio.Available && mic && Microphone.HasOutput && !Guiding ?
+                Visibility.Visible : Visibility.Collapsed;
             Check("InterruptVoice").IsChecked=false;
             Check("InterruptVoice").Visibility=needsModel ? Visibility.Collapsed : Button("Dictate").Visibility;
+            Check("EchoCancel").Visibility=DuplexAudio.Available ? Check("InterruptVoice").Visibility : Visibility.Collapsed;
+            if (!DuplexAudio.Available) Check("InterruptVoice").Content="Speak to interrupt (headphones required)";
             Button("SkipVoice").Visibility=Visibility.Collapsed;
             Button("StartVoice").Content=needsModel ? "Choose model" : recordingOnly ? "Open recording" :
                 !ready || !mic ? "Speech settings" : dictateOnly ? "Dictate" : "Start listening";
@@ -323,7 +328,9 @@ namespace ArcaneDesktop
                 Get<TabControl>("ServiceTabs").SelectedIndex=1;
                 return;
             }
-            bool headset=!dictate && Check("InterruptVoice").IsChecked==true;
+            bool handsFree=!dictate && Check("InterruptVoice").IsChecked==true;
+            bool clean=handsFree && DuplexAudio.Available && Check("EchoCancel").IsChecked==true;
+            DuplexAudio duplex=null;
             bool offer=Guiding && !dictate && Check("OfferTip").IsChecked==true;
             ListeningControls(dictate);
             var current=voiceStop=new CancellationTokenSource();
@@ -331,6 +338,8 @@ namespace ArcaneDesktop
             Task<string> next=null;
             bool interrupted=false;
             try {
+                if (clean) duplex=await Task.Run(()=>new DuplexAudio(),token);
+                token.ThrowIfCancellationRequested();
                 if (Guiding && !dictate) {
                     if (offer) tip=new GuideChange();
                     guideFrame=null;
@@ -348,7 +357,7 @@ namespace ArcaneDesktop
                     while (true) {
                         string words;
                         try { words=follow ?? await Capture(replying); }
-                        catch (NoWords) when (headset && misses++<2) { continue; }
+                        catch (NoWords) when (handsFree && misses++<2) { continue; }
                         follow=null;
                         if (dictate || words==null) return words;
                         if (CheckIn.End(words)) { CloseCapture(); token.ThrowIfCancellationRequested(); }
@@ -381,9 +390,9 @@ namespace ArcaneDesktop
                         token.ThrowIfCancellationRequested();
                         Label("VoiceTitle").Text="Check in";
                         ShowVoiceText(summary);
-                        if (headset) {
+                        if (handsFree) {
                             Label("VoiceHint").Text="Mic on. Speak to interrupt or ask another question.";
-                            try { follow=await ReadAside(summary,ShowVoiceText,token); }
+                            try { follow=await ReadAside(summary,ShowVoiceText,token,duplex); }
                             catch (NoWords) when (misses++<2) { }
                         } else {
                             try { await Task.Run(()=>SpeakNow(summary,LocalVoice,"",token),token); }
@@ -433,7 +442,7 @@ namespace ArcaneDesktop
                     var reply=duringReply ? replying.Token : CancellationToken.None;
                     try {
                         var text=await Microphone.Listen(token,level.Report,dictate,transcript,interrupt,
-                            ()=>detector?.Ready==true,reply);
+                            ()=>detector?.Ready==true,reply,duplex);
                         token.ThrowIfCancellationRequested();
                         if (text==null && !(detector?.Ready==true && Guiding && offer))
                             throw new IOException("The view changed again. Start sharing to try again.");
@@ -456,7 +465,7 @@ namespace ArcaneDesktop
                         text="[Guide tip] Suggest one useful next step for this new view.";
                     }
                     Action monitor=null;
-                    if (headset) monitor=()=>{ interrupted=false; next=Listen(true); };
+                    if (handsFree) monitor=()=>{ interrupted=false; next=Listen(true); };
                     // Hold one playback queue for the turn. The next phrase can be
                     // synthesized while the previous buffers are still playing.
                     Speaker player=null;
@@ -464,7 +473,7 @@ namespace ArcaneDesktop
                         await VoiceTurn(text,token,(part,voice,endpoint,ct)=>{
                             speechReady.GetAwaiter().GetResult();
                             ct.ThrowIfCancellationRequested();
-                            if (player==null) player=new Speaker(ct);
+                            if (player==null) player=new Speaker(ct,duplex);
                             speech.Speak(part,voice,endpoint,player.Write,ct);
                         },monitor,automatic,()=>player?.Finish());
                     } finally {player?.Dispose();}
@@ -482,10 +491,11 @@ namespace ArcaneDesktop
                     Notice(ex.Message);
                 }
             } finally {
-                current.Cancel(); // Also stop an outstanding headset listener if the turn failed.
+                current.Cancel(); // Also stop an outstanding voice listener if the turn failed.
                 if (next!=null) {
                     try { await next; } catch (Exception) { } // The turn's error was already reported.
                 }
+                duplex?.Dispose();
                 voiceStop=null;
                 current.Dispose();
             }
@@ -494,7 +504,7 @@ namespace ArcaneDesktop
         internal void ListeningControls(bool dictate)
         {
             Button("StartVoice").Visibility=Button("Dictate").Visibility=Visibility.Collapsed;
-            Check("InterruptVoice").Visibility=Visibility.Collapsed;
+            Check("InterruptVoice").Visibility=Check("EchoCancel").Visibility=Button("TestSpeakers").Visibility=Visibility.Collapsed;
             Check("OfferTip").Visibility=Visibility.Collapsed;
             Button("EndVoice").Content=dictate ? "Cancel" : Guiding ? "Stop sharing" : "Stop voice chat";
             Button("EndVoice").Focus();
@@ -550,7 +560,7 @@ namespace ArcaneDesktop
                         Check("OfferTip").IsChecked=false;
                     }
                     if (Guiding && guideFrame==null) throw new IOException("The view isn’t ready. Please try again.");
-                    // Arm the headset during first-token latency as well as playback.
+                    // Arm the microphone during first-token latency as well as playback.
                     monitor?.Invoke();
                     await Run(text,spoken:true,view:guideFrame,allowApps:!automatic);
                     audio.Token.ThrowIfCancellationRequested();

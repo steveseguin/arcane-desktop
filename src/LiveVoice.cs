@@ -43,14 +43,14 @@ namespace ArcaneDesktop
         }
 
         // Capture never waits on model loading, the decoder or the dispatcher.
-        // Until speech is confirmed keep only the last 400 ms, including a
-        // possible interruption that began while the assistant was speaking.
-        internal void Push(byte[] pcm,bool confirmed)
+        // Keep up to 400 ms of onset. While cancelling a speaker, preserve
+        // 800 ms of cleaned audio for quiet initial words during double-talk.
+        internal void Push(byte[] pcm,bool confirmed,bool overlap=false)
         {
             if (reader.IsCompleted) reader.GetAwaiter().GetResult();
             lead.Enqueue((byte[])pcm.Clone());
             if (!confirmed) {
-                if (lead.Count>400/Microphone.LiveMs) lead.Dequeue();
+                while (lead.Count>(overlap ? 800 : 400)/Microphone.LiveMs) lead.Dequeue();
                 return;
             }
             while (lead.Count!=0) {

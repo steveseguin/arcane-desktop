@@ -44,19 +44,25 @@ namespace ArcaneDesktop
 
         internal sealed class Utterance
         {
-            readonly bool streaming, dictate;
+            readonly bool streaming, dictate, cleaned;
             readonly int ms;
-            int frames,voiced,quiet,consecutive,leading;
-            internal Utterance(bool streaming=false,bool dictate=false) {
+            int frames,voiced,quiet,consecutive,leading,recent,strong;
+            bool confirmed;
+            internal Utterance(bool streaming=false,bool dictate=false,bool cleaned=false) {
+                this.cleaned=cleaned;
                 this.streaming=streaming;
                 this.dictate=dictate;
                 ms=streaming ? LiveMs : 100;
             }
             internal int LastWord => frames-quiet;
-            internal bool Interrupt => consecutive*ms>=(streaming ? 160 : 300);
+            // AEC3 may briefly attenuate a syllable during double-talk.
+            // Require three voice-positive 40 ms buffers out of four, with
+            // speech still present. Raw headset and legacy timing is unchanged.
+            internal bool Interrupt => cleaned && streaming ? recent==7 || recent==11 || recent==13 || recent==15 :
+                consecutive*ms>=(streaming ? 160 : 300);
             internal bool Preview => HasSpeech && (quiet==2 || (quiet==0 && voiced%24==0));
             internal bool WaitForInterrupt;
-            internal bool HasSpeech => !WaitForInterrupt && voiced*ms>=(streaming ? 120 : 200);
+            internal bool HasSpeech => !WaitForInterrupt && (confirmed || voiced*ms>=(streaming ? 120 : 200));
             internal bool CanOfferTip => voiced==0 && quiet*ms>=3500;
             internal double Level { get; private set; }
             int Pause => streaming ? (dictate ? 800 : voiced*ms>=800 ? 400 : 560) : (voiced>=12 ? 700 : 1100);
@@ -67,21 +73,25 @@ namespace ArcaneDesktop
                 if (!WaitForInterrupt) return false;
                 if (finished) WaitForInterrupt=false;
                 if (consecutive!=0 || !finished && quiet<3) return false;
-                frames=voiced=quiet=leading=0;
+                frames=voiced=quiet=leading=recent=0;
                 return true;
             }
-            internal bool ReadFrame(byte[] pcm,bool finished,Action interrupt)
+            internal bool ReadFrame(byte[] pcm,bool finished,Action interrupt,DuplexAudio duplex=null)
             {
                 bool trim=TrimPlayback(finished);
-                Add(pcm);
-                if (WaitForInterrupt && Interrupt) {
+                Add(pcm,duplex?.Filter(pcm));
+                // Once WebRTC has seen 350 ms of non-silent render, two
+                // consecutive speech frames suffice if at least one is loud.
+                bool clear=cleaned && streaming && consecutive>=2 && strong!=0 && duplex?.Settled==true;
+                if (WaitForInterrupt && (Interrupt || clear)) {
                     WaitForInterrupt=false;
+                    confirmed=true;
                     interrupt();
                 }
                 return trim;
             }
 
-            internal void Add(byte[] pcm)
+            internal void Add(byte[] pcm,bool? speech=null)
             {
                 long energy=0;
                 for (int i=0;i<pcm.Length;i+=2) {
@@ -90,7 +100,10 @@ namespace ArcaneDesktop
                 }
                 frames++;
                 Level=Math.Min(1,Math.Sqrt((double)energy/(pcm.Length/2))/4000);
-                if (energy>=350L*350*(pcm.Length/2)) { voiced++; consecutive++; quiet=0; }
+                bool active=speech ?? (energy>=350L*350*(pcm.Length/2));
+                recent=((recent<<1)|(active ? 1 : 0))&15;
+                strong=((strong<<1)|(active && energy>=500L*500*(pcm.Length/2) ? 1 : 0))&3;
+                if (active) { voiced++; consecutive++; quiet=0; }
                 else { consecutive=0; quiet++; if (voiced==0) leading++; }
             }
 
@@ -117,22 +130,47 @@ namespace ArcaneDesktop
         }
 
         internal static Task<string> Listen(CancellationToken token,Action<double> level,bool dictate,
-            LiveTranscript transcript,Action interrupt=null,Func<bool> tipReady=null,CancellationToken reply=default(CancellationToken)) =>
-            transcript.Listen(()=>Capture(token,level,dictate,transcript,interrupt,tipReady,reply));
+            LiveTranscript transcript,Action interrupt=null,Func<bool> tipReady=null,CancellationToken reply=default(CancellationToken),DuplexAudio duplex=null) =>
+            transcript.Listen(()=>Capture(token,level,dictate,transcript,interrupt,tipReady,reply,duplex));
 
         static bool? Capture(CancellationToken token,Action<double> level,bool dictate,LiveTranscript transcript,
-            Action interrupt,Func<bool> tipReady,CancellationToken reply)
+            Action interrupt,Func<bool> tipReady,CancellationToken reply,DuplexAudio duplex)
         {
             token.ThrowIfCancellationRequested();
             if (!dictate && !HasOutput) throw new IOException("Connect speakers or headphones, or use Dictate.");
-            var format=new Format { Tag=1, Channels=1, Hz=Rate, Bytes=Rate*2, Align=2, Bits=16 };
-            int chunk=transcript.Streaming ? Rate*2*LiveMs/1000 : Chunk;
-            var buffers=new IntPtr[transcript.Streaming ? 12 : 5];
-            int size=Marshal.SizeOf<Header>();
-            using (var signal=new AutoResetEvent(false))
             using (var audio=new MemoryStream()) {
+                var speech=new Utterance(transcript.Streaming,dictate,duplex!=null) {WaitForInterrupt=interrupt!=null};
+                bool tip=false;
+                Read(token,transcript.Streaming,duplex,null,pcm=>{
+                    if (speech.ReadFrame(pcm,reply.IsCancellationRequested,interrupt,duplex)) audio.SetLength(0);
+                    if (speech.CanOfferTip && tipReady?.Invoke()==true) { tip=true; return false; }
+                    level(speech.Level);
+                    if (transcript.Streaming) transcript.Push(pcm,speech.HasSpeech,duplex!=null && interrupt!=null);
+                    else {
+                        audio.Write(pcm,0,pcm.Length);
+                        if (speech.Preview && transcript.Available)
+                            transcript.Start(speech.RecognitionWave(audio),speech.LastWord);
+                    }
+                    return !speech.Complete;
+                });
+                if (tip) return null;
+                transcript.FinalWord=speech.LastWord;
+                if (speech.HasSpeech && !transcript.Streaming) transcript.FinalWave=speech.RecognitionWave(audio);
+                return speech.HasSpeech;
+            }
+        }
+
+        // Callers consume each recycled buffer synchronously. The local speaker
+        // test uses the same capture path without creating a recognizer.
+        internal static void Read(CancellationToken token,bool streaming,DuplexAudio duplex,Action ready,Func<byte[],bool> receive)
+        {
+            token.ThrowIfCancellationRequested();
+            var format=new Format { Tag=1, Channels=1, Hz=Rate, Bytes=Rate*2, Align=2, Bits=16 };
+            int chunk=streaming ? Rate*2*LiveMs/1000 : Chunk;
+            var buffers=new IntPtr[streaming ? 12 : 5];
+            int size=Marshal.SizeOf<Header>();
+            using (var signal=new AutoResetEvent(false)) {
                 var events=new WaitHandle[] {token.WaitHandle,signal};
-                var speech=new Utterance(transcript.Streaming,dictate) {WaitForInterrupt=interrupt!=null};
                 Check(waveInOpen(out var input,-1,ref format,signal.SafeWaitHandle.DangerousGetHandle(),IntPtr.Zero,0x50000));
                 try {
                     for (int i=0;i<buffers.Length;i++) {
@@ -141,10 +179,12 @@ namespace ArcaneDesktop
                         Check(waveInPrepareHeader(input,h,size));
                         Check(waveInAddBuffer(input,h,size));
                     }
+                    duplex?.BeginCapture();
                     Check(waveInStart(input));
                     var pcm=new byte[chunk];
                     int next=0;
-                    while (!speech.Complete) {
+                    ready?.Invoke();
+                    while (true) {
                         token.ThrowIfCancellationRequested();
                         IntPtr h=buffers[next];
                         var info=Marshal.PtrToStructure<Header>(h);
@@ -155,21 +195,10 @@ namespace ArcaneDesktop
                         }
                         if (info.Recorded!=chunk) throw new IOException("The microphone disconnected.");
                         Marshal.Copy(info.Data,pcm,0,chunk);
-                        if (speech.ReadFrame(pcm,reply.IsCancellationRequested,interrupt)) audio.SetLength(0);
-                        if (speech.CanOfferTip && tipReady?.Invoke()==true) return null;
-                        level(speech.Level);
+                        if (!receive(pcm)) return;
                         Check(waveInAddBuffer(input,h,size));
-                        if (transcript.Streaming) transcript.Push(pcm,speech.HasSpeech);
-                        else {
-                            audio.Write(pcm,0,chunk);
-                            if (speech.Preview && transcript.Available)
-                                transcript.Start(speech.RecognitionWave(audio),speech.LastWord);
-                        }
                         next=(next+1)%buffers.Length;
                     }
-                    transcript.FinalWord=speech.LastWord;
-                    if (speech.HasSpeech && !transcript.Streaming) transcript.FinalWave=speech.RecognitionWave(audio);
-                    return speech.HasSpeech;
                 } finally {
                     waveInReset(input);
                     foreach (var h in buffers) if (h!=IntPtr.Zero) {

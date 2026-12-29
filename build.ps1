@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [switch]$Setup,
+    [switch]$NoEcho,
     [string]$EngineInstallers,
     [switch]$Test,
     [string]$Engine,
@@ -43,6 +44,15 @@ $flags = @('/nologo','/langversion:7.3','/platform:x64','/optimize+','/utf8outpu
 Push-Location -LiteralPath $PSScriptRoot
 try {
     $out = (New-Item -ItemType Directory -Path 'build' -Force).FullName
+    if (!$NoEcho) {
+        $cpp = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        if ($cpp) {
+            & .\tools\duplex.ps1 -VS $cpp
+            $flags += @('/resource:build\echo\duplex.dll,duplex.dll','/resource:build\echo\webrtc\NOTICE,WebRTC-NOTICE.txt')
+        } else {
+            Write-Warning 'Install Visual Studio C++ x64 build tools to include speaker echo cancellation. Building with headphone mode only.'
+        }
+    }
     & .\tools\icon.ps1
     & $csc @flags /target:winexe /out:build\ArcaneDesktop.exe /win32icon:build\Arcane.ico /win32manifest:src\app.manifest /main:ArcaneDesktop.Program src\*.cs
     if ($LASTEXITCODE) { throw 'Desktop build failed.' }
@@ -51,7 +61,7 @@ try {
     Write-Host "Built $exe"
     if ($Test) {
         $flags += "/r:$wpf\UIAutomationProvider.dll"
-        & $csc @flags /target:exe /out:build\Smoke.exe /win32manifest:src\app.manifest /main:Smoke src\*.cs tests\Smoke.cs tests\Parity.cs tests\Services.cs tests\TinyAsr.cs tests\StreamingAsr.cs tests\ChatContext.cs tests\Creation*.cs tests\Apps.cs tests\Mcp.cs tests\Work.cs tests\Observation*.cs tests\Control*.cs
+        & $csc @flags /target:exe /out:build\Smoke.exe /win32manifest:src\app.manifest /main:Smoke src\*.cs tests\Smoke.cs tests\Parity.cs tests\Services.cs tests\TinyAsr.cs tests\StreamingAsr.cs tests\Echo.cs tests\ChatContext.cs tests\Creation*.cs tests\Apps.cs tests\Mcp.cs tests\Work.cs tests\Observation*.cs tests\Control*.cs
         if ($LASTEXITCODE) { throw 'Test build failed.' }
         & .\build\Smoke.exe @inputs
         if ($LASTEXITCODE) { throw 'Desktop tests failed.' }

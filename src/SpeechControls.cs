@@ -82,10 +82,10 @@ namespace ArcaneDesktop
             reply.Notice==null && reply.Calls.Count==0 && !string.IsNullOrWhiteSpace(reply.Text) &&
             reply.Text.Length<=8192 && !reply.Text.Contains("```");
 
-        void SpeakNow(string text,string voice,string endpoint,CancellationToken token)
+        void SpeakNow(string text,string voice,string endpoint,CancellationToken token,DuplexAudio duplex=null)
         {
             if (!Microphone.HasOutput) throw new IOException("Connect speakers or headphones, or use Save WAV.");
-            using (var player = new Speaker(token)) {
+            using (var player = new Speaker(token,duplex)) {
                 speech.Speak(text,voice,endpoint,player.Write,token);
                 player.Finish();
             }

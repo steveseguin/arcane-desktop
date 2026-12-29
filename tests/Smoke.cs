@@ -667,6 +667,11 @@ internal static partial class Smoke
             }
             return;
         }
+        if (args.Length==1 && args[0]=="--echo-stress") { await EchoStress(); return; }
+        if (args.Length==1 && (args[0]=="--echo" || args[0]=="--echo-asr")) {
+            await EchoReplay(args[0]=="--echo-asr");
+            return;
+        }
         if (args.Length==1 && args[0]=="--engagement") {
             await LiveChecks();
             await PairedWorkTests();
@@ -790,6 +795,7 @@ internal static partial class Smoke
             detector=new Microphone.Utterance();
             for (int i=0;i<14;i++) detector.Add(sound);
             Check(detector.Interrupt,"sustained speech can interrupt a headphones session");
+            EchoCore();
             for (int i=0;i<7;i++) detector.Add(silence);
             Check(detector.Complete && detector.LastWord==14,"longer speech commits after 700 ms with a reusable preview");
             var headset=new Microphone.Utterance {WaitForInterrupt=true};

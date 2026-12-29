@@ -12,14 +12,14 @@ namespace ArcaneDesktop
         Speaker player;
         internal readonly CancellationToken Token;
         internal ReplyPlayback(Speech speech,CancellationToken parent,Action started,
-            Action<string,CancellationToken> play=null,string voice=Speech.Auto)
+            Action<string,CancellationToken> play=null,string voice=Speech.Auto,DuplexAudio duplex=null)
         {
             stop=CancellationTokenSource.CreateLinkedTokenSource(parent);
             Token=stop.Token;
             phrases=new LiveSpeech(part=>{
                 if (play!=null) play(part,Token);
                 else {
-                    if (player==null) player=new Speaker(Token);
+                    if (player==null) player=new Speaker(Token,duplex);
                     speech.Speak(part,voice,"",player.Write,Token);
                 }
             },started,Token);

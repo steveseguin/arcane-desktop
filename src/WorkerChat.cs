@@ -69,7 +69,12 @@ namespace ArcaneDesktop
             dictate.Name="WorkDictate";
             var handsFree=AppAction(tools,"Voice chat");
             handsFree.Name="WorkVoice";
-            handsFree.ToolTip="Use headphones. Speak to send text to this worker and interrupt its reply.";
+            handsFree.ToolTip="Speak to send text to this worker and interrupt its reply.";
+            var echo=new CheckBox {Content="Echo cancellation",Name="WorkEcho",IsChecked=DuplexAudio.Available,
+                Visibility=DuplexAudio.Available ? Visibility.Visible : Visibility.Collapsed,
+                ToolTip="For speakers. Uses local noise suppression and automatic microphone gain. Uncheck for raw headset audio.",
+                VerticalAlignment=VerticalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center,Margin=new Thickness(8,0,6,0)};
+            tools.Children.Add(echo);
             var camera=AppAction(tools,"Camera");
             camera.Name="WorkCamera";
             camera.Visibility=vision ? Visibility.Visible : Visibility.Collapsed;
@@ -93,6 +98,7 @@ namespace ArcaneDesktop
             CancellationTokenSource audio=null;
             CancellationTokenSource session=null;
             ReplyPlayback spoken=null;
+            DuplexAudio duplex=null;
             string caption="";
             int received=0;
             bool closed=false;
@@ -218,7 +224,7 @@ namespace ArcaneDesktop
                     var update=AddMessage(answer,true,page);
                     note="Connecting…";
                     if (voice || read.IsChecked==true)
-                        spoken=new ReplyPlayback(speech,stop.Token,()=>{ note="Reading on this PC…"; },voice:LocalVoice);
+                        spoken=new ReplyPlayback(speech,stop.Token,()=>{ note="Reading on this PC…"; },voice:LocalVoice,duplex:duplex);
                     RefreshChat();
                     ui.Body.ScrollToEnd();
                     string result;
@@ -296,7 +302,7 @@ namespace ArcaneDesktop
                                 if (!active || token.IsCancellationRequested) return;
                                 reply.Mute();
                                 Show("Listening…");
-                            }))) : null,null,reply?.Token ?? CancellationToken.None);
+                            }))) : null,null,reply?.Token ?? CancellationToken.None,duplex);
                     } catch (NoWords) when (misses++<2) { continue; }
                     finally { active=false; }
                     follow=null;
@@ -317,7 +323,7 @@ namespace ArcaneDesktop
                     caption=summary;
                     RefreshChat();
                     try {
-                        follow=await ReadAside(summary,value=>{ caption=value; RefreshChat(); },token);
+                        follow=await ReadAside(summary,value=>{ caption=value; RefreshChat(); },token,duplex);
                     } catch (NoWords) when (misses++<2) { }
                 }
             }
@@ -326,17 +332,23 @@ namespace ArcaneDesktop
             {
                 if (!Here() || closed || chat.Running || photo!=null || input.Text.Length!=0) return;
                 if (!RecognitionReady || !Microphone.HasInput || !Microphone.HasOutput) {
-                    note="Choose a speech model and connect a microphone and headphones.";
+                    note="Choose a speech model and connect a microphone and speakers or headphones.";
                     RefreshChat();
                     return;
                 }
-                if (MessageBox.Show(ui.Dialog,"Start voice chat with "+name+"?\n\nUse headphones. Pausing sends your words and up to one completed voice exchange from this session to this worker. Audio stays on this PC. Speak to interrupt. Stop ends voice chat.",
+                bool clean=echo.IsChecked==true;
+                string route=clean ? "Echo cancellation is on. " : "Echo cancellation is off. Use headphones. ";
+                if (MessageBox.Show(ui.Dialog,"Start voice chat with "+name+"?\n\n"+route+"Pausing sends your words and up to one completed voice exchange from this session to this worker. Audio stays on this PC. Speak to interrupt. Stop ends voice chat.",
                     "Voice chat",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
                 using (var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ui.Closed)) {
                     session=lifetime;
                     var token=lifetime.Token;
                     Task<string> next=null;
                     try {
+                        caption=clean ? "Starting echo cancellation…" : "Starting voice chat…";
+                        RefreshChat();
+                        if (clean) duplex=await Task.Run(()=>new DuplexAudio(),token);
+                        token.ThrowIfCancellationRequested();
                         var warm=LocalPiper && !speech.Piper.Loaded ? WarmPiper(token) : Task.CompletedTask;
                         string question=await Question(token);
                         await warm;
@@ -360,6 +372,8 @@ namespace ArcaneDesktop
                     finally {
                         lifetime.Cancel();
                         if (next!=null) try { await next; } catch (Exception) { }
+                        duplex?.Dispose();
+                        duplex=null;
                         caption="";
                         session=null;
                         if (!closed && !ui.Closed.IsCancellationRequested) RefreshChat();

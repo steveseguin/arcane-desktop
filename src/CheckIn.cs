@@ -176,14 +176,14 @@ namespace ArcaneDesktop
         string LocalVoice => services.Voice==Speech.Native ? Speech.Auto : services.Voice;
         bool LocalPiper => speech.Piper.Ready && (LocalVoice==Speech.Auto || LocalVoice==Speech.Neural);
 
-        // Keep headset mode live during the local aside too. The audio token
+        // Keep the microphone live during the local aside too. The audio token
         // has no connection to generation or to any durable task.
-        async Task<string> ReadAside(string summary,Action<string> display,CancellationToken token)
+        async Task<string> ReadAside(string summary,Action<string> display,CancellationToken token,DuplexAudio duplex)
         {
             using (var speaking=CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 var audio=speaking.Token;
                 var output=Task.Run(()=>{
-                    try { SpeakNow(summary,LocalVoice,"",audio); }
+                    try { SpeakNow(summary,LocalVoice,"",audio,duplex); }
                     catch (Exception) { } // The on-screen answer remains available.
                     finally { speaking.Cancel(); }
                 });
@@ -193,7 +193,7 @@ namespace ArcaneDesktop
                         Window.Dispatcher.BeginInvoke(new Action(()=>{
                             if (active && !token.IsCancellationRequested) display(text);
                         })),warm:true);
-                    return await Microphone.Listen(token,_=>{},false,transcript,()=>speaking.Cancel(),null,audio);
+                    return await Microphone.Listen(token,_=>{},false,transcript,()=>speaking.Cancel(),null,audio,duplex);
                 } finally {
                     active=false;
                     speaking.Cancel();
