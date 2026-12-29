@@ -10,7 +10,7 @@ Windows source preview, December 28, 2026. These controls require a build contai
 
 | Try saying | What happens |
 | --- | --- |
-| “Stop talking” or “Hold on” | Silences playback. Generation can continue. |
+| “Stop talking”, “Hold on”, “Hang on”, “Wait” or “Pause” | Silences playback. Generation can continue. Use the phrase on its own. “Pause the build” remains a chat request. |
 | “How’s it going?”, “Any updates?” or “What’s running?” | Reads local activity and paired status. You can interrupt this update too. |
 | “What needs my attention?” | Lists open incoming requests. |
 | “List projects” or “Progress on Orchard” | Lists saved projects or gives a summary for an exact project name. |
@@ -22,10 +22,12 @@ Voice controls use English phrase matching. Treat other speech as a message to t
 
 ## Check in by keyboard or voice
 
-- While an answer is running, choose **Check in** or press **Ctrl+Shift+B**. In an idle composer, try `/btw`, `/btw what needs me?` or `/btw Orchard`. The question stays outside chat history. The panel reports state from Desktop and the paired mailbox. It does not ask an LLM arbitrary side questions.
-- Choose a project to see the last saved reply excerpt, draft indicator, selected source count and linked jobs. The excerpt stays on screen. Open the project when you are ready to switch. Ambiguous names require a selection. While a local generation owns its conversation you can check other projects and keep working in the original one.
+- Even during a reply, choose **Check in** or press **Ctrl+Shift+B**. Type `/btw Orchard` in the panel to see matching local progress as you type. You can also type a project name and press Enter. In an idle chat, `/btw`, `/btw what needs me?` and `/btw Orchard` open the same panel. These lookups stay out of chat history and use no LLM.
+- **All activity** shows ongoing and completed paired work. **Needs you** counts open incoming requests. Check the direction, computer and last known state, then open **Paired work** to respond. Neither view sends anything or cancels a running job.
+- Choose a project for its last saved reply excerpt, draft indicator, selected source count and linked jobs. The excerpt stays on screen. **Open project** becomes available when the current turn finishes and pending edits and media are clear.
+- A lookup needs one exact name. If two names match, use the save time and short ID in the picker to choose. A manual choice follows that project through a rename. A deleted project loses its selection. Desktop checks again before opening or reviewing a task.
 - Select a project and type a task or use **Ask by voice** to draft it. **Review task…** opens the normal recipient and text review. Nothing is sent until you select the computer and confirm the request. The task is a bounded paired text request. It grants no repository, shell or file access.
-- **Check in** updates the project list and reads available mailbox state every five seconds while open. A read neither publishes an outbox item nor acknowledges a job. Offline statuses are last known. For a fresh remote receipt use **Refresh** in Paired work. Closing Check in stops its timer and audio.
+- **Refresh** in Check in rereads local projects and the mailbox independently. A slow mailbox won’t hold up a local lookup. The panel also refreshes every five seconds. The displayed time is when Desktop read the local mailbox. Offline statuses are last known. Use **Refresh** in Paired work for a new remote receipt. Closing Check in stops its timer and audio.
 
 The scope is this Windows account’s named Arcane projects and jobs known to the configured Ninja profile. A temporary chat can also report its own live progress. Other computers’ private project lists and unrelated Codex or Claude sessions are outside that scope.
 

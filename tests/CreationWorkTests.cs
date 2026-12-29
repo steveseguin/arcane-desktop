@@ -80,6 +80,7 @@ internal static partial class Smoke
 
     static async Task PairedWorkTests()
     {
+        await CheckInPickerTests();
         var root=Directory.CreateDirectory(Path.GetFullPath("build/work-"+Guid.NewGuid().ToString("N"))).FullName;
         var prefs=new Preferences(Path.Combine(root,"prefs.txt"),@"Software\ArcaneNoInstallTest") {
             CreationsRoot=Path.Combine(root,"creations")
@@ -153,7 +154,8 @@ internal static partial class Smoke
             Check(switcher.IsEnabled && chat.ActiveProject.Id==project && chat.Prompt.Text=="Draft A",
                 "asking about another project preserves the active conversation");
             switcher.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(chat.ActiveProject.Id==south && chat.Prompt.Text=="Draft B","open the selected project from Check in");
+            for (int i=0;i<100 && progress.IsVisible;i++) await Task.Delay(20);
+            Check(!progress.IsVisible && chat.ActiveProject.Id==south && chat.Prompt.Text=="Draft B","open the selected project from Check in");
             chat.OpenWorkspace(project);
             Check(chat.Prompt.Text=="Draft A","returning to a project restores the unsent draft");
             chat.Prompt.Text="This private draft stays here.";

@@ -13,11 +13,11 @@ namespace ArcaneDesktop
     {
         internal sealed class Project
         {
-            internal string Id,Name,Last;
+            internal string Id,Name,Last,PickerHint;
             internal int Replies,Sources;
             internal bool Draft;
             internal DateTime Saved;
-            public override string ToString() => Name;
+            public override string ToString() => Name+PickerHint;
         }
 
         internal Project[] Projects=Array.Empty<Project>();
@@ -31,29 +31,31 @@ namespace ArcaneDesktop
         static string Query(string text) => Regex.Replace(Clean(text),
             @"^(?:(?:/btw|hey arcane|arcane|by the way|(?:slash )?b[. ]*t[. ]*w\.?|please)(?:[, :]+|$)){1,3}","",Match);
         internal static bool Quiet(string text) => Regex.IsMatch(Query(text),
-            @"^(stop|stop (?:reading|speaking|talking)|quiet|hold on|mute(?: the)? reply|pause audio|give me a second|one moment)(?:,? please)?$",Match);
+            @"^(stop|stop (?:reading|speaking|talking)|quiet|hold on|wait|hang on|pause|mute(?: the)? reply|pause audio|give me a second|one moment)(?:,? please)?$",Match);
         internal static bool End(string text) => Regex.IsMatch(Query(text),
             @"^(?:stop listening|(?:end|stop|close) voice (?:chat|mode))$",Match);
         internal static bool Switch(string text) => Regex.IsMatch(Query(text),
             @"^(?:switch (?:projects? )?to|open project) .+$",Match);
 
         // Match only standalone local controls. "Stop the server" is still a question for chat.
-        const string General=@"^(?:status(?: update)?|progress(?: report| update)?|what(?:'?s| is) (?:the )?(?:status|progress|running)|how(?:'?s| is) it going|how are (?:things|we doing|my projects doing)|what needs (?:me|my attention)|are you still working|what are you (?:doing|working on)|any (?:news|updates|progress)|how(?:'?s| is) (?:the )?(?:work|project) going|what(?:'?s| is) happening)(?: right now)?$";
+        const string General=@"^(?:status(?: update)?|progress(?: report| update)?|what(?:'?s| is) (?:the )?(?:status|progress|running)|how(?:'?s| is) it going|how are (?:things|we doing|my projects doing)|are you still working|what are you (?:doing|working on)|any (?:news|updates|progress)|how(?:'?s| is) (?:the )?(?:work|project) going|what(?:'?s| is) happening)(?: right now)?$";
         const string Named=@"^(?:(?:(?:what(?:'?s| is) the )?(?:status|progress) (?:on|for|of)|any (?:updates|progress) (?:on|for)|switch (?:projects? )?to|open project) (.+)|how(?:'?s| is) (.+) doing)$";
         internal static bool ListProjects(string text) => Regex.IsMatch(Query(text),
             @"^(?:show|list)(?: me)?(?: my| all| all my)? projects?(?:,? please)?$",Match);
+        internal static bool Needs(string text) => Regex.IsMatch(Query(text),
+            @"^(?:what needs (?:me|my attention)|needs (?:me|you|my attention))(?: right now)?$",Match);
         internal static bool Aside(string text)
         {
             if (Command(text) || Regex.IsMatch(Clean(text),@"^slash b[. ]*t[. ]*w\.?(?:[, :]+|$)",Match)) return true;
             string query=Query(text);
-            return ListProjects(text) || Regex.IsMatch(query,General,Match) || Regex.IsMatch(query,Named,Match);
+            return Needs(text) || ListProjects(text) || Regex.IsMatch(query,General,Match) || Regex.IsMatch(query,Named,Match);
         }
         internal static string Topic(string query)
         {
             string s=Query(query);
             var found=Regex.Match(s,Named,Match);
             if (found.Success) return Clean(found.Groups[1].Value+found.Groups[2].Value);
-            return ListProjects(query) || Regex.IsMatch(s,General,Match) ? "" : s;
+            return Needs(query) || ListProjects(query) || Regex.IsMatch(s,General,Match) ? "" : s;
         }
 
         internal static CheckIn Read(ProjectStore store,CancellationToken token,Project[] previous=null)
@@ -83,49 +85,67 @@ namespace ArcaneDesktop
             return result;
         }
 
-        internal Project Find(string query)
+        internal IEnumerable<Project> Matches(string query)
         {
             var topic=Topic(query);
-            var candidates=Projects.Where(p=>string.Equals(Clean(p.Name),topic,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if (topic.Length==0) return Enumerable.Empty<Project>();
+            return Projects.Where(p=>string.Equals(Clean(p.Name),topic,StringComparison.OrdinalIgnoreCase));
+        }
+
+        internal Project Find(string query)
+        {
+            var candidates=Matches(query).Take(2).ToArray();
             return candidates.Length==1 ? candidates[0] : null;
         }
         object[] Rows(string key) => Json.Get(Remote,key) as object[] ?? Array.Empty<object>();
+        static bool Incoming(object job) => Json.Flag(job,"incoming") && !Json.Flag(job,"ended");
+        internal int NeedCount => Rows("jobs").Count(Incoming);
+
         internal string[] Jobs(string project=null,bool needs=false)
         {
             var pairs=Rows("pairs");
             return Rows("jobs").Where(j=>(project==null || Json.Str(j,"localProject")==project) &&
-                (!needs || Json.Flag(j,"incoming") && !Json.Flag(j,"ended")))
+                (!needs || Incoming(j)))
                 .OrderBy(j=>Json.Flag(j,"ended")).ThenByDescending(j=>Json.Flag(j,"incoming")).Select(j=>{
                     var pair=pairs.FirstOrDefault(p=>Json.Str(p,"id")==Json.Str(j,"pair"));
-                    var name=Json.Str(pair,"label") ?? Json.Str(j,"peer");
+                    var name=Json.Str(pair,"label");
+                    if (string.IsNullOrWhiteSpace(name)) name=Json.Str(j,"peer");
+                    bool incoming=Json.Flag(j,"incoming");
                     string status=Json.Str(j,"status");
                     var projectName=Projects.FirstOrDefault(p=>p.Id==Json.Str(j,"localProject"))?.Name;
                     bool offline=!Json.Flag(Remote,"connected") || !Json.Flag(pair,"online");
                     string role=Json.Str(j,"role");
-                    return (projectName==null || project!=null ? "" : projectName+" · ")+name+
+                    return (projectName==null || project!=null ? "" : projectName+" · ")+(incoming ? "From " : "To ")+name+
                         (string.IsNullOrEmpty(role) ? "" : " · "+role)+" · "+
-                        (offline ? "offline, last known " : "")+ChatWindow.WorkStatus(status,Json.Flag(j,"incoming"),false);
+                        (offline ? "offline, last known · " : "")+ChatWindow.WorkStatus(status,incoming,false);
                 }).ToArray();
         }
 
         internal string Answer(string query,string current,bool brief=false,string focus=null)
         {
             var p=focus==null ? Find(query) : Projects.FirstOrDefault(x=>x.Id==focus);
-            if (p==null && Topic(query)!="") return "No unique project matches. Say “list projects” or use the project picker.";
+            if (p==null && Topic(query)!="") return Matches(query).Any() ?
+                "Several projects match. Choose one from the project picker." :
+                "No project matches. Say “list projects” or use the project picker.";
             if (ListProjects(query))
                 return Projects.Length==0 ? "No saved projects." : "Projects include "+string.Join(", ",Projects.Take(brief ? 5 : 20).Select(x=>x.Name))+".";
-            bool needs=Regex.IsMatch(query ?? "",@"\bneeds\b",RegexOptions.IgnoreCase);
+            bool needs=Needs(query);
             var jobs=Jobs(p?.Id,needs);
             var lines=new List<string>();
             if (p!=null) {
-                lines.Add(p.Name+" · "+p.Replies+" saved replies · "+p.Sources+" sources"+(p.Draft ? " · draft" : "")+
+                lines.Add(p.Name+" · "+p.Replies+(p.Replies==1 ? " saved reply" : " saved replies")+" · "+
+                    p.Sources+(p.Sources==1 ? " source" : " sources")+(p.Draft ? " · draft" : "")+
                     (brief ? "." : " · saved "+p.Saved.ToLocalTime().ToString("g")));
-                if (!brief && p.Last.Length!=0) lines.Add("Last saved reply · "+p.Last);
-            } else if (!needs) lines.Add(current);
+                if (!brief && !string.IsNullOrEmpty(p.Last)) lines.Add("Last saved reply · "+p.Last);
+            } else if (!needs && !string.IsNullOrEmpty(current)) lines.Add(current);
             if (Problem!=null) lines.Add(Problem);
-            else if (jobs.Length==0) lines.Add(needs ? "No open incoming requests." : "No paired tasks here.");
+            else if (jobs.Length==0) {
+                if (Remote!=null && !Json.Flag(Remote,"connected")) lines.Add("Offline. Last known mailbox status.");
+                lines.Add(needs ? "No open incoming requests." : "No paired tasks here.");
+            }
             else {
                 int limit=brief ? 3 : 30;
+                if (needs && !brief) lines.Add("Open Paired work to respond to these requests.");
                 lines.AddRange(jobs.Take(limit));
                 if (jobs.Length>limit) lines.Add((jobs.Length-limit)+" more in Paired work.");
             }
