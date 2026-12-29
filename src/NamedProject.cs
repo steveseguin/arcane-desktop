@@ -172,20 +172,20 @@ namespace ArcaneDesktop
         sealed class Block
         {
             internal string Name,Text;
-            internal int File,Start,End,Score;
+            internal int File,Start,End,Ordinal,Score;
         }
 
         static IEnumerable<Block> Split(NamedProject.Source source,int index,int length,HashSet<string> query)
         {
             var lines=source.Text.Replace("\r\n","\n").Replace('\r','\n').Split('\n');
             var builder=new StringBuilder();
-            int start=1;
+            int start=1,ordinal=0;
             Block Finish(int end) {
                 string text=builder.ToString().TrimEnd();
                 builder.Clear();
                 var terms=new HashSet<string>(Words.Matches(text.ToLowerInvariant()).Cast<Match>().Select(m=>m.Value));
                 int weight=query.Sum(w=>terms.Contains(w) ? (w.Length>=5 ? 4 : 2) : 0);
-                return new Block {Name=source.Name,File=index,Text=text,Start=start,End=end,Score=weight};
+                return new Block {Name=source.Name,File=index,Text=text,Start=start,End=end,Ordinal=ordinal++,Score=weight};
             }
             for (int i=0;i<lines.Length;i++) {
                 var line=lines[i];
@@ -294,7 +294,7 @@ namespace ArcaneDesktop
                 bool Is(string ext) => source.Name.EndsWith(ext,StringComparison.OrdinalIgnoreCase);
                 bool sheet=Is(".xlsx");
                 bool table=Is(".csv") || Is(".tsv");
-                bool wrap=Is(".pdf") || Is(".docx") || Is(".txt") || Is(".md");
+                bool wrap=Is(".pdf") || Is(".docx") || Is(".txt") || Is(".md") || Is(".markdown");
                 var pattern=wrap ? prose : sameRow;
                 var match=pattern.Match(text);
                 int heading=-1,offset=0;
@@ -370,7 +370,9 @@ namespace ArcaneDesktop
         {
             int used=kept.Select(b=>b.File).Distinct().Count();
             var result=new StringBuilder(Header(used,count,coverage,out summary));
-            foreach (var b in kept.OrderBy(b=>b.File).ThenBy(b=>b.Start)) result.Append(Render(b));
+            // Several selected fragments of a long line share its citation.
+            // Restore their source order after relevance-based selection.
+            foreach (var b in kept.OrderBy(b=>b.File).ThenBy(b=>b.Start).ThenBy(b=>b.Ordinal)) result.Append(Render(b));
             return result.ToString();
         }
     }

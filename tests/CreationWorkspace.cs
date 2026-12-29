@@ -151,22 +151,46 @@ internal static partial class Smoke
         rows=Match(LockerQuestion);
         Check(rows.Contains("4  Sheet East") && rows.Contains("6  A1=Name") && rows.Contains("10  A5=Avery Quinn") &&
             !rows.Contains("Sheet West"),"spreadsheet excerpts keep the corresponding sheet and column labels");
-        file.Name="manual.pdf";
-        file.Text="Page 1\r\nAvery  \r\n  Quinn\r\nLocker 52\r\nOverleaf";
-        rows=Match(LockerQuestion);
-        Check(rows.Contains("2  Avery") && rows.Contains("3    Quinn") && rows.Contains("4  Locker 52") &&
-            !rows.Contains("Overleaf"),"wrapped prose keeps raw lines and one neighbor on each side");
-        file.Text="Avery\n\nQuinn";
-        Check(Match(LockerQuestion)==null,"wrapped names cannot join separate paragraphs");
-        file.Name="assignments.tsv";
-        file.Text="Name\tRoom\nAvery\nQuinn";
-        Check(Match(LockerQuestion)==null,"separate table records never combine into a name");
-        file.Text="Name\tRoom\nAvery\t  Quinn\t19\nAvery-Q\t12";
-        Check(Match(LockerQuestion).Contains("Quinn\t19"),"search tolerates tabs and uneven spaces");
+        foreach (var ext in new[]{"pdf","md","markdown","MARKDOWN"}) {
+            file.Name="manual."+ext;
+            file.Text="Page 1\r\nAvery  \r\n  Quinn\r\nLocker 52\r\nOverleaf";
+            rows=Match(LockerQuestion);
+            Check(rows!=null && rows.Contains("2  Avery") && rows.Contains("3    Quinn") && rows.Contains("4  Locker 52") &&
+                !rows.Contains("Overleaf"),"wrapped "+ext+" prose keeps raw lines and one neighbor on each side");
+            file.Text="Avery\n\nQuinn";
+            Check(Match(LockerQuestion)==null,ext+" lookup cannot join separate paragraphs");
+            file.Text="Avery Quinn,19";
+            Check(Match(LockerQuestion)?.Contains("Quinn,19")==true,ext+" lookup still finds single-line names");
+        }
+        foreach (var ext in new[]{"csv","tsv"}) {
+            file.Name="assignments."+ext;
+            file.Text="Name\tRoom\nAvery\t  Quinn\t19\nAvery-Q\t12";
+            Check(Match(LockerQuestion)?.Contains("Quinn\t19")==true,ext+" search tolerates tabs and uneven spaces");
+            file.Text="Name\tRoom\nAvery\nQuinn";
+            Check(Match(LockerQuestion)==null,ext+" records never combine into a name");
+        }
         Check(ProjectExcerpts.FocusOn(sources,"Avery.*",2000,out _,out _)==null,"manual search treats punctuation literally");
         file.Text=new string('a',8000)+"\nAvery Quinn";
         string bounded=ProjectExcerpts.Select(sources,LockerQuestion,800,out _);
         Check(bounded.Length<=800 && bounded.Contains("Avery Quinn"),"source budget includes instructions and numbered references");
+
+        file.Name="test.json";
+        string prefix=new string('A',1400), suffix="marker123 "+new string('B',600);
+        file.Text=prefix+suffix;
+        string full=ProjectExcerpts.Select(sources,"Find marker123",5000,out label);
+        Check(full.Length<=5000 && label.Contains("full text") && full.Contains(prefix) &&
+            full.IndexOf(prefix,StringComparison.Ordinal)<full.IndexOf(suffix,StringComparison.Ordinal),
+            "a higher-scoring fragment stays after its prefix in a full single-line record");
+        bounded=ProjectExcerpts.Select(sources,"Find marker123",1700,out label);
+        Check(bounded.Length<=1700 && label.Contains("excerpts only") && bounded.Contains(suffix) && !bounded.Contains(prefix),
+            "a tight budget still selects the later matching fragment first");
+        file.Text=new string('A',1399)+"\U0001F642 "+suffix+"\nLast row";
+        var second=new NamedProject.Source {Name="other.txt",Selected=true,Text="marker123 in another file"};
+        full=ProjectExcerpts.Select(new[]{file,second},"Find marker123",5000,out label);
+        Check(full.Contains("\U0001F642 marker123") && full.Contains("test.json · lines 1–2") &&
+            full.Contains("2  Last row") && full.IndexOf("2  Last row",StringComparison.Ordinal)<
+            full.IndexOf("other.txt · lines 1–1",StringComparison.Ordinal),
+            "split lines keep surrogate pairs, numbered citations and source order across files");
     }
 
     static async Task WorkspaceTests()
