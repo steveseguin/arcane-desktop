@@ -280,10 +280,12 @@ namespace ArcaneDesktop
             {
                 int misses=0;
                 string follow=null;
+                bool repeat=false;
                 while (true) {
                     token.ThrowIfCancellationRequested();
                     var waiting=reply!=null && !reply.Token.IsCancellationRequested;
-                    caption=waiting ? "Mic on · Speak to interrupt or ask for progress." : "Listening · Pause to send to "+name+".";
+                    caption=repeat ? "Please repeat. Nothing was sent. Listening · Pause to send to "+name+"." :
+                        waiting ? "Mic on · Speak to interrupt or ask for progress." : "Listening · Pause to send to "+name+".";
                     RefreshChat();
                     bool active=true;
                     void Show(string value) {
@@ -303,8 +305,9 @@ namespace ArcaneDesktop
                                 reply.Mute();
                                 Show("Listening…");
                             }))) : null,null,reply?.Token ?? CancellationToken.None,duplex);
-                    } catch (NoWords) when (misses++<2) { continue; }
+                    } catch (NoWords ex) when (misses++<2) { repeat=ex.Overlap; continue; }
                     finally { active=false; }
+                    repeat=false;
                     follow=null;
                     token.ThrowIfCancellationRequested();
                     if (CheckIn.End(text)) {
@@ -324,7 +327,7 @@ namespace ArcaneDesktop
                     RefreshChat();
                     try {
                         follow=await ReadAside(summary,value=>{ caption=value; RefreshChat(); },token,duplex);
-                    } catch (NoWords) when (misses++<2) { }
+                    } catch (NoWords ex) when (misses++<2) { repeat=ex.Overlap; }
                 }
             }
 

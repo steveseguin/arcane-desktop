@@ -26,6 +26,9 @@ namespace ArcaneDesktop
         int renderFrames;
         bool recentVoice;
         internal bool Settled => renderFrames>=35;
+        // Only used on the capture thread, just after processing a frame.
+        // A reply can be computing for seconds before any audio is submitted.
+        internal bool RecentPlayback { get; private set; }
         object writer;
         IntPtr processor;
         readonly Native native;
@@ -166,6 +169,7 @@ namespace ArcaneDesktop
             // hiss. The eight-sample sum measures low-frequency content.
             // Keep one following block eligible after a clear near-end voice
             // (correlation below .70), even if echo briefly dominates again.
+            RecentPlayback=renderFrames>0 && cursor<=end+Rate*4/10;
             bool prior=recentVoice;
             recentVoice=false;
             if (speech*2<blocks || energy<210L*210*(pcm.Length/2)) return false;

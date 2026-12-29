@@ -35,7 +35,7 @@ internal static partial class Smoke
         internal readonly List<byte[]> Frames=new List<byte[]>();
         internal int Cut=-1,Start=-1,Interrupts;
         internal double Attenuation;
-        internal bool Speech;
+        internal bool Speech,Overlap;
         internal long Ticks;
         internal int Blocks;
 
@@ -45,7 +45,7 @@ internal static partial class Smoke
         internal Room(byte[] far,byte[] near,int delay,int rate,double scale,int noise,int onset=1800,int jitter=0,bool legacy=false,byte[] original=null)
         {
             const int begin=640*16;
-            int length=far.Length/2;
+            int length=(far?.Length ?? 0)/2;
             var samples=new short[original==null ? (int)((long)length*rate/16000) : original.Length/2];
             if (original!=null) {
                 Buffer.BlockCopy(original,0,samples,0,original.Length);
@@ -105,6 +105,7 @@ internal static partial class Smoke
                         Blocks++;
                         if (n>=begin+16000) for (int i=0;i<step;i++) after+=(long)Read(mix,i)*Read(mix,i);
                         Frames.Add(mix);
+                        Overlap|=vad.Overlap;
                         Speech|=vad.HasSpeech;
                         if (vad.Complete) break;
                     }
@@ -191,6 +192,101 @@ internal static partial class Smoke
         Console.WriteLine("Piper echo triggers "+falseStops+"/216, incorrect interruptions "+missed+"/432, over 400 ms "+late+"/432");
     }
 
+    static async Task CheckInterruptionRouting()
+    {
+        var token=CancellationToken.None;
+        Task<string> Replay(string final,bool overlap) {
+            var t=new LiveTranscript(_=>final,_=>{},token) {Overlap=overlap,FinalWave=new byte[44],FinalWord=8};
+            return t.Listen(()=>true);
+        }
+        foreach (string fragment in new[]{"Talking","I'm talking.","Stoff talking","OFF talking","Tough talking",
+            "Stop the","Please stop the","Not that","Let's review stop talking","", "listening"}) {
+            var answer=new TaskCompletionSource<bool>();
+            var next=Replay(fragment,true);
+            bool cancelled=false;
+            try { await next; throw new Exception("Clipped interruption reached chat: "+fragment); }
+            catch (NoWords ex) when (ex.Overlap) { }
+            if (await ReplyPlayback.Replace(next,answer.Task,token,()=>cancelled=true) || cancelled)
+                throw new Exception("A clipped request cancelled a paired job");
+            if (fragment.Length>0 && await Replay(fragment,false)!=fragment)
+                throw new Exception("A normal turn was filtered as overlap");
+        }
+        Check(true,"clipped interruptions stay local, leave paired work running and can be repeated after playback");
+        foreach (string clear in new[]{"Stop talking!","Stop listening.","Wait.","How’s it going?",
+            "Any updates?","List projects","Switch to Orchard","What is the next step?","请帮我看看这个文件"}) {
+            if (await Replay(clear,true)!=clear) throw new Exception("Dropped a clear interruption: "+clear);
+        }
+        Check(true,"local controls, progress checks and complete replacement questions survive overlap");
+    }
+
+    static async Task<string> RecognizeRoom(Room room,SpeechPack pack,bool guard)
+    {
+        var mic=new LiveTranscript(pack,_=>{},CancellationToken.None) {Overlap=guard && room.Overlap};
+        return await mic.Listen(()=>{
+            int n=0;
+            foreach (var frame in room.Frames) {
+                n+=40;
+                mic.Push(frame,n>=room.Cut,true);
+            }
+            return room.Speech;
+        });
+    }
+
+    // Unlike --echo-asr, evaluate routing after the recognizer. A repeat is
+    // safe but is never counted as successful recognition.
+    static async Task EchoCommands()
+    {
+        await CheckInterruptionRouting();
+        var stop=SpeechSamples("Stop talking.");
+        var question=SpeechSamples("Wait, I have a different question.");
+        var mixes=new List<Room[]>();
+        using (var voice=new Speech()) {
+            Check(voice.Piper.Ready,"Piper installed for the mixed-command test");
+            for (int i=0;i<6;i++) {
+                using (var output=new MemoryStream()) {
+                    await Task.Run(()=>voice.Speak("I have finished reviewing the documents and I am starting the next task.",
+                        Speech.Neural,"",(rate,pcm)=>output.Write(pcm,0,pcm.Length),CancellationToken.None));
+                    var piper=output.ToArray();
+                    Room Mix(byte[] speech) => new Room(null,speech,70,22050,.52,90,original:piper);
+                    var silent=Mix(null);
+                    Check(silent.Cut<0 && !silent.Speech,"render "+i+" alone never starts a message");
+                    mixes.Add(new[]{Mix(stop),Mix(question)});
+                }
+            }
+        }
+        int tested=0,failed=0;
+        foreach (var key in new[]{"xasr","nemotron","nemotron35"}) {
+            using (var pack=new SpeechPack(key)) {
+                if (!pack.Ready) continue;
+                int quiet=0,repeat=0,questions=0,wait=0;
+                foreach (var mix in mixes) {
+                    for (int i=0;i<2;i++) {
+                        var room=mix[i];
+                        if (room.Interrupts!=1 || room.Cut<room.Start || !room.Overlap)
+                            throw new Exception("Missed a real interruption during playback");
+                        string words;
+                        try { words=await RecognizeRoom(room,pack,true); }
+                        catch (NoWords ex) when (ex.Overlap) {
+                            if (i==0) repeat++;
+                            continue;
+                        }
+                        if (i==0) {
+                            if (CheckIn.Quiet(words)) quiet++;
+                            else { failed++; Console.WriteLine(key+" unsafe stop transcript: "+words); }
+                        } else if (words.IndexOf("question",StringComparison.OrdinalIgnoreCase)>=0) {
+                            questions++;
+                            if (words.StartsWith("Wait",StringComparison.OrdinalIgnoreCase)) wait++;
+                        }
+                    }
+                }
+                Console.WriteLine($"{key} stop={quiet}/6 repeat={repeat}/6 questions={questions}/6 wait={wait}/6");
+                if (quiet==0 || questions==0) failed++;
+                tested++;
+            }
+        }
+        Check(tested>0 && failed==0,"no overlapped stop command can become a new message in these mixes");
+    }
+
     static async Task EchoReplay(bool recognize)
     {
         Check(DuplexAudio.Available,"echo cancellation included");
@@ -260,7 +356,7 @@ internal static partial class Smoke
         Check(early==0 && missed==0 && falseTriggers==0 && late<=total/10,"randomized echo and overlap with timing skew");
         Check(failed==0,"echo-only cannot start an ASR turn and a new voice interrupts once");
         var thinking=new Room(new byte[far.Length],question,0,22050,0,90);
-        Check(thinking.Interrupts==1 && thinking.Cut>=thinking.Start && thinking.Cut-thinking.Start<=400,
+        Check(thinking.Interrupts==1 && !thinking.Overlap && thinking.Cut>=thinking.Start && thinking.Cut-thinking.Start<=400,
             "speaking while the model is thinking still interrupts");
         var legacy=new Room(far,null,90,22050,.5,140,legacy:true);
         Check(!legacy.Speech && legacy.Interrupts==0,"no echo trigger on legacy 100 ms microphone path");
@@ -283,15 +379,7 @@ internal static partial class Smoke
                 foreach (var phrase in new[]{stop,question}) {
                     var r=new Room(far,phrase,70,22050,.52,90,original:piper);
                     Check(r.Interrupts==1 && r.Cut>=r.Start,key+" detects double-talk over the assistant");
-                    var mic=new LiveTranscript(pack,_=>{},CancellationToken.None);
-                    string words=await mic.Listen(()=>{
-                        int n=0;
-                        foreach (var frame in r.Frames) {
-                            n+=40;
-                            mic.Push(frame,n>=r.Cut,true);
-                        }
-                        return r.Speech;
-                    });
+                    string words=await RecognizeRoom(r,pack,false);
                     Console.WriteLine(key+" mixed voice: "+words);
                     Check(phrase==stop ? CheckIn.Quiet(words) : words.IndexOf("question",StringComparison.OrdinalIgnoreCase)>=0,
                         key+" recognizes the person during playback");

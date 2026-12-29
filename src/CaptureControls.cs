@@ -354,10 +354,12 @@ namespace ArcaneDesktop
                     var replying=duringReply ? replyAudio : null;
                     string follow=null;
                     int misses=0;
+                    bool repeat=false;
                     while (true) {
                         string words;
-                        try { words=follow ?? await Capture(replying); }
-                        catch (NoWords) when (handsFree && misses++<2) { continue; }
+                        try { words=follow ?? await Capture(replying,repeat); }
+                        catch (NoWords ex) when (handsFree && misses++<2) { repeat=ex.Overlap; continue; }
+                        repeat=false;
                         follow=null;
                         if (dictate || words==null) return words;
                         if (CheckIn.End(words)) { CloseCapture(); token.ThrowIfCancellationRequested(); }
@@ -393,7 +395,7 @@ namespace ArcaneDesktop
                         if (handsFree) {
                             Label("VoiceHint").Text="Mic on. Speak to interrupt or ask another question.";
                             try { follow=await ReadAside(summary,ShowVoiceText,token,duplex); }
-                            catch (NoWords) when (misses++<2) { }
+                            catch (NoWords ex) when (misses++<2) { repeat=ex.Overlap; }
                         } else {
                             try { await Task.Run(()=>SpeakNow(summary,LocalVoice,"",token),token); }
                             catch (Exception) when (!token.IsCancellationRequested) { Notice("Progress is available in Check in."); }
@@ -404,15 +406,15 @@ namespace ArcaneDesktop
                     }
                 }
 
-                async Task<string> Capture(CancellationTokenSource replying)
+                async Task<string> Capture(CancellationTokenSource replying,bool repeat)
                 {
                     bool duringReply=replying!=null && !replying.IsCancellationRequested;
                     string hint=dictate ? "Pause to add your words to the draft." :
                         "Pause to send"+(Guiding ? " your words and this view" : "")+(server==null ? "" : " to "+server.Address)+". Listening ends after 15 quiet seconds.";
                     void Listening() {
                         Label("VoiceWords").Text="";
-                        Label("VoiceTitle").Text=dictate ? "Dictating…" : "Listening…";
-                        Label("VoiceHint").Text=hint;
+                        Label("VoiceTitle").Text=repeat ? "Please repeat" : dictate ? "Dictating…" : "Listening…";
+                        Label("VoiceHint").Text=repeat ? "I missed part of that. Nothing was sent. Mic on. "+hint : hint;
                     }
                     if (offer && !duringReply) hint+=" One extra view can be shared for a tip.";
                     if (!duringReply) Listening();

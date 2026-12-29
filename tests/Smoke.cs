@@ -668,6 +668,7 @@ internal static partial class Smoke
             return;
         }
         if (args.Length==1 && args[0]=="--echo-stress") { await EchoStress(); return; }
+        if (args.Length==1 && args[0]=="--echo-commands") { await EchoCommands(); return; }
         if (args.Length==1 && (args[0]=="--echo" || args[0]=="--echo-asr")) {
             await EchoReplay(args[0]=="--echo-asr");
             return;

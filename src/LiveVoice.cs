@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -10,7 +11,9 @@ namespace ArcaneDesktop
 {
     internal sealed class NoWords : IOException
     {
-        internal NoWords() : base("I didn’t catch that. Try again closer to the microphone.") {}
+        internal readonly bool Overlap;
+        internal NoWords(bool overlap=false) : base(overlap ? "The reply was muted. Please repeat your question. Nothing was sent." :
+            "I didn’t catch that. Try again closer to the microphone.") { Overlap=overlap; }
     }
 
     // Live packs stream each frame once. Legacy packs may reuse a complete
@@ -26,6 +29,7 @@ namespace ArcaneDesktop
         internal bool Available => preview.IsCompleted;
         internal byte[] FinalWave;
         internal Action Captured;
+        internal bool Overlap;
         readonly SpeechPack pack;
         readonly BlockingCollection<byte[]> frames;
         readonly Queue<byte[]> lead;
@@ -96,8 +100,23 @@ namespace ArcaneDesktop
             if (!heard.HasValue) return null; // Opted-in guide tip.
             if (!heard.Value) throw new IOException("Listening paused. Start again when you’re ready.");
             if (!Streaming) result=await Finish(FinalWave).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(result)) throw new NoWords();
+            if (string.IsNullOrWhiteSpace(result) || Overlap && RepeatAfterOverlap(result)) throw new NoWords(Overlap);
             return result;
+        }
+
+        // A detector can mute playback reliably even when the recognizer loses
+        // the first word. Never guess the missing verb or send a short fragment
+        // as the user's next request. A fresh turn after playback is unrestricted.
+        internal static bool RepeatAfterOverlap(string text)
+        {
+            if (CheckIn.Quiet(text) || CheckIn.End(text) || CheckIn.Aside(text)) return false;
+            string words=CheckIn.Clean(text);
+            if (words.Length>0 && Regex.IsMatch(words,@"\b(?:talking|listening|speaking|reading)(?:,? please)?$",
+                RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)) return true;
+            // Limit the short-phrase rule to space-delimited scripts. Do not
+            // turn a complete unsegmented sentence into a one-word fragment.
+            return !Regex.IsMatch(words,@"[\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff]") &&
+                Regex.Matches(words,@"[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*").Count<=3;
         }
 
         internal LiveTranscript(Func<byte[],string> decode,Action<string> display,CancellationToken token)

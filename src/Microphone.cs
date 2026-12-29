@@ -62,6 +62,7 @@ namespace ArcaneDesktop
                 consecutive*ms>=(streaming ? 160 : 300);
             internal bool Preview => HasSpeech && (quiet==2 || (quiet==0 && voiced%24==0));
             internal bool WaitForInterrupt;
+            internal bool Overlap { get; private set; }
             internal bool HasSpeech => !WaitForInterrupt && (confirmed || voiced*ms>=(streaming ? 120 : 200));
             internal bool CanOfferTip => voiced==0 && quiet*ms>=3500;
             internal double Level { get; private set; }
@@ -84,6 +85,7 @@ namespace ArcaneDesktop
                 // consecutive speech frames suffice if at least one is loud.
                 bool clear=cleaned && streaming && consecutive>=2 && strong!=0 && duplex?.Settled==true;
                 if (WaitForInterrupt && (Interrupt || clear)) {
+                    Overlap=duplex?.RecentPlayback ?? true;
                     WaitForInterrupt=false;
                     confirmed=true;
                     interrupt();
@@ -154,6 +156,7 @@ namespace ArcaneDesktop
                     return !speech.Complete;
                 });
                 if (tip) return null;
+                transcript.Overlap=speech.Overlap;
                 transcript.FinalWord=speech.LastWord;
                 if (speech.HasSpeech && !transcript.Streaming) transcript.FinalWave=speech.RecognitionWave(audio);
                 return speech.HasSpeech;

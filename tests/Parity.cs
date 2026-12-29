@@ -307,6 +307,7 @@ internal static partial class Smoke
 
     static async Task LiveChecks()
     {
+        await CheckInterruptionRouting();
         var token=CancellationToken.None;
         int calls=0;
         var random=new Random(31415);
