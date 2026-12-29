@@ -70,18 +70,64 @@ namespace ArcaneDesktop
         {
             bool final=false;
             string text="";
+            // Keep references to at most two seconds of already cloned PCM.
+            // Only a one-word pause during playback needs a second look.
+            var shortTurn=new List<byte[]>();
             IEnumerable<byte[]> Input() {
                 yield return new[]{(byte)'B'};
-                foreach (var block in frames.GetConsumingEnumerable(token)) yield return block;
+                foreach (var block in frames.GetConsumingEnumerable(token)) {
+                    if (shortTurn!=null && shortTurn.Count*Microphone.LiveMs>=2000) shortTurn=null;
+                    shortTurn?.Add(block);
+                    yield return block;
+                }
                 final=true;
                 text=null; // A missing final response must never commit a preview.
-                yield return new[]{(byte)'F'};
+                yield return new[]{Overlap ? (byte)'I' : (byte)'F'};
             }
             pack.Run(Input(),block=>{
                 text=Encoding.UTF8.GetString(block).Trim();
                 if (!final && !token.IsCancellationRequested) display(text);
             },token);
+            if (Overlap && AmbiguousPause(text,shortTurn)) return "";
             return text;
+        }
+
+        // Echo cancellation can hide the first word of "don't pause". Two
+        // distinct voiced bursts make a one-word "pause" unsafe to accept.
+        // This only asks for a repeat and never constructs a command.
+        internal static bool AmbiguousPause(string text,List<byte[]> frames)
+        {
+            if (frames==null || !CheckIn.Clean(text).Equals("pause",StringComparison.OrdinalIgnoreCase)) return false;
+            var power=new long[frames.Count];
+            long peak=0;
+            for (int i=0;i<frames.Count;i++) {
+                var block=frames[i];
+                long sum=0;
+                for (int n=0;n<block.Length;n+=2) {
+                    int sample=BitConverter.ToInt16(block,n);
+                    sum+=sample*sample;
+                }
+                power[i]=sum/(block.Length/2);
+                peak=Math.Max(peak,power[i]);
+            }
+            // Require two 80 ms bursts separated by at least 80 ms below
+            // one third of peak RMS. Ignore quieter pre-roll echo and
+            // keep the microphone's usual noise floor.
+            long threshold=Math.Max(350*350,peak/9);
+            int loud=0,quiet=0;
+            bool voice=false,gap=false;
+            foreach (long frame in power) {
+                if (frame<threshold) {
+                    loud=0;
+                    if (++quiet*Microphone.LiveMs>=80 && voice) gap=true;
+                } else {
+                    quiet=0;
+                    if (++loud*Microphone.LiveMs<80) continue;
+                    if (gap) return true;
+                    voice=true;
+                }
+            }
+            return false;
         }
 
         internal async Task<string> Listen(Func<bool?> capture)

@@ -61,3 +61,42 @@ for (const bad of [
 ]) assert.throws(() => read(bad));
 
 console.log('PASS matched interruption scores, render-level regressions and invalid logs');
+
+function negativeLog(change = 'held') {
+  const lines = ['Synthetic replay SHA256 ' + 'A'.repeat(64)];
+  for (let i = 0; i < 3; i++) lines.push('PASS render ' + i + ' alone never starts a message');
+  const counts = { chat: 0, held: 0, missed: 0, 'wrong route': 0 };
+  const clips = ['Do not stop listening.', "Don't pause.", 'You said list projects.', 'Keep talking.',
+    "No, it's a pause.", 'Please keep going.', 'The last project.', 'Which one?',
+    'They said stop talking.', 'Please continue.'];
+  for (const model of ['xasr', 'nemotron', 'nemotron35']) {
+    for (const clip of clips) for (let id = 0; id < 3; id++) {
+      const outcome = model === 'xasr' && clip === "Don't pause." && id === 1 ? change : id === 2 ? 'chat' : 'held';
+      counts[outcome]++;
+      lines.push(model + ' render ' + id + ' ' + outcome + ' ' + clip + ' -> synthetic detail');
+    }
+  }
+  lines.push('Distractors packs=3 chat=' + counts.chat + ' repeat=' + counts.held +
+    ' missed=' + counts.missed + ' false_controls=' + counts['wrong route']);
+  if (!counts.missed && !counts['wrong route'])
+    lines.push('PASS no distractor becomes a local control and all interruptions detected');
+  return lines.join('\r\n');
+}
+const good = read(negativeLog());
+const unsafe = readLog(Buffer.from('\uFEFF' + negativeLog('wrong route'), 'utf16le'));
+const fix = compare(unsafe, good);
+assert(fix.passed && fix.text.includes("Don't pause.  wrong route -> held"));
+assert(!fix.text.includes('synthetic detail'));
+assert(!compare(good, unsafe).passed && compare(good, unsafe).text.includes('False controls'));
+assert(!compare(unsafe, unsafe).passed);
+assert(!compare(good, read(negativeLog('missed'))).passed);
+assert.throws(() => compare(good, perfect), /Different replay types/);
+assert.throws(() => compare(good, read(negativeLog().replace('A'.repeat(64), 'B'.repeat(64)))), /Different audio/);
+for (const invalid of [
+  negativeLog().split('PASS no distractor')[0], negativeLog().replace('packs=3', 'packs=2'),
+  negativeLog().replace('chat=30', 'chat=31'), negativeLog().replace('xasr render 0', 'xasr render 1'),
+  negativeLog().replace('render 0 held', 'render 3 held'), negativeLog().replace('xasr render 1', 'other render 1'),
+  negativeLog().replace('held Do not stop listening.', 'held Stop listening.'),
+  negativeLog().replace(/^xasr render 1 held.*$/m, '')
+]) assert.throws(() => read(invalid));
+console.log('PASS matched non-command controls, false activations, misses and incomplete runs');

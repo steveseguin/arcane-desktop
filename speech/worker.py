@@ -154,6 +154,7 @@ elif sys.argv[1] in ('xasr', 'nemotron', 'nemotron35'):
     padding = np.zeros(3840, dtype=np.float32)
     short_tail = np.zeros(6400, dtype=np.float32)
     xasr_tail = np.zeros(8960, dtype=np.float32)
+    interruption_tail = np.zeros(17920, dtype=np.float32)
 
     def run(data):
         global stream, previous, received
@@ -169,13 +170,15 @@ elif sys.argv[1] in ('xasr', 'nemotron', 'nemotron35'):
             stream.accept_waveform(16000, padding)
         elif stream is None:
             raise ValueError('Missing start of turn')
-        elif data == b'F':
+        elif data in (b'F', b'I'):
             # Flush offline without waiting for more microphone frames.
             # X-ASR can still be emitting subwords 480 ms after endpointing
             # ("list project" -> "list projects", "orch" -> "orchard").
             tail = padding
             if pack == 'xasr':
-                tail = xasr_tail
+                # I finalizes speech that interrupted a reply. On short turns
+                # the final "e" in "pause" can arrive after the usual flush.
+                tail = interruption_tail if data == b'I' and received <= 32000 else xasr_tail
             elif pack == 'nemotron35' and received < 32000:
                 tail = short_tail
             stream.accept_waveform(16000, tail)
@@ -188,10 +191,10 @@ elif sys.argv[1] in ('xasr', 'nemotron', 'nemotron35'):
         while model.is_ready(stream):
             model.decode_stream(stream)
         text = model.get_result(stream).strip()
-        if data == b'F' or text != previous:
+        if data in (b'F', b'I') or text != previous:
             emit(text.encode('utf-8') or b' ')
             previous = text
-        if data == b'F':
+        if data in (b'F', b'I'):
             stream = None
 else:
     from faster_whisper import WhisperModel

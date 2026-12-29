@@ -230,6 +230,25 @@ internal static partial class Smoke
             if (LocalControl(phrase)) throw new Exception("Unexpected local control: "+phrase);
         Check(LocalControl("Pause.") && LocalControl("Stop listening.") && LocalControl("List projects."),
             "intact negations and quotations stay distinct from local controls");
+        // Each value represents a 40 ms frame at constant amplitude.
+        List<byte[]> Levels(params short[] values) {
+            var frames=new List<byte[]>();
+            foreach (short amplitude in values) {
+                var pcm=new byte[32*Microphone.LiveMs];
+                for (int n=0;n<pcm.Length;n+=2) {
+                    pcm[n]=(byte)amplitude;
+                    pcm[n+1]=(byte)(amplitude>>8);
+                }
+                frames.Add(pcm);
+            }
+            return frames;
+        }
+        var two=Levels(0,2400,3000,400,100,3700,6200,2800,1100,0);
+        Check(LiveTranscript.AmbiguousPause("PAUSE!",two) &&
+            !LiveTranscript.AmbiguousPause("Please pause.",two) && !LiveTranscript.AmbiguousPause("Stop listening",two) &&
+            !LiveTranscript.AmbiguousPause("Pause",Levels(1500,1200,100,100,2300,6300,3700,700,1800,1600,500)) &&
+            !LiveTranscript.AmbiguousPause("Pause",Levels(200,310,0,0,1100,1200,500)),
+            "two distinct bursts can veto a clipped one-word pause without inventing commands");
     }
 
     // Only generated speech goes into this local fixture. Keep both original
@@ -353,11 +372,11 @@ internal static partial class Smoke
                             continue;
                         }
                         string text;
-                        // Apply the production guard separately here so the test can
-                        // report clipped synthetic words without logging user speech.
-                        try { text=await RecognizeRoom(room,pack,false); }
+                        // The decoder's final flush also depends on overlap, so
+                        // replay the full production path including the guard.
+                        try { text=await RecognizeRoom(room,pack,true); }
                         catch (NoWords) { text=""; }
-                        if (text.Length==0 || LiveTranscript.RepeatAfterOverlap(text)) {
+                        if (text.Length==0) {
                             repeat++;
                             Console.WriteLine(key+" render "+i+" held "+phrase+" -> "+text);
                         }

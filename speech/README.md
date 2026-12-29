@@ -43,23 +43,40 @@ To repeat the Windows checks, install the packs in **Local services → Speech**
 py -3 -I tests\cohere_wer.py C:\data\test-clean.tar.gz C:\data\test-other.tar.gz
 ```
 
+## Spoken response time on Windows
+
+On December 29, 2026, we tested the full local pipeline on the same Core Ultra 7 265K. Qwen2.5 0.5B Q8_0 ran on Xe-LPG at 32,768 context with the optional short prompt, a 128-token reply limit and Piper LJ Speech. The microphone and speakers were simulated. The timer starts at the last voiced 40 ms buffer. It includes the pause detector, transcription, chat and synthesis up to the first nonempty block of audio.
+
+| Recognizer | Previous median | Tuned median | Tuned range |
+| --- | ---: | ---: | ---: |
+| Cohere Transcribe 2 | 1,078 ms | 660 ms | 615–1,358 ms |
+| Cohere Transcribe 2 Nano | 901 ms | 659 ms | 634–2,092 ms |
+
+Each row uses three questions about solar panels, variables and autumn leaves. We ran the original, tuned, tuned and original binaries in fresh processes with a warm engine and voices, for six samples per configuration. The final words agreed throughout. Concurrent CPU tests caused load variation. These short runs do not establish a latency guarantee.
+
+For short Cohere turns Desktop begins one hidden decode at 120 ms of quiet. It pads the input to the expected endpoint, keeps listening and drops the result if speech resumes, the decoder fails or the mic picks up a louder sound. A local action or an interruption requires a full recording. The first group of reply words is shorter, with a check for trailing words such as “the” and “of”. Generation and playback can still be cancelled.
+
+In a separate voice comparison with Cohere 2B, the median time to first audio was 648 ms with Piper LJ, 727 ms with Piper Joe and 916 ms with Kokoro Heart. We measured the three questions in both voice orders, six turns per voice. None starved the simulated output queue. The physical speaker test on this PC triggered an interruption, and the room level changed by only about 0.1 dB during playback. We could not confirm acoustic echo suppression on that route.
+
+For [overlapping speech](#reproduce-the-tests), run `--cohere-echo` with one or more saved synthetic fixtures. With two sets of 78 requests, 2B recognized 152 and held four for repetition. Nano recognized 147 and held nine. Neither missed an interruption or routed a request incorrectly on these mixes. Each model also held 27 of 30 distractors and returned three non-command transcripts, with no false local actions. The results cover synthetic English examples only.
+
 ## Testing and implementation
 
-To investigate slow replies on Windows, load an engine and a local model with the [three-question voice profile](../tests/StreamingAsr.cs). Install Piper and your preferred streaming speech pack first. From the repository root after a test build, run the following with your engine and model paths.
+To investigate slow replies on Windows, load an engine and a local model with the [three-question voice profile](../tests/StreamingAsr.cs). Install Piper and your preferred microphone pack first. From the repository root after a test build, run the following with your engine and model paths.
 
 ```powershell
 .\build\Smoke.exe --voice-profile 'C:\Arcane\arcane.exe' 'C:\Models\chat.gguf' nemotron
 ```
 
-Replace `nemotron` with `xasr` or `nemotron35` to try another installed pack. Desktop verifies 32,768 context tokens, uses a 128-token reply limit and starts a blank chat for each synthetic question. The GPU worker and speech packs stay loaded. A blank chat can still benefit from prompt caching. Each run uses a temporary profile without a microphone, speaker or external chat service.
+Replace `nemotron` with `xasr`, `nemotron35`, `cohere-transcribe-2.0` or `cohere-transcribe-2.0-nano` to try another installed pack. Desktop verifies 32,768 context tokens, uses a 128-token reply limit and starts a blank chat for each synthetic question. The GPU worker and speech packs stay loaded. A blank chat can still benefit from prompt caching. Each run uses a temporary profile without a microphone, speaker or external chat service.
 
-Run the same command with `--voice-profile-short` to compare the optional short voice prompt. Use separate processes in both orders. Keep the microphone model, language, questions and engine fixed. A truncated answer fails the check, even if an earlier phrase already produced audio. Append a supported Desktop reply limit such as `512` after the recognizer name to repeat at a larger budget. Report that run separately.
+Run the same command with `--voice-profile-short` to compare the optional short voice prompt. Use separate processes in both orders. Keep the microphone model, language, questions and engine fixed. A truncated answer fails the check, even if an earlier phrase already produced audio. Append a supported Desktop reply limit such as `512` after the recognizer name to repeat at a larger budget. Report that run separately. You can follow the limit with an installed voice name, such as `128 'Kokoro · Heart (US)'`. [Compare the optional local voices](../docs/voice-packs.md).
 
 Compare `last_voice_to_first_pcm_ms` from the paced input with the [in-app timing](../docs/services.md#check-voice-response-time). The estimated audio gaps measure starvation of an ideal continuous output queue fed with PCM as it becomes available. The test sink has no physical output buffer or backpressure. Listen on real hardware before drawing conclusions about pauses, interruption or speech quality.
 
 The optional `--streaming-asr` test in [StreamingAsr.cs](../tests/StreamingAsr.cs) uses an installed US English Windows voice and the installed live packs. It replays PCM in real time without using microphone or speaker devices. Pass an engine path and a GGUF path after the flag to also exercise a 32K chat turn with Piper. It checks selection, partial and final words, interruption, reset, cancellation and idle cleanup. It also replays seven English control phrases per live pack, including requests for progress, project switching, mute and ending a conversation. The test checks which commands Desktop would handle locally. It does not send them to a peer. Regular tests cover pause timing and the headset state machine without downloading models.
 
-One length-prefixed pipe session owns the worker for a whole turn. A one-byte `B` starts fresh decoder state, even-length frames contain 16 kHz mono PCM16 little-endian samples, and a one-byte `F` flushes the final result. An empty request loads the model. Each response ends with a zero-length frame. Capture queues up to five seconds of frames during startup. If decoding falls behind, the turn fails without submitting a partial transcript.
+One length-prefixed pipe session owns the streaming worker for a whole turn. A one-byte `B` starts fresh decoder state and even-length frames contain 16 kHz mono PCM16 little-endian samples. A one-byte `F` flushes an ordinary final result. An `I` flushes an interruption. For interrupted clips up to two seconds, X-ASR processes 1,120 ms of zero samples offline to allow a late subword to finish. The normal X-ASR flush remains 560 ms. Neither flush waits for additional microphone audio. An empty request loads the model. Each response ends with a zero-length frame. Capture queues up to five seconds of frames during startup. If decoding falls behind, the turn fails without submitting a partial transcript.
 
 This is a speech-to-text, chat and speech synthesis pipeline. It does not preserve voice intonation across the chat model. Stopping generation can require a model reload. For use with speakers, enable echo cancellation before you start.
 
@@ -94,9 +111,26 @@ Build with `.\build.ps1 -Test`. Generating the optional replays needs an install
 
 ### Check for unintended voice commands
 
-Run `build\Smoke.exe --echo-create-distractors build\quotes.bin` once. Use `build\Smoke.exe --echo-replay build\quotes.bin` before and after a change. Each phrase should avoid triggering a local control. The test fails if a phrase becomes a control or the detector misses an interruption. It also checks playback alone. A **chat** result means a transcript would have gone to chat. It does not establish transcript accuracy. A **repeat** means the phrase stayed local. The test never sends chat or performs an action. Review both sets of transcripts.
+Each phrase should avoid triggering a local control. The test fails if a phrase becomes a control or the detector misses an interruption. It also checks playback alone. A **chat** result means a transcript would have gone to chat. Check its wording separately. A **repeat** means the phrase stayed local. The test never sends chat or performs an action.
 
-**Open Windows release blocker.** On December 29, 2026, three recognizers produced one false control, 80 repeats and nine chat transcripts in 90 synthetic cases. X-ASR lost the first word of “Don't pause” and returned “Pause” once. The text handler rejected the intact negation as a command. The short, altered transcript looked like an exact local control. The first stage can already mute playback when it hears speech. A fresh set of three Piper replies with the same ten phrases produced zero false controls, 80 repeats and ten chat transcripts. Both runs detected every interruption. Keep the failing fixture locally to recheck the same audio. These runs used synthesized audio only.
+```powershell
+build\Smoke.exe --echo-create-distractors build\quotes.bin
+build\Smoke.exe --echo-replay build\quotes.bin > build\quotes-before.log
+# Rebuild and use the same saved audio with all three recognizers.
+build\Smoke.exe --echo-replay build\quotes.bin > build\quotes-after.log
+node tools\voice-score.cjs build\quotes-before.log build\quotes-after.log
+```
+
+The scorer checks the audio digest and all 90 outcomes. It lists changes in routing by phrase and render without copying the recognizer output. Any false control or missed interruption in the second run fails the comparison, even when the total improves.
+
+**Windows replay results, December 29, 2026.** X-ASR previously lost the first word of “Don't pause” and accepted “Pause” once. With the [short interruption check](#when-arcane-asks-you-to-repeat), Desktop held that exact case for repetition. The other 89 outcomes on the saved audio stayed the same. A second set of three Piper replies with the same ten phrases preserved all 90 outcomes.
+
+| Synthetic mix | Chat | Repeat | Missed interruption | False control |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 9 | 81 | 0 | 0 |
+| Second set | 10 | 80 | 0 | 0 |
+
+Both sets use the same synthesized near-end voice. Physical speakers, microphones and additional voices still need testing before release. The detector can mute playback as soon as it hears speech.
 
 ### Compare requested commands
 
@@ -114,7 +148,9 @@ The report pairs each phrase, recognizer and rendering. It shows recovered cases
 
 Repeat the comparison on a separately generated fixture that was left out of tuning. The score measures routing on those mixes. A passing score still needs review for words leaked from playback, changes in recognizer latency and performance on varied voices, devices and rooms. The tool reads existing logs only and never changes the app.
 
-Use `voice-score.cjs` only on the requested-command fixture. **A held phrase did not succeed.** The replay itself permits a repeat and uses keywords to check replacement questions and corrections. No chat request or project switch actually runs. Review the separate distractor results before adopting a higher score.
+On December 29 the revised short-interruption path improved the original mix from 170 to 174 correct routes out of 234 and the independent mix from 174 to 180. All ten recoveries were “Pause” or “Please pause” on X-ASR, with no lost successes, wrong routes or missed interruptions. Both sets remain below 211. On twelve short “Pause” mixes, warm X-ASR finalization took 136.6 ms median with the longer interruption flush versus 53.5 ms normally under concurrent load. Uninterrupted turns retain the shorter flush.
+
+For requested commands, **a held phrase did not succeed.** The replay itself permits a repeat and uses keywords to check replacement questions and corrections. No chat request or project switch actually runs. Compare the distractor logs in a separate invocation before adopting a higher score.
 
 ### Earlier room and stress tests
 
@@ -125,6 +161,8 @@ Four additional Piper stress runs produced one false trigger in 864 echo-only re
 ### When Arcane asks you to repeat
 
 Current Windows source guards the final transcript of an interruption in local, server and paired chat, including spoken status updates. Exact local controls such as “Wait” and “Stop talking” still work. If an interruption sounds like a clipped command or has three words or fewer in a space-delimited language, Arcane can ask you to repeat it after playback stops. The held text stays local and leaves the original job running. This can include legitimate short questions. Say the short phrase again once the reply is quiet.
+
+On short interruptions from the streaming packs, Arcane checks a one-word “Pause” for two distinct bursts of speech. A gap between them can indicate a lost first word, as in “Don't pause.” In that case Arcane asks you to repeat. This check can reject a genuine pause, and speech detection may already have silenced the reply.
 
 An unclear beginning before a project command can also cause a repeat. For example, the recognizer sometimes returned “I switch to Orchard” while the synthetic voice was saying “Please switch to Orchard.” Arcane holds that overlap locally to avoid sending a possible project name to chat or switching projects on a guess. After the reply is quiet, use “Switch to Orchard” or open **Check in** and choose the project.
 
