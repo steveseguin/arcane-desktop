@@ -403,15 +403,10 @@ namespace ArcaneDesktop
                         ShowVoiceText(words);
                         string summary;
                         if (CheckIn.Switch(words)) {
-                            var picked=await Task.Run(()=>CheckIn.Read(projectStore,token).Find(words),token);
-                            token.ThrowIfCancellationRequested();
-                            if (picked==null) summary="I couldn’t match a unique project. Try list projects.";
-                            else if (Busy || Guiding || pending.Count!=0 || server!=null)
-                                summary="Your current work is still open. Switch projects in Check in when you’re ready.";
-                            else {
-                                OpenWorkspace(picked.Id);
+                            var switched=await SwitchProjectByVoice(words,token);
+                            summary=switched.summary;
+                            if (switched.opened) {
                                 VoiceIdentity();
-                                summary=workspace?.Id==picked.Id ? "Opened "+workspace.Name+"." : "Couldn’t switch. Check your draft.";
                                 if (!CanTalk) { CloseCapture(); Notice(summary+" Review the draft before speaking again."); return null; }
                             }
                         } else summary=await QuickStatus(words,null,token);

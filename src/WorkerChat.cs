@@ -1,4 +1,5 @@
 using System;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -18,6 +19,24 @@ namespace ArcaneDesktop
             internal Action Open, Close;
             internal Func<string> Draft;
             internal bool HasWork,Running;
+        }
+
+        // Only this live session's previous spoken question can accompany a
+        // correction. A cancelled worker's partial answer never becomes context.
+        internal static string PairedVoicePrompt(string next,string completed,string interrupted)
+        {
+            const RegexOptions match=RegexOptions.IgnoreCase|RegexOptions.CultureInvariant;
+            if (string.IsNullOrWhiteSpace(next) || next.Length>2000) return null;
+            if (Regex.IsMatch(next,@"^\s*(?:new (?:topic|question)|start over|forget (?:it|that)|ignore (?:that|my last question))\b",match))
+                return next;
+            if (!string.IsNullOrEmpty(interrupted)) {
+                if (!Regex.IsMatch(next,@"^\s*(?:(?:(?:no|wait|sorry)[,.\s]+)?I (?:meant|mean)|correction|actually|instead)\b",match))
+                    return next;
+                string prompt="Interrupted question for context only\n"+interrupted+
+                    "\nUse this correction instead\n"+next;
+                return prompt.Length<=2000 ? prompt : null;
+            }
+            return !string.IsNullOrEmpty(completed) && completed.Length+next.Length<=2000 ? completed+next : next;
         }
 
         WorkerChat LiveChat(AppPages ui,IPairedInbox inbox,string pair,string name,string model,bool vision,
@@ -352,7 +371,7 @@ namespace ArcaneDesktop
                     caption="Checking progress on this PC…";
                     RefreshChat();
                     string summary=CheckIn.Switch(text) ? "End paired chat to open a local project. Your worker stays selected." :
-                        Progress()+"  "+await QuickStatus(text,inbox,token);
+                        await QuickStatus(text,inbox,token,Progress);
                     token.ThrowIfCancellationRequested();
                     caption=summary;
                     RefreshChat();
@@ -373,7 +392,7 @@ namespace ArcaneDesktop
                 bool clean=echo.IsChecked==true;
                 string route=clean ? "Echo cancellation is on. " : "Echo cancellation is off. Use headphones. ";
                 if (host!=null && !sessionRegistered) route+="Lock detection is unavailable. Stop voice chat before locking Windows. ";
-                if (MessageBox.Show(ui.Dialog,"Start voice chat with "+name+"?\n\n"+route+"Pausing sends your words and up to one completed voice exchange from this session to this worker. Audio stays on this PC. Speak to interrupt. Stop ends voice chat.",
+                if (MessageBox.Show(ui.Dialog,"Start voice chat with "+name+"?\n\n"+route+"Pausing sends your words and up to one previous exchange to this worker. A correction like “I meant…” can include your interrupted question. Say “New topic” to start fresh. Audio stays on this PC. Speak to interrupt. Stop ends voice chat.",
                     "Voice chat",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
                 using (var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ui.Closed)) {
                     session=lifetime;
@@ -388,20 +407,26 @@ namespace ArcaneDesktop
                         var warm=WarmVoice(LocalVoice,token);
                         string question=await Question(token);
                         await warm;
-                        string previous="";
+                        string prompt=PairedVoicePrompt(question,null,null);
                         while (Here() && !closed && !token.IsCancellationRequested) {
-                            if (question.Length>2000) { note="Question too long. Try a shorter phrase."; break; }
-                            if (previous.Length+question.Length>2000) previous="";
+                            if (prompt==null) {
+                                input.Text=question;
+                                input.CaretIndex=question.Length;
+                                note="Too long for one voice turn. Review your draft before sending.";
+                                break;
+                            }
                             caption="";
-                            var answer=SendTurn(question,previous+question,null,true,play=>next=Question(token,play));
+                            var answer=SendTurn(question,prompt,null,true,play=>next=Question(token,play));
                             if (next==null) { await answer; break; }
                             bool replace=await ReplyPlayback.Replace(next,answer,token,()=>running?.Cancel());
                             bool ok=await answer;
                             if (!ok && !replace) break;
                             token.ThrowIfCancellationRequested();
+                            string follow=await next;
+                            token.ThrowIfCancellationRequested();
+                            prompt=PairedVoicePrompt(follow,ok ? context : null,replace && !ok ? question : null);
                             if (replace) input.Clear();
-                            previous=ok ? context : "";
-                            question=await next;
+                            question=follow;
                             next=null;
                         }
                     } catch (Exception ex) { if (!token.IsCancellationRequested) note=ex.Message; }

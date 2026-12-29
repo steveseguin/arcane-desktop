@@ -14,6 +14,28 @@ namespace ArcaneDesktop
     {
         Window checkWindow;
         Action<string> changeCheck;
+        internal async Task<(bool opened,string summary)> SwitchProjectByVoice(string words,CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            var origin=workspace;
+            bool Allowed() => !closing && !Busy && !Guiding && pending.Count==0 && server==null &&
+                workspace==origin && CanTalk;
+            const string waiting="Your current work is still open. Switch projects in Check in when you’re ready.";
+            if (!Allowed() || !CheckIn.Switch(words)) return (false,waiting);
+            bool back=CheckIn.Previous(words);
+            var previous=origin==null ? null : previousProject;
+            var snapshot=await Task.Run(()=>CheckIn.Read(projectStore,token),token);
+            token.ThrowIfCancellationRequested();
+            if (!Allowed()) return (false,waiting);
+            var picked=back ? snapshot.Projects.FirstOrDefault(p=>p.Id==previous) : snapshot.Find(words);
+            if (picked==null || (!back && snapshot.Missing))
+                return (false,back ? "The previous project isn’t available. Try list projects." :
+                    "I couldn’t match a unique project. Try list projects.");
+            OpenWorkspace(picked.Id,picked.Name);
+            return workspace?.Id==picked.Id ? (true,"Opened "+workspace.Name+".") :
+                (false,"Couldn’t switch. Check your draft and project name.");
+        }
+
         internal void OpenCheckIn(string query="",Window owner=null,IPairedInbox inbox=null,Func<string> live=null,
             Action quiet=null,Func<VoiceInput> pairedMic=null)
         {
@@ -35,6 +57,9 @@ namespace ArcaneDesktop
             activity.Name="CheckActivity";
             var needs=AppAction(views,"Needs you");
             needs.Name="CheckNeeds";
+            var computers=AppAction(views,"Computers");
+            computers.Name="CheckComputers";
+            computers.ToolTip="See paired computers and open task counts in this PC’s mailbox";
             var refresh=AppAction(views,"Refresh");
             refresh.Name="CheckRefresh";
             refresh.ToolTip="Read projects and the local mailbox without contacting another computer";
@@ -47,7 +72,7 @@ namespace ArcaneDesktop
             output.MaxHeight=156;
             AutomationProperties.SetName(output,"Latest progress");
             page.Children.Add(output);
-            AppHint(page,"Type /btw and a project name, or select a project and draft a task. This stays out of chat.");
+            AppHint(page,"Try /btw Orchard or /btw Orchard on Studio. Select a project to draft a task. Checks stay out of chat.");
             var box=ProjectField(page,"Question or task",query,36,2000);
             box.Name="CheckQuestion";
             var controls=ProjectActions(page);
@@ -57,6 +82,9 @@ namespace ArcaneDesktop
             voice.Name="CheckVoice";
             var read=AppAction(controls,"Read");
             read.Name="CheckRead";
+            var resume=AppAction(controls,"Return to draft");
+            resume.Name="CheckReturn";
+            resume.Visibility=Visibility.Collapsed;
             var info=AppHint(page,"");
             info.Name="CheckInfo";
             info.MinHeight=38;
@@ -67,31 +95,37 @@ namespace ArcaneDesktop
             AppAction(footer,"Close",dialog.Close);
             open.IsEnabled=delegateTask.IsEnabled=voice.IsEnabled=read.IsEnabled=ask.IsEnabled=false;
             var check=new CheckIn {Problem="Checking paired work…"};
-            string filter=query,error="";
+            string filter=query,error="",aside=null;
             int generation=0;
             bool reading=false,mailing=false,selecting=false,verifying=false;
             CancellationTokenSource sound=null;
             CheckIn.Project Selected() => picker.SelectedItem as CheckIn.Project;
             bool CanSwitch() => owner==null && !closing && !Busy && !Editing && pending.Count==0 && voiceStop==null;
+            bool Draft() => owner==null && !string.IsNullOrWhiteSpace(box.Text) &&
+                !CheckIn.Aside(box.Text) && !CheckIn.End(box.Text) && !CheckIn.Quiet(box.Text) &&
+                !check.Matches(box.Text).Any();
+            string Focus() => aside==null && filter.Length==0 ? Selected()?.Id : null;
             void Render() {
                 if (token.IsCancellationRequested) return;
                 var project=Selected();
                 status.Text=error.Length>0 ? error : (live==null ? "" : live()+"  ")+HereStatus();
                 // Resolve typed names again. A manual selection or draft follows its ID.
-                string answer=check.Answer(filter,null,focus:filter.Length==0 ? project?.Id : null);
+                string view=aside ?? filter;
+                string answer=check.Answer(view,null,focus:Focus());
                 if (answer!=output.Text) output.Text=answer;
                 bool idle=sound==null && !verifying;
-                activity.IsEnabled=needs.IsEnabled=idle;
-                bool requests=CheckIn.Needs(filter);
+                activity.IsEnabled=needs.IsEnabled=computers.IsEnabled=idle;
+                bool requests=CheckIn.Needs(view);
                 needs.Foreground=Brush(requests ? "Violet" : "Ink");
-                activity.Foreground=Brush(project==null && !requests && CheckIn.Topic(filter)=="" &&
-                    !CheckIn.ListProjects(filter) ? "Violet" : "Ink");
+                computers.Foreground=Brush(CheckIn.ListComputers(view) ? "Violet" : "Ink");
+                activity.Foreground=Brush((project==null || aside!=null) && view.Length==0 ? "Violet" : "Ink");
                 needs.Content=check.Problem==null ? "Needs you ("+check.NeedCount+")" : "Needs you";
                 refresh.IsEnabled=idle && !reading;
-                picker.IsEnabled=box.IsEnabled=ask.IsEnabled=idle;
-                open.IsEnabled=idle && project!=null && CanSwitch();
-                delegateTask.IsEnabled=open.IsEnabled && !string.IsNullOrWhiteSpace(box.Text) &&
-                    !CheckIn.Aside(box.Text) && !check.Matches(box.Text).Any();
+                resume.Visibility=aside==null ? Visibility.Collapsed : Visibility.Visible;
+                resume.IsEnabled=idle;
+                picker.IsEnabled=box.IsEnabled=ask.IsEnabled=idle && aside==null;
+                open.IsEnabled=idle && aside==null && project!=null && CanSwitch();
+                delegateTask.IsEnabled=open.IsEnabled && Draft();
                 open.Visibility=delegateTask.Visibility=owner==null ? Visibility.Visible : Visibility.Collapsed;
                 var mic=pairedMic?.Invoke() ?? voiceInput;
                 if ((voiceStop!=null || mic!=null) && idle) {
@@ -103,7 +137,7 @@ namespace ArcaneDesktop
                     info.Text="Checking the selected project…";
                 } else if (idle) {
                     read.IsEnabled=true;
-                    info.Text=(!CanSwitch() && project!=null && owner==null ?
+                    info.Text=(aside!=null ? "Your task draft is unchanged. " : !CanSwitch() && project!=null && owner==null ?
                         (Busy ? "You can switch when the reply finishes. " : "Finish editing or reviewing media before switching. ") : "")+
                         (check.Checked==default(DateTime) ? "" : "Local mailbox checked "+check.Checked.ToString("T")+".");
                     voice.IsEnabled=RecognitionReady && Microphone.HasInput && voiceStop==null;
@@ -111,13 +145,26 @@ namespace ArcaneDesktop
                 }
             }
             void Select(string text) {
+                aside=null;
                 filter=text;
                 selecting=true;
                 picker.SelectedItem=(object)check.Find(text) ?? picker.Items[0];
                 selecting=false;
                 Render();
             }
-            changeCheck=text=>{ box.Text=text; Select(text); box.Focus(); box.SelectAll(); };
+            // An external /btw or a spoken progress question must not replace
+            // a task draft or silently change its intended project.
+            bool PreserveDraft(string text) {
+                if (aside==null && (Selected()==null || !Draft())) return false;
+                aside=text;
+                Render();
+                return true;
+            }
+            resume.Click+=(_,e)=>{ aside=null; Render(); box.Focus(); };
+            changeCheck=text=>{
+                if (PreserveDraft(text)) return;
+                box.Text=text; Select(text); box.Focus(); box.SelectAll();
+            };
             picker.Items.Add("All projects and paired work");
             picker.SelectedIndex=0;
             picker.SelectionChanged+=(_,e)=>{
@@ -184,12 +231,13 @@ namespace ArcaneDesktop
             Task RefreshStatus() => Task.WhenAll(RefreshProjects(),RefreshMail());
             async Task Ask(string text) {
                 error="";
-                Select(text);
+                if (!PreserveDraft(text)) Select(text);
                 await RefreshStatus();
             }
             ask.Click+=async (_,e)=>await Ask(box.Text);
             activity.Click+=async (_,e)=>await Ask("");
             needs.Click+=async (_,e)=>await Ask("What needs my attention?");
+            computers.Click+=async (_,e)=>await Ask("List computers");
             refresh.Click+=async (_,e)=>{ error=""; await RefreshStatus(); };
             box.PreviewKeyDown+=async (_,e)=>{
                 if (e.Key!=Key.Enter) return;
@@ -213,7 +261,7 @@ namespace ArcaneDesktop
                         return;
                     }
                     if (!send) {
-                        OpenWorkspace(target.Id);
+                        OpenWorkspace(target.Id,target.Name);
                         if (workspace?.Id!=target.Id) { error="Couldn’t switch. Check unsaved changes."; return; }
                     }
                     dialog.Close();
@@ -249,14 +297,17 @@ namespace ArcaneDesktop
                             var text=await Microphone.Listen(ct,_=>{},false,transcript);
                             ct.ThrowIfCancellationRequested();
                             if (CheckIn.Quiet(text) || CheckIn.End(text)) return;
-                            box.Text=text;
-                            if (Selected()!=null && !CheckIn.Aside(text) && !check.Matches(text).Any() && owner==null) {
+                            if (aside==null && Selected()!=null && !CheckIn.Aside(text) && !check.Matches(text).Any() && owner==null) {
+                                var task=Draft() ? box.Text+" "+text : text;
+                                if (task.Length>box.MaxLength) { error="Too long. Your existing text is unchanged."; return; }
+                                box.Text=task;
                                 error="Task drafted. Review it before sending.";
                                 return;
                             }
-                            Select(text);
+                            if (!PreserveDraft(text)) { box.Text=text; Select(text); }
                         }
-                        var answer=check.Answer(filter,(live==null ? "" : live()+"  ")+HereStatus(),true,Selected()?.Id);
+                        var answer=check.Answer(aside ?? filter,(live==null || (aside==null && Selected()!=null) ? "" : live()+"  ")+HereStatus(),
+                            true,Focus(),workspace?.Id);
                         info.Text="Reading progress on this PC…";
                         await Task.Run(()=>SpeakNow(answer,LocalVoice,"",ct),ct);
                     } catch (Exception ex) { if (!ct.IsCancellationRequested) error=ex.Message; }

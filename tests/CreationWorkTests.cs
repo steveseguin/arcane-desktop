@@ -80,6 +80,22 @@ internal static partial class Smoke
 
     static async Task PairedWorkTests()
     {
+        const string first="Check the editor shortcut.";
+        const string prior="Unrelated completed exchange\n";
+        foreach (string correction in new[]{"No, I meant the keyboard shortcut.","Actually, show the diff.",
+            "Correction, only this test.","Instead, explain the failure."}) {
+            string prompt=ChatWindow.PairedVoicePrompt(correction,prior,first);
+            Check(prompt.Contains(first) && prompt.EndsWith(correction) && !prompt.Contains(prior),
+                "a spoken correction keeps only the interrupted question and corrected words");
+        }
+        Check(ChatWindow.PairedVoicePrompt("What time is it?",prior,first)=="What time is it?" &&
+            ChatWindow.PairedVoicePrompt("New topic, explain recursion.",prior,null)=="New topic, explain recursion." &&
+            ChatWindow.PairedVoicePrompt("What about tomorrow?",prior,null)==prior+"What about tomorrow?",
+            "independent replacements and fresh topics leave stale context behind, ordinary follow-ups keep a complete exchange");
+        Check(ChatWindow.PairedVoicePrompt("I meant the UI.",null,new string('a',1999))==null &&
+            ChatWindow.PairedVoicePrompt(new string('a',2001),null,null)==null &&
+            ChatWindow.PairedVoicePrompt(new string('b',2000),prior,null)?.Length==2000,
+            "oversize corrections wait for review and a complete 2,000-character question fits by itself");
         await VoicePanelChecks();
         await CheckInPickerTests();
         var root=Directory.CreateDirectory(Path.GetFullPath("build/work-"+Guid.NewGuid().ToString("N"))).FullName;

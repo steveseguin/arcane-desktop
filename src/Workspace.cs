@@ -13,6 +13,9 @@ namespace ArcaneDesktop
     {
         ProjectStore projectStore;
         NamedProject workspace;
+        // Session-only. A replacement with the same display name cannot
+        // receive a return to the previous project.
+        string previousProject;
         readonly DispatcherTimer draftSave=new DispatcherTimer {Interval=TimeSpan.FromSeconds(1.5)};
         bool projectDirty;
         internal NamedProject ActiveProject => workspace;
@@ -84,18 +87,21 @@ namespace ArcaneDesktop
             return item.Id;
         }
 
-        internal void OpenWorkspace(string id)
+        internal void OpenWorkspace(string id,string expectedName=null)
         {
             if (Busy) return;
             if (workspace?.Id==id) { ShowLibrary(false); return; }
             if (projectDirty && !SaveWorkspace()) return;
-            ActivateWorkspace(projectStore.Load(id));
+            var target=projectStore.Load(id);
+            if (expectedName!=null && target.Name!=expectedName) return;
+            ActivateWorkspace(target);
         }
 
         void ActivateWorkspace(NamedProject item)
         {
             if (workspace==null) ParkDraft();
             StopQuestions();
+            previousProject=workspace?.Id;
             workspace=item;
             var chat=item.Restore();
             drafts[chat]=new ChatDraft {Text=item.Draft,Start=item.Draft.Length,Format=item.Format,

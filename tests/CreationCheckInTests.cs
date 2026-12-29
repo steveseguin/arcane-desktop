@@ -46,8 +46,125 @@ internal static partial class Smoke
         }
     }
 
+    static void ComputerCheckIns()
+    {
+        var progress=new CheckIn {
+            Projects=new[] {
+                new CheckIn.Project { Id="orchard",Name="Orchard",Last="local private note" },
+                new CheckIn.Project { Id="south",Name="Orchard South" }
+            },
+            Checked=DateTime.Now,
+            Remote=Json.Read(Json.Write(new {
+                connected=true,
+                pairs=new object[] {
+                    new {id="a",peer="desk",label="Studio",online=true},
+                    new {id="b",peer="tablet",label="Travelling",online=false},
+                    new {id="c",peer="east",label="Office",online=true},
+                    new {id="d",peer="west",label="Office",online=false},
+                    new {id="e",peer="stranger",label="Unverified",phase="invite",online=true}
+                },
+                jobs=new object[] {
+                    new {pair="a",peer="desk",localProject="orchard",status="running",prompt="secret task",result="private result"},
+                    new {pair="a",peer="desk",localProject="orchard",status="failed",ended=true},
+                    new {pair="a",peer="desk",localProject="south",status="finished",ended=true},
+                    new {pair="b",peer="tablet",incoming=true,status="review"},
+                    new {pair="b",peer="tablet",localProject="orchard",status="accepted"},
+                    new {pair="c",peer="east",status="failed",ended=true},
+                    new {pair="old",peer="desk",status="stopped",ended=true}
+                }
+            }))
+        };
+        string Read(string q) => progress.Answer(q,"Local foreground",true);
+        string machines=progress.Answer("List computers",null);
+        Check(CheckIn.ListComputers("Please list peered computers.") && !CheckIn.Aside("Do not list peered computers.") &&
+            !CheckIn.Aside("List paired computers in the mockup"),"peered is recognized only as a complete computer list request");
+        Check(CheckIn.Aside("List paired computers.") && machines.Contains("Studio (desk)") && machines.Contains("1 open") &&
+            machines.Contains("Travelling (tablet)") && machines.Contains("offline, last known") && !machines.Contains("Unverified"),
+            "computer summaries include only verified peers and distinguish open jobs from completed ones");
+        foreach (string q in new[]{"/btw Orchard on Studio","By the way, status on Orchard on desk?",
+            "What is the progress on Orchard on Studio?","Any updates on Orchard on Studio?"}) {
+            string answer=Read(q);
+            Check(CheckIn.Aside(q) && answer.Contains("Studio") && answer.Contains("In progress") &&
+                answer.Contains("Local mailbox checked") && !answer.Contains("Finished") && !answer.Contains("Accepted") &&
+                !answer.Contains("Stopped") && !answer.Contains("private") && !answer.Contains("secret") &&
+                !answer.Contains("foreground") && progress.Find(q)==null,"project and computer filtered by exact IDs for "+q);
+        }
+        string active=Read("What’s running on Studio?");
+        Check(CheckIn.Aside("What's running on Studio?") && active.Contains("In progress") && !active.Contains("Finished") &&
+            !active.Contains("Failed") && !active.Contains("Travelling") && !active.Contains("Stopped") && Read("Status on computer Studio").Contains("Finished"),
+            "active view excludes finished jobs and retired pairings with the same peer name");
+        const string question="By the way, what’s blocked on Orchard on Studio?";
+        string blocked=Read(question);
+        Check(CheckIn.Aside(question) && blocked.Contains("Failed") && !blocked.Contains("In progress") &&
+            !blocked.Contains("Accepted") && !blocked.Contains("Travelling") && !blocked.Contains("Finished") &&
+            Read("What is blocked on computer Travelling?").Contains("Needs your review") &&
+            Read("What’s blocked on Orchard South on Studio?").Contains("No waiting"),
+            "blocked questions separate failed, waiting and offline work from current and completed work");
+        Check(progress.Answer("/btw Orchard","Now answering.",true,activeProject:"orchard").Contains("Now answering.") &&
+            !progress.Answer("/btw Orchard","Now answering.",true,activeProject:"south").Contains("Now answering.") &&
+            !progress.Answer("/btw Orchard on Studio","Now answering.",true,activeProject:"orchard").Contains("Now answering."),
+            "only the active local project inherits foreground progress in a spoken summary");
+        string needs=Read("What needs my attention on Travelling?");
+        Check(CheckIn.Needs("What needs my attention on Travelling?") && needs.Contains("Needs your review") &&
+            needs.Contains("offline, last known") && !needs.Contains("Accepted") && !needs.Contains("Studio"),
+            "computer-scoped incoming view reports offline status without including outgoing work");
+        Check(Read("Status on computer Office").Contains("Several computers") && Read("Status on computer east").Contains("Failed") &&
+            Read("/btw Orchard on Stu").Contains("No paired computer") && Read("/btw Orch on Studio").Contains("No project") &&
+            Read("What's running on Unverified").Contains("No paired computer") && !CheckIn.Aside("Computer science is fun.") &&
+            !CheckIn.Aside("Explain what's running on Studio") && !CheckIn.Aside("Work on the build now"),
+            "ambiguous computers, near names and ordinary speech never choose an unrelated machine");
+        progress.Problem="Testing offline";
+        Check(Read("Status on computer Studio")==progress.Problem && Read("List computers")==progress.Problem,
+            "unavailable mailbox never reports previous computer activity as fresh");
+    }
+
+    static async Task SwitchBackByVoice()
+    {
+        string root=Directory.CreateDirectory(Path.GetFullPath("build/return-"+Guid.NewGuid().ToString("N"))).FullName;
+        var prefs=new Preferences(Path.Combine(root,"prefs.txt"),@"Software\ArcaneNoInstallTest");
+        var chat=new ChatWindow(prefs);
+        var store=new ProjectStore(prefs);
+        var none=CancellationToken.None;
+        try {
+            string home=chat.CreateWorkspace("First");
+            chat.Prompt.Text="Draft at home";
+            string second=chat.CreateWorkspace("Second");
+            var other=new NamedProject {Name="First"};
+            store.Save(other);
+            Check(!(await chat.SwitchProjectByVoice("Switch to First.",none)).opened && chat.ActiveProject.Id==second,
+                "voice switch cannot choose between two identically named projects");
+            using (var job=new CancellationTokenSource()) {
+                chat.SetCheckBusy(job);
+                Check(!(await chat.SwitchProjectByVoice("Return to my previous project.",none)).opened &&
+                    !job.IsCancellationRequested && chat.ActiveProject.Id==second,"a spoken return cannot cancel or replace a busy project");
+                chat.SetCheckBusy(null);
+            }
+            Check(CheckIn.Aside("Return to the previous project.") && CheckIn.Switch("Go back to my previous project.") &&
+                !CheckIn.Switch("Return to the previous project and send it.") &&
+                (await chat.SwitchProjectByVoice("Switch back to the previous project.",none)).opened &&
+                chat.ActiveProject.Id==home && chat.Prompt.Text=="Draft at home" && chat.History.Count==0,
+                "voice return restores the previous ID and unsent draft despite a duplicate project name");
+            Check(!(await chat.SwitchProjectByVoice("Switch to second",none)).opened && chat.Prompt.Text=="Draft at home",
+                "a restored draft blocks further hands-free switching");
+            chat.Prompt.Clear();
+            store.Delete(store.Load(second));
+            store.Save(new NamedProject {Name="Second"});
+            Check(!(await chat.SwitchProjectByVoice("Return to previous project",none)).opened && chat.ActiveProject.Id==home,
+                "a replacement with the previous project's name cannot inherit a spoken return");
+            var result=await chat.SwitchProjectByVoice("Switch to Second.",none);
+            Check(result.opened && chat.ActiveProject.Id!=second && chat.ActiveProject.Name=="Second",
+                "a fresh explicit switch can open the new project by exact name");
+        } finally {
+            chat.SetCheckBusy(null);
+            chat.Window.Close();
+            Directory.Delete(root,true);
+        }
+    }
+
     static async Task CheckInPickerTests()
     {
+        ComputerCheckIns();
+        await SwitchBackByVoice();
         var root=Directory.CreateDirectory(Path.GetFullPath("build/check-"+Guid.NewGuid().ToString("N"))).FullName;
         var prefs=new Preferences(Path.Combine(root,"prefs.txt"),@"Software\ArcaneNoInstallTest");
         var store=new ProjectStore(prefs);
@@ -137,6 +254,18 @@ internal static partial class Smoke
             await Until(()=>Picked()?.Id==cedar.Id && open.IsEnabled,"manual refresh rechecks the original typed query");
             box.Text="Review this change";
             Check(review.IsEnabled,"a separate task draft can be reviewed with a selected project");
+            chat.OpenCheckIn("/btw Home");
+            var resume=Find<Button>("CheckReturn");
+            Check(Picked()?.Id==cedar.Id && answer.Text.Contains("Home") && resume.Visibility==Visibility.Visible &&
+                !review.IsEnabled && !open.IsEnabled && !picker.IsEnabled && !box.IsEnabled &&
+                box.Text=="Review this change" && inbox.Sends==0,
+                "an external side question cannot overwrite or retarget a pending task draft");
+            Click("CheckComputers");
+            Check(box.Text=="Review this change" && !review.IsEnabled && Picked()?.Id==cedar.Id &&
+                answer.Text.Contains("studio"),"the computers view keeps the current review attached to its original project");
+            Click("CheckReturn");
+            Check(Picked()?.Id==cedar.Id && review.IsEnabled && box.IsEnabled && box.Text=="Review this change" &&
+                answer.Text.Contains("Cedar"),"returning to the draft restores the same task without sending it");
             store.Delete(cedar);
             var replacement=new NamedProject {Name="Cedar"};
             store.Save(replacement);
@@ -166,6 +295,15 @@ internal static partial class Smoke
                     "checking another project while busy cannot switch or cancel the current turn");
                 slow.Release.SetResult(true);
                 await Until(()=>answer.Text.Contains("To Studio"),"a project named Customer needs keeps its outgoing job");
+                Click("CheckComputers");
+                Check(answer.Text.Contains("Studio") && answer.Text.Contains("editor") && !open.IsEnabled &&
+                    !job.IsCancellationRequested && box.Text=="/btw Customer needs",
+                    "computer check leaves the query, active task and project alone");
+                box.Text="/btw Customer needs on Studio";
+                Check(answer.Text.Contains("In progress") && !answer.Text.Contains("editor") && !open.IsEnabled &&
+                    Picked()==null && !job.IsCancellationRequested,
+                    "a scoped mailbox query never preselects a project action");
+                box.Text="/btw Customer needs";
                 Click("CheckNeeds");
                 Check(answer.Text.Contains("From editor") && answer.Text.Contains("offline, last known") &&
                     !answer.Text.Contains("To Studio") && !answer.Text.Contains("Finished") &&
