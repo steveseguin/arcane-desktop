@@ -17,7 +17,7 @@ These are small local replay tests from December 28, 2026. The PC used Windows x
 - All three matched the six English phrases after normalizing punctuation and case. These clips include a one-word interruption. They do not estimate word error rates for real conversations. Model sample recordings in other languages showed errors, including incorrect words in mixed Chinese and English speech and language confusion in Japanese.
 - The last two columns use a separate paced replay of the Toronto, fox and solar panel questions in both model orders. They show medians across six turns per recognizer. The timer starts at the end of the last voiced 40 ms frame and includes the silence required to end the turn. The harness fed the final transcript through the Arcane worker protocol with Qwen2.5 0.5B Instruct Q8_0, greedy decoding, 32K context, FP16 KV and Piper LJ Speech. It measured the first PCM block of the opening phrase. Total times ranged from 618 to 1,249 ms. These measurements exclude physical microphone and speaker delays, UI scheduling and model loading. Larger chat models can take much longer.
 - The 160 ms Nemotron 3.5 export used about half the processing time of the 80 ms export (254 vs 482 ms per second) and retained the six English transcripts. X-ASR uses two threads to leave room for other work. Both Nemotron packs use four.
-- Headset mode requests interruption after 160 ms of continuous above-threshold input. A synthetic interruption reached the detector callback in 160–172 ms. Actual sound cutoff depends on Windows and the output device. No physical microphone, headset or echo cancellation was tested.
+- Headset mode requests interruption after 160 ms of continuous above-threshold input. A synthetic interruption reached the detector callback in 160–172 ms. Actual sound cutoff depends on Windows and the output device. Those headset timing tests used simulated microphone input with echo cancellation off.
 
 ## Testing and implementation
 
@@ -25,4 +25,33 @@ The optional `--streaming-asr` test in [StreamingAsr.cs](../tests/StreamingAsr.c
 
 One length-prefixed pipe session owns the worker for a whole turn. A one-byte `B` starts fresh decoder state, even-length frames contain 16 kHz mono PCM16 little-endian samples, and a one-byte `F` flushes the final result. An empty request loads the model. Each response ends with a zero-length frame. Capture queues up to five seconds of frames during startup. If decoding falls behind, the turn fails without submitting a partial transcript.
 
-This is a speech-to-text, chat and speech synthesis pipeline. It does not preserve voice intonation across the chat model. Stopping generation can require a model reload. Use headphones when interrupting replies.
+This is a speech-to-text, chat and speech synthesis pipeline. It does not preserve voice intonation across the chat model. Stopping generation can require a model reload. For use with speakers, enable echo cancellation before you start.
+
+## Speaker echo cancellation
+
+Choose **Voice → Test speakers and mic** at normal volume. Stay quiet. The test plays a short phrase and reports the microphone level reduction and any interruption. Run it again after changing devices, speaker volume or placement. A quiet or muted microphone cannot confirm whether cancellation works. The test uses no transcription or chat. Audio stays in memory.
+
+For local speech, enable **Speak to interrupt** and leave **Echo cancellation for speakers** checked. In paired Live chat, check **Echo cancellation** before **Voice chat**. Turning this off restores the original microphone path for headphones. If a requested processor fails to load, the session stops. Dictation, file imports and ordinary turn-taking keep their existing behavior.
+
+### Processing
+
+Desktop uses the [WebRTC audio processing module](https://webrtc.googlesource.com/src/+/refs/heads/main/api/audio/audio_processing.h) on Windows x64. [The native adapter](duplex.cpp) enables AEC3, high-pass filtering, noise suppression, adaptive digital gain with an 18 dB ceiling and voice detection. It does not adjust the Windows device volume.
+
+- [Speaker](../src/Speaker.cs) supplies only PCM submitted to Arcane's output device. Resetting playback discards the unplayed reference. Other applications and voices in the same room are outside this reference.
+- [DuplexAudio](../src/DuplexAudio.cs) converts the render queue to mono 16 kHz, aligns it to capture time and runs the processor in 10 ms blocks. A residual check compares voice candidates with up to 400 ms of recent playback. During an interruption the streaming recognizer can use up to 800 ms of cleaned audio preceding detection. The processor stays alive for the conversation, including spoken progress checks.
+- [Microphone](../src/Microphone.cs) normally requires three voice-positive buffers out of the last four. After 350 ms of active playback, two consecutive 40 ms speech buffers can suffice when one is loud. Cancelling playback and replacing a live request are separate decisions.
+- The [build helper](../tools/duplex.ps1) checks the pinned [WebRTC x64 archive](https://github.com/crow-misia/libwebrtc-bin/releases/tag/153.8010.1.0) and builds the DLL with MSVC. At first use, Desktop extracts the embedded processor and its redistribution notices under `%LOCALAPPDATA%\Arcane Desktop\Speech\WebRTC\<digest>`. No runtime SDK download is needed.
+
+### Reproduce the tests
+
+Build with `.\build.ps1 -Test`. These optional replays need an installed US English Windows voice. They do not open microphone or speaker devices.
+
+| Command | Scope |
+| --- | --- |
+| `build\Smoke.exe --echo` | Delayed and reflected playback, simultaneous speech, noise, gain, and interruption before a reply starts |
+| `build\Smoke.exe --echo-asr` | The same tests plus real recognition with installed live packs and Piper when available |
+| `build\Smoke.exe --echo-stress` | Generate 36 variations of one Piper phrase and mix two interruption phrases at six delays. Report counts without transcribing. |
+
+On the Core Ultra 7 265K on December 28, 2026, the fixed [synthetic room suite](../tests/Echo.cs) measured at least 32.7 dB of playback reduction after the first second, no false triggers in 32 echo-only cases and a maximum of 320 ms to detect speech in 64 overlap cases. Processing averaged about 0.16 ms per 40 ms buffer. Across 128 randomized pairs there were no missed or false triggers, and nine interruptions took more than 400 ms.
+
+Four additional Piper stress runs produced one false trigger in 864 echo-only replays. All 1,728 interruptions registered, with 18 taking more than 400 ms. These are detector decisions on synthetic audio. They do not measure audible cutoff, physical rooms, device clock drift or general recognition accuracy. In the final mixed replay all three recognizers understood “Stop talking”. Nemotron Speech captured “Wait, I have a different question” in full. X-ASR substituted “Great” for “Wait” and Nemotron 3.5 omitted that opening word. For sensitive work, use **Dictate** and review the transcript before sending.

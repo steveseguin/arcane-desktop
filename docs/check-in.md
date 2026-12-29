@@ -4,9 +4,9 @@ Windows source preview, December 28, 2026. These controls require a build contai
 
 ## Try a conversation
 
-1. In **Voice settings**, select a [live microphone model](services.md#live-microphone-models). Start with Nemotron Speech for English. Plug in headphones.
+1. In **Voice settings**, select a [live microphone model](services.md#live-microphone-models). Start with Nemotron Speech for English. In **Voice**, try **Test speakers and mic** at your normal listening volume.
 2. For local chat, open **Voice** and select **Speak to interrupt**. For a paired worker, choose **Apps → Agents → Paired work → Live chat**. Open the chat, clear unsent text or photos, choose **Voice chat** and confirm the destination.
-3. Ask a question. Talk over the answer when you want to change direction. The volume detector requests a mute after four loud 40 ms frames with a live pack. The recognizer then distinguishes a replacement question from a local control. There is no acoustic echo cancellation.
+3. Ask a question. Talk over the answer when you want to change direction. With speakers, keep **Echo cancellation** on. Arcane uses a local copy of its own playback to help distinguish your voice from the reply, including during spoken progress updates. The recognizer then distinguishes a replacement question from a local control. Use headphones if you turn this off or the option is missing.
 
 | Try saying | What happens |
 | --- | --- |

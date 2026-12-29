@@ -104,7 +104,7 @@ In the Windows source preview, **Check in** (Ctrl+Shift+B) shows local projects 
 
 **Camera** opens a local preview. Take a photo and review it. Choose **Retake**, **Add to message** to type a question, or **Ask by voice** to speak it. You can also **Save to Creations** in a local chat with no model loaded. The camera stops after capture. Only the selected still is attached. It stays in the draft if you cancel Voice before sending.
 
-**Voice** works with a local model or a connected chat server. Choose **… → Voice settings → Set up voice** to install the optional speech packs. Use **Dictate** to review your words first, or **Start listening** to send when you pause. With headphones, enable **Speak to interrupt** before listening to interrupt by voice, even while the model is thinking. **Skip to listening** also stops a reply. [Voice setup, privacy and stopping](docs/services.md#voice-chat).
+**Voice** works with a local model or a connected chat server. Choose **… → Voice settings → Set up voice** to install the optional speech packs. Use **Dictate** to review your words first, or **Start listening** to send when you pause. In a Windows build with speaker support, choose **Test speakers and mic** before starting. Enable **Speak to interrupt** and leave **Echo cancellation for speakers** on. You can talk over a reply even while the model is thinking. **Skip to listening** also stops a reply. [Voice setup, privacy and stopping](docs/services.md#voice-chat).
 
 **Local vision is experimental.** For a supported vision family, Desktop looks beside the model for an exact `mmproj-<model filename>` match, then accepts a unique match with a different quantization suffix. Verify the pairing in **Engine settings**, choose manually or clear the selection for this model. Overrides last for the session and reset on a model switch. In Windows Desktop 0.13, the paperclip also accepts project documents. Image attachments in ordinary chats require a vision-capable model. Drop files on the composer, use the paperclip or paste a screenshot with Ctrl+V. PNG and JPEG work through Windows imaging. WebP needs a compatible Windows codec. Desktop stages packed RGB temporarily for the engine and removes the file after registration. The current pipe requires a temp path without spaces.
 
@@ -138,6 +138,8 @@ Desktop accepts up to 16 files per message and 32 MiB of media per conversation.
 ## Build
 
 Use 64-bit Windows PowerShell 5.1 and Visual Studio 2022 or Build Tools with the .NET desktop workload. The script finds Roslyn with `vswhere` and uses the system WPF assemblies. No NuGet restore or Intel SDK is needed to compile the app.
+
+For speaker echo cancellation, install the **Desktop development with C++** workload with Visual Studio 2022. The first build downloads the pinned [WebRTC Windows x64 SDK](https://github.com/crow-misia/libwebrtc-bin/releases/tag/153.8010.1.0) (132 MB), verifies SHA-256 and caches the archive in `build\echo`. Desktop embeds the audio processor and notices. Use `.\build.ps1 -NoEcho` to build offline without that archive. A build without the C++ tools also retains the headphone controls. [Audio details and checks](speech/README.md#speaker-echo-cancellation).
 
 ```powershell
 .\build.ps1
