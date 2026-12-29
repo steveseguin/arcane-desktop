@@ -14,7 +14,8 @@ namespace ArcaneDesktop
     {
         Window checkWindow;
         Action<string> changeCheck;
-        internal void OpenCheckIn(string query="",Window owner=null,IPairedInbox inbox=null,Func<string> live=null,Action quiet=null)
+        internal void OpenCheckIn(string query="",Window owner=null,IPairedInbox inbox=null,Func<string> live=null,
+            Action quiet=null,Func<VoiceInput> pairedMic=null)
         {
             if (checkWindow!=null) {
                 checkWindow.Activate();
@@ -55,7 +56,9 @@ namespace ArcaneDesktop
             var voice=AppAction(controls,"Ask by voice");
             voice.Name="CheckVoice";
             var read=AppAction(controls,"Read");
+            read.Name="CheckRead";
             var info=AppHint(page,"");
+            info.Name="CheckInfo";
             info.MinHeight=38;
             var open=AppAction(footer,"Open project");
             open.Name="CheckSwitch";
@@ -90,9 +93,10 @@ namespace ArcaneDesktop
                 delegateTask.IsEnabled=open.IsEnabled && !string.IsNullOrWhiteSpace(box.Text) &&
                     !CheckIn.Aside(box.Text) && !check.Matches(box.Text).Any();
                 open.Visibility=delegateTask.Visibility=owner==null ? Visibility.Visible : Visibility.Collapsed;
-                if (voiceStop!=null && idle) {
+                var mic=pairedMic?.Invoke() ?? voiceInput;
+                if ((voiceStop!=null || mic!=null) && idle) {
                     voice.IsEnabled=read.IsEnabled=false;
-                    info.Text=voiceInput?.Muted==true ? "The voice session is muted. Check progress here by typing." :
+                    info.Text=mic?.Muted==true ? "The voice session is muted. Check progress here by typing." :
                         "Voice is open. Type here or use the microphone in the voice window.";
                 } else if (verifying) {
                     voice.IsEnabled=read.IsEnabled=false;
@@ -221,7 +225,7 @@ namespace ArcaneDesktop
             delegateTask.Click+=async (_,e)=>await Target(true);
             async Task Audio(bool listen) {
                 if (sound!=null) { sound.Cancel(); return; }
-                if (voiceStop!=null) return;
+                if (voiceStop!=null || pairedMic?.Invoke()!=null) return;
                 using (var active=CancellationTokenSource.CreateLinkedTokenSource(token)) {
                     quiet?.Invoke();
                     playback?.Cancel();

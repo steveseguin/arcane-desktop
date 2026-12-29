@@ -110,6 +110,8 @@ internal static partial class Smoke
             Find<TextBox>("WorkChatInput").Text="Hello";
             Click("WorkChatSend");
             await Until(()=>inbox.Answering,"a live answer can run while another invitation is pending");
+            Check(Find<Button>("WorkMicrophone").Visibility==Visibility.Collapsed,
+                "a typed paired answer does not display microphone controls");
             Click("WorkCheckIn");
             await Until(()=>inbox.Observations==1,"paired progress checks use the separate read-only path");
             Check(!inbox.Answer.Task.IsCompleted && inbox.Sends==0 && inbox.Reads==1 && chat.History.Count==0,

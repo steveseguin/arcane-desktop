@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -76,9 +77,13 @@ namespace ArcaneDesktop
             destination.ToolTip=destination.Text;
             var source=Label("VoiceSource");
             string view=draft ? "Draft only" : selectedCamera!=null ? "Camera with each question" :
-                selectedView!=null ? "Window with each question" : pending.Count!=0 ? "Photo with first question" : "No screen sharing";
+                selectedView!=null ? "Window with each question" : pending.Count!=0 ?
+                    (pending.Count==1 ? "Photo with first question" : "Photos with first question") :
+                History.Any(t=>t.Files.Count!=0) ? "Media in chat" : "No screen sharing";
             source.Text=view+"  ·  "+(workspace==null ? "" : workspace.Name+"  ·  ")+"Speech recognition on this PC";
-            source.ToolTip=source.Text;
+            var sharing=draft ? null : selectedCamera?.Name ?? selectedView?.ToString();
+            source.ToolTip=string.IsNullOrWhiteSpace(sharing) ? source.Text :
+                source.Text+Environment.NewLine+new string(sharing.Where(c=>!char.IsControl(c)).Take(160).ToArray());
         }
 
         void VoiceLayout(bool active)

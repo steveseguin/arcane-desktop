@@ -36,6 +36,8 @@ namespace ArcaneDesktop
             check.Name="WorkCheckIn";
             var mute=AppAction(quick,"Mute reply");
             mute.Name="WorkMute";
+            var microphone=AppAction(quick,"Mute mic");
+            microphone.Name="WorkMicrophone";
             var footer=new StackPanel {Margin=new Thickness(24,2,24,16)};
             var photoBox=new StackPanel {Orientation=Orientation.Horizontal,Visibility=Visibility.Collapsed};
             var preview=new Image {Height=72,MaxWidth=120,Margin=new Thickness(0,0,8,0)};
@@ -98,6 +100,7 @@ namespace ArcaneDesktop
             CancellationTokenSource audio=null;
             CancellationTokenSource session=null;
             ReplyPlayback spoken=null;
+            VoiceInput voiceGate=null;
             DuplexAudio duplex=null;
             string caption="";
             int received=0;
@@ -109,10 +112,16 @@ namespace ArcaneDesktop
                 received==0 ? "Waiting for "+name+"." : name+" has returned "+received+" characters so far.";
             void CheckProgress(string text) {
                 if (!Here() || closed) return;
-                OpenCheckIn(text,ui.Dialog,inbox,Progress,Quiet);
+                OpenCheckIn(text,ui.Dialog,inbox,Progress,Quiet,()=>voiceGate);
             }
             check.Click+=(_,e)=>CheckProgress("");
             mute.Click+=(_,e)=>{ Quiet(); RefreshChat(); };
+            microphone.Click+=(_,e)=>{
+                if (voiceGate==null) return;
+                voiceGate.SetMuted(!voiceGate.Muted);
+                caption=voiceGate.Muted ? "" : "Resuming microphone…";
+                RefreshChat();
+            };
             string PromptText() => (include.IsChecked==true ? context : "")+input.Text;
             void RefreshChat() {
                 bool busy=running!=null,empty=string.IsNullOrWhiteSpace(input.Text);
@@ -126,9 +135,12 @@ namespace ArcaneDesktop
                 tools.IsEnabled=removePhoto.IsEnabled=include.IsEnabled=!chat.Running;
                 handsFree.IsEnabled=empty && photo==null && include.IsChecked!=true;
                 mute.Visibility=spoken!=null && !spoken.Token.IsCancellationRequested ? Visibility.Visible : Visibility.Collapsed;
-                check.IsEnabled=!engaged && audio==null;
+                microphone.Visibility=engaged ? Visibility.Visible : Visibility.Collapsed;
+                microphone.Content=voiceGate?.Muted==true ? "Resume mic" : "Mute mic";
+                check.IsEnabled=audio==null;
                 include.Visibility=context.Length==0 ? Visibility.Collapsed : Visibility.Visible;
                 status.Text=caption.Length!=0 ? caption : !busy && size>2000 ? "Shorten by "+(size-2000)+" characters or untick “Include last exchange”." : note;
+                if (voiceGate?.Muted==true) status.Text="Microphone muted. Resume to listen again.";
                 status.Visibility=status.Text.Length==0 ? Visibility.Collapsed : Visibility.Visible;
                 badge.Text=name+"  ·  "+(busy ? "Answering…" : empty ? "Return to chat" : "Draft");
                 AutomationProperties.SetName(resume,badge.Text);
@@ -281,8 +293,9 @@ namespace ArcaneDesktop
                 int misses=0;
                 string follow=null;
                 bool repeat=false;
-                while (true) {
-                    token.ThrowIfCancellationRequested();
+                async Task<string> Listen(CancellationToken capture)
+                {
+                    capture.ThrowIfCancellationRequested();
                     var waiting=reply!=null && !reply.Token.IsCancellationRequested;
                     caption=repeat ? "Please repeat. Nothing was sent. Listening · Pause to send to "+name+"." :
                         waiting ? "Mic on · Speak to interrupt or ask for progress." : "Listening · Pause to send to "+name+".";
@@ -290,23 +303,27 @@ namespace ArcaneDesktop
                     bool active=true;
                     void Show(string value) {
                         ui.Dialog.Dispatcher.BeginInvoke(new Action(()=>{
-                            if (active && Here() && !token.IsCancellationRequested) {
+                            if (active && Here() && !capture.IsCancellationRequested) {
                                 caption=value;
                                 RefreshChat();
                             }
                         }));
                     }
-                    var transcript=follow==null ? MicrophoneTranscript(services.EnglishVoice,token,Show,warm:true) : null;
-                    string text;
+                    var transcript=MicrophoneTranscript(services.EnglishVoice,capture,Show,warm:true);
                     try {
-                        text=follow ?? await Microphone.Listen(token,_=>{},false,transcript,waiting ? (Action)(()=>
+                        return await Microphone.Listen(capture,_=>{},false,transcript,waiting ? (Action)(()=>
                             ui.Dialog.Dispatcher.BeginInvoke(new Action(()=>{
-                                if (!active || token.IsCancellationRequested) return;
+                                if (!active || capture.IsCancellationRequested) return;
                                 reply.Mute();
                                 Show("Listening…");
                             }))) : null,null,reply?.Token ?? CancellationToken.None,duplex);
-                    } catch (NoWords ex) when (misses++<2) { repeat=ex.Overlap; continue; }
-                    finally { active=false; }
+                    } finally { active=false; }
+                }
+                while (true) {
+                    token.ThrowIfCancellationRequested();
+                    string text;
+                    try { text=follow ?? await voiceGate.Read(token,Listen); }
+                    catch (NoWords ex) when (misses++<2) { repeat=ex.Overlap; continue; }
                     repeat=false;
                     follow=null;
                     token.ThrowIfCancellationRequested();
@@ -326,7 +343,7 @@ namespace ArcaneDesktop
                     caption=summary;
                     RefreshChat();
                     try {
-                        follow=await ReadAside(summary,value=>{ caption=value; RefreshChat(); },token,duplex);
+                        follow=await ReadAside(summary,value=>{ caption=value; RefreshChat(); },token,duplex,voiceGate);
                     } catch (NoWords ex) when (misses++<2) { repeat=ex.Overlap; }
                 }
             }
@@ -345,6 +362,7 @@ namespace ArcaneDesktop
                     "Voice chat",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
                 using (var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ui.Closed)) {
                     session=lifetime;
+                    voiceGate=new VoiceInput();
                     var token=lifetime.Token;
                     Task<string> next=null;
                     try {
@@ -379,6 +397,7 @@ namespace ArcaneDesktop
                         duplex=null;
                         caption="";
                         session=null;
+                        voiceGate=null;
                         if (!closed && !ui.Closed.IsCancellationRequested) RefreshChat();
                     }
                 }

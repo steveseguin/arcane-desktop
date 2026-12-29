@@ -500,6 +500,10 @@ namespace ArcaneDesktop
                         },monitor,automatic,()=>player?.Finish());
                     } finally {player?.Dispose();}
                     if (offer && Guiding && !token.IsCancellationRequested) tip=new GuideChange();
+                    if (input?.Muted==true) {
+                        Label("VoiceTitle").Text="Listening paused";
+                        Label("VoiceHint").Text="Resume the microphone to ask another question.";
+                    }
                     if (next==null) await Task.Delay(160,token);
                     else if (!next.IsCompleted && !interrupted && !input.Muted) {
                         Label("VoiceWords").Text="";

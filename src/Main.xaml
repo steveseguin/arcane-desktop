@@ -456,7 +456,7 @@
             <DockPanel>
               <Image DockPanel.Dock="Left" Source="{StaticResource Mark}" Width="24" Height="24" Margin="0,0,10,0"/>
               <Button DockPanel.Dock="Right" x:Name="FloatVoice" Content="Float" Foreground="{StaticResource Violet}" Background="{StaticResource Pale}" Padding="10,5" Margin="8,0,0,0"/>
-              <Button DockPanel.Dock="Right" x:Name="VoiceProgress" Content="Check in" Padding="8,5" ToolTip="Check project activity without interrupting (Ctrl+Shift+B)"/>
+              <Button DockPanel.Dock="Right" x:Name="VoiceProgress" Content="Check in" Padding="8,5" Margin="8,0,0,0" ToolTip="Check project activity without interrupting (Ctrl+Shift+B)"/>
               <StackPanel VerticalAlignment="Center">
                 <TextBlock x:Name="VoiceDestination" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                 <TextBlock x:Name="VoiceSource" FontSize="12" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>

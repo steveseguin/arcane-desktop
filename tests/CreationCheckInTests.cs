@@ -180,6 +180,31 @@ internal static partial class Smoke
                 chat.SetCheckBusy(null);
                 await Until(()=>open.IsEnabled,"the selected project becomes available once generation is idle");
             }
+            dialog.Close();
+            var peerInput=new VoiceInput();
+            peerInput.SetMuted(true);
+            chat.Window.Opacity=0;
+            chat.Window.ShowInTaskbar=false;
+            chat.Window.Show();
+            chat.OpenCheckIn("/btw Customer needs",owner:chat.Window,inbox:inbox,pairedMic:()=>peerInput);
+            dialog=chat.TestCheckWindow;
+            dialog.Opacity=0;
+            var mic=Find<Button>("CheckVoice");
+            var read=Find<Button>("CheckRead");
+            var hint=Find<TextBlock>("CheckInfo");
+            await Until(()=>hint.Text.Contains("muted") && Find<Button>("CheckAsk").IsEnabled,
+                "a muted paired conversation still accepts typed progress checks");
+            Click("CheckAsk");
+            Check(!mic.IsEnabled && !read.IsEnabled && peerInput.Muted && inbox.Sends==0 &&
+                Find<Button>("CheckSwitch").Visibility==Visibility.Collapsed && chat.Prompt.Text=="Keep this draft",
+                "paired progress cannot start another audio stream, switch projects or send a draft");
+            peerInput.SetMuted(false);
+            Click("CheckActivity");
+            Check(!mic.IsEnabled && !read.IsEnabled && hint.Text.Contains("Voice is open"),
+                "resuming a paired microphone keeps the progress panel text-only");
+            peerInput=null;
+            Click("CheckActivity");
+            Check(read.IsEnabled,"the progress panel releases its audio controls after paired voice ends");
             Check(CheckIn.Quiet("Wait!") && CheckIn.Quiet("Hang on, please.") && CheckIn.Quiet("Pause.") &&
                 !CheckIn.Quiet("Wait for the test") && !CheckIn.Quiet("Pause the build"),
                 "short interruption commands do not consume instructions for a task");
