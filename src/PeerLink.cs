@@ -106,7 +106,7 @@ namespace ArcaneDesktop
                     "import(require('node:url').pathToFileURL(process.argv[1]).href)";
                 var start=new ProcessStartInfo {
                     FileName=pack.Node,WorkingDirectory=Path.GetDirectoryName(pack.Node),
-                    Arguments="-e "+AppConnection.Quote(launcher)+" "+AppConnection.Quote(pack.Cli)+
+                    Arguments="-e "+AppConnection.Quote(launcher)+" "+AppConnection.Quote(pack.AgentCli())+
                         " agent --id "+Id+" --name "+Id+" --state-dir "+AppConnection.Quote(Folder),
                     UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
                     RedirectStandardOutput=true,RedirectStandardError=true

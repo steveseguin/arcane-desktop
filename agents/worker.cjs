@@ -326,7 +326,11 @@ class Worker {
             this.lastLive = turn.pair;
             const signal = AbortSignal.any([turn.controller.signal, AbortSignal.timeout(120000)]);
             void (this.config.generate || generate)(this.config, prompt, signal, value => {
-                if (!turn.part) this.wire.wake?.();
+                // Publish one early phrase for speech without increasing the
+                // sustained packet rate. The receiver still gets full prefixes.
+                if (!turn.opening && /[.?!。！？]\s|\n|^[\s\S]{11,}[:,;]\s|^[\s\S]{38,}\s/u.test(value))
+                    turn.opening='ready';
+                if (!turn.part || turn.opening==='ready') this.wire.wake?.();
                 turn.part=value;
             },visual && frame.value.image).then(value => { turn.answer=value; }, () => { turn.failed=true; })
                 .finally(()=>this.wire.wake?.());
@@ -336,7 +340,8 @@ class Worker {
         if (now >= t.until || t.failed || t.answer) {
             send(t,t.answer && now<t.until ? 'done' : 'failed',t.answer);
             this.endLive();
-        } else if (t.part && t.part !== t.sent && (!t.sent || now-t.last>=240)) {
+        } else if (t.part && t.part !== t.sent && (!t.sent || t.opening==='ready' || now-t.last>=240)) {
+            if (t.opening==='ready') t.opening='sent';
             send(t,'part',t.sent=t.part);
             t.last=now;
         } else if (now-t.last>=1500) {

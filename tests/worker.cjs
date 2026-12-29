@@ -129,7 +129,36 @@ async function check(folder, server, requests) {
     assert.throws(() => new Journal(folder, 'other'), /different sidecar/);
 }
 
+async function openingPhrase() {
+    const frames=[], sent=[];
+    let push;
+    const live={
+        mailbox:{work:{pair:id=>id},mail:[]},
+        config:{model:'test',generate:async (_,q,signal,update)=>{
+            push=update;
+            await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
+        }},
+        wire:{send:(_,id,f)=>sent.push(f),read:()=>frames.splice(0)},
+        endLive:Worker.prototype.endLive
+    };
+    const tick=()=>Worker.prototype.liveStep.call(live,{pairs:[{id:'p',live:true,phase:'paired',model:'test',online:true}]});
+    frames.push({pair:'p',call:'one',type:'open'});
+    tick();
+    frames.push({pair:'p',call:'one',type:'ask',value:'Question',challenge:sent[0].challenge});
+    tick();
+    push('Yes'); tick();
+    push('Yes. The'); tick();
+    push('Yes. The test is'); tick();
+    assert.deepEqual(sent.filter(f=>f.type==='part').map(f=>f.value),['Yes','Yes. The']);
+    frames.push({pair:'p',call:'one',type:'cancel'});
+    tick();
+    push('Late audio.'); tick();
+    assert.equal(sent.length,3);
+    console.log('PASS first speakable phrase bypasses batching once and late output stays cancelled');
+}
+
 async function run() {
+    await openingPhrase();
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'arcane-owner-'));
     const requests = [];
     const server = http.createServer(async (req, res) => {

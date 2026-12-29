@@ -25,6 +25,37 @@ namespace ArcaneDesktop
         internal bool Ready => File.Exists(Node) && File.Exists(Adapter) && File.Exists(Cli) &&
             File.Exists(Path.Combine(root,@"node_modules\@roamhq\wrtc-win32-x64\wrtc.node"));
 
+        // The published 0.3.1 CLI waits for the next 500 ms heartbeat on each
+        // hop. Reproduce ninja-p2p 7a4c42d exactly alongside that version only.
+        // Remove this compatibility step when upgrading the pinned npm pack.
+        internal string AgentCli()
+        {
+            const string original="D1CE834404224434E8172489D15ED36C79A5D16A4734CC4EFCED636EFAC886E5";
+            const string upstream="73815AA137454F9709E7D0A9874F1C786461A5B3DC896DAE90F0589543E54788";
+            var path=Path.Combine(Path.GetDirectoryName(Cli),"cli-7a4c42d.js");
+            string Hash(byte[] bytes) {
+                using (var sha=SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","");
+            }
+            try {
+                var bytes=File.ReadAllBytes(Cli);
+                if (Hash(bytes)!=original) return Cli;
+                if (!File.Exists(path)) {
+                    var watch=Encoding.UTF8.GetString(SpeechPack.Resource("outbox.js")).Replace("\r\n","\n");
+                    var code=Encoding.UTF8.GetString(bytes)
+                        .Replace("realpathSync } from \"node:fs\"","realpathSync, watch } from \"node:fs\"")
+                        .Replace("    const heartbeatTimer =","    const stopWatching = watchOutbox(ensureAgentState(options.stateDir).outboxDir, flushOutbox);\n    const heartbeatTimer =")
+                        .Replace("        clearInterval(heartbeatTimer);","        clearInterval(heartbeatTimer);\n        stopWatching();")
+                        .Replace("export function flushAgentOutbox(",watch+"export function flushAgentOutbox(");
+                    var output=Encoding.UTF8.GetBytes(code);
+                    if (Hash(output)!=upstream) return Cli;
+                    using (var file=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                        file.Write(output,0,output.Length);
+                }
+                return Hash(File.ReadAllBytes(path))==upstream ? path : Cli;
+            } catch (IOException) { return Cli; }
+            catch (UnauthorizedAccessException) { return Cli; }
+        }
+
         internal static void Verify(byte[] bytes,string digest,bool runtime) {
             using (HashAlgorithm algorithm=runtime ? (HashAlgorithm)SHA256.Create() : SHA512.Create()) {
                 var hash=algorithm.ComputeHash(bytes);
