@@ -81,16 +81,44 @@ internal static partial class Smoke
                 await Task.Run(()=>pack.Run(Array.Empty<byte>(),_=>{},none));
                 Console.WriteLine(key+" load_ms="+load.ElapsedMilliseconds);
                 await ReplaySpeech(chat,key,"Wait, I have a different question.","question",true,false);
-                await ReplaySpeech(chat,key,"Stop.","stop",true,false);
+                await ReplaySpeech(chat,key,"Stop.","stop",true,false,CheckIn.Quiet);
+                await ReplaySpeech(chat,key,"Stop talking.","mute",true,false,CheckIn.Quiet);
+                await ReplaySpeech(chat,key,"How's it going?","progress",true,false,CheckIn.Aside);
+                await ReplaySpeech(chat,key,"What needs my attention?","requests",true,false,CheckIn.Aside);
+                await ReplaySpeech(chat,key,"List projects.","projects",true,false,text=>CheckIn.Aside(text) && CheckIn.ListProjects(text) &&
+                    CheckIn.Clean(text).EndsWith("projects",StringComparison.OrdinalIgnoreCase));
+                await ReplaySpeech(chat,key,"Switch to Orchard.","switch",true,false,
+                    text=>CheckIn.Switch(text) && CheckIn.Topic(text).Equals("Orchard",StringComparison.OrdinalIgnoreCase));
+                await ReplaySpeech(chat,key,"Stop listening.","end",true,false,CheckIn.End);
                 await ReplaySpeech(chat,key,"What time is it in Toronto?","toronto",false,false);
                 await ReplaySpeech(chat,key,"Tell me a story about a little red fox.","fox",false,false);
                 await ReplaySpeech(chat,key,"No, I meant next Friday morning.","friday",false,false);
                 await ReplaySpeech(chat,key,"Can you explain how solar panels work?","solar",false,reply);
+                // A cancelled task which never started owns no frames. Its
+                // cancellation must not close a previous clean idle pipe.
                 using (var stop=new CancellationTokenSource()) {
-                    var input=chat.MicrophoneTranscript(false,stop.Token,_=>{});
+                    stop.Cancel();
+                    var idle=chat.MicrophoneTranscript(false,stop.Token,_=>{});
+                    try {
+                        await idle.Listen(()=>{ throw new Exception("Cancelled capture started"); });
+                        throw new Exception("Pre-cancelled stream returned text");
+                    } catch (OperationCanceledException) { }
+                    Check(pack.Loaded,key+" pre-cancelled listener leaves idle model available");
+                }
+                // Wait for real partial text so cancellation cannot race the
+                // scheduled reader and accidentally retest the idle case.
+                using (var stop=new CancellationTokenSource())
+                using (var started=new ManualResetEventSlim()) {
+                    var samples=SpeechSamples("Tell me a story about a little red fox.");
+                    var input=chat.MicrophoneTranscript(false,stop.Token,text=>{ if (text.Length>0) started.Set(); });
                     try {
                         await input.Listen(()=>{
-                            input.Push(sound,true);
+                            var frame=new byte[size];
+                            for (int i=0;i+size<=samples.Length;i+=size) {
+                                Buffer.BlockCopy(samples,i,frame,0,size);
+                                input.Push(frame,true);
+                            }
+                            if (!started.Wait(5000)) throw new Exception("No partial transcript before cancellation");
                             stop.Cancel();
                             return true;
                         });
@@ -106,12 +134,8 @@ internal static partial class Smoke
         } finally { chat.Window.Close(); File.Delete(prefs.ServicePath); }
     }
 
-    // Replay the same 40 ms PCM buffers that waveIn supplies. Exercise the real
-    // worker, UI choice, decoder cache, turn detector and optional reply pipeline.
-    // No microphone or physical audio output is used.
-    static async Task ReplaySpeech(ChatWindow chat,string key,string phrase,string keyword,bool headset,bool reply)
+    static byte[] SpeechSamples(string phrase)
     {
-        byte[] samples;
         using (var synth=new SpeechSynthesizer())
         using (var pcm=new MemoryStream()) {
             synth.SelectVoiceByHints(VoiceGender.NotSet,VoiceAge.NotSet,0,
@@ -119,8 +143,16 @@ internal static partial class Smoke
             synth.SetOutputToAudioStream(pcm,new SpeechAudioFormatInfo(16000,AudioBitsPerSample.Sixteen,AudioChannel.Mono));
             synth.Speak(phrase);
             synth.SetOutputToNull();
-            samples=pcm.ToArray();
+            return pcm.ToArray();
         }
+    }
+
+    // Replay the same 40 ms PCM buffers that waveIn supplies. Exercise the real
+    // worker, UI choice, decoder cache, turn detector and optional reply pipeline.
+    // No microphone or physical audio output is used.
+    static async Task ReplaySpeech(ChatWindow chat,string key,string phrase,string keyword,bool headset,bool reply,Func<string,bool> control=null)
+    {
+        var samples=SpeechSamples(phrase);
         var none=CancellationToken.None;
         var clock=new Stopwatch();
         long partial=-1,start=-1,end=-1,cut=-1,endpoint=-1;
@@ -150,10 +182,14 @@ internal static partial class Smoke
         long finished=clock.ElapsedMilliseconds;
         Console.WriteLine(key+" partial_ms="+(partial<0 ? -1 : partial-start)+" cut_ms="+(cut<0 ? -1 : cut-start)+
             " last_voice_to_text_ms="+(finished-end)+" flush_ms="+(finished-endpoint)+" final="+final);
-        Check(final.IndexOf(keyword,StringComparison.OrdinalIgnoreCase)>=0 &&
-            (!headset || cut>=0) && (keyword=="stop" || partial>=0 && partial<end) &&
-            (keyword!="stop" || final.Trim(' ','.','!','?').ToLowerInvariant()=="stop"),
-            key+" final words and turn isolation for "+keyword);
+        if (control!=null) {
+            Check(cut>=0 && control(final),key+" spoken "+keyword+" stays a local command");
+        } else {
+            Check(final.IndexOf(keyword,StringComparison.OrdinalIgnoreCase)>=0 &&
+                (!headset || cut>=0) && partial>=0 && partial<end &&
+                !CheckIn.Aside(final) && !CheckIn.Quiet(final) && !CheckIn.End(final),
+                key+" final words and turn isolation for "+keyword);
+        }
         if (!reply) return;
         long audio=-1;
         ((Button)chat.Window.FindName("Talk")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

@@ -8,6 +8,11 @@ using System.Threading.Tasks;
 
 namespace ArcaneDesktop
 {
+    internal sealed class NoWords : IOException
+    {
+        internal NoWords() : base("I didn’t catch that. Try again closer to the microphone.") {}
+    }
+
     // Live packs stream each frame once. Legacy packs may reuse a complete
     // preview after a pause. Only final text can leave the microphone session.
     internal sealed class LiveTranscript
@@ -91,7 +96,7 @@ namespace ArcaneDesktop
             if (!heard.HasValue) return null; // Opted-in guide tip.
             if (!heard.Value) throw new IOException("Listening paused. Start again when you’re ready.");
             if (!Streaming) result=await Finish(FinalWave).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(result)) throw new IOException("I didn’t catch that. Try again closer to the microphone.");
+            if (string.IsNullOrWhiteSpace(result)) throw new NoWords();
             return result;
         }
 

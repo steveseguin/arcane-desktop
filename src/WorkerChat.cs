@@ -30,6 +30,12 @@ namespace ArcaneDesktop
             identity.Name="WorkIdentity";
             identity.MaxHeight=58;
             identity.ToolTip=identity.Text;
+            var quick=new WrapPanel();
+            header.Children.Add(quick);
+            var check=AppAction(quick,"Check in  /btw");
+            check.Name="WorkCheckIn";
+            var mute=AppAction(quick,"Mute reply");
+            mute.Name="WorkMute";
             var footer=new StackPanel {Margin=new Thickness(24,2,24,16)};
             var photoBox=new StackPanel {Orientation=Orientation.Horizontal,Visibility=Visibility.Collapsed};
             var preview=new Image {Height=72,MaxWidth=120,Margin=new Thickness(0,0,8,0)};
@@ -61,6 +67,9 @@ namespace ArcaneDesktop
             footer.Children.Add(tools);
             var dictate=AppAction(tools,"Dictate");
             dictate.Name="WorkDictate";
+            var handsFree=AppAction(tools,"Voice chat");
+            handsFree.Name="WorkVoice";
+            handsFree.ToolTip="Use headphones. Speak to send text to this worker and interrupt its reply.";
             var camera=AppAction(tools,"Camera");
             camera.Name="WorkCamera";
             camera.Visibility=vision ? Visibility.Visible : Visibility.Collapsed;
@@ -82,25 +91,42 @@ namespace ArcaneDesktop
             chat.Draft=()=>inFlight ?? input.Text;
             CancellationTokenSource running=null;
             CancellationTokenSource audio=null;
-            bool listening=false;
+            CancellationTokenSource session=null;
+            ReplyPlayback spoken=null;
+            string caption="";
+            int received=0;
             bool closed=false;
             bool Here() => ui.Body.Content==page;
+            void Quiet() { spoken?.Mute(); }
+            void StopAll() { session?.Cancel(); Quiet(); running?.Cancel(); audio?.Cancel(); }
+            string Progress() => running==null ? name+" has no live reply in progress." :
+                received==0 ? "Waiting for "+name+"." : name+" has returned "+received+" characters so far.";
+            void CheckProgress(string text) {
+                if (!Here() || closed) return;
+                OpenCheckIn(text,ui.Dialog,inbox,Progress,Quiet);
+            }
+            check.Click+=(_,e)=>CheckProgress("");
+            mute.Click+=(_,e)=>{ Quiet(); RefreshChat(); };
             string PromptText() => (include.IsChecked==true ? context : "")+input.Text;
             void RefreshChat() {
                 bool busy=running!=null,empty=string.IsNullOrWhiteSpace(input.Text);
                 int size=PromptText().Length;
-                chat.Running=busy || audio!=null;
+                bool engaged=session!=null;
+                chat.Running=busy || audio!=null || engaged;
                 chat.HasWork=chat.Running || !empty || photo!=null;
-                send.Content=busy || audio!=null ? "Stop" : photo==null ? "Send" : "Send photo";
-                send.IsEnabled=busy || audio!=null || (!empty && size<=2000);
-                input.IsReadOnly=busy || listening;
-                tools.IsEnabled=removePhoto.IsEnabled=include.IsEnabled=!busy && audio==null;
+                send.Content=chat.Running ? "Stop" : photo==null ? "Send" : "Send photo";
+                send.IsEnabled=chat.Running || (!empty && size<=2000);
+                input.IsReadOnly=chat.Running;
+                tools.IsEnabled=removePhoto.IsEnabled=include.IsEnabled=!chat.Running;
+                handsFree.IsEnabled=empty && photo==null && include.IsChecked!=true;
+                mute.Visibility=spoken!=null && !spoken.Token.IsCancellationRequested ? Visibility.Visible : Visibility.Collapsed;
+                check.IsEnabled=!engaged && audio==null;
                 include.Visibility=context.Length==0 ? Visibility.Collapsed : Visibility.Visible;
-                status.Text=!busy && size>2000 ? "Shorten by "+(size-2000)+" characters or untick “Include last exchange”." : note;
+                status.Text=caption.Length!=0 ? caption : !busy && size>2000 ? "Shorten by "+(size-2000)+" characters or untick “Include last exchange”." : note;
                 status.Visibility=status.Text.Length==0 ? Visibility.Collapsed : Visibility.Visible;
                 badge.Text=name+"  ·  "+(busy ? "Answering…" : empty ? "Return to chat" : "Draft");
                 AutomationProperties.SetName(resume,badge.Text);
-                if (Here()) ui.Interrupt=busy || audio!=null ? (Action)(()=>{ running?.Cancel(); audio?.Cancel(); }) : null;
+                if (Here()) ui.Interrupt=chat.Running ? (Action)StopAll : null;
             }
             void SetPhoto(byte[] bytes) {
                 photo=bytes;
@@ -119,50 +145,42 @@ namespace ArcaneDesktop
                 if (result!=null) SetPhoto(result);
             };
             removePhoto.Click+=(_,e)=>SetPhoto(null);
-            async Task LocalAudio(string answer=null) {
-                if (audio!=null || running!=null || !Here()) return;
-                listening=answer==null;
+            dictate.Click+=async (_,e)=>{
+                if (chat.Running || !Here()) return;
                 using (var cancel=CancellationTokenSource.CreateLinkedTokenSource(ui.Closed)) {
                     audio=cancel;
-                    note=listening ? "Listening locally… Pause to review your draft." : "Reading aloud on this PC…";
+                    note="Listening locally… Pause to review your draft.";
                     RefreshChat();
                     try {
-                        if (listening) {
-                            if (!RecognitionReady) { note="Choose an installed recognizer in Speech settings to dictate."; return; }
-                            if (!Microphone.HasInput) { note="Connect a microphone to dictate."; return; }
-                            var text=await PeerWords(cancel.Token);
-                            cancel.Token.ThrowIfCancellationRequested();
-                            if (string.IsNullOrWhiteSpace(text)) { note="I didn’t catch that. Try again."; return; }
-                            string next=input.Text+(input.Text.Length>0 ? " " : "")+text;
-                            if (next.Length>2000) { note="Too much speech for one question. Try a shorter phrase."; return; }
-                            input.Text=next;
-                            input.CaretIndex=next.Length;
-                            note="Review your words before sending.";
-                        } else {
-                            await Task.Run(()=>SpeakNow(answer,Speech.Auto,"",cancel.Token));
-                            note="";
-                        }
-                    } catch (Exception) {
-                        note=listening ? "Check your microphone and speech settings." : "Check the audio output on this PC.";
-                    } finally {
+                        if (!RecognitionReady) { note="Choose an installed recognizer in Speech settings to dictate."; return; }
+                        if (!Microphone.HasInput) { note="Connect a microphone to dictate."; return; }
+                        var text=await PeerWords(cancel.Token);
+                        cancel.Token.ThrowIfCancellationRequested();
+                        string next=input.Text+(input.Text.Length>0 ? " " : "")+text;
+                        if (next.Length>2000) { note="Too much speech for one question. Try a shorter phrase."; return; }
+                        input.Text=next;
+                        input.CaretIndex=next.Length;
+                        note="Review your words before sending.";
+                    } catch (Exception) { note="Check your microphone and speech settings."; }
+                    finally {
                         audio=null;
-                        listening=false;
                         if (cancel.IsCancellationRequested) note="";
                         if (!closed) RefreshChat();
                     }
                 }
-            }
-            dictate.Click+=async (_,e)=>await LocalAudio();
+            };
             chat.Close=()=>{
                 closed=true;
-                running?.Cancel();
-                audio?.Cancel();
+                ui.Dialog.StateChanged-=Minimized;
+                ui.Dialog.PreviewKeyDown-=Shortcut;
+                StopAll();
                 sessions.Children.Remove(resume);
                 remove();
             };
             chat.Open=()=>{
                 if (closed) return;
-                ui.Show("Live chat",page,()=>{ audio?.Cancel(); back(); },header);
+                ui.Show("Live chat",page,back,header);
+                ui.PageLeaving=()=>{ session?.Cancel(); audio?.Cancel(); Quiet(); };
                 ui.Dialog.SizeToContent=SizeToContent.Manual;
                 ui.Dialog.Height=ui.Dialog.MaxHeight;
                 ui.Footer.Content=footer;
@@ -185,53 +203,58 @@ namespace ArcaneDesktop
             input.PreviewKeyDown+=(_,e)=>{
                 if (e.Key!=Key.Enter || Keyboard.Modifiers!=ModifierKeys.None) return;
                 e.Handled=true;
-                if (running==null && audio==null && send.IsEnabled && !e.IsRepeat) send.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                if (!chat.Running && send.IsEnabled && !e.IsRepeat) send.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             };
-            send.Click+=async (_,e)=>{
-                if (running!=null) { running.Cancel(); return; }
-                if (audio!=null) { audio.Cancel(); return; }
-                if (closed || !send.IsEnabled) return;
-                string question=input.Text,prompt=PromptText();
-                string image=photo==null ? null : Convert.ToBase64String(photo);
+            async Task<bool> SendTurn(string question,string prompt,string image,bool voice,Action<ReplyPlayback> ready=null)
+            {
                 using (var stop=CancellationTokenSource.CreateLinkedTokenSource(ui.Closed)) {
                     running=stop;
                     inFlight=question;
+                    received=0;
                     input.Clear();
                     intro.Visibility=Visibility.Collapsed;
                     AddMessage(new Turn("user",image==null ? question : "Photo attached\n"+question),liveChat:page);
                     var answer=new Turn("assistant","");
                     var update=AddMessage(answer,true,page);
                     note="Connecting…";
+                    if (voice || read.IsChecked==true)
+                        spoken=new ReplyPlayback(speech,stop.Token,()=>{ note="Reading on this PC…"; },voice:LocalVoice);
                     RefreshChat();
                     ui.Body.ScrollToEnd();
                     string result;
                     try {
+                        ready?.Invoke(spoken);
                         var response=await Task.Run(()=>inbox.Work(new {type="live",pair,text=prompt,image},stop.Token,
                             value=>ui.Dialog.Dispatcher.Invoke(()=>{
-                                if (stop.IsCancellationRequested) return;
+                                if (stop.IsCancellationRequested || closed) return;
                                 bool follow=Here() && ui.Body.ScrollableHeight-ui.Body.VerticalOffset<30;
                                 answer.Text=value;
+                                received=value.Length;
                                 update(false);
                                 note="Answering…";
+                                // The verified wire emits cumulative, prefix-stable text.
+                                if (Here()) spoken?.Push(value);
                                 RefreshChat();
                                 if (follow) ui.Body.ScrollToEnd();
                             })));
                         result=Json.Str(response,"status");
                     } catch (Exception) { result="interrupted"; }
+                    bool complete=result=="done" && answer.Text.Length>0 && !stop.IsCancellationRequested;
+                    bool played=spoken==null || await spoken.Finish(complete ? answer.Text : null);
+                    spoken=null;
                     running=null;
                     inFlight=null;
-                    if (closed || ui.Closed.IsCancellationRequested) return;
+                    if (closed || ui.Closed.IsCancellationRequested) return false;
                     update(true);
-                    if (result=="done" && answer.Text.Length>0 && !stop.IsCancellationRequested) {
+                    if (complete) {
                         SetPhoto(null);
-                        note="";
+                        note=played ? "" : "The reply is here. Check the audio output on this PC.";
                         context="Previous question: "+question+"\nPrevious answer: "+answer.Text+"\nFollow-up: ";
                         include.IsChecked=false;
                         if (context.Length>=2000) {
                             context="";
                             note="That exchange is too long to include. Your next question will go on its own.";
                         }
-                        if (Here() && read.IsChecked==true && !answer.Text.Contains("```")) await LocalAudio(answer.Text);
                     } else {
                         note=stop.IsCancellationRequested ? "Stopped. Your question is still here." :
                             result=="busy" ? "Worker busy or paused. Try again later." :
@@ -242,8 +265,129 @@ namespace ArcaneDesktop
                         input.CaretIndex=question.Length;
                     }
                     RefreshChat();
-                    if (Here()) input.Focus();
+                    if (Here() && !voice) input.Focus();
+                    return complete && (!voice || played);
                 }
+            }
+
+            async Task<string> Question(CancellationToken token,ReplyPlayback reply=null)
+            {
+                int misses=0;
+                string follow=null;
+                while (true) {
+                    token.ThrowIfCancellationRequested();
+                    var waiting=reply!=null && !reply.Token.IsCancellationRequested;
+                    caption=waiting ? "Mic on · Speak to interrupt or ask for progress." : "Listening · Pause to send to "+name+".";
+                    RefreshChat();
+                    bool active=true;
+                    void Show(string value) {
+                        ui.Dialog.Dispatcher.BeginInvoke(new Action(()=>{
+                            if (active && Here() && !token.IsCancellationRequested) {
+                                caption=value;
+                                RefreshChat();
+                            }
+                        }));
+                    }
+                    var transcript=follow==null ? MicrophoneTranscript(services.EnglishVoice,token,Show,warm:true) : null;
+                    string text;
+                    try {
+                        text=follow ?? await Microphone.Listen(token,_=>{},false,transcript,waiting ? (Action)(()=>
+                            ui.Dialog.Dispatcher.BeginInvoke(new Action(()=>{
+                                if (!active || token.IsCancellationRequested) return;
+                                reply.Mute();
+                                Show("Listening…");
+                            }))) : null,null,reply?.Token ?? CancellationToken.None);
+                    } catch (NoWords) when (misses++<2) { continue; }
+                    finally { active=false; }
+                    follow=null;
+                    token.ThrowIfCancellationRequested();
+                    if (CheckIn.End(text)) {
+                        reply?.Mute();
+                        session?.Cancel();
+                        token.ThrowIfCancellationRequested();
+                    }
+                    if (CheckIn.Quiet(text)) { reply?.Mute(); continue; }
+                    if (!CheckIn.Aside(text)) return text;
+                    reply?.Mute();
+                    caption="Checking progress on this PC…";
+                    RefreshChat();
+                    string summary=CheckIn.Switch(text) ? "End paired chat to open a local project. Your worker stays selected." :
+                        Progress()+"  "+await QuickStatus(text,inbox,token);
+                    token.ThrowIfCancellationRequested();
+                    caption=summary;
+                    RefreshChat();
+                    try {
+                        follow=await ReadAside(summary,value=>{ caption=value; RefreshChat(); },token);
+                    } catch (NoWords) when (misses++<2) { }
+                }
+            }
+
+            async Task Converse()
+            {
+                if (!Here() || closed || chat.Running || photo!=null || input.Text.Length!=0) return;
+                if (!RecognitionReady || !Microphone.HasInput || !Microphone.HasOutput) {
+                    note="Choose a speech model and connect a microphone and headphones.";
+                    RefreshChat();
+                    return;
+                }
+                if (MessageBox.Show(ui.Dialog,"Start voice chat with "+name+"?\n\nUse headphones. Pausing sends your words and up to one completed voice exchange from this session to this worker. Audio stays on this PC. Speak to interrupt. Stop ends voice chat.",
+                    "Voice chat",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
+                using (var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ui.Closed)) {
+                    session=lifetime;
+                    var token=lifetime.Token;
+                    Task<string> next=null;
+                    try {
+                        var warm=LocalPiper && !speech.Piper.Loaded ? WarmPiper(token) : Task.CompletedTask;
+                        string question=await Question(token);
+                        await warm;
+                        string previous="";
+                        while (Here() && !closed && !token.IsCancellationRequested) {
+                            if (question.Length>2000) { note="Question too long. Try a shorter phrase."; break; }
+                            if (previous.Length+question.Length>2000) previous="";
+                            caption="";
+                            var answer=SendTurn(question,previous+question,null,true,play=>next=Question(token,play));
+                            if (next==null) { await answer; break; }
+                            bool replace=await ReplyPlayback.Replace(next,answer,token,()=>running?.Cancel());
+                            bool ok=await answer;
+                            if (!ok && !replace) break;
+                            token.ThrowIfCancellationRequested();
+                            if (replace) input.Clear();
+                            previous=ok ? context : "";
+                            question=await next;
+                            next=null;
+                        }
+                    } catch (Exception ex) { if (!token.IsCancellationRequested) note=ex.Message; }
+                    finally {
+                        lifetime.Cancel();
+                        if (next!=null) try { await next; } catch (Exception) { }
+                        caption="";
+                        session=null;
+                        if (!closed && !ui.Closed.IsCancellationRequested) RefreshChat();
+                    }
+                }
+            }
+            handsFree.Click+=async (_,e)=>await Converse();
+            void Minimized(object sender,EventArgs e) {
+                if (ui.Dialog.WindowState==WindowState.Minimized) { session?.Cancel(); audio?.Cancel(); Quiet(); }
+            }
+            ui.Dialog.StateChanged+=Minimized;
+            void Shortcut(object sender,KeyEventArgs e) {
+                if (!Here() || !check.IsEnabled || e.IsRepeat || e.Key!=Key.B ||
+                    Keyboard.Modifiers!=(ModifierKeys.Control|ModifierKeys.Shift)) return;
+                e.Handled=true;
+                CheckProgress("");
+            }
+            ui.Dialog.PreviewKeyDown+=Shortcut;
+            send.Click+=async (_,e)=>{
+                if (chat.Running) { StopAll(); return; }
+                if (closed || !send.IsEnabled) return;
+                if (CheckIn.Command(input.Text)) {
+                    string query=input.Text;
+                    input.Clear();
+                    CheckProgress(query);
+                    return;
+                }
+                await SendTurn(input.Text,PromptText(),photo==null ? null : Convert.ToBase64String(photo),false);
             };
             return chat;
         }

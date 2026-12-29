@@ -309,6 +309,77 @@ internal static partial class Smoke
     {
         var token=CancellationToken.None;
         int calls=0;
+        var random=new Random(31415);
+        var progress=new CheckIn { Projects=new[] {
+            new CheckIn.Project { Id="1",Name="Orchard" },new CheckIn.Project {Id="2",Name="Orchard South"}
+        }};
+        for (int i=0;i<300;i++) {
+            string prefix=new[]{"","  By the way,  ","Arcane, "," /btw ","Please "}[random.Next(5)];
+            string suffix=new[]{"","?","...","! ","？"}[random.Next(5)];
+            string phrase=prefix+new[]{"status on ","How’s ","what is the progress for "}[i%3]+
+                "Orchard South"+(i%3==1 ? " doing" : "")+suffix;
+            if (!CheckIn.Aside(phrase) || progress.Find(phrase)?.Id!="2") throw new Exception("Missed aside "+phrase);
+        }
+        Check(!CheckIn.Aside("How is it going to work?") && !CheckIn.Aside("show my projects in a new UI") &&
+            CheckIn.Quiet("Stop talking!") && !CheckIn.Quiet("Stop the server") && CheckIn.End("Stop listening.") &&
+            !CheckIn.Command("/btwing") && CheckIn.Switch("Switch projects to Orchard.") &&
+            progress.Find("Orch")==null,"300 speech variants select exact projects and ordinary instructions stay in chat");
+        Check(CheckIn.Aside("Any updates?") && CheckIn.Aside("What are you working on right now?") &&
+            CheckIn.Aside("Slash B T W Orchard") && progress.Find("Slash B T W Orchard")?.Id=="1" &&
+            CheckIn.Aside("Any updates on Orchard?") && progress.Find("Any updates on Orchard?")?.Id=="1" &&
+            CheckIn.Quiet("Hold on, please.") && !CheckIn.Quiet("Hold on to the handle") &&
+            CheckIn.Aside("List project.") && progress.Answer("List project.","").Contains("Orchard South") &&
+            !CheckIn.Aside("What's happening with the memory allocator?") &&
+            !CheckIn.Aside("By the way, write a new parser."),
+            "conversational status and mute stay local without capturing unrelated instructions");
+        progress.Projects[1].Name="ORCHARD";
+        Check(progress.Find("Orchard")==null,"ambiguous project names require a selection");
+        progress.Remote=Json.Read(@"{""connected"":false,""jobs"":[{""peer"":""studio"",""status"":""running""}]}");
+        Check(progress.Answer("status","Ready").Contains("offline, last known"),"offline work never looks fresh");
+        using (var owner=new CancellationTokenSource()) {
+            int played=0;
+            var audible=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var playback=new ReplyPlayback(null,owner.Token,()=>{},(part,ct)=>{
+                Interlocked.Increment(ref played);
+                audible.TrySetResult(true);
+                ct.WaitHandle.WaitOne(2000);
+                ct.ThrowIfCancellationRequested();
+            });
+            playback.Push("Hello. Next");
+            await Task.WhenAny(audible.Task,Task.Delay(1500));
+            Check(audible.Task.IsCompleted,"first paired phrase starts before final output");
+            playback.Push("Hello. Next phrase. Later");
+            playback.Mute();
+            playback.Push("Hello. Next phrase. Later text.");
+            bool ok=await playback.Finish("Hello. Next phrase. Later text.");
+            playback.Mute();
+            Check(ok && played==1 && !owner.IsCancellationRequested,"mute discards queued and late speech without cancelling generation");
+        }
+        for (int i=0;i<256;i++) {
+            var next=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var job=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int stops=0,scenario=random.Next(7);
+            var check=ReplyPlayback.Replace(next.Task,job.Task,token,()=>stops++);
+            if (scenario==0) job.SetResult(true);
+            else if (scenario==1) next.SetCanceled();
+            else if (scenario==2) next.SetResult("  ");
+            else if (scenario==3) next.SetResult(new string('x',2001));
+            else next.SetResult("A new question");
+            bool replaced=await check;
+            job.TrySetResult(true);
+            next.TrySetResult("Too late");
+            if (replaced!=(scenario>=4) || stops!=(replaced ? 1 : 0)) throw new Exception("Wrong live request cancelled");
+        }
+        Check(true,"256 interruption races preserve completed replies, oversized turns and cancelled microphone input");
+        for (int i=0;i<64;i++) {
+            string speech="",answer="A short answer. Two more words, and one final line. \u0060\u0060\u0060code should stay silent";
+            var queue=new LiveSpeech(part=>speech+=part+" ",()=>{},token);
+            for (int n=1;n<answer.Length;n+=random.Next(1,19)) queue.Push(answer.Substring(0,n),false);
+            queue.Push(answer,true);
+            await queue.Complete;
+            if (speech.Trim()!=answer.Split('\u0060')[0].Trim()) throw new Exception("Lost or repeated audio across a chunk boundary");
+        }
+        Check(true,"64 reply chunk patterns speak phrases once and keep code silent");
         var transcript=new LiveTranscript(b=>(++calls).ToString(),_=>{},token);
         transcript.Start(new byte[1],3);
         transcript.FinalWord=3;

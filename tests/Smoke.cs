@@ -667,6 +667,11 @@ internal static partial class Smoke
             }
             return;
         }
+        if (args.Length==1 && args[0]=="--engagement") {
+            await LiveChecks();
+            await PairedWorkTests();
+            return;
+        }
         if ((args.Length==1 || args.Length==3) && args[0]=="--streaming-asr") {
             await CheckStreamingAsr(args);
             return;

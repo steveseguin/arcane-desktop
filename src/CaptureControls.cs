@@ -342,6 +342,62 @@ namespace ArcaneDesktop
                     speechReady=WarmPiper(token);
                 async Task<string> Listen(bool duringReply)
                 {
+                    var replying=duringReply ? replyAudio : null;
+                    string follow=null;
+                    int misses=0;
+                    while (true) {
+                        string words;
+                        try { words=follow ?? await Capture(replying); }
+                        catch (NoWords) when (headset && misses++<2) { continue; }
+                        follow=null;
+                        if (dictate || words==null) return words;
+                        if (CheckIn.End(words)) { CloseCapture(); token.ThrowIfCancellationRequested(); }
+                        if (CheckIn.Quiet(words)) {
+                            if (replying!=null && replying==replyAudio) replying.Cancel();
+                            continue;
+                        }
+                        if (!CheckIn.Aside(words)) {
+                            // The volume threshold muted speech. Only a completed
+                            // replacement question may cancel the original turn.
+                            if (replying!=null && replying==replyAudio && replying.IsCancellationRequested && Busy) Stop();
+                            return words;
+                        }
+                        Label("VoiceTitle").Text="Checking progress…";
+                        Label("VoiceHint").Text="Your work continues. Microphone off.";
+                        ShowVoiceText(words);
+                        string summary;
+                        if (CheckIn.Switch(words)) {
+                            var picked=await Task.Run(()=>CheckIn.Read(projectStore,token).Find(words),token);
+                            token.ThrowIfCancellationRequested();
+                            if (picked==null) summary="I couldn’t match a unique project. Try list projects.";
+                            else if (Busy || Guiding || pending.Count!=0 || server!=null)
+                                summary="Your current work is still open. Switch projects in Check in when you’re ready.";
+                            else {
+                                OpenWorkspace(picked.Id);
+                                summary=workspace?.Id==picked.Id ? "Opened "+workspace.Name+"." : "Couldn’t switch. Check your draft.";
+                                if (!CanTalk) { CloseCapture(); Notice(summary+" Review the draft before speaking again."); return null; }
+                            }
+                        } else summary=await QuickStatus(words,null,token);
+                        token.ThrowIfCancellationRequested();
+                        Label("VoiceTitle").Text="Check in";
+                        ShowVoiceText(summary);
+                        if (headset) {
+                            Label("VoiceHint").Text="Mic on. Speak to interrupt or ask another question.";
+                            try { follow=await ReadAside(summary,ShowVoiceText,token); }
+                            catch (NoWords) when (misses++<2) { }
+                        } else {
+                            try { await Task.Run(()=>SpeakNow(summary,LocalVoice,"",token),token); }
+                            catch (Exception) when (!token.IsCancellationRequested) { Notice("Progress is available in Check in."); }
+                        }
+                        // Stay muted until the next ordinary question. Keep the
+                        // reference so a follow-up can still replace this reply.
+                        if (replying!=replyAudio) replying=null;
+                    }
+                }
+
+                async Task<string> Capture(CancellationTokenSource replying)
+                {
+                    bool duringReply=replying!=null && !replying.IsCancellationRequested;
                     string hint=dictate ? "Pause to add your words to the draft." :
                         "Pause to send"+(Guiding ? " your words and this view" : "")+(server==null ? "" : " to "+server.Address)+". Listening ends after 15 quiet seconds.";
                     void Listening() {
@@ -370,11 +426,11 @@ namespace ArcaneDesktop
                     if (duringReply) interrupt=()=>Window.Dispatcher.BeginInvoke(new Action(()=>{
                         if (!listening || token.IsCancellationRequested) return;
                         interrupted=true;
-                        InterruptReply();
+                        if (replying==replyAudio) replying.Cancel();
                         Listening();
                     }));
                     var detector=duringReply ? null : tip;
-                    var reply=duringReply ? replyAudio.Token : CancellationToken.None;
+                    var reply=duringReply ? replying.Token : CancellationToken.None;
                     try {
                         var text=await Microphone.Listen(token,level.Report,dictate,transcript,interrupt,
                             ()=>detector?.Ready==true,reply);
@@ -389,6 +445,7 @@ namespace ArcaneDesktop
                 }
                 while (!token.IsCancellationRequested) {
                     string text=await (next ?? Listen(false));
+                    token.ThrowIfCancellationRequested();
                     next=null;
                     if (dictate) { InsertTranscript(text); return; }
                     if (text!=null && (ReviewMemory(text,true) || QuestionRequest(text,true))) return;

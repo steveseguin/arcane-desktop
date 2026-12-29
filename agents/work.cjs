@@ -472,6 +472,18 @@ async function interact(input, api, save, now = Date.now(), observe) {
     for (const { envelope } of mail) work.receive(envelope);
     // A confirmation or invitation response may have arrived out of order.
     for (const { envelope } of mail) work.receive(envelope);
+    // An aside can run during a live answer. Reconcile the existing mailbox
+    // in memory only. Never flush the outbox, acknowledge mail or save keys.
+    if (action.type === 'observe') {
+        const { pairs, jobs } = work.view(available);
+        return {
+            connected: session.connected === true && now - session.updatedAt < 20000,
+            pairs: pairs.filter(p => p.phase === 'paired').map(({ id, peer, label, online }) =>
+                ({ id, peer, label, online })),
+            jobs: jobs.map(({ pair, job, peer, localProject, incoming, status, role, ended }) =>
+                ({ pair, job, peer, localProject, incoming, status, role, ended }))
+        };
+    }
     const before = JSON.stringify(work.db);
     let applied = false;
     try { work.act(action, available); applied = true; }

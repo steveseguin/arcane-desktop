@@ -83,6 +83,11 @@ async function run() {
         assert.equal(desk.view.applied, false);
         assert.equal(desk.view.jobs.length, 0);
         await assert.rejects(desk.run('send', task, 'saved'), /power loss/);
+        const observe = () => interact({ journal: desk.journal, self: desk.name, room, action: { type: 'observe' } },
+            desk.api, () => assert.fail('an aside must never write the journal'), now);
+        const pending = await observe();
+        assert.equal(pending.jobs[0].status, 'waiting');
+        assert.equal(desk.outgoing.length, 0, 'no retry of a queued send while checking progress');
         await desk.run('send', task);
         assert.equal(desk.view.applied, false);
         assert.equal(desk.view.jobs.length, 1);
@@ -96,6 +101,14 @@ async function run() {
         await host.run('accept', host.job);
         await host.run('finish', { ...host.job, text: 'Only the summary.' });
         host.deliver(desk);
+        const summary = await observe();
+        assert.equal(summary.jobs[0].status, 'finished');
+        assert.equal(summary.jobs[0].localProject, task.localProject);
+        assert.equal(desk.job.status, 'waiting');
+        assert.equal(desk.outgoing.length, 0);
+        assert(!JSON.stringify(summary).includes('Only the summary.'));
+        assert(!JSON.stringify(summary).includes(task.text));
+        console.log('PASS read-only progress sees new mail without saving, sending or disclosing task content');
         await desk.run();
         await desk.run();
         assert.equal(desk.job.job, job);

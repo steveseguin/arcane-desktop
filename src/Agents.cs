@@ -86,7 +86,7 @@ namespace ArcaneDesktop
         }
 
         // A displayed ID is a routing label. Recheck the room and peer snapshot before every send.
-        internal async Task Sync(string[] recipients,string request,CancellationToken token)
+        internal async Task Sync(string[] recipients,string request,CancellationToken token,bool remember=true)
         {
             using (var client=new AppConnection(profile)) {
                 await client.Discover(token);
@@ -105,7 +105,7 @@ namespace ArcaneDesktop
                 Peers=Available(status,directory);
                 Sender=sender;
                 token.ThrowIfCancellationRequested();
-                if (scope==null) { Save(); scope=key; roomTag=tag; }
+                if (scope==null) { if (remember) Save(); scope=key; roomTag=tag; }
                 if (recipients.Length!=0) {
                     if (recipients.Length>MaxPeers || recipients.Distinct().Count()!=recipients.Length ||
                         recipients.Except(Peers).Any() || string.IsNullOrWhiteSpace(request) || request.Length>MaxText || request.Contains('\0'))

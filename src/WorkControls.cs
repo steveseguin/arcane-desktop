@@ -13,7 +13,7 @@ namespace ArcaneDesktop
 {
     internal sealed partial class ChatWindow
     {
-        static string WorkStatus(string state,bool incoming,bool worker)
+        internal static string WorkStatus(string state,bool incoming,bool worker)
         {
             switch (state) {
                 case "waiting": return worker ? "Waiting for worker" : "Awaiting review";

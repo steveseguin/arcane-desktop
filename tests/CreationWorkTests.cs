@@ -12,6 +12,7 @@ namespace ArcaneDesktop
 {
     internal sealed partial class ChatWindow
     {
+        internal Window TestCheckWindow => checkWindow;
         // Same presentation, timer and live thread as invite-wait. Replace only
         // the mailbox so CI can exercise this path without connecting to Ninja.
         internal async Task<Window> TestPairedInbox(IPairedInbox inbox,string project=null,string task=null)
@@ -39,7 +40,7 @@ internal static partial class Smoke
         public string Sender => "desk";
         public string Folder => "";
         public DateTime MailChanged {get;set;}
-        internal volatile int Reads;
+        internal volatile int Reads,Observations;
         internal volatile string Phase="pending";
         internal readonly TaskCompletionSource<bool> Answer=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         internal volatile bool Answering;
@@ -58,7 +59,8 @@ internal static partial class Smoke
                 progress("A complete answer");
                 return Decode(new {status="done"});
             }
-            if (type=="refresh") Reads++;
+            if (type=="observe") Observations++;
+            else if (type=="refresh") Reads++;
             else if (type=="send") { Request=action; Sends++; }
             else throw new InvalidOperationException();
             var peers=new List<object> { new {id=new string('a',32),peer="studio",model="local",phase="paired",
@@ -72,7 +74,7 @@ internal static partial class Smoke
                 prompt=Json.Str(Request,"text"),status=Finished ? "finished" : "accepted",ended=Finished,
                 result=Finished ? "Use the east gate." : "",deadline=Expires,retainUntil=Expires
             });
-            return Decode(new {applied=true,available=Array.Empty<string>(),pairs=peers,jobs});
+            return Decode(new {applied=true,connected=true,available=Array.Empty<string>(),pairs=peers,jobs});
         }
     }
 
@@ -106,6 +108,11 @@ internal static partial class Smoke
             Find<TextBox>("WorkChatInput").Text="Hello";
             Click("WorkChatSend");
             await Until(()=>inbox.Answering,"a live answer can run while another invitation is pending");
+            Click("WorkCheckIn");
+            await Until(()=>inbox.Observations==1,"paired progress checks use the separate read-only path");
+            Check(!inbox.Answer.Task.IsCompleted && inbox.Sends==0 && inbox.Reads==1 && chat.History.Count==0,
+                "checking in neither interrupts a live turn nor sends a second request");
+            chat.TestCheckWindow.Close();
             Click("AppsBack");
             inbox.Phase="compare";
             inbox.MailChanged=DateTime.UtcNow;
@@ -135,7 +142,20 @@ internal static partial class Smoke
                 Find<TextBox>("WorkLiveText")?.Text=="A complete answer","the parked draft and answer survive expiry");
             dialog.Close();
 
+            string south=chat.CreateWorkspace("Orchard South");
+            chat.Prompt.Text="Draft B";
             string project=chat.CreateWorkspace("Orchard");
+            chat.Prompt.Text="Draft A";
+            chat.OpenCheckIn("/btw Orchard South");
+            var progress=chat.TestCheckWindow;
+            var switcher=(Button)LogicalTreeHelper.FindLogicalNode(progress,"CheckSwitch");
+            for (int i=0;i<100 && !switcher.IsEnabled;i++) await Task.Delay(20);
+            Check(switcher.IsEnabled && chat.ActiveProject.Id==project && chat.Prompt.Text=="Draft A",
+                "asking about another project preserves the active conversation");
+            switcher.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(chat.ActiveProject.Id==south && chat.Prompt.Text=="Draft B","open the selected project from Check in");
+            chat.OpenWorkspace(project);
+            Check(chat.Prompt.Text=="Draft A","returning to a project restores the unsent draft");
             chat.Prompt.Text="This private draft stays here.";
             dialog=await chat.TestPairedInbox(inbox,project,new string('a',2001));
             var submit=Find<Button>("WorkSend");

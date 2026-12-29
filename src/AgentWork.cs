@@ -8,6 +8,8 @@ using System.Threading.Tasks;
 
 namespace ArcaneDesktop
 {
+    internal sealed class ObserveWork { public string type => "observe"; }
+
     internal interface IPairedInbox
     {
         DateTime MailChanged { get; }
@@ -46,9 +48,9 @@ namespace ArcaneDesktop
                 var token=timeout.Token;
                 token.ThrowIfCancellationRequested();
                 var profiles=File.Exists(path) ? PrivateFile.Read(path) : new Dictionary<string,object>();
-                // Live helpers can only return text/status. They never save a journal.
+                // Live streams and read-only progress checks never save a journal.
                 // Release the snapshot lock so a different worker can answer in parallel.
-                if (progress!=null) guard.Dispose();
+                if (progress!=null || action is ObserveWork) guard.Dispose();
                 // The executable contains the fixed helper. No keys, room names, job
                 // data or user-provided script text go on the command line.
                 // A Windows command line is limited to 32K. Keep the fixed helper
@@ -98,6 +100,7 @@ namespace ArcaneDesktop
                                     progress(part);
                                     continue;
                                 }
+                                if (action is ObserveWork) throw new IOException("Unexpected project update.");
                                 string journal=Json.Str(message,"journal");
                                 if (journal==null || journal.Length>4000000) break;
                                 profiles[scope]=journal;

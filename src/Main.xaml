@@ -103,6 +103,12 @@
                 <TextBlock Text="Projects"/>
               </StackPanel>
             </Button>
+            <Button x:Name="CheckInButton" HorizontalContentAlignment="Left" FontWeight="SemiBold" ToolTip="Check project progress without stopping work (Ctrl+Shift+B)">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Style="{StaticResource Glyph}" Text="&#xE9D9;" Margin="0,0,10,0"/>
+                <TextBlock Text="Check in"/><TextBlock Text="/btw" Foreground="{StaticResource Muted}" Margin="10,0,0,0"/>
+              </StackPanel>
+            </Button>
             <Button x:Name="CreationsButton" HorizontalContentAlignment="Left" FontWeight="SemiBold" ToolTip="Find the things you made in Documents">
               <StackPanel Orientation="Horizontal">
                 <TextBlock Style="{StaticResource Glyph}" Text="&#xE8B7;" Margin="0,0,10,0"/>

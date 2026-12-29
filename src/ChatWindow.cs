@@ -87,6 +87,7 @@ namespace ArcaneDesktop
             InitializeWorkspaces();
             InitializeServices();
             InitializeCapture();
+            Button("CheckInButton").Click+=(_,e)=>OpenCheckIn();
             InitializeApps();
             InitializeMemory();
             MemoryLabel();
@@ -133,6 +134,11 @@ namespace ArcaneDesktop
                 }
             };
             Window.PreviewKeyDown += async (_, e) => {
+                if (!e.IsRepeat && e.Key==Key.B && Keyboard.Modifiers==(ModifierKeys.Control|ModifierKeys.Shift) && !Editing) {
+                    e.Handled=true;
+                    OpenCheckIn();
+                    return;
+                }
                 if (!Busy && !Editing && !e.IsRepeat) {
                     if (server == null && Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.O) {
                         e.Handled = true;
@@ -508,6 +514,12 @@ namespace ArcaneDesktop
         async Task SendMessage(Turn retry,int retryLimit=0)
         {
             if (Busy || (retry==null && string.IsNullOrWhiteSpace(Prompt.Text) && pending.Count == 0)) return;
+            if (retry==null && CheckIn.Command(Prompt.Text)) {
+                var question=Prompt.Text;
+                Prompt.Clear();
+                OpenCheckIn(question);
+                return;
+            }
             if (retry==null && Repair(makeFormat) && (History.Count==0 || repairBase!=History[History.Count-1] ||
                 repairBase.Raw || Creations.Source(repairBase.Text,".html")==null)) {
                 Notice("The page changed. Choose Auto under Make or start a fix from the latest page.");
@@ -726,7 +738,7 @@ namespace ArcaneDesktop
                 stream = new ReplyStream(reply, () => {
                     if (!firstVisibleMs.HasValue && !string.IsNullOrWhiteSpace(reply.Text))
                         firstVisibleMs=timer.Elapsed.TotalMilliseconds;
-                    if (spoken && PanelOpen("VoiceOverlay") && reply.Text.Length>0) {
+                    if (spoken && replyAudio?.IsCancellationRequested!=true && PanelOpen("VoiceOverlay") && reply.Text.Length>0) {
                         ShowVoiceText(reply.Text);
                         liveSpeech?.Push(reply.Text,false);
                     }
