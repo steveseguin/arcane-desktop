@@ -74,7 +74,7 @@ All names below include the `arcane_` prefix when called. Use `tools/list` for s
 
 Script files are excluded from MCP file operations. If a chat includes a saved script, choose a `through` index before that turn for `arcane_branch_chat`, or make the copy in Desktop. Workspace access still includes the visible text of chats, including code.
 
-**Make audio.** `arcane_synthesize` returns MCP WAV audio up to 5 MiB. `arcane_save_speech` makes a new WAV directly in Creations. `arcane_speak` plays audio through Desktop. The Windows `arcane_transcribe` tool takes base64 recording data and requires Whisper. For continuous audio streaming use the [browser speech API](services.md).
+**Make audio.** `arcane_synthesize` returns MCP WAV audio up to 5 MiB. `arcane_save_speech` makes a new WAV directly in Creations. `arcane_speak` plays audio through Desktop. On Windows, `arcane_transcribe` takes base64 recording data in `audio`. It defaults to Whisper Small. For [Cohere](services.md#cohere-transcribe-2), pass `model` and a two-letter `language` code. `arcane_list_voices` returns installed IDs in `transcription_models` and the available codes in `cohere_languages`. For continuous audio streaming use the [browser speech API](services.md).
 
 ## Implementation and checks
 

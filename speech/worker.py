@@ -21,6 +21,82 @@ if sys.argv[1] == 'piper':
             if chunk.sample_rate != 22050 or chunk.sample_channels != 1 or chunk.sample_width != 2:
                 raise ValueError('Unexpected Piper audio format')
             emit(chunk.audio_int16_bytes)
+elif sys.argv[1] in ('cohere-transcribe-2.0', 'cohere-transcribe-2.0-nano'):
+    import av
+    import numpy as np
+    import sherpa_onnx
+
+    language = sys.argv[2]
+    if language not in 'ar de el en es fr it ja ko nl pl pt vi zh'.split():
+        raise ValueError('Unsupported Cohere language')
+    model = sherpa_onnx.OfflineRecognizer.from_cohere_transcribe(
+        encoder='encoder.onnx', decoder='decoder.onnx', tokens='tokens.txt',
+        language=language, use_itn=False, use_punct=True, num_threads=4, provider='cpu')
+
+    def segments(data):
+        # Keep the 35 s model limit independent of the upload size. Decode
+        # locally in bounded blocks. Choose a quiet 100 ms cut at 24-30 s.
+        rate = 16000
+        buf = np.empty(30 * rate, dtype=np.float32)
+        pos = total = 0
+        resampler = av.AudioResampler(format='flt', layout='mono', rate=rate)
+        with av.open(io.BytesIO(data), options={
+                'format_whitelist': 'wav,mp3,flac,ogg,mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,aac',
+                'protocol_whitelist': 'pipe'}) as audio:
+            if not audio.streams.audio:
+                raise ValueError('No audio track')
+            def frames():
+                for frame in audio.decode(audio=0):
+                    yield from resampler.resample(frame)
+                yield from resampler.resample(None)
+            for frame in frames():
+                samples = frame.to_ndarray().reshape(-1)
+                total += len(samples)
+                if total > 30 * 60 * rate:
+                    raise ValueError('Recording exceeds 30 minutes')
+                while len(samples):
+                    count = min(len(samples), len(buf) - pos)
+                    buf[pos:pos+count] = samples[:count]
+                    pos += count
+                    samples = samples[count:]
+                    if pos == len(buf):
+                        power = np.square(buf[24*rate:].reshape(-1, 1600)).mean(axis=1)
+                        cut = 24 * rate + int(power.argmin()) * 1600 + 800
+                        yield buf[:cut]
+                        pos -= cut
+                        buf[:pos] = buf[cut:]
+        if total == 0:
+            raise ValueError('Empty audio')
+        if pos:
+            yield buf[:pos]
+
+    def silence_or_beep(samples):
+        # A short isolated sine tone can produce a spurious "Yeah". Limit
+        # rejection to near-silence and exceptionally pure single tones.
+        loud = np.abs(samples) >= 0.0001
+        if not loud.any():
+            return True
+        active = samples[loud.argmax():len(samples)-loud[::-1].argmax()]
+        if len(active) < 320:
+            return True
+        if len(active) > 32000:
+            return False
+        power = np.abs(np.fft.rfft(active * np.hanning(len(active)))) ** 2
+        peak = power.argmax()
+        return power[max(0, peak-2):peak+3].sum() > 0.999 * power.sum()
+
+    def run(data):
+        lines = []
+        for samples in segments(data):
+            if silence_or_beep(samples):
+                continue
+            stream = model.create_stream()
+            stream.accept_waveform(16000, samples)
+            model.decode_stream(stream)
+            text = stream.result.text.strip()
+            if text:
+                lines.append(text)
+        emit(('' if language in ('zh', 'ja') else ' ').join(lines).encode('utf-8') or b' ')
 elif sys.argv[1] in ('xasr', 'nemotron', 'nemotron35'):
     import numpy as np
     import sherpa_onnx
@@ -91,5 +167,11 @@ while True:
     if len(data) != size:
         break
     if data:  # Empty startup request loads the model without running inference.
-        run(data)
+        if sys.argv[1] in ('cohere-transcribe-2.0', 'cohere-transcribe-2.0-nano'):
+            try:
+                run(data)
+            except (av.error.FFmpegError, ValueError):
+                emit(b'\x00')
+        else:
+            run(data)
     emit(b'')

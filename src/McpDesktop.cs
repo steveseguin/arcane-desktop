@@ -239,7 +239,8 @@ namespace ArcaneDesktop
                     AddFiles(new[]{new Attachment(media,creations.Read(media,Attachment.MaxBytes),Caps)});
                     return Ok(new {attached=true});
                 case "arcane_list_voices":
-                    return Ok(new {voices=speech.Voices(services.Native).ToArray(),selected=services.Voice,transcription=speech.Whisper.Ready});
+                    return Ok(new {voices=speech.Voices(services.Native).ToArray(),selected=services.Voice,
+                        transcription=speech.Whisper.Ready,transcription_models=speech.TranscriptionModels,cohere_languages=Speech.Languages});
                 case "arcane_speak":
                 case "arcane_save_speech":
                 case "arcane_synthesize":
@@ -256,7 +257,8 @@ namespace ArcaneDesktop
                     await Task.Run(()=>SpeakNow(Text("text"),voice,endpoint,token),token);
                     return Ok(new {played=true});
                 case "arcane_transcribe":
-                    return Ok(new {text=await Task.Run(()=>speech.Transcribe(Convert.FromBase64String(Text("audio")),token),token)});
+                    return Ok(new {text=await Task.Run(()=>speech.Transcribe(Convert.FromBase64String(Text("audio")),token,
+                        Text("model"),Text("language")),token)});
                 case "arcane_list_apps":
                     return Ok(new {apps=profiles.Keys.Select(k=>new {name=k,enabled=enabledApps.Any(a=>a.Name==k)}).ToArray()});
                 case "arcane_agent_list":

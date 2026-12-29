@@ -57,9 +57,11 @@ export class Arcane {
     } finally { await reader.cancel().catch(() => {}) }
   }
 
-  async transcribe(file, { signal } = {}) {
+  async transcribe(file, { model, language, signal } = {}) {
     const data = new FormData()
     data.append('file', file, file.name || 'recording.wav')
+    if (model) data.append('model', model)
+    if (language) data.append('language', language)
     return (await (await this.request('/v1/audio/transcriptions', data, signal)).json()).text
   }
 

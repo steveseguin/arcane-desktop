@@ -55,6 +55,29 @@ def install_streaming(pack, dest, python):
             (Path(temp) / name).replace(dest / name)
     ready.write_text(digest)
 
+# Community CPU exports of Cohere Transcribe 2. Fetch only the ONNX graphs,
+# external tensors, vocabulary and attribution. Never run converter scripts.
+COHERE = {
+    'cohere-transcribe-2.0': (
+        'sakurasui/cohere-transcribe-2.0-sherpa-onnx-int8', '547f4f99834883cb3ce964a83d538ea476f5ccfb',
+        {
+            'encoder.onnx': '667d38fb12725f9bc5f1e3899659752b127ce74843d575306b2ec861554917c7',
+            'encoder.onnx.data': '62fbea08306f13c47fb50c0537d3fecf21e1cd69391b54a07b582a7a182adfb5',
+            'decoder.onnx': 'f7eebbf5803b4bf586777206ab0ffa5825c2f459f7ca012e9b0ed05e305ca7ea',
+            'decoder.onnx.data': 'b58ed114afcb2df6dd40374e6c4ef2bfb89572db10d5ae858a782e947466a5b8',
+            'NOTICE': '9131d9a05edcde4f327218ada2b8a1e3bd815b1d0eee8e3692a0bf0340698aeb',
+        }),
+    'cohere-transcribe-2.0-nano': (
+        'sakurasui/cohere-transcribe-2.0-nano-sherpa-onnx-int8', '615e19a1b560ff4da70f1afb44bf6baf183f95f2',
+        {
+            'encoder.onnx': 'c4ef6ee9a3f15c99b3ee709de848e1336fc1cc4d64480ab2edae7abecf9bf76c',
+            'encoder.onnx.data': '3598ea22525ec29c7a4f59b13833fd98c68efb9df9cb84702de1c848307ddece',
+            'decoder.onnx': 'ff96a2ed6d20e01e09c5689e8521fab192511cf2c7fdff5bab7d51a001c9e9a4',
+            'decoder.onnx.data': '31124db9a39256d88a4ca846cc627ad881b1b3a6a17cc663e660a4abbd5f552e',
+            'NOTICE.md': '7d8dfc9ec5e9b0a8bd064fb7a6a091c947ee23254aca5bb3bc9a6417d927ec28',
+        })
+}
+
 PACKS = {
     'tiny': (
         None, 'Systran/faster-whisper-tiny.en', '0d3d19a32d3338f10357c0889762bd8d64bbdeba', '',
@@ -91,13 +114,22 @@ def checksum(path):
 def install(pack):
     if sys.version_info < (3, 11) or sys.maxsize < 2**32:
         sys.exit('Use 64-bit Python 3.11 or newer.')
-    if pack not in STREAMING and pack not in PACKS:
+    if pack not in STREAMING and pack not in PACKS and pack not in COHERE:
         sys.exit('Unknown speech pack.')
     dest = Path(os.environ['LOCALAPPDATA']) / 'Arcane Desktop' / 'Speech' / pack
     dest.mkdir(parents=True, exist_ok=True)
     if pack in STREAMING:
         return install_streaming(pack, dest, dest / 'env' / 'Scripts' / 'python.exe')
-    package, repo, revision, prefix, files = PACKS[pack]
+    if pack in COHERE:
+        repo, revision, files = COHERE[pack]
+        package, prefix = 'sherpa-onnx==2.0.4', ''
+        files = {**files,
+            'tokens.txt': '21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899',
+            'LICENSE': 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30',
+        }
+        (dest / 'ready').unlink(missing_ok=True)
+    else:
+        package, repo, revision, prefix, files = PACKS[pack]
     if (dest / 'ready').exists():
         print('Already installed')
         return
@@ -108,6 +140,8 @@ def install(pack):
         venv.create(runtime / 'env', with_pip=True)
         # faster-whisper 1.2.1 still passes metadata_errors, removed in PyAV 19.
         packages = [package, 'av==18.1.1'] if pack == 'whisper' else [package]
+        if pack in COHERE:
+            packages.extend(['numpy>=1.26,<3', 'av==18.1.1'])
         subprocess.run([str(python), '-I', '-m', 'pip', '--disable-pip-version-check', 'install',
                         '--only-binary=:all:', '--quiet', *packages], check=True)
     elif not python.exists():
@@ -131,6 +165,8 @@ def install(pack):
                 raise ValueError('SHA-256 mismatch for ' + name)
             tmp.replace(target)
     module = 'piper_tts' if pack == 'piper' else 'faster_whisper'
+    if pack in COHERE:
+        module = 'sherpa_onnx, numpy, av'
     subprocess.run([str(python), '-I', '-c', 'import ' + module], check=True)
     (dest / 'ready').write_text(revision)
     print('Installed ' + pack, flush=True)

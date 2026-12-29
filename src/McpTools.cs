@@ -94,8 +94,10 @@ namespace ArcaneDesktop
             Add("save_speech","Render speech directly into a new WAV in Creations without playing it.","RC",
                 ("!title",Text("Recording title",80)),("!text",sound),("voice",voice),("beside",file));
             Add("speak","Play text through the selected desktop voice.","C",("!text",sound),("voice",voice));
-            Add("transcribe","Transcribe supplied audio locally using installed Whisper. Never opens the microphone.","",
-                ("!audio",Text("Base64 WAV, FLAC, MP3 or Ogg audio",5*1024*1024)));
+            Add("transcribe","Transcribe supplied audio locally with an installed speech model. Never opens the microphone.","",
+                ("!audio",Text("Base64 WAV, FLAC, MP3 or Ogg audio",5*1024*1024)),
+                ("model",Text("whisper-1 (default), cohere-transcribe-2.0 or cohere-transcribe-2.0-nano",48)),
+                ("language",Text("Two-letter spoken language for Cohere, English (en) by default",2)));
             Add("list_apps","Show configured MCP app names and activation state. Omits connection details.","R");
             Add("agent_list","Refresh verified pairings for the last connected Ninja profile. Never invite or grant access.","R");
             Add("agent_assign","Send one saved text task. Only send with user authorization. Optional reviewer creates one draft and review round. Check existing jobs before retrying.","RC",

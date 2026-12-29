@@ -10,6 +10,32 @@ let active
 let check = 0
 
 function status(text) { el('status').textContent = text }
+function showLanguage() {
+  el('spoken').hidden = el('language').hidden = !el('recognizer').value.startsWith('cohere-')
+}
+
+function transcriptionOptions(info) {
+  const labels = {
+    'whisper-1': 'Whisper Small',
+    'cohere-transcribe-2.0': 'Cohere Transcribe 2',
+    'cohere-transcribe-2.0-nano': 'Cohere Transcribe 2 Nano'
+  }
+  const installed = info.transcription_models ?? (info.capabilities.audio_transcriptions ? ['whisper-1'] : [])
+  const model = el('recognizer')
+  const language = el('language')
+  const selected = model.value
+  const spoken = language.value
+  model.replaceChildren(...installed.map(id => new Option(labels[id] || id, id)))
+  if (installed.includes(selected)) model.value = selected
+  else if (installed.includes('whisper-1')) model.value = 'whisper-1'
+  const languages = info.cohere_languages ?? {}
+  language.replaceChildren(...Object.entries(languages).map(([code, name]) => new Option(name, code)))
+  language.value = languages[spoken] ? spoken : 'en'
+  el('asrRow').hidden = !installed.length
+  showLanguage()
+  return installed.length > 0
+}
+
 async function refresh() {
   const attempt = ++check
   el('start').disabled = el('save').disabled = true
@@ -23,9 +49,9 @@ async function refresh() {
     el('voice').replaceChildren(new Option('Default · ' + info.voice, 'default'))
     for (const name of info.voices) el('voice').add(new Option(name, name))
     el('voice').value = info.voices.includes(selected) ? selected : 'default'
-    const ready = tab === 'speech' ? info.tts : (tab === 'chat' ? info.model : info.capabilities.audio_transcriptions)
+    const ready = tab === 'speech' ? info.tts : (tab === 'chat' ? info.model : transcriptionOptions(info))
     status(tab === 'chat' ? (info.model || 'Load a local model in Desktop and refresh this tab.') :
-      tab === 'transcribe' ? (ready ? 'Whisper Small · CPU' : 'Install Whisper in Local services → Speech and refresh this tab.') :
+      tab === 'transcribe' ? (ready ? 'Ready · local CPU' : 'Install Whisper or Cohere in Local services → Speech and refresh this tab.') :
       ready ? 'Ready · ' + info.voices.length + ' voice options' : 'Choose a voice in Local services → Speech.')
     el('start').disabled = el('save').disabled = !ready
   } catch {
@@ -45,7 +71,7 @@ function select(next) {
   el('intro').textContent = {
     speech: 'Stream speech while it’s generated, or save a complete WAV file.',
     chat: 'Send a single prompt to the local model selected in Desktop.',
-    transcribe: 'Turn a recording into text with the optional Whisper pack.'
+    transcribe: 'Turn a recording into text on this PC. Choose the spoken language for Cohere.'
   }[tab]
   el('voiceRow').hidden = el('save').hidden = tab !== 'speech'
   el('upload').hidden = tab !== 'transcribe'
@@ -73,6 +99,8 @@ async function run(download) {
   status('Working…')
   try {
     if (tab === 'transcribe') {
+      options.model = el('recognizer').value
+      if (!el('language').hidden) options.language = el('language').value
       output.textContent = await api.transcribe(file, options)
     } else if (tab === 'chat') {
       const answer = output.appendChild(document.createTextNode(''))
@@ -105,6 +133,7 @@ async function run(download) {
 }
 
 for (const button of tabs) button.onclick = () => select(button.dataset.tab)
+el('recognizer').onchange = showLanguage
 el('start').onclick = () => run(false)
 el('save').onclick = () => run(true)
 el('stop').onclick = () => active?.abort()

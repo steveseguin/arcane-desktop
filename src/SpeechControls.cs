@@ -30,7 +30,8 @@ namespace ArcaneDesktop
             if (installing) return;
             if (System.Windows.MessageBox.Show(Window,
                 "Install " + name + " for this account? The model is about " + size +
-                (pack.Streaming ? " from the sherpa-onnx GitHub release, plus a Python environment from PyPI. Requires 64-bit Python 3.11+ with the py launcher." :
+                (pack.Cohere ? " from Hugging Face (sakurasui quantized ONNX conversion), plus a Python environment from PyPI. Requires 64-bit Python 3.11+ with the py launcher." :
+                pack.Streaming ? " from the sherpa-onnx GitHub release, plus a Python environment from PyPI. Requires 64-bit Python 3.11+ with the py launcher." :
                 pack==speech.Tiny ? " from Hugging Face. Uses your Whisper installation when faster English voice chat is selected. It may miss more words." :
                 " plus a separate Python environment. Setup uses the Python launcher (py -3), PyPI and Hugging Face.")+" Keep Desktop open during setup.",
                 "Optional speech pack",System.Windows.MessageBoxButton.YesNo,System.Windows.MessageBoxImage.Question)
@@ -69,7 +70,9 @@ namespace ArcaneDesktop
             try {
                 if (new FileInfo(picker.FileName).Length > 16*1024*1024) throw new IOException("Select a recording up to 16 MiB.");
                 var token = cancel.Token;
-                var text = await Task.Run(() => speech.Transcribe(File.ReadAllBytes(picker.FileName),token),token);
+                var model=services.CohereModel;
+                var language=services.CohereLanguage;
+                var text = await Task.Run(() => speech.Transcribe(File.ReadAllBytes(picker.FileName),token,model,language),token);
                 if (string.IsNullOrWhiteSpace(text)) throw new IOException("No speech detected.");
                 Draft(Prompt.Text + (Prompt.Text.Length > 0 ? "\n" : "") + text);
                 Notice("Transcript added to your draft. Review it before sending.",true);

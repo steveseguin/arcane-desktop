@@ -71,8 +71,9 @@ namespace ArcaneDesktop
             Button("InstallLive").Click += async (_,e) => {
                 var item=(ComboBoxItem)Get<ComboBox>("Recognition").SelectedItem;
                 var key=(string)item.Tag;
-                await InstallPack(speech.Streaming[key],(string)item.Content,LiveSize(key));
+                await InstallPack(OptionalRecognizer(key),(string)item.Content,LiveSize(key));
             };
+            Get<ComboBox>("CohereLanguage").ItemsSource=Speech.Languages;
             Get<ComboBox>("Recognition").SelectionChanged += (_,e) => RecognitionHint();
             Button("VoiceSetup").Click+=async (_,e)=>await SetupVoice();
             Button("PreviewVoice").Click += async (_,e) => {
@@ -121,6 +122,7 @@ namespace ArcaneDesktop
             speech.Tiny.Expire(cutoff);
             speech.TinyAsr.Expire(cutoff);
             foreach (var pack in speech.Streaming.Values) pack.Expire(cutoff);
+            foreach (var pack in speech.Cohere.Values) pack.Expire(cutoff);
         }
 
         internal void StartApi(ServiceOptions opt)
@@ -241,7 +243,10 @@ namespace ArcaneDesktop
             Field("Origins").Text = services.Origins;
             Check("LoopbackApps").IsChecked = services.LoopbackApps;
             Check("ReadReplies").IsChecked = services.ReadReplies;
+            Get<ComboBox>("CohereLanguage").SelectedValue=Speech.Language(services.CohereLanguage);
             Get<ComboBox>("Recognition").SelectedItem = Get<ComboBoxItem>(
+                services.CohereModel==Speech.Transcribe2 ? "CohereFull" :
+                services.CohereModel==Speech.TranscribeNano ? "CohereNano" :
                 speech.Streaming.ContainsKey(services.StreamingAsr ?? "") ? "Live_"+services.StreamingAsr :
                 services.TinyAsr ? "TinyAsrChoice" : services.EnglishVoice ? "WhisperEnglish" : "WhisperAuto");
             Check("KeepTray").IsChecked = services.Tray;
@@ -279,6 +284,8 @@ namespace ArcaneDesktop
                     "\nWorker " + (Engine?.Device ?? "idle") + " " + Engine?.Architecture + " " + Engine?.Memory +
                     "\nPiper " + PackState(speech.Piper) + " · Whisper " + PackState(speech.Whisper) +
                     " · TinyASR " + PackState(speech.TinyAsr) +
+                    "\nCohere Transcribe 2 " + PackState(speech.Cohere[Speech.Transcribe2]) +
+                    " · Nano " + PackState(speech.Cohere[Speech.TranscribeNano]) +
                     "\nLive speech " + string.Join(" · ",speech.Streaming.Select(p=>p.Key+" "+PackState(p.Value))) +
                     "\n" + Label("ListenerStatus").Text;
             } catch (Exception) { Field("DiagnosticReport").Text = "Hardware details unavailable."; }
@@ -286,7 +293,9 @@ namespace ArcaneDesktop
         }
 
         static string PackState(SpeechPack pack) => pack.Loaded ? "loaded" : pack.Ready ? "installed" : "optional";
-        static string LiveSize(string key) => key=="xasr" ? "134 MB" : key=="nemotron" ? "464 MB" : "475 MB";
+        SpeechPack OptionalRecognizer(string key) => speech.Cohere.TryGetValue(key,out var pack) ? pack : speech.Streaming[key];
+        static string LiveSize(string key) => key==Speech.Transcribe2 ? "2.15 GB" : key==Speech.TranscribeNano ? "512 MB" :
+            key=="xasr" ? "134 MB" : key=="nemotron" ? "464 MB" : "475 MB";
         string LiveSelection => (Get<ComboBox>("Recognition").SelectedItem as ComboBoxItem)?.Tag as string;
 
         void RecognitionHint()
@@ -295,16 +304,19 @@ namespace ArcaneDesktop
             var tiny=Get<ComboBoxItem>("TinyAsrChoice");
             tiny.IsEnabled=available;
             var key=LiveSelection;
+            bool cohere=key!=null && speech.Cohere.ContainsKey(key);
+            Get<DockPanel>("CohereOptions").Visibility=cohere ? Visibility.Visible : Visibility.Collapsed;
             Button("TinyAsrGuide").Visibility=available || key!=null ? Visibility.Collapsed : Visibility.Visible;
             var install=Button("InstallLive");
             install.Visibility=Visibility.Collapsed;
             if (key!=null) {
-                bool installed=speech.Streaming[key].Ready;
+                bool installed=OptionalRecognizer(key).Ready;
                 install.Visibility=installed ? Visibility.Collapsed : Visibility.Visible;
                 install.IsEnabled=!installing;
                 install.Content="Install · "+LiveSize(key);
                 Label("RecognitionHint").Text=(installed ? "Installed. " : "Install, then save settings. ")+
-                    "Live text for chat and dictation on this CPU. Enable Speak to interrupt in Voice.";
+                    (cohere ? "Local CPU · chat, dictation and recordings. Choose the spoken language. Text appears after a pause. Speak to interrupt is available." :
+                    "Live text for chat and dictation on this CPU. Enable Speak to interrupt in Voice.");
                 return;
             }
             Label("RecognitionHint").Text=tiny.IsSelected ?
@@ -349,7 +361,9 @@ namespace ArcaneDesktop
                 ReadReplies=Check("ReadReplies").IsChecked==true,
                 EnglishVoice=Get<ComboBoxItem>("WhisperEnglish").IsSelected,
                 TinyAsr=Get<ComboBoxItem>("TinyAsrChoice").IsSelected,
-                StreamingAsr=LiveSelection,
+                StreamingAsr=speech.Streaming.ContainsKey(LiveSelection ?? "") ? LiveSelection : null,
+                CohereModel=speech.Cohere.ContainsKey(LiveSelection ?? "") ? LiveSelection : null,
+                CohereLanguage=(string)Get<ComboBox>("CohereLanguage").SelectedValue ?? "en",
                 Native=Field("NativeSpeech").Text.Trim(), Origins=Field("Origins").Text.Trim(),
                 LoopbackApps=Check("LoopbackApps").IsChecked==true, Tray=Check("KeepTray").IsChecked==true,
                 GlobalCompanion=Check("GlobalCompanion").IsChecked==true,
@@ -367,6 +381,8 @@ namespace ArcaneDesktop
         void ApplyServices(bool run)
         {
             var next = FormOptions();
+            if (next.CohereModel!=null && next.CohereModel!=services.CohereModel && !speech.Cohere[next.CohereModel].Ready)
+                throw new ArgumentException("Install the selected Cohere model in Speech first.");
             if (next.StreamingAsr!=null && next.StreamingAsr!=services.StreamingAsr && !speech.Streaming[next.StreamingAsr].Ready)
                 throw new ArgumentException("Install the selected live microphone model in Speech first.");
             // Saving unrelated preferences must leave active speech and chat requests alone.

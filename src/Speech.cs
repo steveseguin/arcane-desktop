@@ -15,6 +15,29 @@ namespace ArcaneDesktop
         internal const string Auto = "Automatic", Neural = "Piper · LJ Speech", Native = "Arcane server";
         internal readonly SpeechPack Piper = new SpeechPack("piper"), Whisper = new SpeechPack("whisper"), Tiny=new SpeechPack("tiny");
         internal readonly SpeechPack TinyAsr = new SpeechPack("tinyasr");
+        internal const string Transcribe2="cohere-transcribe-2.0", TranscribeNano="cohere-transcribe-2.0-nano";
+        internal readonly Dictionary<string,SpeechPack> Cohere = new Dictionary<string,SpeechPack> {
+            {Transcribe2,new SpeechPack(Transcribe2)}, {TranscribeNano,new SpeechPack(TranscribeNano)}
+        };
+        internal static readonly Dictionary<string,string> Languages = new Dictionary<string,string> {
+            {"en","English"},{"ar","Arabic"},{"zh","Chinese"},{"nl","Dutch"},{"fr","French"},{"de","German"},
+            {"el","Greek"},{"it","Italian"},{"ja","Japanese"},{"ko","Korean"},{"pl","Polish"},{"pt","Portuguese"},
+            {"es","Spanish"},{"vi","Vietnamese"}
+        };
+        internal static string Language(string language)
+        {
+            var code=string.IsNullOrWhiteSpace(language) ? "en" : language.Trim().ToLowerInvariant();
+            if (!Languages.ContainsKey(code)) throw new ServiceError(400,"Choose a supported two-letter language code for Cohere Transcribe 2.");
+            return code;
+        }
+        internal SpeechPack RecordingPack(string model)
+        {
+            if (string.IsNullOrEmpty(model) || model=="whisper-1" || model=="whisper" || model=="whisper-small") return Whisper;
+            if (Cohere.TryGetValue(model,out var pack)) return pack;
+            throw new ServiceError(400,"Choose whisper-1, "+Transcribe2+" or "+TranscribeNano+".");
+        }
+        internal string[] TranscriptionModels => Cohere.Where(p=>p.Value.Ready).Select(p=>p.Key)
+            .Concat(Whisper.Ready ? new[]{"whisper-1"} : Array.Empty<string>()).ToArray();
         internal readonly Dictionary<string,SpeechPack> Streaming = new Dictionary<string,SpeechPack> {
             {"xasr",new SpeechPack("xasr")},
             {"nemotron",new SpeechPack("nemotron")},
@@ -188,31 +211,33 @@ namespace ArcaneDesktop
             return stream.ToArray();
         }
 
-        internal string Transcribe(byte[] data,CancellationToken token)
+        internal string Transcribe(byte[] data,CancellationToken token,string model=null,string language=null)
         {
             string result = "";
-            Whisper.Run(data, b => result = Encoding.UTF8.GetString(b).Trim(),token);
+            var pack=RecordingPack(model);
+            pack.Run(data, b => result = Encoding.UTF8.GetString(b).Trim(),token,pack.Cohere ? Language(language) : null);
             return result;
         }
 
-        internal string LiveWords(byte[] data,bool english,CancellationToken token,SpeechPack pack=null)
+        internal string LiveWords(byte[] data,bool english,CancellationToken token,SpeechPack pack=null,string language=null)
         {
             pack=pack ?? Recognizer(english);
             var input=data;
-            if (english && pack!=TinyAsr) {
+            if (english && pack!=TinyAsr && !pack.Cohere) {
                 var header=Encoding.ASCII.GetBytes("ARCANE-EN\n");
                 input=new byte[data.Length+header.Length];
                 header.CopyTo(input,0);
                 data.CopyTo(input,header.Length);
             }
             string words="";
-            pack.Run(input,b=>words=Encoding.UTF8.GetString(b).Trim(),token);
+            pack.Run(input,b=>words=Encoding.UTF8.GetString(b).Trim(),token,language);
             return words;
         }
 
         public void Dispose()
         {
             foreach (var pack in Streaming.Values) pack.Dispose();
+            foreach (var pack in Cohere.Values) pack.Dispose();
             Piper.Dispose(); Whisper.Dispose(); Tiny.Dispose(); TinyAsr.Dispose(); client.Dispose();
         }
     }

@@ -707,6 +707,7 @@ internal static partial class Smoke
         if (args.Length == 2 && args[0] == "--server") { await ServerCheck(args[1]); return; }
         if (args.Length == 2 && args[0] == "--server-creation") { await LiveCreation(args[1]); return; }
         if (args.Length == 1 && args[0]=="--voice-check") { await VoiceCheck(); return; }
+        if (args.Length == 1 && args[0]=="--cohere") { await CheckCohere(true); return; }
         if (args.Length == 1 && args[0]=="--tinyasr") { await CheckTinyAsr(true); return; }
         if (args.Length == 3 && args[0]=="--tinyasr") { await CheckTinyAsr(true,args[1],args[2]); return; }
         await ObservationSessionTests.Run();
@@ -842,6 +843,7 @@ internal static partial class Smoke
                     "final recognition preserves interior pauses, new speech and the trimmed preview audio");
             }
             await LiveChecks();
+            await CheckCohere(false);
             await CheckStreamingAsr(null);
             detector=new Microphone.Utterance();
             for (int i=0;i<150;i++) detector.Add(silence);

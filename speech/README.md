@@ -19,6 +19,30 @@ These are small local replay tests from December 28, 2026. The PC used Windows x
 - The 160 ms Nemotron 3.5 export used about half the processing time of the 80 ms export (254 vs 482 ms per second) and retained the six English transcripts. X-ASR uses two threads to leave room for other work. Both Nemotron packs use four.
 - Headset mode requests interruption after 160 ms of continuous above-threshold input. A synthetic interruption reached the detector callback in 160–172 ms. Actual sound cutoff depends on Windows and the output device. Those headset timing tests used simulated microphone input with echo cancellation off.
 
+## Cohere Transcribe 2
+
+For local accuracy, start with [Transcribe 2](../docs/services.md#cohere-transcribe-2). Nano is a good option for frequent voice turns. Both take a complete utterance and return a transcript after the pause detector fires. Use a streaming pack for partial text. Desktop runs the community quantized ONNX conversions on the CPU, independently of the GPU running the chat model.
+
+On December 29, 2026, we compared the Windows recording workers on the Core Ultra 7 265K using 73 [LibriSpeech](https://www.openslr.org/12/) recordings with 1,537 reference words. Each worker received identical FLAC data. The sample comprised the first clip in archive order for each of 40 test-clean speakers and 33 test-other speakers, totaling 571 seconds. The table shows word error rate (lower is better) and median time to process an already recorded clip with the model loaded.
+
+| Installed pack | Clean | Other | Combined | Warm median |
+| --- | ---: | ---: | ---: | ---: |
+| Cohere Transcribe 2, 2B | 17/781 | 19/756 | 2.34% | 507 ms |
+| Cohere Transcribe 2 Nano, 450M | 17/781 | 24/756 | 2.67% | 164 ms |
+| Whisper Small | 44/781 | 47/756 | 5.92% | 2,280 ms |
+
+These are small read-speech samples. The five-word difference between the Cohere packs could change with a different sample. Whisper used the default recording path with automatic language detection and beam size two. Cohere used English. We lowercased text, normalized Unicode and curly apostrophes, split on punctuation except internal apostrophes, and summed word edit distances. Times include local decoding and the worker pipe. They exclude recording, endpoint detection, model loading, chat and speech synthesis. Cold loads took about eight seconds for 2B and 1.5 seconds for Nano. Other background tests were running. [Cohere's published benchmarks](https://docs.cohere.com/docs/transcribe) use different models and evaluation sets.
+
+We also checked for nonempty text on two [FLEURS recordings per language](https://huggingface.co/CohereLabs/cohere-transcribe-2.0/tree/main/tests) in all 14 languages. This checks execution only. Review names, commands and transcripts carefully. Very short sounds, noise and cross-talk can still cause errors.
+
+To repeat the Windows checks, install the packs in **Local services → Speech**, then run the commands below. The optional accuracy check reads the original OpenSLR 12 archives in place. Use `--pack cohere-transcribe-2.0-nano` to check a single pack. The replay uses synthetic speech without opening the microphone or playing audio.
+
+```powershell
+.\build.ps1 -Test
+.\build\Smoke.exe --cohere
+py -3 -I tests\cohere_wer.py C:\data\test-clean.tar.gz C:\data\test-other.tar.gz
+```
+
 ## Testing and implementation
 
 To investigate slow replies on Windows, load an engine and a local model with the [three-question voice profile](../tests/StreamingAsr.cs). Install Piper and your preferred streaming speech pack first. From the repository root after a test build, run the following with your engine and model paths.

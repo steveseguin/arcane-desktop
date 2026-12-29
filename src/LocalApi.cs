@@ -186,8 +186,10 @@ namespace ArcaneDesktop
             }
         }
 
-        static byte[] Recording(HttpListenerRequest request)
+        static byte[] Recording(HttpListenerRequest request,out string model,out string language)
         {
+            model=request.QueryString["model"];
+            language=request.QueryString["language"];
             if (!MediaTypeHeaderValue.TryParse(request.ContentType,out var type)) throw new ServiceError(415,"Expected audio.");
             var data = Receive(request,16 * 1024 * 1024);
             if (type.MediaType == "multipart/form-data") {
@@ -196,23 +198,33 @@ namespace ArcaneDesktop
                 // Latin-1 gives a byte-for-character view, including arbitrary binary payloads.
                 var text = Encoding.GetEncoding(28591).GetString(data);
                 var marker = "--" + boundary;
-                int pos = 0, size = 0;
+                int pos = 0, start = -1, size = 0;
                 for (int i = 0; i < 16 && text.IndexOf(marker,pos,StringComparison.Ordinal) == pos; i++) {
                     int end = text.IndexOf("\r\n\r\n",pos,StringComparison.Ordinal);
                     if (end < 0 || end - pos > 4096) break;
                     int next = text.IndexOf("\r\n" + marker,end+4,StringComparison.Ordinal);
                     if (next < 0) break;
-                    var headers = text.Substring(pos,end-pos);
-                    if (headers.Contains("name=\"file\"") || headers.Contains("name=file;")) {
-                        pos = end+4;
-                        size = next-pos;
-                        break;
+                    var header = text.Substring(pos,end-pos).Split(new[]{"\r\n"},StringSplitOptions.None)
+                        .FirstOrDefault(h=>h.StartsWith("Content-Disposition:",StringComparison.OrdinalIgnoreCase));
+                    if (header!=null && ContentDispositionHeaderValue.TryParse(header.Substring(header.IndexOf(':')+1).Trim(),out var disposition)) {
+                        string field=disposition.Name?.Trim('"');
+                        if (field=="file") {
+                            if (start>=0) throw new ServiceError(400,"Provide only one recording.");
+                            start=end+4;
+                            size=next-start;
+                        } else if (field=="model" || field=="language") {
+                            if (next-end-4>128 || (field=="model" ? model : language)!=null)
+                                throw new ServiceError(400,"Invalid or duplicate transcription option.");
+                            var value=text.Substring(end+4,next-end-4).Trim();
+                            if (field=="model") model=value;
+                            else language=value;
+                        }
                     }
                     pos = next+2;
                 }
                 if (size <= 0) throw new ServiceError(400,"Provide a recording in the file field.");
                 var file = new byte[size];
-                Buffer.BlockCopy(data,pos,file,0,size);
+                Buffer.BlockCopy(data,start,file,0,size);
                 data = file;
             } else if (!type.MediaType.StartsWith("audio/",StringComparison.OrdinalIgnoreCase))
                 throw new ServiceError(415,"Expected an audio file.");
@@ -292,6 +304,7 @@ namespace ArcaneDesktop
                                     tts, audio_transcriptions=speech.Whisper.Ready };
                                 Respond(new { status="ok",desktop_gateway=true, model,arch=selected?.Arch,max_context=selected?.Context ?? 0,
                                     max_concurrent_generations=selected == null ? 0 : 1, capabilities=caps, client_capabilities=caps,
+                                    transcription_models=speech.TranscriptionModels,cohere_languages=Speech.Languages,
                                     voices,voice=options.Voice,formats=tts ? new[]{"wav","pcm"} : new string[0],
                                     tts,streaming=tts,channels=1,sample_format="s16le" });
                                 return;
@@ -303,7 +316,8 @@ namespace ArcaneDesktop
                     }
                     if (request.HttpMethod != "POST") throw new ServiceError(404,"Unknown route.");
                     if (path == "/v1/audio/transcriptions") {
-                        Respond(new { text=speech.Transcribe(Recording(request),token) });
+                        var recording=Recording(request,out var recognizer,out var language);
+                        Respond(new { text=speech.Transcribe(recording,token,recognizer,language) });
                         return;
                     }
                     if (path != "/v1/chat/completions" && path != "/v1/audio/speech") throw new ServiceError(404,"Unknown route.");

@@ -20,7 +20,9 @@ namespace ArcaneDesktop
         Attachment pickedPhoto;
         bool frozen;
         bool recordingOnly, dictateOnly;
-        internal bool RecognitionReady => speech.Recognizer(false,services.TinyAsr,services.StreamingAsr).Ready;
+        internal bool RecordingReady => speech.RecordingPack(services.CohereModel).Ready;
+        internal bool RecognitionReady => services.CohereModel!=null ? RecordingReady :
+            speech.Recognizer(false,services.TinyAsr,services.StreamingAsr).Ready;
         Image Viewfinder => Get<Image>("Viewfinder");
         ComboBox Cameras => Get<ComboBox>("Cameras");
 
@@ -47,7 +49,7 @@ namespace ArcaneDesktop
                 else await BeginVoice(dictateOnly);
             };
             Button("Dictate").Click += async (_,e) => {
-                if (!Microphone.HasInput && speech.Whisper.Ready) { CloseCapture(); await LocalTranscript(); }
+                if (!Microphone.HasInput && RecordingReady) { CloseCapture(); await LocalTranscript(); }
                 else await BeginVoice(true);
             };
             Button("TestSpeakers").Click+=async (_,e)=>await CheckSpeakers();
@@ -271,7 +273,7 @@ namespace ArcaneDesktop
             string share=server==null ? "the model on this PC" : server.Address;
             string subject=pending.Count==0 ? "your words" : "your words and "+(pending.Count==1 ? "this photo" : pending.Count+" photos");
             bool ready=RecognitionReady, mic=Microphone.HasInput;
-            bool canImport=!mic && speech.Whisper.Ready;
+            bool canImport=!mic && RecordingReady;
             recordingOnly=!needsModel && canImport;
             bool silent=!needsModel && ready && !Microphone.HasOutput;
             dictateOnly=!talk || silent;
@@ -281,7 +283,7 @@ namespace ArcaneDesktop
                 "Choose a model for chat. You can set up speech after it loads.") :
                 recordingOnly ? "No microphone found. Connect one and reopen Voice, or transcribe a recording on this PC. You can review the draft before sending." :
                 !ready ? "Install or choose a microphone model in Speech settings." :
-                !mic ? "Connect a microphone and reopen Voice. To import a recording, install Whisper Small in Speech settings." :
+                !mic ? "Connect a microphone and reopen Voice. To import a recording, install Whisper Small or select Cohere in Speech settings." :
                 silent && talk ? "Connect speakers or headphones for voice chat. You can still dictate a draft for review." :
                 !talk ? "Speak, then pause. Your words will go into your draft for review. Nothing is sent." :
                 "Pause to send "+subject+" to "+share+". Arcane listens again after each reply. "+
@@ -317,17 +319,20 @@ namespace ArcaneDesktop
         // and actual decoding run off the audio capture thread.
         internal Func<byte[],string> MicrophoneDecoder(bool english,CancellationToken token,bool warm=false)
         {
-            var pack=speech.Recognizer(english,services.TinyAsr);
-            var ready=warm && !pack.Loaded ? Task.Run(()=>pack.Run(Array.Empty<byte>(),_=>{},token),token) :
+            var pack=services.CohereModel!=null ? speech.RecordingPack(services.CohereModel) : speech.Recognizer(english,services.TinyAsr);
+            var language=pack.Cohere ? services.CohereLanguage : null;
+            var ready=warm && !pack.Loaded ? Task.Run(()=>pack.Run(Array.Empty<byte>(),_=>{},token,language),token) :
                 Task.CompletedTask;
             return data=>{
                 ready.GetAwaiter().GetResult();
-                return speech.LiveWords(data,english,token,pack);
+                return speech.LiveWords(data,english,token,pack,language);
             };
         }
 
         internal LiveTranscript MicrophoneTranscript(bool english,CancellationToken token,Action<string> display,bool warm=false)
         {
+            if (services.CohereModel!=null)
+                return new LiveTranscript(MicrophoneDecoder(false,token,warm),display,token) { AfterPause=true };
             var pack=speech.Recognizer(english,services.TinyAsr,services.StreamingAsr);
             return pack.Streaming ? new LiveTranscript(pack,display,token) :
                 new LiveTranscript(MicrophoneDecoder(english,token,warm),display,token);

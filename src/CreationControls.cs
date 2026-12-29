@@ -48,7 +48,7 @@ namespace ArcaneDesktop
             Button("Quick").Click += (_,e) => {
                 var menu = new ContextMenu { PlacementTarget=Button("Quick"), Placement=PlacementMode.Top };
                 Choice(menu,"Keep a file in Creations…",ImportFile);
-                if (speech.Whisper.Ready) Choice(menu,"Transcribe a recording…",async ()=>await LocalTranscript());
+                if (RecordingReady) Choice(menu,"Transcribe a recording…",async ()=>await LocalTranscript());
                 Choice(menu,"Voice settings…",()=>{ServicesPanel(true);Get<TabControl>("ServiceTabs").SelectedIndex=1;});
                 if (companion) Choice(menu,"Memory…",()=>MemoryDialog().ShowDialog());
                 var shortcuts=new MenuItem { Header="Windows shortcuts" };

@@ -14,6 +14,8 @@ namespace ArcaneDesktop
         public bool EnglishVoice { get; set; }
         public bool TinyAsr { get; set; }
         public string StreamingAsr { get; set; }
+        public string CohereModel { get; set; }
+        public string CohereLanguage { get; set; } = "en";
         public string Native { get; set; } = "";
         public bool LoopbackApps { get; set; } = true;
         public string Origins { get; set; } = "";
@@ -42,6 +44,10 @@ namespace ArcaneDesktop
         string[] Allowed => Origins.Split(new[]{',',' ','\n','\r','\t'},StringSplitOptions.RemoveEmptyEntries);
         internal void Validate()
         {
+            if (CohereModel!=null && CohereModel!=Speech.Transcribe2 && CohereModel!=Speech.TranscribeNano)
+                throw new ArgumentException("Choose an available Cohere model.");
+            if (string.IsNullOrEmpty(CohereLanguage)) CohereLanguage="en";
+            if (!Speech.Languages.ContainsKey(CohereLanguage)) throw new ArgumentException("Choose a supported spoken language.");
             if (Port < 1024 || Port > 65535) throw new ArgumentException("Choose a port between 1024 and 65535.");
             if (Idle < 0 || Idle > 1440) throw new ArgumentException("Idle time must be between 0 and 1440 minutes.");
             foreach (string host in Allowed) Root(host);

@@ -674,11 +674,17 @@
                 <ComboBox x:Name="Recognition" AutomationProperties.Name="Microphone recognition" Padding="8,6">
                   <ComboBoxItem x:Name="WhisperAuto" Content="Whisper Small · Detect language"/>
                   <ComboBoxItem x:Name="WhisperEnglish" Content="Whisper · Faster English chat"/>
+                  <ComboBoxItem x:Name="CohereFull" Tag="cohere-transcribe-2.0" Content="Cohere Transcribe 2 · 2B · Accuracy"/>
+                  <ComboBoxItem x:Name="CohereNano" Tag="cohere-transcribe-2.0-nano" Content="Cohere Transcribe 2 Nano · 450M · Speed"/>
                   <ComboBoxItem x:Name="TinyAsrChoice" Content="TinyASR · English chat and dictation"/>
                   <ComboBoxItem x:Name="Live_xasr" Tag="xasr" Content="Live · X-ASR · English and Chinese"/>
                   <ComboBoxItem x:Name="Live_nemotron" Tag="nemotron" Content="Live · Nemotron Speech · English"/>
                   <ComboBoxItem x:Name="Live_nemotron35" Tag="nemotron35" Content="Live · Nemotron 3.5 · Multilingual (experimental)"/>
                 </ComboBox>
+                <DockPanel x:Name="CohereOptions" Margin="0,8,0,0" Visibility="Collapsed">
+                  <TextBlock Text="Spoken language" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                  <ComboBox x:Name="CohereLanguage" AutomationProperties.Name="Spoken language for Cohere" DisplayMemberPath="Value" SelectedValuePath="Key" Padding="8,6"/>
+                </DockPanel>
                 <DockPanel Margin="0,6,0,0">
                   <Button x:Name="InstallLive" DockPanel.Dock="Right" Content="Install" Visibility="Collapsed" Style="{StaticResource Tile}" Padding="10,5" Margin="8,0,0,0"/>
                   <Button x:Name="TinyAsrGuide" DockPanel.Dock="Right" Content="TinyASR setup" Style="{StaticResource Tile}" Padding="10,5" Margin="8,0,0,0"/>
@@ -699,7 +705,7 @@
                   <Button x:Name="InstallTiny" DockPanel.Dock="Right" Content="Install" Padding="12,6" Style="{StaticResource Tile}"/>
                   <TextBlock Text="Whisper Tiny · English chat add-on" VerticalAlignment="Center"/>
                 </DockPanel>
-                <TextBlock Text="Recordings and API transcription use Whisper Small. Whisper and Piper need Python 3.11+." Margin="0,6,0,0" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Muted}"/>
+                <TextBlock Text="Recordings use the selected Cohere model or Whisper Small. The API defaults to Whisper Small. These packs need 64-bit Python 3.11+." Margin="0,6,0,0" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Muted}"/>
                 </StackPanel></Expander>
               </StackPanel></ScrollViewer>
             </TabItem>

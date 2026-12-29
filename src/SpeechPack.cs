@@ -14,6 +14,7 @@ namespace ArcaneDesktop
         readonly string name, root, executable;
         readonly object gate = new object();
         Process process;
+        string activeLanguage;
         bool disposed;
         DateTime last;
 
@@ -27,11 +28,14 @@ namespace ArcaneDesktop
                 Path.Combine(runtime, "env", "Scripts", "python.exe");
         }
         internal bool Ready => File.Exists(executable) && File.Exists(Path.Combine(root, "ready")) &&
+            (!Cohere || (ModelFile("tokens.txt") && ModelFile("encoder.onnx") && ModelFile("decoder.onnx") &&
+                ModelFile("encoder.onnx.data") && ModelFile("decoder.onnx.data"))) &&
             (!Streaming || (ModelFile("tokens.txt") && ModelFile("encoder.int8.onnx") && ModelFile("joiner.int8.onnx") &&
                 ModelFile(name=="xasr" ? "decoder.onnx" : "decoder.int8.onnx"))) &&
             (name!="tinyasr" || (File.Exists(Path.Combine(root,"models","en-ru-uk.tzf")) &&
                 File.Exists(Path.Combine(root,"models","silero_vad.onnx"))));
         internal bool Loaded => process != null;
+        internal bool Cohere => name==Speech.Transcribe2 || name==Speech.TranscribeNano;
         internal bool Streaming => name=="xasr" || name=="nemotron" || name=="nemotron35";
         bool ModelFile(string file) => File.Exists(Path.Combine(root,file));
 
@@ -44,12 +48,13 @@ namespace ArcaneDesktop
             }
         }
 
-        Process Start(bool install)
+        Process Start(bool install,string language=null)
         {
             string args="";
             if (name!="tinyasr") {
                 var script = Convert.ToBase64String(Resource(install ? "install.py" : "worker.py"));
                 args = (install ? "-3 " : "") + "-I -u -c \"import base64;exec(base64.b64decode('" + script + "'))\" " + name;
+                if (Cohere && !install) args+=" "+Speech.Language(language);
             }
             AppConnection.PlainInput();
             var info = new ProcessStartInfo {
@@ -86,12 +91,13 @@ namespace ArcaneDesktop
 
         // Only one outstanding command per model. Never reuse a pipe after cancellation
         // or a failed output write, since unread frames belong to the previous caller.
-        internal void Run(byte[] input, Action<byte[]> output, CancellationToken token) =>
-            Run(new[] {input},output,token);
+        internal void Run(byte[] input, Action<byte[]> output, CancellationToken token,string language=null) =>
+            Run(new[] {input},output,token,language);
 
         // Hold the same worker and pipe for every frame in a streaming turn.
-        internal void Run(IEnumerable<byte[]> frames, Action<byte[]> output, CancellationToken token)
+        internal void Run(IEnumerable<byte[]> frames, Action<byte[]> output, CancellationToken token,string language=null)
         {
+            bool invalidAudio=false;
             if (!Monitor.TryEnter(gate)) throw new ServiceError(429, "Speech model busy. Try again shortly.","worker_busy");
             try {
                 if (disposed) throw new OperationCanceledException();
@@ -99,9 +105,11 @@ namespace ArcaneDesktop
                     "Restore TinyASR or choose Whisper in Speech settings." :
                     "Install the " + name + " pack in Local services.","model_not_found");
                 token.ThrowIfCancellationRequested();
-                if (process == null || process.HasExited) {
+                if (Cohere) language=Speech.Language(language);
+                if (process == null || process.HasExited || (Cohere && language!=activeLanguage)) {
                     Close();
-                    process = Start(false);
+                    process = Start(false,language);
+                    activeLanguage=language;
                     process.BeginErrorReadLine();
                 }
                 var p = process;
@@ -119,7 +127,9 @@ namespace ArcaneDesktop
                             if (size < 0 || size > 32 * 1024 * 1024) throw new InvalidDataException();
                             byte[] block = reader.ReadBytes(size);
                             if (block.Length != size) throw new EndOfStreamException();
-                            output(block);
+                            // Finish reading the frame so a bad upload needn't reload the whole model.
+                            if (Cohere && block[0]==0) invalidAudio=true;
+                            else output(block);
                         }
                     }
                 }
@@ -131,6 +141,7 @@ namespace ArcaneDesktop
                 token.ThrowIfCancellationRequested();
                 throw;
             } finally { Monitor.Exit(gate); }
+            if (invalidAudio) throw new ServiceError(400,"Choose a readable audio recording up to 30 minutes long.");
         }
 
         void Close()

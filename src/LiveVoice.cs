@@ -36,6 +36,8 @@ namespace ArcaneDesktop
         readonly Queue<byte[]> lead;
         Task<string> reader;
         internal bool Streaming => pack!=null;
+        // Keep short capture buffers for barge-in, then decode the whole turn once.
+        internal bool AfterPause;
 
         internal LiveTranscript(SpeechPack pack,Action<string> display,CancellationToken token)
         {

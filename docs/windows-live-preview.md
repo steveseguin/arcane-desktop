@@ -1,6 +1,6 @@
 # Arcane Live on Windows
 
-December 28, 2026 · Windows source preview · [Release criteria](production-roadmap.md) · [Signed build and limits](windows-0.13.md)
+December 29, 2026 · Windows source preview · [Release criteria](production-roadmap.md) · [Signed build and limits](windows-0.13.md)
 
 The pictures here are from the WPF test build. The [interactive concept](live-companion.html) shows a longer-term design. Build from source for the new controls. The signed download has its own feature list.
 
@@ -9,7 +9,7 @@ The pictures here are from the WPF test build. The [interactive concept](live-co
 ## Try a session
 
 1. **Choose where the model runs.** Open a compatible GGUF on this PC or connect to the native Arcane server on your B70. Confirm the selected model and destination. The server receives the chat and the materials you submit. Remote model access alone grants no control over either computer.
-2. **Try a live turn.** Choose a [streaming recognizer](services.md#live-microphone-models) such as Nemotron Speech for English. For more detail, open **Advanced** first. Select **Voice**, try **Test speakers and mic**, then turn on **Speak to interrupt**. With speakers, keep echo cancellation enabled. Select **Start listening** when ready to send a question at each pause.
+2. **Try a live turn.** Choose a [streaming recognizer](services.md#live-microphone-models) for partial text or [Cohere Transcribe 2](services.md#cohere-transcribe-2) for a transcript after each pause. For Cohere, choose the spoken language and save settings. For more detail, open **Advanced** first. Select **Voice**, try **Test speakers and mic**, then turn on **Speak to interrupt**. With speakers, keep echo cancellation enabled. Select **Start listening** when ready to send a question at each pause.
 3. **Stay in your editor.** Choose **Float**. **Mute mic** discards unfinished input. **Silence** mutes an answer while its text continues. **Skip reply** ends the foreground reply. **Stop voice chat** ends the session. [Shortcuts, timing and stopping](services.md#voice-beside-your-work) cover Windows session changes and the optional global stop shortcut.
 4. **Check on a different project.** Use **Check in** or Ctrl+Shift+B. Try `/btw Orchard` with a saved project name, or choose **Needs you**. Ambiguous or replaced projects require a fresh selection. Switching while idle and sending a reviewed request are separate actions. [Paired work](paired-work.md) reports activity known to this computer. A check-in cannot inspect arbitrary remote coding sessions.
 5. **Try one reviewed action.** In [Navigate with Cylon](guide.md#navigate-with-cylon), use **Plan locally** for supported commands. A loaded local chat model can suggest one step from a preview of eligible labels. Review the proposed action before running it. Continuous model-directed goals still require a compatible connection. A repository patch and test executor is future work.

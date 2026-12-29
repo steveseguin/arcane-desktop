@@ -110,11 +110,23 @@ namespace ArcaneDesktop
                 else { consecutive=0; quiet++; if (voiced==0) leading++; }
             }
 
+            internal void BufferAudio(MemoryStream audio,byte[] pcm,bool trim,bool afterPause)
+            {
+                if (trim) {
+                    // Keep a short lead during double-talk, never the entire spoken reply.
+                    int keep=afterPause && WaitForInterrupt ? Math.Min((int)audio.Length,Rate*2*8/10) : 0;
+                    if (keep>0) Buffer.BlockCopy(audio.GetBuffer(),(int)audio.Length-keep,audio.GetBuffer(),0,keep);
+                    audio.SetLength(keep);
+                }
+                audio.Write(pcm,0,pcm.Length);
+            }
+
             internal byte[] RecognitionWave(MemoryStream audio)
             {
                 // Keep half a second of soft speech before the first loud frame.
                 // Only trim recognition input. The listening clock includes the wait.
-                int skip=Math.Max(0,leading-5)*Chunk;
+                int skip=streaming ? Math.Max(0,leading*ms-(Overlap ? 800 : 500))*Rate*2/1000 :
+                    Math.Max(0,leading-5)*Chunk;
                 return Wave(audio.GetBuffer(),Rate,skip,(int)audio.Length-skip);
             }
         }
@@ -142,16 +154,17 @@ namespace ArcaneDesktop
             token.ThrowIfCancellationRequested();
             if (!dictate && !HasOutput) throw new IOException("Connect speakers or headphones, or use Dictate.");
             using (var audio=new MemoryStream()) {
-                var speech=new Utterance(transcript.Streaming,dictate,duplex!=null) {WaitForInterrupt=interrupt!=null};
+                bool shortFrames=transcript.Streaming || transcript.AfterPause;
+                var speech=new Utterance(shortFrames,dictate,duplex!=null) {WaitForInterrupt=interrupt!=null};
                 bool tip=false;
-                Read(token,transcript.Streaming,duplex,null,pcm=>{
-                    if (speech.ReadFrame(pcm,reply.IsCancellationRequested,interrupt,duplex)) audio.SetLength(0);
+                Read(token,shortFrames,duplex,null,pcm=>{
+                    bool trim=speech.ReadFrame(pcm,reply.IsCancellationRequested,interrupt,duplex);
                     if (speech.CanOfferTip && tipReady?.Invoke()==true) { tip=true; return false; }
                     level(speech.Level);
                     if (transcript.Streaming) transcript.Push(pcm,speech.HasSpeech,duplex!=null && interrupt!=null);
                     else {
-                        audio.Write(pcm,0,pcm.Length);
-                        if (speech.Preview && transcript.Available)
+                        speech.BufferAudio(audio,pcm,trim,transcript.AfterPause);
+                        if (!transcript.AfterPause && speech.Preview && transcript.Available)
                             transcript.Start(speech.RecognitionWave(audio),speech.LastWord);
                     }
                     if (!speech.Complete) return true;
