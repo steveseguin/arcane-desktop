@@ -19,6 +19,10 @@ namespace ArcaneDesktop
         const int NavigateKey=0x50CC;
         const int StopVoiceKey=0x50CD;
         bool voiceKeyRegistered;
+        bool sessionRegistered;
+        event Action SessionAway;
+        [DllImport("wtsapi32.dll")] static extern bool WTSRegisterSessionNotification(IntPtr window,uint flags);
+        [DllImport("wtsapi32.dll")] static extern bool WTSUnRegisterSessionNotification(IntPtr window);
         [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr handle,int id,uint modifiers,uint key);
         [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr handle,int id);
 
@@ -35,10 +39,13 @@ namespace ArcaneDesktop
             Window.SourceInitialized+=(_,e)=>{
                 host=HwndSource.FromHwnd(new WindowInteropHelper(Window).Handle);
                 host.AddHook(OnShortcut);
+                sessionRegistered=WTSRegisterSessionNotification(host.Handle,0); // This interactive session only.
                 UpdateShortcutKeys();
             };
             Window.Closed+=(_,e)=>{
                 ReleaseVoiceKey();
+                if (sessionRegistered && host!=null && !host.IsDisposed) WTSUnRegisterSessionNotification(host.Handle);
+                sessionRegistered=false;
                 if (registered && host!=null && !host.IsDisposed) UnregisterHotKey(host.Handle,CompanionKey);
                 if (assistRegistered && host!=null && !host.IsDisposed) UnregisterHotKey(host.Handle,AssistKey);
                 if (navigateRegistered && host!=null && !host.IsDisposed) UnregisterHotKey(host.Handle,NavigateKey);
@@ -48,6 +55,8 @@ namespace ArcaneDesktop
 
         void ArmVoiceKey()
         {
+            if (!sessionRegistered && host!=null && !host.IsDisposed)
+                sessionRegistered=WTSRegisterSessionNotification(host.Handle,0);
             if (!services.GlobalCompanion || voiceKeyRegistered || host==null || host.IsDisposed) return;
             voiceKeyRegistered=RegisterHotKey(host.Handle,StopVoiceKey,0x4003,0x79);
             Button("EndVoice").ToolTip=voiceKeyRegistered ? "Esc here or Ctrl+Alt+F10 in any app" :
@@ -81,6 +90,14 @@ namespace ArcaneDesktop
 
         IntPtr OnShortcut(IntPtr hwnd,int message,IntPtr w,IntPtr l,ref bool handled)
         {
+            // WM_WTSSESSION_CHANGE (console/remote disconnect, logoff, lock)
+            // and WM_POWERBROADCAST (PBT_APMSUSPEND). Never resume on unlock.
+            long code=w.ToInt64();
+            if (message==0x02B1 && (code==2 || code==4 || code==6 || code==7) ||
+                message==0x0218 && code==4) {
+                WindowsAway();
+                return IntPtr.Zero; // Leave the notification for the other window hooks.
+            }
             if (message==0x0312 && w==new IntPtr(StopVoiceKey) && voiceKeyRegistered) {
                 handled=true;
                 var session=voiceStop;
@@ -124,6 +141,15 @@ namespace ArcaneDesktop
                 }));
             }
             return IntPtr.Zero;
+        }
+
+        void WindowsAway()
+        {
+            if (closing) return;
+            bool active=voiceStop!=null || cameraStop!=null || Guiding || playback!=null;
+            StopMedia();
+            SessionAway?.Invoke();
+            if (active) Notice("Windows session interrupted. Start voice or sharing again when ready.");
         }
 
         void FullWindow() { if (companion) ToggleCompanion(); }

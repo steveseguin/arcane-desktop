@@ -199,6 +199,11 @@ namespace ArcaneDesktop
                 if (closed) return;
                 ui.Show("Live chat",page,back,header);
                 ui.PageLeaving=()=>{ session?.Cancel(); audio?.Cancel(); Quiet(); };
+                ui.OnAway=()=>{
+                    if (session!=null) StopAll();
+                    else { audio?.Cancel(); Quiet(); }
+                    RefreshChat();
+                };
                 ui.Dialog.SizeToContent=SizeToContent.Manual;
                 ui.Dialog.Height=ui.Dialog.MaxHeight;
                 ui.Footer.Content=footer;
@@ -358,6 +363,7 @@ namespace ArcaneDesktop
                 }
                 bool clean=echo.IsChecked==true;
                 string route=clean ? "Echo cancellation is on. " : "Echo cancellation is off. Use headphones. ";
+                if (host!=null && !sessionRegistered) route+="Lock detection is unavailable. Stop voice chat before locking Windows. ";
                 if (MessageBox.Show(ui.Dialog,"Start voice chat with "+name+"?\n\n"+route+"Pausing sends your words and up to one completed voice exchange from this session to this worker. Audio stays on this PC. Speak to interrupt. Stop ends voice chat.",
                     "Voice chat",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
                 using (var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ui.Closed)) {

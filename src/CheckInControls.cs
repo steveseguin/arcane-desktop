@@ -276,7 +276,10 @@ namespace ArcaneDesktop
                 if (++ticks%5==0) await RefreshStatus();
             };
             dialog.Deactivated+=(_,e)=>sound?.Cancel();
+            void Away() => sound?.Cancel();
+            SessionAway+=Away;
             dialog.Closed+=(_,e)=>{
+                SessionAway-=Away;
                 timer.Stop();
                 life.Cancel();
                 life.Dispose();

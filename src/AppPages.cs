@@ -26,6 +26,7 @@ namespace ArcaneDesktop
             internal bool Sending;
             internal Action Interrupt;
             internal Action PageLeaving;
+            internal Action OnAway;
             internal Func<bool> LeaveAgents;
             Action previous;
             internal bool Busy { get => !root.IsEnabled; set => root.IsEnabled=!value; }
@@ -36,7 +37,9 @@ namespace ArcaneDesktop
                 root.Background=Dialog.Background;
                 var lifetime=new CancellationTokenSource();
                 Closed=lifetime.Token;
-                Dialog.Closed+=(_,e)=>{ LeavePage(); lifetime.Cancel(); lifetime.Dispose(); };
+                void Away() => OnAway?.Invoke();
+                Dialog.SourceInitialized+=(_,e)=>chat.SessionAway+=Away;
+                Dialog.Closed+=(_,e)=>{ chat.SessionAway-=Away; LeavePage(); lifetime.Cancel(); lifetime.Dispose(); };
                 Dialog.Closing+=(_,e)=>e.Cancel=Sending || !Leave() || LeaveAgents?.Invoke()==false;
                 Dialog.Content=root;
                 var top=new DockPanel {Margin=new Thickness(20,16,20,6)};
@@ -71,6 +74,7 @@ namespace ArcaneDesktop
             void LeavePage() {
                 var leave=PageLeaving;
                 PageLeaving=null;
+                OnAway=null;
                 leave?.Invoke();
             }
 

@@ -77,7 +77,9 @@ namespace ArcaneDesktop
                     } catch (Exception) { hint.Text="Camera unavailable."; }
                 };
                 dialog.Closed+=(_,e)=>stop.Cancel();
-                dialog.ShowDialog();
+                SessionAway+=dialog.Close;
+                try { dialog.ShowDialog(); }
+                finally { SessionAway-=dialog.Close; }
                 return result;
             }
         }

@@ -25,6 +25,7 @@ namespace ArcaneDesktop
                 panel.Close();
             };
             ui.Interrupt=back;
+            ui.OnAway=back;
             AppAction(ui.Actions,"Stop",back);
         }
 

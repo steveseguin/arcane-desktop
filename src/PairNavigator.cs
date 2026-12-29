@@ -203,6 +203,7 @@ namespace ArcaneDesktop
                 Tell(message);
             }
             void Interrupt() => _=Stop(busy?"Stopped. Check both apps for partial changes.":"Stopped. Both previews were cleared.");
+            ui.OnAway=Interrupt;
             stop.Click+=(_,e)=>Interrupt();
             pause.Click+=(_,e)=>goal?.Pause();
             ui.PageLeaving=()=>{

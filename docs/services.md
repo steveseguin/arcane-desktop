@@ -21,6 +21,8 @@ Open **… → Voice settings** or **Advanced → Local services → Speech**. C
 
 ### Voice beside your work
 
+In the current Windows source build, a [session lock, sign-out or disconnect](https://learn.microsoft.com/en-us/windows/win32/termserv/wm-wtssession-change) or a [suspend notification](https://learn.microsoft.com/en-us/windows/win32/power/pbt-apmsuspend) ends live microphone and camera use, voice sharing and active Cylon observation. Start a fresh session after returning. A typed paired reply or separately submitted job can continue. Check the target if an action had already started. When Windows lock detection is unavailable, end the session yourself before leaving the PC.
+
 In the current Windows source build, open **Voice** and choose **Float**. Use **Expand** to return without starting a new session. The header shows the model destination and what view, if any, goes with your question. Check earlier messages for photos already in the chat. Float and Expand keep the same chat and do not switch the microphone on.
 
 | Control | Effect |

@@ -80,7 +80,8 @@ namespace ArcaneDesktop
                 selectedView!=null ? "Window with each question" : pending.Count!=0 ?
                     (pending.Count==1 ? "Photo with first question" : "Photos with first question") :
                 History.Any(t=>t.Files.Count!=0) ? "Media in chat" : "No screen sharing";
-            source.Text=view+"  ·  "+(workspace==null ? "" : workspace.Name+"  ·  ")+"Speech recognition on this PC";
+            var warning=host!=null && !sessionRegistered ? "Stop before locking Windows  ·  " : "";
+            source.Text=warning+view+"  ·  "+(workspace==null ? "" : workspace.Name+"  ·  ")+"Speech recognition on this PC";
             var sharing=draft ? null : selectedCamera?.Name ?? selectedView?.ToString();
             source.ToolTip=string.IsNullOrWhiteSpace(sharing) ? source.Text :
                 source.Text+Environment.NewLine+new string(sharing.Where(c=>!char.IsControl(c)).Take(160).ToArray());

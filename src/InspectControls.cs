@@ -389,6 +389,7 @@ namespace ArcaneDesktop
             refresh.Click+=async (_,e)=>await Observe(false);
             read.Click+=async (_,e)=>{ if (controls.SelectedItem is ControlRow row) await Observe(false,selected:row); };
             stop.Click+=async (_,e)=>await Stop(stopped);
+            ui.OnAway=()=>{ _=Stop("Windows session interrupted. Start a new inspection when ready."); };
             // Revoke on Back and close before a waiting StartAsync can continue.
             ui.PageLeaving=()=>{
                 if (commands?.Pending==true || draft?.Pending==true || navigator?.Pending==true)

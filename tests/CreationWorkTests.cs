@@ -86,6 +86,7 @@ internal static partial class Smoke
         var prefs=new Preferences(Path.Combine(root,"prefs.txt"),@"Software\ArcaneNoInstallTest") {
             CreationsRoot=Path.Combine(root,"creations")
         };
+        await SessionChecks(prefs);
         var chat=new ChatWindow(prefs);
         var inbox=new OfflineInbox();
         Window dialog=null;
@@ -103,6 +104,7 @@ internal static partial class Smoke
             throw new TimeoutException(label+" "+Find<TextBlock>("WorkNotice")?.Text);
         }
         try {
+            Check(chat.TestAppSuspension()==11,"only the active Apps page receives Windows lock or suspend events");
             dialog=await chat.TestPairedInbox(inbox);
             var choice=Find<ComboBox>("WorkMode");
             choice.SelectedItem=choice.Items.OfType<ComboBoxItem>().Single(c=>(string)c.Tag=="live");
@@ -112,6 +114,9 @@ internal static partial class Smoke
             await Until(()=>inbox.Answering,"a live answer can run while another invitation is pending");
             Check(Find<Button>("WorkMicrophone").Visibility==Visibility.Collapsed,
                 "a typed paired answer does not display microphone controls");
+            chat.SimulateWindowsEvent(0x02B1,7);
+            Check(!inbox.Answer.Task.IsCompleted && inbox.Answering,
+                "Windows lock leaves a typed paired question running");
             Click("WorkCheckIn");
             await Until(()=>inbox.Observations==1,"paired progress checks use the separate read-only path");
             Check(!inbox.Answer.Task.IsCompleted && inbox.Sends==0 && inbox.Reads==1 && chat.History.Count==0,
