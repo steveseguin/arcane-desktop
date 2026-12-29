@@ -548,6 +548,7 @@ internal static partial class Smoke
             await LocalLatency(args[1],args[2],args[0]=="--local-image-latency",context);
             return;
         }
+        if (args.Length==3 && args[0]=="--local-controls") { await LocalControlTests.Live(args[1],args[2]); return; }
         if (args.Length==3 && (args[0]=="--local-chat" || args[0]=="--local-vision")) {
             await LocalModelCheck(args[1],args[2],args[0]=="--local-vision");
             return;

@@ -115,6 +115,7 @@ internal static class ControlNavigatorModel
 
     internal static async Task Run()
     {
+        await LocalControlTests.Run();
         await Request(true);
         await Request(false);
         await Disclosure("Show the update options",Rows,false,true);

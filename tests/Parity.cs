@@ -172,7 +172,8 @@ internal static partial class Smoke
     static int VisionFixture(string[] args)
     {
         bool textOnly=!args.Contains("--vision");
-        if (textOnly && args[1]!=typeof(Smoke).Assembly.Location) return 2;
+        bool planning=textOnly && args[1].EndsWith(".planning-fixture.gguf",StringComparison.Ordinal);
+        if (textOnly && !planning && args[1]!=typeof(Smoke).Assembly.Location) return 2;
         Console.WriteLine("@@CAP g2=1 vision=1");
         Console.WriteLine("@@READY arch=qwen35 tok=1 ctx=512 vocab=12 eos=11");
         string file = null;
@@ -190,7 +191,8 @@ internal static partial class Smoke
                 case "E0": Console.WriteLine("@@IDS 7"); break;
                 case "V":
                     Console.WriteLine("@@VOCAB 12");
-                    for (int i=0; i<12; i++) Console.WriteLine("41");
+                    // The local planning fixture emits "2 on" for a synthetic checkbox.
+                    for (int i=0; i<12; i++) Console.WriteLine(planning && i==8 ? "32206F6E" : "41");
                     break;
                 case "R": Console.WriteLine("@@OK"); break;
                 case "I":

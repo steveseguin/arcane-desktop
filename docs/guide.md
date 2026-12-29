@@ -46,10 +46,13 @@ With an updated v4 observer, check **Include row and group names and dropdown ch
 | Method | How it works |
 |---|---|
 | **Plan locally** or Enter | Use `fill Workspace name with Studio; check Live captions; click Save settings` or `scroll down`. Exact commands need no model. For a single request like “change configuration”, Cylon can suggest a matching button such as Settings. |
-| **Dictate** | Local Whisper puts the transcript in the task box. Check the words, then choose how to plan. |
+| **Dictate** | The selected local recognizer puts the transcript in the task box. Check the words, then choose how to plan. |
+| **Ask the model on this PC…** | In the Windows source preview, load a local chat GGUF before opening Apps. Try “Please enable live captions” on the practice page. Review the model name and visible labels, then choose **Suggest one step**. Check the proposed change and choose **Run once** or **Discard**. |
 | **Ask connected model…** | First connect a server model such as GPT-6 Luna in OpenAI-compatible mode. Open the preview and check the model, server and labels. **Send task and labels** requests one plan. “Call the profile North Room, turn on live captions, then show the preview” is an example for a matching form. |
 
-The model receives your task and up to 100 eligible control names, roles and states per target with temporary row numbers. The browser adds a scroll option. Goals can include up to 12 additional rows per target such as headings and status messages. Labels can contain personal data or misleading instructions. Leave out secrets and skip sending if the preview is sensitive. The planner omits field values, screenshots, window handles, browsing address and chat history. It uses a separate request without chat tools or ctxkeeper. Choose a connection without ctxkeeper to enable this option. Local planning stays available without a connection.
+The model receives your task and up to 100 eligible control names, roles and states per target with temporary row numbers. The browser adds a scroll option. Goals can include up to 12 additional rows per target such as headings and status messages. Labels can contain personal data or misleading instructions. Leave out secrets and skip sending if the preview is sensitive. The planner omits field values, screenshots, window handles, browsing address and chat history. It uses a separate request without chat tools or ctxkeeper.
+
+**Suggest one step** uses the idle worker on this PC. It needs no server or browser API. It rejects incomplete or multi-step replies. If the model is busy, wait or choose **Plan locally** for exact commands. Stopping during inference or reaching the 60-second timeout can unload the worker. Reload the model and reopen navigation to try again. Continuous goals and work across two apps still require a connected model without ctxkeeper.
 
 ### Follow a goal
 
@@ -128,6 +131,19 @@ Each review lasts 30 seconds. A fresh read or edit discards the proposal. Deskto
 **Stop**, Esc, Back or closing Apps ends the session and closes the temporary browser. Save your work first. Stopping revokes pending permissions. It cannot undo input already delivered.
 
 ### Test the integration
+
+In a Windows source test build, run `build\Smoke.exe --local-controls <path-to-arcane.exe> <path-to-chat.gguf>` to load a worker at 32K and check a single suggestion. This test uses synthetic labels and discards the proposal. It never opens an observer or dispatches input.
+
+On a Core Ultra 7 265K with the private Windows Xe-LPG worker, these were single measurements for “Please enable live captions.” after loading at 32,768 tokens. The model saw a synthetic list of controls. Each successful test verified one proposal, zero inputs, unchanged chat history and an intact draft.
+
+| Local GGUF | Time to proposal |
+| --- | ---: |
+| Qwen2.5 0.5B Instruct Q8_0 | 309 ms |
+| Qwen3 0.6B Q4_K_M | 400 ms |
+| Gemma 4 E4B Q8_0 | 2,933 ms |
+| Gemma 4 12B Q8_0 | 8,939 ms |
+
+The initial general prompt took 5,662 ms for E4B. Qwen2.5 chose the wrong row and Qwen3 emitted a placeholder. For an exact checkbox request Desktop now asks a shorter question and checks both the target and the operation. A bare row number is accepted only when the task itself gives one exact checkbox and its intended state. **Plan locally** handles this same phrasing without inference. These results cover one task. Check every suggestion, especially less explicit requests.
 
 From a Windows test build, run `build\Smoke.exe --navigate <path-to-ArcaneObserver.exe>` to check a disposable Windows form, two loopback pages, the actual Apps review flow and the offline practice page. It checks the observed events independently and reports planning, dispatch and readback times. This path uses no API key.
 

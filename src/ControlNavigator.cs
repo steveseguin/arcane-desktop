@@ -38,8 +38,10 @@ namespace ArcaneDesktop
             readonly ObservationSession session;
             readonly string windowLabel;
             readonly ArcaneServer model;
+            readonly BrowserModel localModel;
             NavigationChoices choices;
             NavigationPlan proposal;
+            bool localSuggestion;
             string[] localSteps;
             readonly Button nextLocal;
             bool busy;
@@ -91,22 +93,24 @@ namespace ArcaneDesktop
                     } finally { if (!token.IsCancellationRequested) Busy(false); }
                 };
                 model=chat.server;
-                if (model!=null && !model.UsesKeeper && !string.IsNullOrWhiteSpace(model.Model)) {
+                localModel=chat.NavigationModel;
+                if (localModel!=null || model!=null && !model.UsesKeeper && !string.IsNullOrWhiteSpace(model.Model)) {
                     var preview=new StackPanel();
-                    modelPanel=new Expander {Header="Ask connected model…",Content=preview,Name="ReviewNavigationLabels",
+                    modelPanel=new Expander {Header=localModel!=null ? "Ask the model on this PC…" : "Ask connected model…",
+                        Content=preview,Name="ReviewNavigationLabels",
                         Margin=new Thickness(0,6,0,4)};
                     compose.Children.Add(modelPanel);
                     sharing=chat.AppHint(preview,"");
                     labels=chat.AppResult("");
                     AutomationProperties.SetName(labels,"Control labels and states to send");
                     preview.Children.Add(labels);
-                    ask=chat.AppAction(preview,"Send task and labels");
+                    ask=chat.AppAction(preview,localModel!=null ? "Suggest one step" : "Send task and labels");
                     ask.Name="AskNavigationModel";
                     ask.Click+=async (_,e)=>await Plan(true);
                     modelPanel.Expanded+=(_,e)=>ask.Dispatcher.InvokeAsync(()=>{
                         if (ask.IsVisible && !token.IsCancellationRequested) ui.Body.ScrollToEnd();
                     },DispatcherPriority.Loaded);
-                    if (allowGoals && session.Guiding) {
+                    if (model!=null && allowGoals && session.Guiding) {
                         var goal=new StackPanel();
                         goalPanel=new Expander {Header="Follow a goal…",Content=goal,Name="ReviewGoal",
                             Margin=new Thickness(0,4,0,4)};
@@ -127,7 +131,7 @@ namespace ArcaneDesktop
                             },DispatcherPriority.ContextIdle);
                         };
                     }
-                } else chat.AppHint(compose,"For natural language planning, connect a model without ctxkeeper before opening Apps.");
+                } else chat.AppHint(compose,"For model suggestions, load a local chat model or connect a server without ctxkeeper before opening Apps.");
                 Body.Children.Add(assistance);
                 Body.Children.Add(review);
                 summary=chat.AppHint(review,"");
@@ -184,7 +188,15 @@ namespace ArcaneDesktop
                         NavigationPlan plan;
                         string source;
                         string[] sequence=null;
-                        if (send) {
+                        if (send && localModel!=null) {
+                            if (localModel!=chat.NavigationModel || chat.Busy || chat.mcpWork!=null) {
+                                Tell("The local model is busy or changed. Wait for it or reopen navigation after loading a model.");
+                                return;
+                            }
+                            Tell("Waiting for the model on this PC…");
+                            source="Suggested by "+Destination();
+                            plan=await chat.PlanLocalControl(localModel,request,original,token);
+                        } else if (send) {
                             Tell("Waiting for the connected model…");
                             source="Model suggestion";
                             string answer=await model.PlanControlsAsync(request,original.Labels,token);
@@ -192,7 +204,7 @@ namespace ArcaneDesktop
                             plan=original.Parse(request,answer);
                         } else {
                             source="Local command";
-                            plan=original.Local(request);
+                            plan=original.Local(request) ?? LocalControl.Checkbox(request,original);
                             if (plan==null && !session.Browser) {
                                 plan=original.OpenForSelection(request);
                                 if (plan!=null) sequence=new[]{"open "+plan.Steps[0].Target.Name,request};
@@ -211,17 +223,22 @@ namespace ArcaneDesktop
                                 plan=original.Suggestion(await session.SuggestAsync(request,token));
                             }
                         }
-                        if (token.IsCancellationRequested || choices!=original || task.Text.Trim()!=request) return;
+                        if (token.IsCancellationRequested || session.Closed.IsCancellationRequested ||
+                            choices!=original || task.Text.Trim()!=request) return;
                         verify();
                         if (plan==null) {
-                            Tell(send ? "No usable plan. Check the labels or try a simpler task." :
+                            Tell(send && localModel!=null ? "No single step matched. Try one control or choose Plan locally." :
+                                send ? "No usable plan. Check the labels or try a simpler task." :
                                 "No match. Use a unique label, with one button or link at the end.");
                             return;
                         }
+                        localSuggestion=send && localModel!=null;
                         ShowProposal(plan,source,timer,sequence:sequence);
                     } catch (Exception) {
                         if (token.IsCancellationRequested) return;
                         if (session.Closed.IsCancellationRequested) await stop("Cylon disconnected. Read the target again.");
+                        else if (send && localModel!=null && localModel!=chat.NavigationModel)
+                            Tell("Local model unavailable. Reload the model and reopen navigation, or choose Plan locally.");
                         else Tell("Could not build a plan. Check the target and model or try a local command.");
                     } finally { if (!token.IsCancellationRequested) Busy(false); }
                 }
@@ -308,7 +325,7 @@ namespace ArcaneDesktop
                 }
                 async Task Follow(bool continuing,GoalOption pick=null,string detail=null) {
                     bool helping=pick!=null || detail!=null;
-                    if (busy || token.IsCancellationRequested || !session.Guiding || model!=chat.server ||
+                    if (busy || token.IsCancellationRequested || !session.Guiding || model==null || model!=chat.server ||
                         displayed==null || (continuing ? continuation==null || (helping ? recovery==null : proposal==null) :
                             proposal!=null || recovery!=null || goalPanel?.IsExpanded!=true || !startGoal.IsEnabled)) return;
                     string request=task.Text.Trim();
@@ -365,6 +382,9 @@ namespace ArcaneDesktop
                     string request=task.Text;
                     if (busy || token.IsCancellationRequested || plan==null ||
                         (next && (sequence==null || sequence.Length<2))) return;
+                    if (localSuggestion && localModel!=chat.NavigationModel) {
+                        Discard(); Tell("The local model changed. Review the controls and plan again."); return;
+                    }
                     if (plan.Expired || (continuation!=null && continuation.Remaining<=TimeSpan.Zero)) {
                         Discard(); Tell("Review expired. Plan again."); return;
                     }
@@ -416,6 +436,7 @@ namespace ArcaneDesktop
                 assistance.Children.Clear();
                 assistance.Visibility=Visibility.Collapsed;
                 proposal=null;
+                localSuggestion=false;
                 localSteps=null;
                 continuation=null;
                 expiry.Stop();
@@ -425,7 +446,8 @@ namespace ArcaneDesktop
                 Tell("");
             }
 
-            string Destination() => Regex.Replace(model.Model+" at "+model.Address,@"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]"," ");
+            string Destination() => Regex.Replace(localModel!=null ? localModel.Name+" on this PC" :
+                model.Model+" at "+model.Address,@"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]"," ");
 
             internal void StartTask(string text)
             {
@@ -459,7 +481,9 @@ namespace ArcaneDesktop
                 string destination=Destination();
                 sharing.Text="Your task and "+(choices.Truncated?"the first ":"")+choices.Items.Count+
                     " labels and states"+(session.Browser?" plus a scroll option":"")+" will go to "+destination+
-                    ". Labels may contain private text. Review before sending.";
+                    (localModel!=null ? ". No chat history or screenshots. Review one suggestion before acting. "+
+                        "Stopping or timing out after 60 seconds can unload the model." :
+                        ". Labels may contain private text. Review before sending.");
                 if (goalPanel!=null) {
                     goalPanel.IsExpanded=false;
                     var view=new GoalView(scene,session);

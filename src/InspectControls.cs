@@ -56,7 +56,7 @@ namespace ArcaneDesktop
             setup.Children.Add(new TextBlock {Text=navigate?"Choose what to navigate":"Read a window or browser tab",FontSize=16,
                 FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,12,0,0)});
             if (navigate) {
-                AppHint(setup,"Plan locally or send a preview of labels to a connected model. Use a trusted Cylon v3 or v4 pack.");
+                AppHint(setup,"Use exact commands or review the labels before asking a model on this PC or a connected server. Use a trusted Cylon v3 or v4 pack.");
             } else {
                 AppHint(setup,"Inspect visible labels and states on this PC. Labels may contain personal information. No model sees them unless you explicitly send a preview.");
                 var speaker=AppAction(setup,"Speaker commands");
