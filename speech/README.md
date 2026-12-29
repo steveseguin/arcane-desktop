@@ -67,6 +67,20 @@ Build with `.\build.ps1 -Test`. Generating the optional replays needs an install
 | `build\Smoke.exe --echo-create build\room.bin` | Save thirteen synthesized interruptions and six Piper replies in a new local file. Keeps both input streams so later runs can retest the echo processor. Existing files are never replaced. |
 | `build\Smoke.exe --echo-replay build\room.bin` | Replay the saved speech against each installed live recognizer. Requires the echo-enabled build. Reports the input digest, detector misses, correct routes, holds for repetition and incorrect routes. |
 
+To check the 90% interruption goal on Windows, save the output of the stock and candidate builds running `--echo-replay` on the **same file**. The [comparison tool](../tools/voice-score.cjs) reads both Windows PowerShell and UTF-8 logs. For example, with all three speech packs installed, use the following commands before and after a rebuild.
+
+```powershell
+build\Smoke.exe --echo-create build\room.bin
+build\Smoke.exe --echo-replay build\room.bin > build\before.log
+# Rebuild with the candidate, keeping the same audio and recognizer packs.
+build\Smoke.exe --echo-replay build\room.bin > build\after.log
+node tools\voice-score.cjs build\before.log build\after.log
+```
+
+The report pairs each phrase, recognizer and rendering. It shows recovered cases and any previously successful cases that were lost. A pass requires at least **211 of 234** correct routes, zero misses or wrong routes, no drop in any recognizer's total and no previously successful stop or pause turning into a failure. Exit code 1 means the candidate missed a goal. Exit code 2 means the logs cannot be compared. Both logs must include all 13 phrases, six playback controls and X-ASR plus both Nemotron packs. Older logs with unnumbered misses require a new run.
+
+Repeat the comparison on a separately generated fixture that was left out of tuning. The score measures routing on those mixes. A passing score still needs review for words leaked from playback, changes in recognizer latency and performance on varied voices, devices and rooms. The tool reads existing logs only and never changes the app.
+
 For a matched test, create the fixture once and reuse it before and after each change. Confirm that the SHA-256 digest and set of recognizers match. Compare the counts per command. **A held phrase did not succeed.** The routing check fails on a wrong route or a missed interruption. It permits a request to repeat, so evaluate recognition separately. Replacement questions and corrections have keyword checks. No chat request or project switch actually runs. Use fresh speech and varied room conditions as separate tests before accepting a change.
 
 On the Core Ultra 7 265K on December 28, 2026, the fixed [synthetic room suite](../tests/Echo.cs) measured at least 32.7 dB of playback reduction after the first second, no false triggers in 32 echo-only cases and a maximum of 320 ms to detect speech in 64 overlap cases. Processing averaged about 0.16 ms per 40 ms buffer. Across 128 randomized pairs there were no missed or false triggers, and nine interruptions took more than 400 ms.

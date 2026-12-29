@@ -318,6 +318,7 @@ internal static partial class Smoke
                         var room=rooms[i,j];
                         if (room.Interrupts!=1 || room.Start<0 || room.Cut<room.Start || !room.Overlap) {
                             missed++;
+                            Console.WriteLine(key+" render "+i+" missed "+item.Phrase+" -> no valid interruption");
                             continue;
                         }
                         string text;

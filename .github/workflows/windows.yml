@@ -22,6 +22,8 @@ jobs:
           persist-credentials: false
       - name: Test pairing and job recovery without a live network
         run: node.exe tests/work.cjs
+      - name: Test speech replay comparisons without installing voice models
+        run: node.exe tests/voice-score.cjs
       - name: Exercise the optional worker with a loopback model
         run: |
           node.exe tests/worker.cjs
