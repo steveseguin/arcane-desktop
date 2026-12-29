@@ -86,6 +86,18 @@ The existing [Arcane client](../src/ArcaneServer.cs#L83-L134) already discovers 
 
 [Echo replay](../speech/README.md#speaker-echo-cancellation) detected 1,728 synthetic interruptions, with 18 over 400 ms and one false trigger in 864 echo-only trials. Test actual audible cutoff and word retention in real rooms. Include quiet speech, overlapping speech, music, long pauses, fans, Bluetooth, device clock drift, varied accents, code identifiers and negation.
 
+**Open voice blocker from this review.** The [Windows build and installer checks](https://github.com/steveseguin/arcane-desktop/actions/runs/52441821526) passed. Two separate optional `build\Smoke.exe --echo-asr` runs failed. Each detected the interruption, then X-ASR returned “Talking” for “Stop talking.” [Desktop's command handling](../src/CaptureControls.cs#L362-L373) can treat that transcript as a new question. The local audio cutoff and the resulting action need independent tests.
+
+For a matched comparison, a temporary diagnostic repeated the [mixed replay](../tests/Echo.cs#L267-L302) with six fresh Piper renderings. Each recognizer heard the same six mixes for each phrase. It recorded failures and empty transcripts and continued to the next case. An earlier diagnostic stopped on an empty Nemotron 3.5 transcript. The table counts only the complete run. Piper varies on each synthesis. These small synthetic samples do not establish a model ranking.
+
+| Local recognizer | Overlap detected | “Stop talking” matched a quiet command | “Wait, I have a different question” began with “Wait” |
+| --- | ---: | ---: | ---: |
+| X-ASR | 12/12 | 2/6 | 3/6 |
+| Nemotron Speech | 12/12 | 5/6 | 4/6 |
+| Nemotron 3.5 | 12/12 | 3/6 | 3/6 |
+
+- [ ] Add fixed, reproducible mixed audio cases alongside varied syntheses. Verify pause, quiet, correction, side question and replacement as separate outcomes. If the opening word is uncertain, hold the action and ask for clarification. Do not turn a clipped command into an automatic send. Keep a direct local stop available even if recognition fails.
+
 ### 3. Join guidance and computer control
 
 - [ ] Offer **Explain**, **Show me** and **Do it** in the same turn. Start with selected text or structured control labels. Preview a cropped window or image only as needed. Highlight the actual target with a non-intercepting outline, pointer or short instruction. Let the user adjust pace, step through or intervene. Reposition the overlay if it covers the target.
