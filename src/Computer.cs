@@ -137,6 +137,49 @@ namespace ArcaneDesktop
                 Math.Round(level*100f,MidpointRounding.AwayFromZero)==percent;
         }
 
+        // Read the Windows multimedia defaults for the local speaker check.
+        // This path never opens a capture stream or changes an endpoint.
+        internal static string SoundDevice(bool input)
+        {
+            IDevices devices=null;
+            IDevice device=null;
+            IProperties properties=null;
+            try {
+                devices=(IDevices)new Devices();
+                devices.GetDefaultAudioEndpoint(input ? 1 : 0,1,out device);
+                device.OpenPropertyStore(0,out properties);
+                var key=new PropertyKey {Id=new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"),Index=14};
+                properties.GetValue(ref key,out var value);
+                try {
+                    if (value.Type==31 && value.Text!=IntPtr.Zero) {
+                        var name=Marshal.PtrToStringUni(value.Text);
+                        if (!string.IsNullOrWhiteSpace(name)) return name;
+                    }
+                } finally { PropVariantClear(ref value); }
+            } catch (COMException) { }
+            finally {
+                if (properties!=null) Marshal.ReleaseComObject(properties);
+                if (device!=null) Marshal.ReleaseComObject(device);
+                if (devices!=null) Marshal.ReleaseComObject(devices);
+            }
+            return input ? "Default Windows input" : "Default Windows output";
+        }
+
+        [StructLayout(LayoutKind.Sequential,Pack=4)]
+        struct PropertyKey { internal Guid Id; internal uint Index; }
+        [StructLayout(LayoutKind.Explicit,Size=24)]
+        struct PropertyValue {
+            [FieldOffset(0)] internal ushort Type;
+            [FieldOffset(8)] internal IntPtr Text;
+        }
+        [DllImport("ole32.dll")] static extern int PropVariantClear(ref PropertyValue value);
+        [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IProperties {
+            void GetCount();
+            void GetAt();
+            void GetValue(ref PropertyKey key,out PropertyValue value);
+        }
+
         internal static void WithSpeakers(Action<IEndpointVolume> action)
         {
             var devices = (IDevices)new Devices();
@@ -167,6 +210,7 @@ namespace ArcaneDesktop
         [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface IDevice {
             void Activate(ref Guid id,int context,IntPtr args,out IEndpointVolume instance);
+            void OpenPropertyStore(uint mode,out IProperties properties);
         }
         [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         internal interface IEndpointVolume {

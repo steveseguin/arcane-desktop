@@ -36,7 +36,7 @@ namespace ArcaneDesktop
         readonly Queue<byte[]> lead;
         Task<string> reader;
         internal bool Streaming => pack!=null;
-        // Keep short capture buffers for barge-in, then decode the whole turn once.
+        // Keep short capture buffers for barge-in. Publish only after the endpoint.
         internal bool AfterPause;
 
         internal LiveTranscript(SpeechPack pack,Action<string> display,CancellationToken token)
@@ -121,6 +121,10 @@ namespace ArcaneDesktop
             // These short fragments are never permission to switch.
             if (Regex.IsMatch(words,@"^(?:(?:to|please|i|we|let's) )?(?:which|switched) to \S+(?: \S+){0,3}$",
                 RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)) return true;
+            // A clipped local request can acquire a modifier ("list of ... projects").
+            // During overlap, ask again instead of passing it to the chat model.
+            if (Regex.IsMatch(words,@"^(?:please )?list (?:of )?\S+(?: \S+)? projects?$",
+                RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)) return true;
             // During playback an echo or a damaged "please" can add a word
             // or two before a project command. Never act on a guessed prefix
             // or forward a possible local project name as a new question.
@@ -145,6 +149,8 @@ namespace ArcaneDesktop
             this.token=token;
         }
 
+        internal void DiscardPreview() { last=-1; }
+
         internal void Start(byte[] wave,int word)
         {
             if (!Available || last==word) return;
@@ -152,7 +158,10 @@ namespace ArcaneDesktop
             preview=Task.Run(()=>{
                 try {
                     var text=decode(wave);
-                    if (text.Length>0 && !token.IsCancellationRequested) display(text);
+                    if (AfterPause) {
+                        // A local action must always be recognized from the complete recording.
+                        if (CheckIn.Quiet(text) || CheckIn.End(text) || CheckIn.Aside(text) || CheckIn.Switch(text)) return "";
+                    } else if (text.Length>0 && !token.IsCancellationRequested) display(text);
                     return text;
                 } catch (Exception) {return "";} // A preview failure is retried with the final audio.
             },token);
@@ -184,6 +193,11 @@ namespace ArcaneDesktop
             this.token=token;
         }
 
+        // Start with a short group of words, keeping articles and prepositions
+        // with what follows. Leave later chunks long enough for natural pacing.
+        static readonly Regex Linker=new Regex(@"\b(?:a|an|the|and|but|or|of|to|with|for|from|on|in|if|that|this|your|our|is|are|can|will|not)$",
+            RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+
         // Called on the dispatcher, only with visible answer text from ReplyStream.
         internal void Push(string answer,bool done)
         {
@@ -197,8 +211,9 @@ namespace ArcaneDesktop
                 for (int i=sent+1;i<end;i++) {
                     if (!char.IsWhiteSpace(answer[i])) continue;
                     bool breath=i-sent>=(sent==0 ? 12 : 28) && ",;:".IndexOf(answer[i-1])>=0;
+                    bool opening=sent==0 && i>=12 && (i>=28 || !Linker.IsMatch(answer.Substring(0,i)));
                     if (answer[i]=='\n' || ".?!。！？".IndexOf(answer[i-1])>=0 || breath ||
-                        i-sent>=(sent==0 ? 38 : 160)) { cut=i+1; break; }
+                        opening || i-sent>=160) { cut=i+1; break; }
                 }
             }
             if (cut<=sent) return;

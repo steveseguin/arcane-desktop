@@ -41,7 +41,7 @@ internal static partial class Smoke
         bool profile=args!=null && args.Length>=4;
         bool reply=profile || args?.Length==3;
         if (reply) { prefs.Engine=Path.GetFullPath(args[1]); prefs.Context=32768; prefs.Limit=profile ? 128 : 512; }
-        if (profile && args.Length==5) {
+        if (profile && args.Length>=5) {
             if (!int.TryParse(args[4],out var limit) || !Preferences.Limits.Contains(limit))
                 throw new ArgumentException("Use a Desktop reply limit from "+string.Join(", ",Preferences.Limits));
             prefs.Limit=limit;
@@ -58,7 +58,21 @@ internal static partial class Smoke
             if (reply) {
                 await chat.OpenModel(Path.GetFullPath(args[2]),none);
                 Check(chat.Engine?.Alive==true && chat.Engine.Caps.Context==32768,"local chat ready at 32K");
-                await Task.Run(()=>chat.speech.Speak("Ready.",Speech.Neural,"",(hz,data)=>{},none));
+                var voice=args.Length==6 ? args[5] : Speech.Neural;
+                if (chat.speech.VoicePack(voice)?.Ready!=true)
+                    throw new InvalidOperationException("Choose an installed Piper or Kokoro voice.");
+                Console.WriteLine("voice="+voice+" reply_limit="+prefs.Limit);
+                await Task.Run(()=>chat.speech.Speak("Ready.",voice,"",(hz,data)=>{},none));
+            }
+            if (profile && chat.speech.Cohere.TryGetValue(args[3],out var recorder)) {
+                if (!recorder.Ready) throw new InvalidOperationException("Install this Cohere model first.");
+                Open();
+                ((ComboBoxItem)chat.Window.FindName(args[3]==Speech.Transcribe2 ? "CohereFull" : "CohereNano")).IsSelected=true;
+                Click("SaveServices");
+                chat.ServicesPanel(false);
+                await Task.Run(()=>recorder.Run(Array.Empty<byte>(),_=>{},none,"en"));
+                await ProfileQuestions(chat,args);
+                return;
             }
             int tested=0;
             foreach (var entry in chat.speech.Streaming) {
@@ -88,12 +102,7 @@ internal static partial class Smoke
                 await Task.Run(()=>pack.Run(Array.Empty<byte>(),_=>{},none));
                 Console.WriteLine(key+" load_ms="+load.ElapsedMilliseconds);
                 if (profile) {
-                    // Keep the same loaded models. Each turn starts a fresh chat.
-                    var concise=args[0]=="--voice-profile-short";
-                    Console.WriteLine("short_voice_prompt="+concise+" reply_limit="+prefs.Limit);
-                    await ReplaySpeech(chat,key,"Can you explain how solar panels work?","solar",false,true,concise:concise);
-                    await ReplaySpeech(chat,key,"Define a variable in one sentence.","variable",false,true,concise:concise);
-                    await ReplaySpeech(chat,key,"Why do leaves turn red in the fall?","red",false,true,concise:concise);
+                    await ProfileQuestions(chat,args);
                     continue;
                 }
                 await ReplaySpeech(chat,key,"Wait, I have a different question.","question",true,false);
@@ -150,6 +159,18 @@ internal static partial class Smoke
         } finally { chat.Window.Close(); File.Delete(prefs.ServicePath); }
     }
 
+    // Keep the same loaded models. Each turn starts a fresh chat.
+    static async Task ProfileQuestions(ChatWindow chat,string[] args)
+    {
+        var concise=args[0]=="--voice-profile-short";
+        var key=args[3];
+        var voice=args.Length==6 ? args[5] : Speech.Neural;
+        Console.WriteLine("short_voice_prompt="+concise);
+        await ReplaySpeech(chat,key,"Can you explain how solar panels work?","solar",false,true,concise:concise,voice:voice);
+        await ReplaySpeech(chat,key,"Define a variable in one sentence.","variable",false,true,concise:concise,voice:voice);
+        await ReplaySpeech(chat,key,"Why do leaves turn red in the fall?","red",false,true,concise:concise,voice:voice);
+    }
+
     static byte[] SpeechSamples(string phrase)
     {
         using (var synth=new SpeechSynthesizer())
@@ -167,7 +188,7 @@ internal static partial class Smoke
     // worker, UI choice, decoder cache, turn detector and optional reply pipeline.
     // No microphone or physical audio output is used.
     static async Task ReplaySpeech(ChatWindow chat,string key,string phrase,string keyword,bool headset,bool reply,
-        Func<string,bool> control=null,bool concise=false)
+        Func<string,bool> control=null,bool concise=false,string voice=Speech.Neural,Action<string,bool> scoreRoute=null)
     {
         var samples=SpeechSamples(phrase);
         var none=CancellationToken.None;
@@ -178,8 +199,9 @@ internal static partial class Smoke
         });
         var gate=new VoiceInput(reply);
         gate.Track(input);
-        Check(input.Streaming,key+" routes live frames to the selected model");
+        Check(input.Streaming || input.AfterPause,key+" routes live frames to the selected model");
         string final=await input.Listen(()=>{
+            var buffer=new MemoryStream();
             var vad=new Microphone.Utterance(true) { WaitForInterrupt=headset };
             var frame=new byte[32*Microphone.LiveMs];
             clock.Start();
@@ -188,13 +210,20 @@ internal static partial class Smoke
                 if (pos<samples.Length) Buffer.BlockCopy(samples,pos,frame,0,Math.Min(frame.Length,samples.Length-pos));
                 int due=(pos+frame.Length)/32;
                 while (clock.ElapsedMilliseconds<due) Thread.Sleep(1);
-                vad.ReadFrame(frame,false,()=>cut=clock.ElapsedMilliseconds);
+                bool trim=vad.ReadFrame(frame,false,()=>cut=clock.ElapsedMilliseconds);
                 if (vad.Level>=350.0/4000) {
                     if (start<0) start=due-Microphone.LiveMs;
                     end=due;
                 }
-                input.Push(frame,vad.HasSpeech);
+                if (input.Streaming) input.Push(frame,vad.HasSpeech);
+                else vad.CaptureAudio(buffer,frame,trim,input);
             }
+            input.Overlap=vad.Overlap;
+            if (input.AfterPause) {
+                input.FinalWave=vad.RecognitionWave(buffer);
+                input.FinalWord=vad.LastWord;
+            }
+            buffer.Dispose();
             endpoint=clock.ElapsedMilliseconds;
             input.Latency?.Endpoint(vad.QuietMs);
             return vad.Complete && vad.HasSpeech;
@@ -202,11 +231,12 @@ internal static partial class Smoke
         long finished=clock.ElapsedMilliseconds;
         Console.WriteLine(key+" partial_ms="+(partial<0 ? -1 : partial-start)+" cut_ms="+(cut<0 ? -1 : cut-start)+
             " last_voice_to_text_ms="+(finished-end)+" flush_ms="+(finished-endpoint)+" final="+final);
+        if (scoreRoute!=null) { scoreRoute(final,cut>=0); return; }
         if (control!=null) {
             Check(cut>=0 && control(final),key+" spoken "+keyword+" stays a local command");
         } else {
             Check(final.IndexOf(keyword,StringComparison.OrdinalIgnoreCase)>=0 &&
-                (!headset || cut>=0) && partial>=0 && partial<end &&
+                (!headset || cut>=0) && (input.AfterPause ? partial<0 : partial>=0 && partial<end) &&
                 !CheckIn.Aside(final) && !CheckIn.Quiet(final) && !CheckIn.End(final),
                 key+" final words and turn isolation for "+keyword);
         }
@@ -220,7 +250,7 @@ internal static partial class Smoke
         chat.ListeningControls(false);
         await chat.VoiceTurn(final,none,(part,v,url,token)=>{
             phrases++;
-            chat.speech.Speak(part,Speech.Neural,"",(hz,bytes)=>{
+            chat.speech.Speak(part,voice,"",(hz,bytes)=>{
                 if (bytes.Length==0) return;
                 timing.Audio(bytes.Length);
                 var now=clock.Elapsed.TotalMilliseconds;
@@ -240,7 +270,7 @@ internal static partial class Smoke
             " largest_gap_ms="+Math.Round(largest));
         Check(timing.Total>=0 && Math.Abs(timing.Total-(audio-end))<=100,
             key+" voice panel timing agrees with paced replay within 100 ms");
-        Check(audio>=finished && chat.History.Last().Text.Length>0,key+" local conversational reply produces Piper audio");
+        Check(audio>=finished && chat.History.Last().Text.Length>0,key+" local conversational reply produces speech audio");
         ((Button)chat.Window.FindName("EndVoice")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         chat.SelectChat(new System.Collections.Generic.List<Turn>());
     }

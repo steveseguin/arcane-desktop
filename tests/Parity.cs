@@ -410,6 +410,17 @@ internal static partial class Smoke
         early.Push("On the left side, choose the blue button.",true);
         await early.Complete;
         Check(words=="On the left side, choose the blue button. ","early speech preserves the full reply");
+        words="";
+        var opening=new LiveSpeech(part=>words+=part+" ",()=>{},token);
+        opening.Push("I recommend the ",false);
+        await opening.Complete;
+        Check(words=="","the first phrase keeps a trailing article with its noun");
+        opening.Push("I recommend the model for this ",false);
+        await opening.Complete;
+        Check(words=="I recommend the model ","a complete opening group starts before a long reply");
+        opening.Push("I recommend the model for this test.",true);
+        await opening.Complete;
+        Check(words=="I recommend the model for this test. ","early speech emits every word exactly once");
     }
 
     static async Task VoiceTiming(string engine,string model)

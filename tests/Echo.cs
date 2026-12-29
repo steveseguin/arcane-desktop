@@ -33,6 +33,7 @@ internal static partial class Smoke
     sealed class Room
     {
         internal readonly List<byte[]> Frames=new List<byte[]>();
+        internal byte[] CohereWave;
         internal int Cut=-1,Start=-1,Interrupts;
         internal double Attenuation;
         internal bool Speech,Overlap;
@@ -68,6 +69,7 @@ internal static partial class Smoke
             int step=legacy ? 1600 : 640;
             int Echo(int n) => n>=playing ? 0 : Read(far,n);
             long before=0,after=0;
+            using (var audioBuffer=new MemoryStream())
             using (var audio=new DuplexAudio()) {
                 var data=GCHandle.Alloc(samples,GCHandleType.Pinned);
                 try {
@@ -95,13 +97,14 @@ internal static partial class Smoke
                         }
                         if (Start<0 && local>=350L*350*step) Start=n/16;
                         long ticks=Stopwatch.GetTimestamp();
-                        vad.ReadFrame(mix,n>begin+length,()=>{
+                        bool trim=vad.ReadFrame(mix,n>begin+length,()=>{
                             Interrupts++;
                             Cut=(n+step)/16;
                             playing=Cut*16-begin;
                             audio.Trim(this,n+step);
                         },audio);
                         Ticks+=Stopwatch.GetTimestamp()-ticks;
+                        if (!legacy && near!=null) vad.BufferAudio(audioBuffer,mix,trim,true);
                         Blocks++;
                         if (n>=begin+16000) for (int i=0;i<step;i++) after+=(long)Read(mix,i)*Read(mix,i);
                         Frames.Add(mix);
@@ -109,6 +112,7 @@ internal static partial class Smoke
                         Speech|=vad.HasSpeech;
                         if (vad.Complete) break;
                     }
+                    if (!legacy && near!=null && vad.HasSpeech) CohereWave=vad.RecognitionWave(audioBuffer);
                 } finally { data.Free(); }
             }
             Attenuation=10*Math.Log10((before+1.0)/(after+1.0));
@@ -293,10 +297,9 @@ internal static partial class Smoke
         Check(true,"created synthetic near speech and "+renders+" Piper renderings without using audio devices");
     }
 
-    static async Task ReplayEchoFixture(string path)
+    static Room[,] EchoRooms(string path,out bool negative)
     {
         byte[][] near,far;
-        bool negative;
         using (var stream=File.OpenRead(path))
         using (var reader=new BinaryReader(stream)) {
             if (reader.ReadInt32()!=0x41524345)
@@ -327,16 +330,22 @@ internal static partial class Smoke
             Check(alone.Cut<0 && !alone.Speech,"render "+i+" alone never starts a message");
             for (int j=0;j<near.Length;j++) rooms[i,j]=Mix(near[j]);
         }
+        return rooms;
+    }
+
+    static async Task ReplayEchoFixture(string path)
+    {
+        var rooms=EchoRooms(path,out bool negative);
         await CheckInterruptionRouting();
         int tested=0,totalWrong=0,misses=0,held=0,accepted=0;
         foreach (string key in new[]{"xasr","nemotron","nemotron35"}) {
             using (var pack=new SpeechPack(key)) {
                 if (!pack.Ready) continue;
                 tested++;
-                for (int j=0;j<near.Length;j++) {
+                for (int j=0;j<rooms.GetLength(1);j++) {
                     int correct=0,repeat=0,missed=0,wrong=0;
                     string phrase=negative ? Distractors[j] : ReplayPhrases[j].Phrase;
-                    for (int i=0;i<far.Length;i++) {
+                    for (int i=0;i<rooms.GetLength(0);i++) {
                         var room=rooms[i,j];
                         if (room.Interrupts!=1 || room.Start<0 || room.Cut<room.Start || !room.Overlap) {
                             missed++;

@@ -12,8 +12,116 @@ using System.Windows.Controls;
 
 internal static partial class Smoke
 {
+    // No microphone or speakers. Use the exact capture buffers from the WebRTC
+    // room simulation, including leading audio retained during double-talk.
+    static async Task CohereEcho(string[] paths)
+    {
+        bool failed=false;
+        int tested=0;
+        using (var speech=new Speech()) {
+            foreach (string key in new[]{Speech.TranscribeNano,Speech.Transcribe2}) {
+                var pack=speech.Cohere[key];
+                if (!pack.Ready) continue;
+                tested++;
+                foreach (var path in paths) {
+                    var rooms=EchoRooms(path,out bool negative);
+                    int ok=0,repeats=0,missed=0,wrong=0;
+                    for (int j=0;j<rooms.GetLength(1);j++) {
+                        string phrase=negative ? Distractors[j] : ReplayPhrases[j].Phrase;
+                        for (int i=0;i<rooms.GetLength(0);i++) {
+                            var room=rooms[i,j];
+                            if (room.Interrupts!=1 || room.Start<0 || room.Cut<room.Start || !room.Overlap || room.CohereWave==null) {
+                                missed++;
+                                continue;
+                            }
+                            var words=await Task.Run(()=>speech.LiveWords(room.CohereWave,false,CancellationToken.None,pack,"en"));
+                            string status;
+                            if (words.Length==0 || LiveTranscript.RepeatAfterOverlap(words)) {
+                                repeats++;
+                                status="held";
+                            } else if (negative ? !LocalControl(words) : ReplayPhrases[j].Accept(words)) {
+                                ok++;
+                                status=negative ? "chat" : "ok";
+                            } else {
+                                wrong++;
+                                status="wrong route";
+                            }
+                            Console.WriteLine($"{key} render {i} {status} {phrase} -> {words}");
+                        }
+                    }
+                    Console.WriteLine($"{key} mix={Path.GetFileName(path)} accepted={ok} repeat={repeats} missed={missed} wrong={wrong}");
+                    failed|=wrong!=0 || missed!=0 || (!negative && ok==0);
+                }
+            }
+        }
+        Check(tested>0 && !failed,"Cohere replay with no missed interruptions or incorrect actions");
+    }
+
+    static async Task CheckQuietTail()
+    {
+        // The early request may finish after more speech. It must never send or
+        // display a partial command, nor replace a response from the full clip.
+        foreach (var tail in new[]{"silent","soft","resumed","action","failed","cancel"}) {
+            using (var gate=new ManualResetEventSlim())
+            using (var started=new ManualResetEventSlim())
+            using (var cancel=new CancellationTokenSource())
+            using (var audio=new MemoryStream()) {
+                int calls=0,displayed=0;
+                byte[] preview=null;
+                var input=new LiveTranscript(pcm=>{
+                    if (Interlocked.Increment(ref calls)!=1) return "complete utterance";
+                    preview=pcm;
+                    started.Set();
+                    if (!gate.Wait(5000)) throw new TimeoutException();
+                    if (tail=="failed") throw new IOException("preview failed");
+                    return tail=="action" ? "Switch to Orchard." : "early utterance";
+                },_=>Interlocked.Increment(ref displayed),cancel.Token) {AfterPause=true};
+                var vad=new Microphone.Utterance(true);
+                var frame=new byte[32*Microphone.LiveMs];
+                void Feed(short value) {
+                    for (int j=0;j<frame.Length;j+=2) {
+                        frame[j]=(byte)value;
+                        frame[j+1]=(byte)(value>>8);
+                    }
+                    var trim=vad.ReadFrame(frame,false,null);
+                    vad.CaptureAudio(audio,frame,trim,input);
+                }
+                for (int i=0;i<25;i++) Feed(1600);
+                for (int i=0;i<3;i++) Feed(0);
+                Check(!vad.Complete && await Task.Run(()=>started.Wait(3000)),"early local decode starts inside the pause for "+tail);
+                if (tail=="soft") Feed(120);
+                if (tail=="resumed") Feed(1600);
+                while (!vad.Complete) Feed(0);
+                input.FinalWord=vad.LastWord;
+                input.FinalWave=vad.RecognitionWave(audio);
+                if (tail=="cancel") cancel.Cancel();
+                gate.Set();
+                try {
+                    var result=await input.Finish(input.FinalWave);
+                    Check(displayed==0 && (tail=="silent" ?
+                        calls==1 && result=="early utterance" && input.FinalWave.SequenceEqual(preview) :
+                        tail!="cancel" && calls==2 && result=="complete utterance"),"Cohere speculative decode "+tail);
+                } catch (OperationCanceledException) when (tail=="cancel") {
+                    Check(displayed==0 && calls==1,"cancelled preview does not publish or retry");
+                }
+            }
+        }
+        Check(LiveTranscript.RepeatAfterOverlap("List of optimized projects.") &&
+            !LiveTranscript.RepeatAfterOverlap("List projects.") &&
+            !LiveTranscript.RepeatAfterOverlap("How do you organize projects?"),"hold ambiguous project lists during overlap");
+        Check(!string.IsNullOrWhiteSpace(Computer.SoundDevice(true)) && !string.IsNullOrWhiteSpace(Computer.SoundDevice(false)),
+            "Windows reports endpoint names or a fallback without opening an audio stream");
+        Check(SpeakerCheck.Describe(true,false,true,200,800,18).Contains("before playback") &&
+            SpeakerCheck.Describe(false,true,true,871,883,16).Contains("barely changed") &&
+            SpeakerCheck.Describe(false,false,true,871,883,16).Contains("No clear change") &&
+            SpeakerCheck.Describe(false,true,true,70,800,17).Contains("during playback") &&
+            SpeakerCheck.Describe(false,false,true,70,800,17).Contains("17 dB"),
+            "speaker check separates room noise, unclear routes, self-interruption and attenuation");
+    }
+
     static async Task CheckCohere(bool real)
     {
+        await CheckQuietTail();
         var prefs=new Preferences(Path.GetFullPath(Path.Combine("build",Guid.NewGuid()+".txt")),@"Software\ArcaneNoInstallTest");
         var chat=new ChatWindow(prefs) {AutomationPipe="Arcane.Test."+Guid.NewGuid().ToString("N")};
         var speech=chat.speech;

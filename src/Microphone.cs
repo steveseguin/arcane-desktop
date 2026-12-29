@@ -121,25 +121,45 @@ namespace ArcaneDesktop
                 audio.Write(pcm,0,pcm.Length);
             }
 
-            internal byte[] RecognitionWave(MemoryStream audio)
+            internal void CaptureAudio(MemoryStream audio,byte[] pcm,bool trim,LiveTranscript transcript)
+            {
+                BufferAudio(audio,pcm,trim,transcript.AfterPause);
+                if (!transcript.AfterPause) {
+                    if (Preview && transcript.Available) transcript.Start(RecognitionWave(audio),LastWord);
+                    return;
+                }
+                // Hide the entire speculative result until the real endpoint. A
+                // later word or even soft audio below the speech threshold must
+                // discard it. Leave overlap commands and long utterances alone.
+                if (Overlap || !HasSpeech) return;
+                if (Level>48.0/4000 || quiet==0) {
+                    transcript.DiscardPreview();
+                    return;
+                }
+                if (QuietMs==120 && !Complete && audio.Length<=6*Rate*2 && transcript.Available)
+                    transcript.Start(RecognitionWave(audio,Pause-QuietMs),LastWord);
+            }
+
+            internal byte[] RecognitionWave(MemoryStream audio,int trailingMs=0)
             {
                 // Keep half a second of soft speech before the first loud frame.
                 // Only trim recognition input. The listening clock includes the wait.
                 int skip=streaming ? Math.Max(0,leading*ms-(Overlap ? 800 : 500))*Rate*2/1000 :
                     Math.Max(0,leading-5)*Chunk;
-                return Wave(audio.GetBuffer(),Rate,skip,(int)audio.Length-skip);
+                return Wave(audio.GetBuffer(),Rate,skip,(int)audio.Length-skip,trailingMs*Rate*2/1000);
             }
         }
 
         internal static byte[] Wave(byte[] pcm,int rate) => Wave(pcm,rate,0,pcm.Length);
 
-        static byte[] Wave(byte[] pcm,int rate,int offset,int count)
+        static byte[] Wave(byte[] pcm,int rate,int offset,int count,int padding=0)
         {
             // Whisper can miss the first word of a question starting at sample zero.
             int start=44+rate*2*3/10;
-            using (var audio=new MemoryStream(start+count)) {
+            using (var audio=new MemoryStream(start+count+padding)) {
                 audio.Position=start;
                 audio.Write(pcm,offset,count);
+                if (padding!=0) audio.SetLength(start+count+padding);
                 return Speech.FinishWave(audio,rate);
             }
         }
@@ -162,11 +182,7 @@ namespace ArcaneDesktop
                     if (speech.CanOfferTip && tipReady?.Invoke()==true) { tip=true; return false; }
                     level(speech.Level);
                     if (transcript.Streaming) transcript.Push(pcm,speech.HasSpeech,duplex!=null && interrupt!=null);
-                    else {
-                        speech.BufferAudio(audio,pcm,trim,transcript.AfterPause);
-                        if (!transcript.AfterPause && speech.Preview && transcript.Available)
-                            transcript.Start(speech.RecognitionWave(audio),speech.LastWord);
-                    }
+                    else speech.CaptureAudio(audio,pcm,trim,transcript);
                     if (!speech.Complete) return true;
                     if (speech.HasSpeech) transcript.Latency?.Endpoint(speech.QuietMs);
                     return false;
