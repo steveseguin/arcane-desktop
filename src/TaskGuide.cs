@@ -61,7 +61,7 @@ namespace ArcaneDesktop
         internal static string Setup(bool configured,int? gpu,bool mismatched=false)
         {
             if (!gpu.HasValue) return "Checking Intel graphics on this PC…";
-            if (gpu==0) return "No Intel graphics detected. Check your driver or use a server. Offline starters work on this PC.";
+            if (gpu==0) return "No Intel graphics detected. Check your driver or connect to a B70 server. Offline starters work on this PC.";
             if (mismatched) return "The B70 engine requires a B70. Check Graphics details and your engine in Model library.";
             string message=configured ? "" : "Choose or install an engine in Model library. ";
             if (gpu==4) return message+"Multiple Intel GPUs detected. Check your GPU index in Engine settings.";
@@ -192,7 +192,7 @@ namespace ArcaneDesktop
                 link.Foreground=Brush("Violet");
             }
             if (!connected) Link("Library","Model library",()=>ShowLibrary(true));
-            Link("Server",connected ? "Change server…" : "Connect to server…",OpenServerDialog);
+            Link("Server",connected ? "Change server…" : "B70 or other server…",OpenServerDialog);
             Link("Projects","Projects",()=>OpenWorkspaces());
             if (!PlainChat) Link("Options","Chat options",()=>EditOptions(Options,sessionLimit));
             AppAction(footer,"Cancel",dialog.Close).Name="GuideCancel";

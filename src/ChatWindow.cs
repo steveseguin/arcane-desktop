@@ -92,13 +92,12 @@ namespace ArcaneDesktop
             InitializeMemory();
             MemoryLabel();
             InitializeCompanion();
+            InitializeHome();
             Button("Advanced").Click += (_,e) => {
                 advanced = !advanced;
                 if (!Busy) Redraw();
                 Refresh();
             };
-            Get<ScrollViewer>("WelcomeScroll").SizeChanged += (_,e) =>
-                Get<Image>("WelcomeMark").Visibility = e.NewSize.Height < 316 ? Visibility.Collapsed : Visibility.Visible;
             Button("NewChat").Click += (_, e) => SelectChat(new List<Turn>());
             Button("ClearChats").Click += (_, e) => {
                 bool persist = server == null && saved.Enabled;
@@ -358,12 +357,8 @@ namespace ArcaneDesktop
             Get<StackPanel>("Loading").Visibility = History.Count == 0 && Busy ? Visibility.Visible : Visibility.Collapsed;
             Get<ScrollViewer>("WelcomeScroll").Visibility = Get<StackPanel>("Welcome").Visibility =
                 !InLibrary && !InGallery && History.Count == 0 && !Busy ? Visibility.Visible : Visibility.Collapsed;
-            Get<System.Windows.Controls.Primitives.UniformGrid>("Starters").Visibility = LocalChat ? Visibility.Visible : Visibility.Collapsed;
             bool selected = connected || model!=null && browserModel!=null;
-            Button("Explore").Visibility = selected ? Visibility.Collapsed : Visibility.Visible;
-            Button("Explore").Content = string.IsNullOrEmpty(settings.Engine) ? "Set up chat" : "Choose a model";
-            Label("Intro").Text = !LocalChat ? "Send a message to get started." :
-                selected ? "Type a question, use Voice or start a project." : "Chat on this PC or try an offline project right away.";
+            RefreshHome(selected);
             Label("ModelName").Text = connected ? server.Model : model == null ? "Choose model" : Path.GetFileNameWithoutExtension(model);
             if (!advanced && (connected || model != null))
                 Label("ModelName").Text = System.Text.RegularExpressions.Regex.Replace(Label("ModelName").Text,

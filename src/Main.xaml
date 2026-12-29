@@ -234,39 +234,88 @@
         </StackPanel>
         <ScrollViewer Grid.Row="2" x:Name="WelcomeScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" VerticalContentAlignment="Center">
         <StackPanel x:Name="Welcome" VerticalAlignment="Center" HorizontalAlignment="Stretch" MaxWidth="746" Margin="36,0,36,10">
-          <Image Source="{StaticResource Mark}" x:Name="WelcomeMark" Width="54" Height="54"/>
-          <TextBlock x:Name="WelcomeTitle" Text="What would you like to do?" FontSize="30" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,12,0,6"/>
+          <Image Source="{StaticResource Mark}" x:Name="WelcomeMark" Width="48" Height="48"/>
+          <TextBlock x:Name="WelcomeTitle" Text="Where should the model run?" FontSize="30" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,10,0,5"/>
           <TextBlock x:Name="Intro" TextAlignment="Center" TextWrapping="Wrap" HorizontalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="15"/>
-          <WrapPanel HorizontalAlignment="Center" Margin="0,15,0,0">
-            <Button x:Name="Explore" Content="Choose a model" Style="{StaticResource Primary}" Padding="16,9"/>
-            <Button x:Name="TaskGuide" Content="Help me choose" Foreground="{StaticResource Violet}" Margin="5,0,0,0"/>
-          </WrapPanel>
-          <WrapPanel HorizontalAlignment="Center" Margin="0,6,0,0">
+          <UniformGrid x:Name="HomeSetup" Columns="2" Margin="0,20,0,0">
+            <Button x:Name="Explore" Style="{StaticResource Tile}" Margin="0,0,5,0" BorderBrush="#DCD7F7" Background="#F5F3FF"
+                    AutomationProperties.Name="Run on this PC" ToolTip="Open the model library to set up Arcane or choose a local model">
+              <StackPanel>
+                <DockPanel>
+                  <TextBlock Style="{StaticResource Glyph}" Text="&#xE770;" Foreground="{StaticResource Violet}" Margin="0,0,10,0"/>
+                  <TextBlock Text="Run on this PC" FontWeight="SemiBold" FontSize="16" TextWrapping="Wrap"/>
+                </DockPanel>
+                <TextBlock x:Name="LocalHomeHint" Text="Choose a model for offline chat." Margin="0,5,0,0" Foreground="#575775" TextWrapping="Wrap" FontSize="13"/>
+              </StackPanel>
+            </Button>
+            <Button x:Name="HomeServer" Style="{StaticResource Tile}" Margin="5,0,0,0" BorderBrush="#CDE5E3" Background="#F0FAF8"
+                    AutomationProperties.Name="Connect to my B70" ToolTip="Use an Arcane server on your network. No local model or agent pairing needed.">
+              <StackPanel>
+                <DockPanel>
+                  <TextBlock Style="{StaticResource Glyph}" Text="&#xE839;" Foreground="#147D7A" Margin="0,0,10,0"/>
+                  <TextBlock Text="Connect to my B70" FontWeight="SemiBold" FontSize="16" TextWrapping="Wrap"/>
+                </DockPanel>
+                <TextBlock x:Name="ServerHomeHint" Text="Use a model on your network." Margin="0,5,0,0" Foreground="#466668" TextWrapping="Wrap" FontSize="13"/>
+              </StackPanel>
+            </Button>
+          </UniformGrid>
+          <UniformGrid x:Name="HomeReady" Columns="3" Margin="0,20,0,0" Visibility="Collapsed">
+            <Button x:Name="HomeVoice" Style="{StaticResource Tile}" Margin="0,0,6,0" AutomationProperties.Name="Talk or dictate">
+              <StackPanel>
+                <TextBlock Style="{StaticResource Glyph}" Text="&#xE720;" FontSize="20" Foreground="{StaticResource Violet}" Margin="0,0,0,8"/>
+                <TextBlock Text="Talk or dictate" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <TextBlock x:Name="VoiceHomeHint" Text="Mic off until you start" Margin="0,5,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="13"/>
+              </StackPanel>
+            </Button>
+            <Button x:Name="HomeProjects" Style="{StaticResource Tile}" Margin="3,0" AutomationProperties.Name="Open projects">
+              <StackPanel>
+                <TextBlock Style="{StaticResource Glyph}" Text="&#xE821;" FontSize="20" Foreground="#147D7A" Margin="0,0,0,8"/>
+                <TextBlock Text="Projects" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <TextBlock x:Name="ProjectHomeHint" Text="Open or start a project" Margin="0,5,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="13"/>
+              </StackPanel>
+            </Button>
+            <Button x:Name="HomeView" Style="{StaticResource Tile}" Margin="6,0,0,0">
+              <StackPanel>
+                <TextBlock x:Name="HomeViewIcon" Style="{StaticResource Glyph}" FontSize="20" Foreground="#BB682B" Margin="0,0,0,8"/>
+                <TextBlock x:Name="HomeViewTitle" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <TextBlock x:Name="ViewHomeHint" Margin="0,5,0,0" Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="13"/>
+              </StackPanel>
+            </Button>
+          </UniformGrid>
+          <WrapPanel HorizontalAlignment="Center" Margin="0,8,0,0">
+            <Button x:Name="TaskGuide" Content="Help me choose" Foreground="{StaticResource Violet}"/>
             <Button x:Name="AddDocuments" Content="Ask about files" Foreground="{StaticResource Violet}" ToolTip="Add documents or a folder to a project"/>
             <Button x:Name="WorkWithText" Content="Work with text" Foreground="{StaticResource Violet}" ToolTip="Explain, rewrite, translate or troubleshoot a selection"/>
           </WrapPanel>
-          <UniformGrid x:Name="Starters" Columns="3" Margin="0,20,0,0">
-            <Button x:Name="Game" Style="{StaticResource Tile}" Margin="0,0,6,0">
-              <StackPanel>
-                <TextBlock Style="{StaticResource Glyph}" FontSize="21" Text="&#xE734;" Foreground="#7156DA" Margin="0,0,0,11"/>
-                <TextBlock Text="Make a game" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                <TextBlock Text="Catch falling stars" Margin="0,5,0,0" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
-              </StackPanel>
+          <TextBlock x:Name="StarterHeading" Text="Try without a model" Style="{StaticResource Label}" HorizontalAlignment="Center" Margin="0,18,0,8"/>
+          <UniformGrid x:Name="Starters" Columns="3">
+            <Button x:Name="Game" Style="{StaticResource Tile}" Margin="0,0,6,0" Padding="12,10">
+              <DockPanel>
+                <TextBlock Style="{StaticResource Glyph}" FontSize="19" Text="&#xE734;" Foreground="#7156DA" Margin="0,0,9,0"/>
+                <StackPanel>
+                  <TextBlock Text="Make a game" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                  <TextBlock Text="Catch falling stars" Margin="0,2,0,0" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                </StackPanel>
+              </DockPanel>
             </Button>
-            <Button x:Name="Calendar" Style="{StaticResource Tile}" Margin="3,0">
-              <StackPanel>
-                <TextBlock Style="{StaticResource Glyph}" FontSize="21" Text="&#xE787;" Foreground="#147D7A" Margin="0,0,0,11"/>
-                <TextBlock Text="Plan a month" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                <TextBlock Text="Print a calendar" Margin="0,5,0,0" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
-              </StackPanel>
+            <Button x:Name="Calendar" Style="{StaticResource Tile}" Margin="3,0" Padding="12,10">
+              <DockPanel>
+                <TextBlock Style="{StaticResource Glyph}" FontSize="19" Text="&#xE787;" Foreground="#147D7A" Margin="0,0,9,0"/>
+                <StackPanel>
+                  <TextBlock Text="Plan a month" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                  <TextBlock Text="Print a calendar" Margin="0,2,0,0" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                </StackPanel>
+              </DockPanel>
             </Button>
-            <Button x:Name="Tray" Style="{StaticResource Tile}" Margin="6,0,0,0">
-              <StackPanel>
-                <Path Stroke="#BB682B" StrokeThickness="1.6" StrokeLineJoin="Round" Margin="0,1,0,12" HorizontalAlignment="Left"
+            <Button x:Name="Tray" Style="{StaticResource Tile}" Margin="6,0,0,0" Padding="12,10">
+              <DockPanel>
+                <Path Stroke="#BB682B" StrokeThickness="1.6" StrokeLineJoin="Round" Margin="0,0,9,0" VerticalAlignment="Center"
                     Data="M 10,1 L 19,5.5 19,16 10,21 1,16 1,5.5 Z M 1,5.5 L 10,10 19,5.5 M 10,10 V 21"/>
-                <TextBlock Text="Design in 3D" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                <TextBlock Text="Size a desk tray" Margin="0,5,0,0" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
-              </StackPanel>
+                <StackPanel>
+                  <TextBlock Text="Design in 3D" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                  <TextBlock Text="Size a desk tray" Margin="0,2,0,0" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                </StackPanel>
+              </DockPanel>
             </Button>
           </UniformGrid>
         </StackPanel>
@@ -695,9 +744,9 @@
       </Border>
     </Grid>
     <Grid x:Name="ServerOverlay" Visibility="Collapsed" Background="#550E1026">
-      <Border Width="500" Margin="0,16" VerticalAlignment="Center" Background="White" CornerRadius="20" Padding="24">
+      <Border Width="500" Margin="0,16" VerticalAlignment="Center" Background="White" CornerRadius="20" Padding="24,18">
         <DockPanel>
-          <TextBlock DockPanel.Dock="Top" Text="Connect to server" FontSize="23" FontWeight="SemiBold" Margin="0,0,0,14"/>
+          <TextBlock DockPanel.Dock="Top" Text="Connect to server" FontSize="23" FontWeight="SemiBold" Margin="0,0,0,10"/>
           <StackPanel DockPanel.Dock="Bottom">
             <TextBlock x:Name="ConnectError" TextWrapping="Wrap" Foreground="#A43438" Margin="0,8,0,0" MaxHeight="64"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
@@ -708,7 +757,20 @@
           <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
           <StackPanel x:Name="Profiles"/>
           <TextBlock Text="Server address" Style="{StaticResource Label}"/>
-          <TextBox x:Name="Address" AutomationProperties.Name="Arcane server address" Style="{StaticResource Input}" Margin="0,6,0,14" Text="http://127.0.0.1:8001"/>
+          <Grid Margin="0,6,0,0">
+            <TextBox x:Name="Address" AutomationProperties.Name="Arcane server address" Style="{StaticResource Input}" Text="http://127.0.0.1:8001"/>
+            <TextBlock Text="For example, https://studio:8001" Margin="11,0" VerticalAlignment="Center" Foreground="{StaticResource Muted}" IsHitTestVisible="False">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Visibility" Value="Collapsed"/>
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding Text, ElementName=Address}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+          </Grid>
+          <TextBlock Text="For a B70, enter its network address. No agent pairing needed." FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,4,0,9"/>
           <Expander Header="Sign-in, other servers and long chats" x:Name="ConnectionDetails" Margin="0,0,0,10">
             <StackPanel Margin="0,6,0,0">
               <CheckBox x:Name="Compatible" Content="Use an OpenAI-compatible endpoint (/v1)"/>
@@ -728,7 +790,8 @@
             <ComboBox x:Name="ServerModel" AutomationProperties.Name="Server model" Margin="0,5,0,0" Padding="8,6"/>
             <TextBlock x:Name="KeeperHint" Text="This +ctx model can store messages and notes on the server." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,4,0,0"/>
           </StackPanel>
-          <TextBlock Text="Ordinary server chats clear on disconnect. Named projects stay on this PC. Review project messages before sending. Use HTTPS on shared networks." TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource Muted}"/>
+          <TextBlock Text="The server receives what you send. Connecting alone gives it no control of this PC. Use HTTPS on shared networks." TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource Muted}"/>
+          <TextBlock Margin="0,4,0,0" Text="Ordinary server chats clear on disconnect. Named projects stay on this PC. Review project messages before sending." TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource Muted}"/>
           </StackPanel></ScrollViewer>
         </DockPanel>
       </Border>

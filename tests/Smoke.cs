@@ -726,6 +726,7 @@ internal static partial class Smoke
         DocumentTests();
         QuickAssistTests();
         TaskGuideTests();
+        HomeTests();
         ConnectionTests();
         await WorkspaceTests();
         await PairedWorkTests();

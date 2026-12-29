@@ -1,5 +1,7 @@
 # Save a server connection in Arcane Desktop
 
+**Windows source preview.** On the home screen, choose **Run on this PC** to open the local model library or **Connect to my B70** to use a trusted Arcane server on your network. Enter the server’s full URL, including the scheme and port where needed, and keep compatible mode off for native Arcane. You don’t need a local model, an agent pack or pairing. Connecting checks server capabilities. Only send messages and files you want the server to receive. Connecting alone gives the server no control of this PC.
+
 On Windows, choose **Connect to server**. If a server is already connected, use the model name at the top to switch destinations. Ordinary server chats and drafts clear on a successful switch or disconnect. A named project stays on this PC. Review its contents before sending anything to a new model.
 
 1. Open **Saved connections and shortcuts** or enter your own server address. Choosing a shortcut fills in the form. Desktop waits for you to click **Connect**.
