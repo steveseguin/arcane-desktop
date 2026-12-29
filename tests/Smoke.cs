@@ -549,8 +549,10 @@ internal static partial class Smoke
             return;
         }
         if (args.Length==3 && args[0]=="--local-controls") { await LocalControlTests.Live(args[1],args[2]); return; }
-        if (args.Length==3 && (args[0]=="--local-chat" || args[0]=="--local-vision")) {
-            await LocalModelCheck(args[1],args[2],args[0]=="--local-vision");
+        if (args.Length==3 && (args[0]=="--local-chat" || args[0]=="--local-vision" ||
+            args[0]=="--local-chat-32k" || args[0]=="--local-vision-32k")) {
+            await LocalModelCheck(args[1],args[2],args[0].StartsWith("--local-vision",StringComparison.Ordinal),
+                args[0].EndsWith("-32k",StringComparison.Ordinal) ? 32768 : 1024);
             return;
         }
         if (args.Length>0 && args[0]=="--revision-benchmark") {

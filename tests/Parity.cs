@@ -572,16 +572,17 @@ internal static partial class Smoke
         } finally { chat.Unload(); chat.Window.Close(); }
     }
 
-    static async Task LocalModelCheck(string engine, string model, bool vision)
+    static async Task LocalModelCheck(string engine, string model, bool vision,int context)
     {
         var prefs = new Preferences(Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".txt"),
-            @"Software\ArcaneNoInstallTest") {Engine=Path.GetFullPath(engine), Context=1024, Limit=128};
+            @"Software\ArcaneNoInstallTest") {Engine=Path.GetFullPath(engine), Context=context, Limit=128};
         var chat = new ChatWindow(prefs);
         try {
             using (var loading = new CancellationTokenSource())
                 await chat.OpenModel(Path.GetFullPath(model), loading.Token);
             var notice = (TextBlock)chat.Window.FindName("Notice");
             Check(chat.Engine?.Alive==true, "worker ready " + notice.Text);
+            if (context==32768) Check(chat.Engine.Caps.Context==context,"worker confirmed 32,768 tokens");
             Console.WriteLine(chat.Engine.Device + " " + chat.Engine.Architecture);
             if (vision) Check(chat.Engine.Caps.Images,"detected projector and worker vision capability");
             for (int i=0; i<(vision ? 2 : 1); i++) {

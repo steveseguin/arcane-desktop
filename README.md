@@ -106,7 +106,7 @@ In the Windows source preview, **Check in** (Ctrl+Shift+B) shows local projects 
 
 **Camera** opens a local preview. Take a photo and review it. Choose **Retake**, **Add to message** to type a question, or **Ask by voice** to speak it. You can also **Save to Creations** in a local chat with no model loaded. The camera stops after capture. Only the selected still is attached. It stays in the draft if you cancel Voice before sending.
 
-**Voice** works with a local model or a connected chat server. Choose **… → Voice settings → Set up voice** to install the optional speech packs. Use **Dictate** to review your words first, or **Start listening** to send when you pause. In a Windows build with speaker support, choose **Test speakers and mic** before starting. Enable **Speak to interrupt** and leave **Echo cancellation for speakers** on. You can talk over a reply even while the model is thinking. **Skip to listening** also stops a reply. [Voice setup, privacy and stopping](docs/services.md#voice-chat).
+**Voice** works with a local model or a connected chat server. Choose **… → Voice settings → Set up voice** to install the optional speech packs. Use **Dictate** to review your words first, or **Start listening** to send when you pause. In a Windows build with speaker support, choose **Test speakers and mic** before starting. Enable **Speak to interrupt** and leave **Echo cancellation for speakers** on. You can talk over a reply even while the model is thinking. In the current Windows source build, [float the voice panel](docs/services.md#voice-beside-your-work), mute the microphone, silence playback or skip the reply independently. [Voice setup, privacy and stopping](docs/services.md#voice-chat).
 
 **Local vision is experimental.** For a supported vision family, Desktop looks beside the model for an exact `mmproj-<model filename>` match, then accepts a unique match with a different quantization suffix. Verify the pairing in **Engine settings**, choose manually or clear the selection for this model. Overrides last for the session and reset on a model switch. In Windows Desktop 0.13, the paperclip also accepts project documents. Image attachments in ordinary chats require a vision-capable model. Drop files on the composer, use the paperclip or paste a screenshot with Ctrl+V. PNG and JPEG work through Windows imaging. WebP needs a compatible Windows codec. Desktop stages packed RGB temporarily for the engine and removes the file after registration. The current pipe requires a temp path without spaces.
 
@@ -214,6 +214,10 @@ $test = @{
 # Check the native chat and image paths with local GGUFs and the current portable worker.
 .\build\Smoke.exe --local-chat $test.Engine 'C:\Models\Arcane\Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf'
 .\build\Smoke.exe --local-vision $test.Engine 'C:\Models\gemma-4-12B-it-Q8_0.gguf'
+
+# Verify a 32K allocation with a short text or red and blue image check.
+.\build\Smoke.exe --local-chat-32k $test.Engine 'C:\Models\gemma-4-E4B-it-Q8_0.gguf'
+.\build\Smoke.exe --local-vision-32k $test.Engine 'C:\Models\gemma-4-12B-it-Q8_0.gguf'
 
 # Time first visible text and follow-ups with the model kept in memory.
 .\build\Smoke.exe --local-latency $test.Engine 'C:\Models\gemma-4-E4B-it-Q8_0.gguf'
