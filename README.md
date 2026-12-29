@@ -6,6 +6,8 @@ A desktop app for the [Arcane inference engine](https://github.com/steveseguin/b
 
 **[What’s new in Windows Desktop 0.13.0](docs/windows-0.13.md)** · Keep a [project](docs/projects.md) as you change models, ask questions about a folder, [save connections](docs/connections.md), [work with selected text](docs/guide.md#work-with-selected-text) or [delegate a task](docs/paired-work.md#delegate-from-a-project).
 
+[Windows production roadmap](docs/production-roadmap.md) · Proposed improvements and release tests for voice, computer control and project work with Arcane on this PC or a private B70 server.
+
 **Measuring local performance?** Under a completed reply, use **Advanced → Save performance data…**. [Compare the JSON file with ML Bottleneck](docs/benchmarks.md). You can separate time to first text from decode speed and see how many input tokens were reused.
 
 **New to Desktop?** Start a local chat, interrupt a voice reply or attach a photo when a camera is unavailable. Try the [voice and camera guide](docs/guide.md), [resume a project](docs/creations.md) or ask “Remember that I prefer metric units.” You can [review or forget notes](docs/context.md#memory) on this PC.
@@ -139,7 +141,7 @@ Desktop accepts up to 16 files per message and 32 MiB of media per conversation.
 
 Use 64-bit Windows PowerShell 5.1 and Visual Studio 2022 or Build Tools with the .NET desktop workload. The script finds Roslyn with `vswhere` and uses the system WPF assemblies. No NuGet restore or Intel SDK is needed to compile the app.
 
-For speaker echo cancellation, install the **Desktop development with C++** workload with Visual Studio 2022. The first build downloads the pinned [WebRTC Windows x64 SDK](https://github.com/crow-misia/libwebrtc-bin/releases/tag/153.8010.1.0) (132 MB), verifies SHA-256 and caches the archive in `build\echo`. Desktop embeds the audio processor and notices. Use `.\build.ps1 -NoEcho` to build offline without that archive. A build without the C++ tools also retains the headphone controls. [Audio details and checks](speech/README.md#speaker-echo-cancellation).
+For speaker echo cancellation, install the **Desktop development with C++** workload with Visual Studio 2022. The first build downloads the pinned [WebRTC Windows x64 SDK](https://github.com/crow-misia/libwebrtc-bin/releases/tag/153.8010.1.0) (132 MB), verifies SHA-256 and caches the archive in `build\echo`. The build uses 7-Zip when installed in its default location. Otherwise it needs a Windows tar with LZMA support. Desktop embeds the audio processor and notices. Use `.\build.ps1 -NoEcho` to build offline without that archive. A build without the C++ tools also retains the headphone controls. [Audio details and checks](speech/README.md#speaker-echo-cancellation).
 
 ```powershell
 .\build.ps1

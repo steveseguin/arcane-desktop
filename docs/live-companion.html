@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Arcane Desktop · Live companion concept</title>
+<style>
+* { box-sizing:border-box }
+:root { font:15px/1.5 "Segoe UI",system-ui,sans-serif; color:#171735; background:#f6f6fb;
+  --accent:#5840ce; --quiet:#565975; --border:#e3e3ef; --ink:#191937; --light:#efedff }
+body,h1,p,ol,pre { margin:0 }
+button { font:inherit; font-size:14px; color:inherit; cursor:pointer; background:white; border:1px solid var(--border);
+  border-radius:9px; padding:7px 11px; font-weight:550; display:inline-flex; align-items:center; justify-content:center; gap:7px }
+button:hover { background:#f4f2ff; border-color:#b6aaed }
+button:focus-visible { outline:3px solid #1078c9; outline-offset:2px }
+svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.8 }
+[hidden] { display:none!important }
+.wrap { max-width:1280px; padding:0 4%; margin:auto }
+header,.row,.tabs,.window-top,.line,.status { display:flex; align-items:center; gap:10px }
+header { min-height:84px; border-bottom:1px solid var(--border); font-size:16px }
+header svg { width:29px; height:29px; color:var(--accent); stroke-width:1.55 }
+header b { font-size:20px; letter-spacing:-.5px }
+.dim,small { color:var(--quiet) }
+small { font-size:13px }
+.push { margin-left:auto }
+main { display:grid; grid-template-columns:265px minmax(0,1fr); gap:5%; padding:42px 0 32px }
+aside { padding:8px 0 }
+h1 { font-size:32px; letter-spacing:-1.3px; line-height:1.15; font-weight:650; margin:10px 0 16px }
+.kicker { font-size:11px; font-weight:700; letter-spacing:1.6px; color:var(--accent); text-transform:uppercase }
+.chooser { margin-top:27px }
+.options { display:flex; gap:4px; padding:4px; background:#e9e9f3; border-radius:12px; margin:7px 0 }
+.options button { flex:1; border-color:transparent; background:none; color:var(--quiet); padding:7px 0 }
+.options button[aria-pressed=true] { background:white; color:var(--accent); box-shadow:0 1px 4px #29254e1a }
+ol { padding:0; counter-reset:step; margin-top:30px }
+li { list-style:none; position:relative; padding:0 0 19px 39px; counter-increment:step }
+li::before { content:counter(step); display:grid; place-items:center; font-weight:600; border:1px solid #d9daea;
+  position:absolute; left:0; top:1px; width:25px; height:25px; border-radius:50%; color:var(--quiet); font-size:13px }
+li[aria-current]::before { background:var(--accent); color:white; border-color:var(--accent) }
+li[aria-current] b { color:var(--accent) }
+li small { display:block; margin-top:2px }
+.window { position:relative; min-height:630px; overflow:hidden; background:#fff; border-radius:16px; border:1px solid #d7d8e5;
+  box-shadow:0 16px 44px #1a12400d,0 2px 5px #1a124005; display:flex; flex-direction:column }
+.window-top { background:#eff0f6; border-bottom:1px solid var(--border); height:42px; padding:0 18px; font-size:13px; color:#43455e }
+.window-top svg { color:#4166a3 }
+.tabs { background:#f8f9fc; border-bottom:1px solid var(--border); color:#67697a; font-size:13px; gap:0 }
+.tabs span { padding:9px 18px; border-right:1px solid var(--border) }
+.tabs span:first-child { border-top:2px solid var(--accent); background:white; color:var(--ink) }
+.tabs b { color:#326bb3; font-size:11px; margin-right:6px }
+.editor { padding:17px 0 21px; overflow:auto; font:15px/1.77 Consolas,monospace }
+.line { padding:0 15px 0 0; white-space:pre; min-width:max-content; gap:0 }
+.line::before { content:attr(data-n); text-align:right; width:41px; margin-right:23px; color:#787b91; font-size:13px }
+.kw { color:#6740cf }
+.literal { color:#a03a29 }
+.mark { background:#f1efff; box-shadow:inset 3px 0 #7553db }
+.remove { background:#fcebea; color:#a22b26 }
+.add { background:#e2f5eb; color:#16633e }
+.output { border-top:1px solid var(--border); padding:17px 23px; background:#fcfcfe; flex:1 }
+#outcome { font:14px/1.7 Consolas,monospace; color:#a12a40; white-space:pre-wrap; margin-top:15px }
+#outcome.ok { color:#12633b }
+#outcome.pending { color:#5146b2 }
+.panel { width:min(452px,94%); margin:0; position:absolute; bottom:23px; right:3%; background:white;
+  border-radius:19px; padding:17px 18px; border:1px solid #dcd8f4; box-shadow:0 16px 55px #25214b24,0 2px 10px #39257a0c }
+.panel .row { flex-wrap:wrap; gap:7px }
+.panel .brand { color:var(--accent); font-weight:650; font-size:16px }
+.brand svg { width:21px; height:21px; vertical-align:-5px; margin-right:5px }
+.status { font-size:13px; color:var(--quiet); gap:6px; margin:10px 0 13px }
+.status button { background:#f6f6fb; font-size:12px; padding:5px 8px; border:1px solid transparent; font-weight:500 }
+.status button[aria-pressed=true] { color:#41348d; background:var(--light) }
+.status button:hover { border-color:#9b8feb }
+#reply { border-top:1px solid var(--border); padding:12px 0 16px }
+#reply p { margin-top:5px; font-size:15px }
+#state { color:#5940cb; font-weight:650; font-size:13px }
+#side { background:#f5f4ff; padding:10px 12px; border-radius:10px; font-size:14px; margin-bottom:14px }
+#side button { margin-left:6px; padding:3px 7px; font-size:12px; float:right }
+#primary { color:#fff; background:var(--accent); border-color:var(--accent) }
+#primary:hover { background:#4430a6 }
+#stop { color:#9b213c; background:#fff7f8; border-color:#f6d6de }
+#stop:hover { background:#ffe7ed }
+footer { font-size:13px; padding:0 0 28px; color:var(--quiet) }
+@media(max-width:1100px) {
+  .wrap { padding:0 3% }
+  main { gap:3%; grid-template-columns:228px minmax(0,1fr) }
+  .panel { position:relative; bottom:auto; right:auto; width:min(452px,94%); margin:8px 3% 20px auto }
+  .window { background:#fcfcfe }
+  .output { flex:0 }
+  .editor { background:white; font-size:14px }
+}
+@media(max-width:850px) {
+  main { display:block; padding:20px 0 }
+  h1 { font-size:24px; margin:4px 0 8px }
+  .chooser { margin:14px 0 10px }
+  ol,header .dim { display:none }
+  header { min-height:63px }
+  .editor { font-size:12px; line-height:1.6; padding:11px 0 }
+  .line::before { width:23px; margin-right:9px; font-size:11px }
+  .panel { margin:6px auto 15px; padding:14px 13px }
+  .window { min-height:auto }
+  .output { padding:12px 15px }
+  #outcome { font-size:12px; margin-top:6px }
+  .status { flex-wrap:wrap }
+  .panel button { padding:7px 9px; font-size:13px }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="cube" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></symbol>
+  <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/></symbol>
+  <symbol id="screen" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M12 18v3M8 21h8"/></symbol>
+</svg>
+<div class="wrap">
+<header><svg aria-hidden="true"><use href="#cube"/></svg><b>Arcane</b><span class="dim"> / &nbsp;Live companion</span>
+  <button class="push" id="reset">Restart demo</button>
+</header>
+<main>
+  <aside>
+    <div class="kicker">Interactive concept</div>
+    <h1>Stay in the editor</h1>
+    <p class="dim">Try a simulated voice session. This page has no access to your files, microphone or network.</p>
+    <div class="chooser">
+      <b>Run the model on</b>
+      <div class="options" role="group" aria-label="Model computer">
+        <button id="local" aria-pressed="true">This PC</button>
+        <button id="lan" aria-pressed="false">Studio B70</button>
+      </div>
+      <small id="privacy"></small>
+    </div>
+    <ol>
+      <li><b>Show me</b><small>Find the cause of the failed test.</small></li>
+      <li><b>Review the change</b><small>Check the diff and the command.</small></li>
+      <li><b>Take over</b><small>Pause, resume or stop the task.</small></li>
+      <li><b>Ask on the side</b><small>Check Orchard while Harbor runs.</small></li>
+    </ol>
+  </aside>
+  <section class="window" aria-label="Simulated code editor">
+    <div class="window-top"><svg aria-hidden="true"><use href="#screen"/></svg>Harbor &nbsp; / &nbsp; Editor on This PC<span class="push">src / parser.ts</span></div>
+    <div class="tabs"><span><b>TS</b> parser.ts</span><span><b>TS</b> parser.test.ts</span></div>
+    <div class="editor" tabindex="0" role="region" aria-label="Sample code and proposed diff">
+      <div class="line" data-n="1"><span class="kw">export function</span> readId(raw: string) {</div>
+      <div id="old" class="line mark" data-n="2">  return parseInt(raw, 10)</div>
+      <div id="fresh" class="line add" data-n="+" hidden>  return raw.trim()</div>
+      <div class="line" data-n="3">}</div>
+      <div class="line" data-n="4"></div>
+      <div class="line" data-n="5">test(<span class="literal">'preserve leading zeros'</span>, () =&gt; {</div>
+      <div class="line" data-n="6">  expect(readId(<span class="literal">' 007 '</span>)).toBe(<span class="literal">'007'</span>)</div>
+      <div class="line" data-n="7">})</div>
+    </div>
+    <div class="output"><div class="kicker">Test output</div><pre id="outcome"></pre></div>
+    <section class="panel" aria-label="Live conversation">
+      <div class="row"><span class="brand"><svg aria-hidden="true"><use href="#cube"/></svg>Arcane</span>
+        <small>· Harbor</small><small id="host" class="push"></small></div>
+      <div class="status">
+        <button id="mute" aria-pressed="true"><svg aria-hidden="true"><use href="#mic"/></svg><span>Mic on · local</span></button>
+        <button id="share" aria-pressed="true"><svg aria-hidden="true"><use href="#screen"/></svg><span>Sharing editor</span></button>
+      </div>
+      <div id="reply" role="status"><div id="state"></div><p id="words"></p></div>
+      <div id="side" hidden><button id="dismiss">Close</button><b>Orchard · Studio</b><br>
+        Last update 2 min ago · Waiting on your approval for a dependency change. Harbor’s test is still running.</div>
+      <div class="row">
+        <button id="primary"></button><button id="btw">/btw Orchard</button>
+        <button id="pause" class="push">Pause</button><button id="stop">Stop task</button>
+      </div>
+    </section>
+  </section>
+</main>
+<footer>Simulated controls only. Press Escape to stop the foreground task. Switching the model ends sharing and clears pending approvals.</footer>
+</div>
+<script>
+"use strict";
+// All examples and state are local to this page. Tests advance only on a demo click.
+const el = id => document.getElementById(id);
+const steps = Array.from(document.querySelectorAll("li"));
+let remote = false, mic = true, sharing = true, paused = false, side = false;
+let stage = "explain", applied = false, result = false;
+function render() {
+  const computer = remote ? "Studio B70" : "This PC";
+  const stopped = stage === "stopped", finished = stage === "done";
+  const active = !stopped && !finished;
+  const reviewing = stage === "review";
+  const testing = stage === "testing";
+  const destination = remote ? "Send selected editor text to Studio B70? Audio and actions stay on this PC."
+                             : "Use selected editor text with the local model? All processing stays on this PC.";
+  const views = {
+    consent: ["Review sharing",destination,"Share selection"],
+    explain: ["Showing line 2","The parser turns ‘007’ into the number 7. Keep the ID as text and trim the spaces to preserve the zeros.","Review fix"],
+    review: ["Approval needed · This PC","Change line 2 in Harbor/src/parser.ts, then run npm test -- parser.test.ts in Harbor. No other edits.","Apply & test"],
+    testing: ["Running test · This PC","Patch applied. Check Orchard while the test runs, or finish the simulated test.","Finish test"],
+    done: ["Verified · This PC","The test passed. Only parser.ts changed. The ID is now ‘007’.","Restart"],
+    stopped: ["Stopped",applied ? "The patch remains in parser.ts. The test was cancelled. No further actions are scheduled." :
+                                      "No files changed. Sharing ended and the microphone is off.","Restart"]
+  };
+  const [title, message, action] = views[stage];
+  el("host").textContent = "Model on " + computer;
+  el("privacy").textContent = remote ? "Editor text can go to Studio after approval. Actions stay on this PC."
+                                    : "Audio, editor text and actions stay on this PC.";
+  el("lan").setAttribute("aria-pressed",String(remote));
+  el("local").setAttribute("aria-pressed",String(!remote));
+  el("mute").setAttribute("aria-pressed",String(mic));
+  el("mute").querySelector("span").textContent = mic ? "Mic on · local" : "Mic off";
+  el("share").setAttribute("aria-pressed",String(sharing));
+  el("share").querySelector("span").textContent = sharing ? "Sharing editor text" : "Sharing off";
+  el("share").hidden = !sharing;
+  el("mute").hidden = stopped;
+  el("state").textContent = paused ? "Paused · You have control" : title;
+  el("words").textContent = paused ? (testing ? "The test is already running. No new actions will start unless you resume." :
+    "No new actions will start. Resume to recheck the editor or stop the task.") : message;
+  el("primary").textContent = paused ? "Resume" : action;
+  el("btw").hidden = !testing || side;
+  el("side").hidden = !side;
+  el("pause").hidden = paused || !active || stage === "consent";
+  el("stop").hidden = !active;
+  el("old").className = "line" + (reviewing ? " remove" : stage === "explain" ? " mark" : "");
+  el("old").hidden = applied;
+  el("fresh").hidden = !reviewing && !applied;
+  el("fresh").dataset.n = applied ? "2" : "+";
+  el("outcome").className = result ? "ok" : testing ? "pending" : "";
+  el("outcome").textContent = result ? "PASS  parser.test.ts\n1 test passed" : testing ? "RUN   parser.test.ts" :
+    applied ? "CANCELLED" : "FAIL  parser.test.ts\nExpected ‘007’\nReceived 7";
+  const step = side || finished ? 3 : testing || paused ? 2 : reviewing ? 1 : 0;
+  steps.forEach((item,i) => {
+    if (!stopped && i === step) item.setAttribute("aria-current","step");
+    else item.removeAttribute("aria-current");
+  });
+}
+function restart() {
+  stage = "consent";
+  sharing = mic = applied = result = paused = side = false;
+  render();
+}
+function setModel(onLan) {
+  if (remote === onLan) return;
+  remote = onLan;
+  if (applied) {
+    // An existing local action cannot move to the new model host.
+    sharing = side = mic = false;
+    if (!result && stage !== "stopped") paused = true;
+    render();
+  } else if (stage === "stopped") render();
+  else restart();
+}
+function stop() {
+  if (stage === "done" || stage === "stopped") return;
+  stage = "stopped";
+  sharing = mic = side = paused = false;
+  render();
+}
+el("local").onclick = () => setModel(false);
+el("lan").onclick = () => setModel(true);
+el("reset").onclick = restart;
+el("primary").onclick = () => {
+  if (paused) paused = false;
+  else if (stage === "consent") { sharing = true; stage = "explain"; }
+  else if (stage === "explain") stage = "review";
+  else if (stage === "review") { applied = true; stage = "testing"; }
+  else if (stage === "testing") { result = true; side = sharing = false; stage = "done"; }
+  else { restart(); return; }
+  render();
+};
+el("mute").onclick = () => { mic = !mic; render(); };
+el("share").onclick = () => {
+  sharing = false;
+  if (!applied) { stage = "consent"; paused = false; }
+  render();
+};
+el("btw").onclick = () => { side = true; render(); el("dismiss").focus(); };
+el("dismiss").onclick = () => { side = false; render(); el("btw").focus(); };
+el("pause").onclick = () => { paused = true; render(); el("primary").focus(); };
+el("stop").onclick = stop;
+document.addEventListener("keydown",event => { if (event.key === "Escape") stop(); });
+render();
+</script>
+</body>
+</html>
