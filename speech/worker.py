@@ -33,6 +33,7 @@ elif sys.argv[1] in ('xasr', 'nemotron', 'nemotron35'):
     stream = None
     padding = np.zeros(3840, dtype=np.float32)
     short_tail = np.zeros(6400, dtype=np.float32)
+    xasr_tail = np.zeros(8960, dtype=np.float32)
 
     def run(data):
         global stream, previous, received
@@ -49,9 +50,14 @@ elif sys.argv[1] in ('xasr', 'nemotron', 'nemotron35'):
         elif stream is None:
             raise ValueError('Missing start of turn')
         elif data == b'F':
-            # The multilingual decoder can emit a final subword more than
-            # 240 ms after endpointing a short command. Flush offline.
-            tail = short_tail if pack == 'nemotron35' and received < 32000 else padding
+            # Flush offline without waiting for more microphone frames.
+            # X-ASR can still be emitting subwords 480 ms after endpointing
+            # ("list project" -> "list projects", "orch" -> "orchard").
+            tail = padding
+            if pack == 'xasr':
+                tail = xasr_tail
+            elif pack == 'nemotron35' and received < 32000:
+                tail = short_tail
             stream.accept_waveform(16000, tail)
             stream.input_finished()
         else:
