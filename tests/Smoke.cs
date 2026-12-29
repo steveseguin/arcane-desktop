@@ -682,7 +682,7 @@ internal static partial class Smoke
             return;
         }
         if (((args.Length==1 || args.Length==3) && args[0]=="--streaming-asr") ||
-            (args.Length==4 && args[0]=="--voice-profile")) {
+            ((args.Length==4 || args.Length==5) && (args[0]=="--voice-profile" || args[0]=="--voice-profile-short"))) {
             await CheckStreamingAsr(args);
             return;
         }

@@ -741,7 +741,7 @@ namespace ArcaneDesktop
                     update(false);
                     if (follow) scroll.ScrollToEnd();
                 });
-                var generation=spoken ? Options.ForVoice(Caps) : Options;
+                var generation=spoken ? Options.ForVoice(Caps,!Guiding && Check("ShortVoice").IsChecked==true) : Options;
                 generation=ForPersonalChat(generation,!external.CanBeCanceled && appData==null && !continuation && (allowApps || !spoken));
                 if (!string.IsNullOrWhiteSpace(projectInput?.Instructions)) {
                     generation=generation.Copy();

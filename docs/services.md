@@ -39,6 +39,8 @@ With the optional **Desktop → Open the companion from other apps** shortcut en
 
 Open **Advanced** in the main sidebar before starting **Voice** or paired **Live chat → Voice chat**. After a spoken answer, hover over **Last reply** to see where time went. Close Advanced before starting a session to leave timing off.
 
+For the main **Voice** panel, try **Use a shorter voice prompt for this session**. It asks for brief spoken answers unless you request detail. A shorter instruction can reduce processing time, though the model may also answer differently. This option starts off and is hidden for custom system prompts, dictation and visual guidance. It leaves typed messages and paired chat alone.
+
 The total estimates time from the last frame the detector classified as speech to the first nonempty block of generated speech audio. It includes the silence used to detect your pause, finishing recognition, waiting for the first visible reply text, gathering a phrase and synthesizing its first audio. Network, queue and model setup delays can contribute to the wait for text. Device buffering and Bluetooth can add more time before you hear it.
 
 The timing details stay in memory for this session and clear when voice ends. They contain no audio or transcript. A spoken check-in has its own local path, so it does not replace this measurement. The regular chat history setting still applies to conversation text.

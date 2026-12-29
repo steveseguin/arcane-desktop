@@ -38,9 +38,14 @@ internal static partial class Smoke
         vad.Add(quiet);
         Check(vad.Complete,"live dictation commits after 800 ms");
         var prefs=new Preferences(Path.GetFullPath(Path.Combine("build",Guid.NewGuid()+".txt")),@"Software\ArcaneNoInstallTest");
-        bool profile=args?.Length==4;
+        bool profile=args!=null && args.Length>=4;
         bool reply=profile || args?.Length==3;
         if (reply) { prefs.Engine=Path.GetFullPath(args[1]); prefs.Context=32768; prefs.Limit=profile ? 128 : 512; }
+        if (profile && args.Length==5) {
+            if (!int.TryParse(args[4],out var limit) || !Preferences.Limits.Contains(limit))
+                throw new ArgumentException("Use a Desktop reply limit from "+string.Join(", ",Preferences.Limits));
+            prefs.Limit=limit;
+        }
         var chat=new ChatWindow(prefs);
         var none=CancellationToken.None;
         void Click(string name) => ((Button)chat.Window.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -84,9 +89,11 @@ internal static partial class Smoke
                 Console.WriteLine(key+" load_ms="+load.ElapsedMilliseconds);
                 if (profile) {
                     // Keep the same loaded models. Each turn starts a fresh chat.
-                    await ReplaySpeech(chat,key,"Can you explain how solar panels work?","solar",false,true);
-                    await ReplaySpeech(chat,key,"Define a variable in one sentence.","variable",false,true);
-                    await ReplaySpeech(chat,key,"Why do leaves turn red in the fall?","red",false,true);
+                    var concise=args[0]=="--voice-profile-short";
+                    Console.WriteLine("short_voice_prompt="+concise+" reply_limit="+prefs.Limit);
+                    await ReplaySpeech(chat,key,"Can you explain how solar panels work?","solar",false,true,concise:concise);
+                    await ReplaySpeech(chat,key,"Define a variable in one sentence.","variable",false,true,concise:concise);
+                    await ReplaySpeech(chat,key,"Why do leaves turn red in the fall?","red",false,true,concise:concise);
                     continue;
                 }
                 await ReplaySpeech(chat,key,"Wait, I have a different question.","question",true,false);
@@ -159,7 +166,8 @@ internal static partial class Smoke
     // Replay the same 40 ms PCM buffers that waveIn supplies. Exercise the real
     // worker, UI choice, decoder cache, turn detector and optional reply pipeline.
     // No microphone or physical audio output is used.
-    static async Task ReplaySpeech(ChatWindow chat,string key,string phrase,string keyword,bool headset,bool reply,Func<string,bool> control=null)
+    static async Task ReplaySpeech(ChatWindow chat,string key,string phrase,string keyword,bool headset,bool reply,
+        Func<string,bool> control=null,bool concise=false)
     {
         var samples=SpeechSamples(phrase);
         var none=CancellationToken.None;
@@ -208,6 +216,7 @@ internal static partial class Smoke
         double through=0,silence=0,largest=0;
         int phrases=0;
         ((Button)chat.Window.FindName("Talk")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        ((CheckBox)chat.Window.FindName("ShortVoice")).IsChecked=concise;
         chat.ListeningControls(false);
         await chat.VoiceTurn(final,none,(part,v,url,token)=>{
             phrases++;

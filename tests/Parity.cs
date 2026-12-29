@@ -1030,6 +1030,10 @@ internal static partial class Smoke
         Click("EndVoice");
         int monitorStarts=0;
         Click("Talk");
+        var shortVoice=(CheckBox)chat.Window.FindName("ShortVoice");
+        Check(shortVoice.IsChecked==false && fixture.Request.Contains("Speak naturally."),
+            "voice keeps the original prompt by default");
+        shortVoice.IsChecked=true;
         chat.ListeningControls(false);
         var barge=chat.VoiceTurn("Answer once",CancellationToken.None,(answer,v,url,ct)=>{
             chat.Window.Dispatcher.BeginInvoke(new Action(()=>Click("SkipVoice")));
@@ -1039,7 +1043,21 @@ internal static partial class Smoke
             monitorStarts++;
         });
         await barge;
+        Check(fixture.Request.Contains("Answer briefly in plain speech") && chat.Options.SystemPrompt.Length==0 &&
+            new Generation {SystemPrompt="Keep me"}.ForVoice(server.Caps,true).SystemPrompt=="Keep me",
+            "short voice instructions apply to this turn and preserve custom instructions and typed chat");
         Check(monitorStarts==1 && chat.History.Last().Text=="Ready","headset listening begins once and interruption keeps the reply");
+        fixture.LengthLimit=true;
+        try {
+            await chat.VoiceTurn("Length check",CancellationToken.None,(part,v,url,ct)=>{
+                throw new Exception("Unfinished final words played after the limit");
+            });
+            throw new Exception("Truncated voice response reported success");
+        } catch (IOException ex) {
+            Check(chat.History.Last().HitReplyLimit>0 && ex.Message.Contains("reply limit") &&
+                ex.Message.Contains("shorter answer") && !ex.Message.Contains("Ready"),
+                "a truncated voice turn explains the reply limit without repeating the partial answer");
+        } finally { fixture.LengthLimit=false; }
         fixture.WaitForStop=true;
         int prior=chat.History.Count;
         bool listening=false;
@@ -1059,6 +1077,8 @@ internal static partial class Smoke
         chat.SaveNote("*","Private test preference");
         var offer=(CheckBox)chat.Window.FindName("OfferTip");
         chat.StartGuide(null,new WindowView(IntPtr.Zero,"Test preview"),TestImage(server.Caps,160).Preview);
+        Check(shortVoice.IsChecked==false && shortVoice.Visibility==Visibility.Collapsed,
+            "a fresh guide does not inherit the short voice prompt");
         Check(offer.IsChecked==false,"automatic tips default off");
         offer.IsChecked=true;
         chat.ListeningControls(false);

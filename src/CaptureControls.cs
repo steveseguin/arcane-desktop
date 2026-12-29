@@ -293,12 +293,15 @@ namespace ArcaneDesktop
             Button("TestSpeakers").Visibility=DuplexAudio.Available && mic && Microphone.HasOutput && !Guiding ?
                 Visibility.Visible : Visibility.Collapsed;
             Check("InterruptVoice").IsChecked=false;
+            Check("ShortVoice").IsChecked=false;
             setupHint=Label("VoiceHint").Text;
             VoiceIdentity(dictateOnly);
             VoiceLayout(false);
             RefreshMicrophone();
             Button("QuietVoice").Visibility=Visibility.Collapsed;
             Check("InterruptVoice").Visibility=needsModel ? Visibility.Collapsed : Button("Dictate").Visibility;
+            Check("ShortVoice").Visibility=advanced && Options.SystemPrompt.Length==0 ?
+                Check("InterruptVoice").Visibility : Visibility.Collapsed;
             Check("EchoCancel").Visibility=DuplexAudio.Available ? Check("InterruptVoice").Visibility : Visibility.Collapsed;
             if (!DuplexAudio.Available) Check("InterruptVoice").Content="Speak to interrupt (headphones required)";
             Button("SkipVoice").Visibility=Visibility.Collapsed;
@@ -542,7 +545,8 @@ namespace ArcaneDesktop
         internal void ListeningControls(bool dictate)
         {
             Button("StartVoice").Visibility=Button("Dictate").Visibility=Visibility.Collapsed;
-            Check("InterruptVoice").Visibility=Check("EchoCancel").Visibility=Button("TestSpeakers").Visibility=Visibility.Collapsed;
+            Check("InterruptVoice").Visibility=Check("ShortVoice").Visibility=Check("EchoCancel").Visibility=
+                Button("TestSpeakers").Visibility=Visibility.Collapsed;
             Check("OfferTip").Visibility=Visibility.Collapsed;
             Button("EndVoice").Content=dictate ? "Cancel" : Guiding ? "Stop sharing" : "Stop voice chat";
             Button("EndVoice").ToolTip="End the current voice session (Esc)";
@@ -609,7 +613,14 @@ namespace ArcaneDesktop
                     audio.Token.ThrowIfCancellationRequested();
                     if (History.Count!=before+2) throw new IOException(Label("Notice").Text);
                     var reply=History[History.Count-1];
-                    if (reply.Calls.Count!=0 || string.IsNullOrWhiteSpace(reply.Text) || reply.Notice!=null)
+                    if (reply.Calls.Count!=0)
+                        throw new IOException("Voice chat paused. Review the requested tool in chat.");
+                    if (reply.HitReplyLimit>0)
+                        throw new IOException("Voice chat paused at the "+reply.HitReplyLimit.ToString("N0")+
+                            "-token reply limit. Ask for a shorter answer or raise the reply limit.");
+                    if (string.IsNullOrWhiteSpace(reply.Text) && !string.IsNullOrWhiteSpace(reply.Reasoning))
+                        throw new IOException("Voice chat paused before a final answer. Check the reply limit and thinking setting.");
+                    if (string.IsNullOrWhiteSpace(reply.Text) || reply.Notice!=null)
                         throw new IOException("Voice chat paused. Check the last response in chat.");
                     liveSpeech.Push(reply.Text,true);
                     await liveSpeech.Complete;
