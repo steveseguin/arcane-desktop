@@ -481,6 +481,7 @@
           <TextBlock x:Name="VoiceIcon" Style="{StaticResource Glyph}" Foreground="{StaticResource Violet}" Text="&#xE720;" FontSize="30" HorizontalAlignment="Center"/>
           <TextBlock x:Name="VoiceTitle" Text="Voice chat" TextAlignment="Center" FontSize="22" FontWeight="SemiBold" Margin="0,10,0,6" AutomationProperties.LiveSetting="Polite"/>
           <TextBlock x:Name="VoiceHint" TextWrapping="Wrap" TextAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,0,12"/>
+          <TextBlock x:Name="VoiceLatencyLabel" Visibility="Collapsed" FontSize="12" Foreground="{StaticResource Violet}" TextAlignment="Center" Margin="0,0,0,6"/>
           <CheckBox x:Name="InterruptVoice" Content="Speak to interrupt while Arcane thinks or talks" FontSize="13" HorizontalAlignment="Center" Margin="0,0,0,6" Visibility="Collapsed"/>
           <CheckBox x:Name="EchoCancel" Content="Echo cancellation for speakers" IsChecked="True" FontSize="13" HorizontalAlignment="Center" Margin="0,0,0,6" Visibility="Collapsed" IsEnabled="{Binding IsChecked, ElementName=InterruptVoice}" ToolTip="Reduce Arcane’s own voice and background noise and adjust microphone gain locally. Turn off with headphones to use the original microphone signal."/>
           <Button x:Name="TestSpeakers" Content="Test speakers and mic" HorizontalAlignment="Center" Margin="0,2,0,6" Visibility="Collapsed" ToolTip="Play a short phrase and check the microphone locally. Stay quiet during the test. No recording or transcription."/>

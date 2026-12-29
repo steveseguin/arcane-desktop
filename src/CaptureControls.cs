@@ -90,6 +90,7 @@ namespace ArcaneDesktop
             Viewfinder.Source=null;
             Get<Image>("VoicePhoto").Source=null;
             Label("VoiceWords").Text="";
+            VoiceLatency.Show(Label("VoiceLatencyLabel"),null);
             frozen=false;
             Get<Grid>("CameraOverlay").Visibility=Get<Grid>("VoiceOverlay").Visibility=Visibility.Collapsed;
             Get<Grid>("Workspace").IsEnabled=true;
@@ -346,7 +347,7 @@ namespace ArcaneDesktop
             var current=voiceStop=new CancellationTokenSource();
             ArmVoiceKey();
             var token=current.Token;
-            var input=voiceInput=dictate ? null : new VoiceInput();
+            var input=voiceInput=dictate ? null : new VoiceInput(advanced);
             VoiceIdentity(dictate);
             VoiceLayout(!dictate);
             RefreshMicrophone();
@@ -446,6 +447,7 @@ namespace ArcaneDesktop
                         partial=>Window.Dispatcher.BeginInvoke(new Action(()=>{
                             if (listening && !micToken.IsCancellationRequested) ShowVoiceText(partial);
                         })),warm:true);
+                    input?.Track(transcript);
                     if (!transcript.Streaming) transcript.Captured=()=>Window.Dispatcher.BeginInvoke(new Action(()=>{
                         if (!listening || micToken.IsCancellationRequested) return;
                         meter.Visibility=Visibility.Collapsed;
@@ -491,14 +493,21 @@ namespace ArcaneDesktop
                     // Hold one playback queue for the turn. The next phrase can be
                     // synthesized while the previous buffers are still playing.
                     Speaker player=null;
+                    var timing=input?.TakeTiming();
+                    if (automatic) timing=null;
                     try {
                         await VoiceTurn(text,token,(part,voice,endpoint,ct)=>{
                             speechReady.GetAwaiter().GetResult();
                             ct.ThrowIfCancellationRequested();
                             if (player==null) player=new Speaker(ct,duplex);
-                            speech.Speak(part,voice,endpoint,player.Write,ct);
-                        },monitor,automatic,()=>player?.Finish());
+                            speech.Speak(part,voice,endpoint,(rate,bytes)=>{
+                                timing?.Audio(bytes.Length);
+                                player.Write(rate,bytes);
+                            },ct);
+                        },monitor,automatic,()=>player?.Finish(),timing);
                     } finally {player?.Dispose();}
+                    if (!token.IsCancellationRequested && timing!=null && PanelOpen("VoiceOverlay"))
+                        VoiceLatency.Show(Label("VoiceLatencyLabel"),timing);
                     if (offer && Guiding && !token.IsCancellationRequested) tip=new GuideChange();
                     if (input?.Muted==true) {
                         Label("VoiceTitle").Text="Listening paused";
@@ -563,7 +572,8 @@ namespace ArcaneDesktop
             Get<ScrollViewer>("VoiceScroll").ScrollToEnd();
         }
 
-        internal async Task VoiceTurn(string text,CancellationToken token,Action<string,string,string,CancellationToken> play,Action monitor=null,bool automatic=false,Action drain=null)
+        internal async Task VoiceTurn(string text,CancellationToken token,Action<string,string,string,CancellationToken> play,
+            Action monitor=null,bool automatic=false,Action drain=null,VoiceLatency timing=null)
         {
             token.ThrowIfCancellationRequested();
             if (!CanTalk || string.IsNullOrWhiteSpace(text)) throw new IOException("Review your draft before continuing.");
@@ -584,7 +594,7 @@ namespace ArcaneDesktop
                     Label("VoiceTitle").Text="Speaking…";
                     Label("VoiceHint").Text=monitor==null || voiceInput?.Muted==true ?
                         "The microphone is off." : "Microphone on. Speak to interrupt.";
-                },audio.Token);
+                },audio.Token,timing);
                 try {
                     // An automatic tip can never ask an app to do work.
                     if (automatic) {

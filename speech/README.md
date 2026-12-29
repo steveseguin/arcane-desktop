@@ -21,6 +21,16 @@ These are small local replay tests from December 28, 2026. The PC used Windows x
 
 ## Testing and implementation
 
+To investigate slow replies on Windows, load an engine and a local model with the [three-question voice profile](../tests/StreamingAsr.cs). Install Piper and your preferred streaming speech pack first. From the repository root after a test build, run the following with your engine and model paths.
+
+```powershell
+.\build\Smoke.exe --voice-profile 'C:\Arcane\arcane.exe' 'C:\Models\chat.gguf' nemotron
+```
+
+Replace `nemotron` with `xasr` or `nemotron35` to try another installed pack. Desktop verifies 32,768 context tokens, uses a 128-token reply limit and starts a blank chat for each synthetic question. The GPU worker and speech packs stay loaded. A blank chat can still benefit from prompt caching. Each run uses a temporary profile without a microphone, speaker or external chat service.
+
+Compare `last_voice_to_first_pcm_ms` from the paced input with the [in-app timing](../docs/services.md#check-voice-response-time). The estimated audio gaps measure starvation of an ideal continuous output queue fed with PCM as it becomes available. The test sink has no physical output buffer or backpressure. Listen on real hardware before drawing conclusions about pauses, interruption or speech quality.
+
 The optional `--streaming-asr` test in [StreamingAsr.cs](../tests/StreamingAsr.cs) uses an installed US English Windows voice and the installed live packs. It replays PCM in real time without using microphone or speaker devices. Pass an engine path and a GGUF path after the flag to also exercise a 32K chat turn with Piper. It checks selection, partial and final words, interruption, reset, cancellation and idle cleanup. It also replays seven English control phrases per live pack, including requests for progress, project switching, mute and ending a conversation. The test checks which commands Desktop would handle locally. It does not send them to a peer. Regular tests cover pause timing and the headset state machine without downloading models.
 
 One length-prefixed pipe session owns the worker for a whole turn. A one-byte `B` starts fresh decoder state, even-length frames contain 16 kHz mono PCM16 little-endian samples, and a one-byte `F` flushes the final result. An empty request loads the model. Each response ends with a zero-length frame. Capture queues up to five seconds of frames during startup. If decoding falls behind, the turn fails without submitting a partial transcript.

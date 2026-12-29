@@ -38,8 +38,9 @@ internal static partial class Smoke
         vad.Add(quiet);
         Check(vad.Complete,"live dictation commits after 800 ms");
         var prefs=new Preferences(Path.GetFullPath(Path.Combine("build",Guid.NewGuid()+".txt")),@"Software\ArcaneNoInstallTest");
-        bool reply=args?.Length==3;
-        if (reply) { prefs.Engine=Path.GetFullPath(args[1]); prefs.Context=32768; prefs.Limit=512; }
+        bool profile=args?.Length==4;
+        bool reply=profile || args?.Length==3;
+        if (reply) { prefs.Engine=Path.GetFullPath(args[1]); prefs.Context=32768; prefs.Limit=profile ? 128 : 512; }
         var chat=new ChatWindow(prefs);
         var none=CancellationToken.None;
         void Click(string name) => ((Button)chat.Window.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -57,6 +58,7 @@ internal static partial class Smoke
             int tested=0;
             foreach (var entry in chat.speech.Streaming) {
                 var key=entry.Key;
+                if (profile && key!=args[3]) continue;
                 var pack=entry.Value;
                 Open();
                 var option=(ComboBoxItem)chat.Window.FindName("Live_"+key);
@@ -80,6 +82,13 @@ internal static partial class Smoke
                 var load=Stopwatch.StartNew();
                 await Task.Run(()=>pack.Run(Array.Empty<byte>(),_=>{},none));
                 Console.WriteLine(key+" load_ms="+load.ElapsedMilliseconds);
+                if (profile) {
+                    // Keep the same loaded models. Each turn starts a fresh chat.
+                    await ReplaySpeech(chat,key,"Can you explain how solar panels work?","solar",false,true);
+                    await ReplaySpeech(chat,key,"Define a variable in one sentence.","variable",false,true);
+                    await ReplaySpeech(chat,key,"Why do leaves turn red in the fall?","red",false,true);
+                    continue;
+                }
                 await ReplaySpeech(chat,key,"Wait, I have a different question.","question",true,false);
                 await ReplaySpeech(chat,key,"Stop.","stop",true,false,CheckIn.Quiet);
                 await ReplaySpeech(chat,key,"Stop talking.","mute",true,false,CheckIn.Quiet);
@@ -130,7 +139,7 @@ internal static partial class Smoke
                 pack.Expire(DateTime.UtcNow.AddMinutes(1));
                 Check(!pack.Loaded,key+" restarts and expires");
             }
-            if (args!=null) Check(tested!=0,"at least one streaming model installed");
+            if (args!=null) Check(tested!=0,profile ? "installed live model "+args[3] : "at least one streaming model installed");
         } finally { chat.Window.Close(); File.Delete(prefs.ServicePath); }
     }
 
@@ -159,6 +168,8 @@ internal static partial class Smoke
         var input=chat.MicrophoneTranscript(false,none,text=>{
             if (text.Length>0 && partial<0) partial=clock.ElapsedMilliseconds;
         });
+        var gate=new VoiceInput(reply);
+        gate.Track(input);
         Check(input.Streaming,key+" routes live frames to the selected model");
         string final=await input.Listen(()=>{
             var vad=new Microphone.Utterance(true) { WaitForInterrupt=headset };
@@ -177,6 +188,7 @@ internal static partial class Smoke
                 input.Push(frame,vad.HasSpeech);
             }
             endpoint=clock.ElapsedMilliseconds;
+            input.Latency?.Endpoint(vad.QuietMs);
             return vad.Complete && vad.HasSpeech;
         });
         long finished=clock.ElapsedMilliseconds;
@@ -191,15 +203,34 @@ internal static partial class Smoke
                 key+" final words and turn isolation for "+keyword);
         }
         if (!reply) return;
+        var timing=gate.TakeTiming();
         long audio=-1;
+        double through=0,silence=0,largest=0;
+        int phrases=0;
         ((Button)chat.Window.FindName("Talk")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         chat.ListeningControls(false);
         await chat.VoiceTurn(final,none,(part,v,url,token)=>{
+            phrases++;
             chat.speech.Speak(part,Speech.Neural,"",(hz,bytes)=>{
-                if (audio<0 && bytes.Length>0) audio=clock.ElapsedMilliseconds;
+                if (bytes.Length==0) return;
+                timing.Audio(bytes.Length);
+                var now=clock.Elapsed.TotalMilliseconds;
+                if (audio<0) audio=(long)now;
+                else if (now>through) {
+                    silence+=now-through;
+                    largest=Math.Max(largest,now-through);
+                }
+                // Ideal continuous playback. This sink never opens a device or
+                // blocks synthesis on waveOut's physical queue.
+                through=Math.Max(now,through)+500.0*bytes.Length/hz;
             },token);
-        });
+        },timing:timing);
         Console.WriteLine(key+" last_voice_to_first_pcm_ms="+(audio-end)+" text_to_first_pcm_ms="+(audio-finished));
+        Console.WriteLine(key+" timing_ms="+timing.Total+" "+timing.Detail?.Replace("\n"," / "));
+        Console.WriteLine(key+" phrases="+phrases+" estimated_audio_gap_ms="+Math.Round(silence)+
+            " largest_gap_ms="+Math.Round(largest));
+        Check(timing.Total>=0 && Math.Abs(timing.Total-(audio-end))<=100,
+            key+" voice panel timing agrees with paced replay within 100 ms");
         Check(audio>=finished && chat.History.Last().Text.Length>0,key+" local conversational reply produces Piper audio");
         ((Button)chat.Window.FindName("EndVoice")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         chat.SelectChat(new System.Collections.Generic.List<Turn>());

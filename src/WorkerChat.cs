@@ -49,6 +49,11 @@ namespace ArcaneDesktop
             removePhoto.Name="WorkRemovePhoto";
             var status=AppHint(footer,"");
             status.Name="WorkLiveStatus";
+            var latency=AppHint(footer,"");
+            latency.Name="WorkVoiceLatency";
+            latency.FontSize=12;
+            latency.Margin=new Thickness(0,0,0,6);
+            latency.Visibility=Visibility.Collapsed;
             var entry=new DockPanel();
             var actions=new StackPanel {VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(9,0,0,0)};
             DockPanel.SetDock(actions,Dock.Right);
@@ -240,8 +245,10 @@ namespace ArcaneDesktop
                     var answer=new Turn("assistant","");
                     var update=AddMessage(answer,true,page);
                     note="Connecting…";
+                    var timing=voice ? voiceGate?.TakeTiming() : null;
                     if (voice || read.IsChecked==true)
-                        spoken=new ReplyPlayback(speech,stop.Token,()=>{ note="Reading on this PC…"; },voice:LocalVoice,duplex:duplex);
+                        spoken=new ReplyPlayback(speech,stop.Token,()=>{ note="Reading on this PC…"; },
+                            voice:LocalVoice,duplex:duplex,timing:timing);
                     RefreshChat();
                     ui.Body.ScrollToEnd();
                     string result;
@@ -268,6 +275,7 @@ namespace ArcaneDesktop
                     running=null;
                     inFlight=null;
                     if (closed || ui.Closed.IsCancellationRequested) return false;
+                    if (voice) VoiceLatency.Show(latency,complete && played ? timing : null);
                     update(true);
                     if (complete) {
                         SetPhoto(null);
@@ -315,6 +323,7 @@ namespace ArcaneDesktop
                         }));
                     }
                     var transcript=MicrophoneTranscript(services.EnglishVoice,capture,Show,warm:true);
+                    voiceGate.Track(transcript);
                     try {
                         return await Microphone.Listen(capture,_=>{},false,transcript,waiting ? (Action)(()=>
                             ui.Dialog.Dispatcher.BeginInvoke(new Action(()=>{
@@ -368,7 +377,7 @@ namespace ArcaneDesktop
                     "Voice chat",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
                 using (var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ui.Closed)) {
                     session=lifetime;
-                    voiceGate=new VoiceInput();
+                    voiceGate=new VoiceInput(advanced);
                     var token=lifetime.Token;
                     Task<string> next=null;
                     try {
@@ -404,6 +413,7 @@ namespace ArcaneDesktop
                         caption="";
                         session=null;
                         voiceGate=null;
+                        VoiceLatency.Show(latency,null);
                         if (!closed && !ui.Closed.IsCancellationRequested) RefreshChat();
                     }
                 }

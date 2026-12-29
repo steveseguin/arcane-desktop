@@ -12,7 +12,7 @@ namespace ArcaneDesktop
         Speaker player;
         internal readonly CancellationToken Token;
         internal ReplyPlayback(Speech speech,CancellationToken parent,Action started,
-            Action<string,CancellationToken> play=null,string voice=Speech.Auto,DuplexAudio duplex=null)
+            Action<string,CancellationToken> play=null,string voice=Speech.Auto,DuplexAudio duplex=null,VoiceLatency timing=null)
         {
             stop=CancellationTokenSource.CreateLinkedTokenSource(parent);
             Token=stop.Token;
@@ -20,9 +20,12 @@ namespace ArcaneDesktop
                 if (play!=null) play(part,Token);
                 else {
                     if (player==null) player=new Speaker(Token,duplex);
-                    speech.Speak(part,voice,"",player.Write,Token);
+                    speech.Speak(part,voice,"",(rate,bytes)=>{
+                        timing?.Audio(bytes.Length);
+                        player.Write(rate,bytes);
+                    },Token);
                 }
-            },started,Token);
+            },started,Token,timing);
         }
         // The listener consumes all local controls and asides internally.
         // Only a usable new question can supersede a live text request.

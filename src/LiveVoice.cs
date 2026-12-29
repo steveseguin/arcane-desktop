@@ -29,6 +29,7 @@ namespace ArcaneDesktop
         internal bool Available => preview.IsCompleted;
         internal byte[] FinalWave;
         internal Action Captured;
+        internal VoiceLatency Latency;
         internal bool Overlap;
         readonly SpeechPack pack;
         readonly BlockingCollection<byte[]> frames;
@@ -101,6 +102,7 @@ namespace ArcaneDesktop
             if (!heard.Value) throw new IOException("Listening paused. Start again when you’re ready.");
             if (!Streaming) result=await Finish(FinalWave).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(result) || Overlap && RepeatAfterOverlap(result)) throw new NoWords(Overlap);
+            Latency?.Recognized();
             return result;
         }
 
@@ -151,15 +153,17 @@ namespace ArcaneDesktop
     {
         readonly Action<string> play;
         readonly Action started;
+        readonly VoiceLatency timing;
         readonly CancellationToken token;
         int sent;
         bool code,speaking;
         internal Task Complete {get;private set;}=Task.CompletedTask;
 
-        internal LiveSpeech(Action<string> play,Action started,CancellationToken token)
+        internal LiveSpeech(Action<string> play,Action started,CancellationToken token,VoiceLatency timing=null)
         {
             this.play=play;
             this.started=started;
+            this.timing=timing;
             this.token=token;
         }
 
@@ -167,6 +171,7 @@ namespace ArcaneDesktop
         internal void Push(string answer,bool done)
         {
             if (code || token.IsCancellationRequested || sent>=8192 || answer.Length<=sent) return;
+            if (timing!=null && !speaking && !string.IsNullOrWhiteSpace(answer)) timing.Text();
             int end=Math.Min(8192,answer.Length);
             int fence=answer.IndexOf("\u0060\u0060\u0060",sent,StringComparison.Ordinal);
             if (fence>=0) { end=fence; code=true; }
@@ -183,7 +188,7 @@ namespace ArcaneDesktop
             string part=answer.Substring(sent,cut-sent).Trim();
             sent=cut;
             if (part.Length==0) return;
-            if (!speaking) { speaking=true; started(); }
+            if (!speaking) { speaking=true; timing?.Phrase(); started(); }
             var previous=Complete;
             Complete=Task.Run(async ()=>{
                 await previous.ConfigureAwait(false);

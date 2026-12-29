@@ -55,6 +55,7 @@ namespace ArcaneDesktop
                 ms=streaming ? LiveMs : 100;
             }
             internal int LastWord => frames-quiet;
+            internal int QuietMs => quiet*ms;
             // AEC3 may briefly attenuate a syllable during double-talk.
             // Require three voice-positive 40 ms buffers out of four, with
             // speech still present. Raw headset and legacy timing is unchanged.
@@ -153,7 +154,9 @@ namespace ArcaneDesktop
                         if (speech.Preview && transcript.Available)
                             transcript.Start(speech.RecognitionWave(audio),speech.LastWord);
                     }
-                    return !speech.Complete;
+                    if (!speech.Complete) return true;
+                    if (speech.HasSpeech) transcript.Latency?.Endpoint(speech.QuietMs);
+                    return false;
                 });
                 if (tip) return null;
                 transcript.Overlap=speech.Overlap;

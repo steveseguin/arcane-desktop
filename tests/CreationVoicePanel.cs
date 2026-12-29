@@ -29,6 +29,49 @@ namespace ArcaneDesktop
 
 internal static partial class Smoke
 {
+    static async Task VoiceLatencyChecks(TextBlock label)
+    {
+        var none=CancellationToken.None;
+        var input=new LiveTranscript(_=>"sample",_=>{},none);
+        var plain=new VoiceInput();
+        plain.Track(input);
+        Check(input.Latency==null && plain.TakeTiming()==null,"ordinary voice does not collect stage timings");
+        var gate=new VoiceInput(true);
+        gate.Track(input);
+        gate.SetMuted(true);
+        Check(gate.TakeTiming()==null,"mute drops the unfinished timing record");
+        gate.SetMuted(false);
+        gate.Track(input);
+        var current=gate.TakeTiming();
+        Check(current!=null && current==input.Latency && gate.TakeTiming()==null,
+            "a spoken question owns its timing once even with a second listener");
+        long ms=100;
+        var timing=new VoiceLatency(()=>ms);
+        timing.Endpoint(400);
+        ms=135;
+        timing.Recognized();
+        ms=301;
+        var speech=new LiveSpeech(_=>{
+            timing.Audio(0);
+            ms=510;
+            timing.Audio(240);
+            ms=700;
+            timing.Audio(480);
+        },()=>{},none,timing);
+        speech.Push("One",false);
+        VoiceLatency.Show(label,timing);
+        Check(label.Visibility==Visibility.Collapsed && label.ToolTip==null,"incomplete replies have no invented audio timing");
+        ms=392;
+        speech.Push("One more thing.",true);
+        await speech.Complete;
+        VoiceLatency.Show(label,timing);
+        Check(timing.Total==810 && label.Text.Contains("810 ms") && timing.Detail.Contains("35 ms") &&
+            timing.Detail.Contains("166 ms") && timing.Detail.Contains("91 ms") && timing.Detail.Contains("118 ms") &&
+            !timing.Detail.Contains("One"),"timings use the first visible text, phrase and nonempty audio without content");
+        VoiceLatency.Show(label,null);
+        Check(label.Visibility==Visibility.Collapsed && label.ToolTip==null && label.Text=="","closing voice clears the timing details");
+    }
+
     static async Task VoicePanelChecks()
     {
         var root=Directory.CreateDirectory(Path.GetFullPath("build/voice-panel-"+Guid.NewGuid())).FullName;
@@ -39,6 +82,7 @@ internal static partial class Smoke
         void ClickAction(string id) => ActionButton(id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         using (var session=new CancellationTokenSource()) {
             try {
+                await VoiceLatencyChecks((TextBlock)win.FindName("VoiceLatencyLabel"));
                 var original=win.Width;
                 var input=chat.SimulateListening(session);
                 ClickAction("FloatVoice");

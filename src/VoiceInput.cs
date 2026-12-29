@@ -11,12 +11,28 @@ namespace ArcaneDesktop
     {
         TaskCompletionSource<bool> resume;
         CancellationTokenSource capture;
+        readonly bool measure;
+        VoiceLatency pending;
         internal bool Muted => resume!=null;
+        internal VoiceInput(bool measure=false) { this.measure=measure; }
+
+        internal void Track(LiveTranscript transcript)
+        {
+            pending=transcript.Latency=measure ? new VoiceLatency() : null;
+        }
+
+        internal VoiceLatency TakeTiming()
+        {
+            var turn=pending;
+            pending=null;
+            return turn;
+        }
 
         internal void SetMuted(bool muted)
         {
             if (Muted==muted) return;
             if (muted) {
+                pending=null;
                 resume=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 capture?.Cancel();
             } else {

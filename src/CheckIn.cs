@@ -213,6 +213,7 @@ namespace ArcaneDesktop
                         Window.Dispatcher.BeginInvoke(new Action(()=>{
                             if (active && !micToken.IsCancellationRequested) display(text);
                         })),warm:true);
+                    input?.Track(transcript);
                     try {
                         return await Microphone.Listen(micToken,_=>{},false,transcript,()=>speaking.Cancel(),null,audio,duplex);
                     } finally { active=false; }

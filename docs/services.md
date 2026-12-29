@@ -23,7 +23,7 @@ Open **… → Voice settings** or **Advanced → Local services → Speech**. C
 
 In the current Windows source build, a [session lock, sign-out or disconnect](https://learn.microsoft.com/en-us/windows/win32/termserv/wm-wtssession-change) or a [suspend notification](https://learn.microsoft.com/en-us/windows/win32/power/pbt-apmsuspend) ends live microphone and camera use, voice sharing and active Cylon observation. Start a fresh session after returning. A typed paired reply or separately submitted job can continue. Check the target if an action had already started. When Windows lock detection is unavailable, end the session yourself before leaving the PC.
 
-In the current Windows source build, open **Voice** and choose **Float**. Use **Expand** to return without starting a new session. The header shows the model destination and what view, if any, goes with your question. Check earlier messages for photos already in the chat. Float and Expand keep the same chat and do not switch the microphone on.
+Open **Voice** and choose **Float**. Use **Expand** to return without starting a new session. The header shows the model destination and what view, if any, goes with your question. Check earlier messages for photos already in the chat. Float and Expand keep the same chat and do not switch the microphone on.
 
 | Control | Effect |
 | --- | --- |
@@ -34,6 +34,14 @@ In the current Windows source build, open **Voice** and choose **Float**. Use **
 | **Stop voice chat**, **Stop sharing** or **Esc** | End the current session and stop its foreground reply. Separate saved jobs are unaffected. |
 
 With the optional **Desktop → Open the companion from other apps** shortcut enabled, **Ctrl+Alt+Space** brings the companion forward. While a Desktop voice session is active, **Ctrl+Alt+F10** also ends it from another app when Windows grants the shortcut. Check the stop button tooltip for availability. It does not control a paired worker or other applications.
+
+### Check voice response time
+
+Open **Advanced** in the main sidebar before starting **Voice** or paired **Live chat → Voice chat**. After a spoken answer, hover over **Last reply** to see where time went. Close Advanced before starting a session to leave timing off.
+
+The total estimates time from the last frame the detector classified as speech to the first nonempty block of generated speech audio. It includes the silence used to detect your pause, finishing recognition, waiting for the first visible reply text, gathering a phrase and synthesizing its first audio. Network, queue and model setup delays can contribute to the wait for text. Device buffering and Bluetooth can add more time before you hear it.
+
+The timing details stay in memory for this session and clear when voice ends. They contain no audio or transcript. A spoken check-in has its own local path, so it does not replace this measurement. The regular chat history setting still applies to conversation text.
 
 If the microphone hears a short, uncertain phrase over playback, Arcane can [ask you to repeat it locally](../speech/README.md#when-arcane-asks-you-to-repeat). Exact controls such as “Stop talking” stay local. Check the transcript before giving instructions with consequences.
 
