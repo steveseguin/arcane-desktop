@@ -137,6 +137,11 @@ namespace ArcaneDesktop
             if (Busy) return;
             var address = Get<TextBox>("Address");
             var picker=Get<ComboBox>("ServerModel");
+            if (picker.Items.Count>0 && picker.SelectedItem==null) {
+                Label("ConnectError").Text="Choose a model from the list.";
+                picker.Focus();
+                return;
+            }
             Get<Expander>("ConnectionDetails").IsEnabled=address.IsEnabled = Button("Connect").IsEnabled = Check("Keeper").IsEnabled = picker.IsEnabled = false;
             Label("ConnectError").Text = "Checking server capabilities…";
             cancel = new CancellationTokenSource();
@@ -146,11 +151,17 @@ namespace ArcaneDesktop
                 next = new ArcaneServer(address.Text,compatible:Check("Compatible").IsChecked==true,
                     images:Check("CompatibleVision").IsChecked==true,key:Get<PasswordBox>("ServerKey").Password)
                     { Keeper=Check("Keeper").IsChecked == true };
-                await next.Connect(cancel.Token,picker.SelectedItem as string);
+                string selected=picker.SelectedItem as string;
+                // A replacement offered as the only model may be a direct
+                // worker without selection support. Rediscover and compare.
+                await next.Connect(cancel.Token,picker.Items.Count==1 ? null : selected);
                 cancel.Token.ThrowIfCancellationRequested();
-                if (next.Model==null && next.Models.Length>1) {
-                    picker.ItemsSource=next.Models;
-                    picker.SelectedItem=PreferredModel(next.Models);
+                if (selected!=null && next.Model!=null && next.Model!=selected) throw ServerAdvice.Changed();
+                if ((next.Model==null && next.Models.Length>1) ||
+                    (selected==null && next.Model!=null && ReviewReplacement(next.Model))) {
+                    string[] choices=next.Model==null ? next.Models : new[]{next.Model};
+                    picker.ItemsSource=choices;
+                    picker.SelectedItem=PreferredModel(choices);
                     Get<StackPanel>("ModelChoice").Visibility=Visibility.Visible;
                     Button("Connect").Content="Use model";
                     picker.Focus();
@@ -164,6 +175,7 @@ namespace ArcaneDesktop
                 connected=true;
                 next = null;
             } catch (Exception ex) {
+                if (ex is ServerAdvice problem && problem.RefreshModels) ResetServerModels();
                 Label("ConnectError").Text = ex is OperationCanceledException ? "Connection cancelled or timed out." : ex.Message;
             } finally {
                 next?.Dispose();

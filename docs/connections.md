@@ -22,3 +22,20 @@ After a successful connection, Desktop can save up to 16 combinations of address
 Selecting another entry or editing the address or mode clears the key and previous model choices. A key change also resets the discovered model list. To save another model at the same address, select the bookmark, check **Remember a different model as a new connection** and choose the other model when prompted.
 
 To remove a bookmark, select it and choose **Forget**. This removes only the local bookmark. If another Desktop window changed the list, reopen the connection dialog before trying again.
+
+## When a model changes or the server is busy
+
+Windows source preview. If a bookmarked server replaces your saved model, Desktop asks you to review the new choice even when only one model remains. Choose **Use model** to accept it. If that selection changes again, choose **Connect** to refresh the list. The old bookmark stays intact.
+
+In the full window, hover over the server address under **Runtime** to see the most recent health check. Depending on what the worker reports, you may see the slot, underlying model, parallel generation capacity, waiting requests and requests admitted against the server limit. These counts describe the worker at the displayed time. They cannot predict your position in the queue. Opening the tooltip sends no request.
+
+| What you see | What to do |
+| --- | --- |
+| Server idle or no worker ready | Load or repair the intended model on the host, then reconnect. Desktop does not start or replace workers. |
+| Server full, busy or limiting requests | Wait for the suggested delay when provided, then try again manually. An explicit admission refusal means the request did not enter the queue. |
+| Model unavailable or slot changed | Keep a copy of unsent work. Reconnect and verify the model before resubmitting. |
+| Access denied | Check the server address and permissions. Use HTTPS for an API key outside this PC. |
+
+With a current B70 daemon in native mode, Desktop checks the selected route with a read-only `GET /health?model=…` before submitting a generation or a control plan. It verifies the model and any explicitly chosen slot again on the response before accepting text, tool calls or plans. A model ID can still use different replicas. This adds one server round trip for daemons advertising both routing headers. Direct workers, compatible endpoints and older servers without the model header do not get this extra check.
+
+The [daemon’s routing rules](https://github.com/steveseguin/b70-optimization-lab/blob/6aa3b77c7a78da399639315c2ddff961ed8cd510/cli/b70_cli/daemon.py#L423-L458) allow a completion to fall back to a remaining worker. An unload between the health check and submission can still let a different worker on the same server receive the request. Use a trusted host. Desktop does not automatically replay a busy, switched or interrupted request. [Context compaction](context.md#automatic-compaction) can still shorten and retry a prompt explicitly rejected for length before streaming begins.

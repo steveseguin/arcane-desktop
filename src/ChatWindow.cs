@@ -375,7 +375,7 @@ namespace ArcaneDesktop
             Label("Runtime").Text = connected ? server.Address : ready ? Engine.Device
                 : !Preferences.IsEngine(settings.Engine) ? "No engine selected"
                 : settings.Engine == settings.Installed ? settings.Description : "Portable · GPU " + settings.Card;
-            Label("Runtime").ToolTip = connected ? server.Address : (ready ? Engine.Device + "\n" : "") + settings.Engine;
+            Label("Runtime").ToolTip = connected ? server.RuntimeDetails : (ready ? Engine.Device + "\n" : "") + settings.Engine;
             Prompt.IsReadOnly = Busy;
             RefreshServices();
             CompanionLayout();

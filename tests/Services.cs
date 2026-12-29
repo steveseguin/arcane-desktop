@@ -28,6 +28,7 @@ internal static partial class Smoke
 
     static async Task CheckServices(ChatWindow chat)
     {
+        await CheckB70Connections();
         await CheckTinyAsr(false);
         var cfg = new ServiceOptions { Port=FreePort(),Origins="https://example.org" };
         Check(!cfg.ReadReplies,"automatic playback starts off");

@@ -268,15 +268,15 @@ namespace ArcaneDesktop
             return models.FirstOrDefault();
         }
 
+        // A saved endpoint can come back with a single different model. In
+        // that case show the same picker and require an explicit second click.
+        bool ReviewReplacement(string model) =>
+            (connectionChoice.SelectedItem as ComboBoxItem)?.Tag is ConnectionProfile profile &&
+            profile.Model!=model && profile.Matches(Field("Address").Text,Check("Compatible").IsChecked==true,
+                Check("CompatibleVision").IsChecked==true,Check("Keeper").IsChecked==true);
+
         internal void RememberConnection(ArcaneServer next)
         {
-            // A server with exactly one model skips the picker. Say when
-            // that identity differs from the one saved with this bookmark.
-            if ((connectionChoice.SelectedItem as ComboBoxItem)?.Tag is ConnectionProfile selected &&
-                selected.Model!=next.Model && Get<ComboBox>("ServerModel").SelectedItem==null)
-                Window.Dispatcher.InvokeAsync(()=>{
-                    if (!closing && server==next) Notice("This server now offers a different model. Check the model before sending.");
-                });
             if (rememberConnection.IsChecked!=true || connections==null) return;
             try {
                 string address=next.Address+(next.Compatible ? "/v1" : "");

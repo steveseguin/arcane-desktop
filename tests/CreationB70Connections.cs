@@ -1,0 +1,206 @@
+using ArcaneDesktop;
+using System;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+
+internal static partial class Smoke
+{
+    sealed class B70Mock : HttpMessageHandler
+    {
+        internal int Posts,Checks;
+        internal string Selected,Slot="left",Model="qwen",ReplyModel="qwen",ReplySlot="left";
+        internal Func<HttpResponseMessage> Problem;
+        internal Action OnCheck;
+        internal bool Unloaded,Idle;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+        {
+            var path=request.RequestUri.PathAndQuery;
+            if (request.Method==HttpMethod.Post) {
+                if (path!="/v1/chat/completions") throw new Exception(path);
+                Posts++;
+                if (Problem!=null) return Task.FromResult(Problem());
+                return Task.FromResult(Reply("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n",ReplySlot,ReplyModel));
+            }
+            if (request.Method!=HttpMethod.Get) throw new Exception(path);
+            if (path=="/health") return Task.FromResult(Idle ? Reply("{\"status\":\"idle\"}") :
+                Reply("{\"model\":\"primary\"}","home","primary"));
+            if (path=="/v1/models") return Task.FromResult(Reply(Json.Write(new {
+                data=new[]{"qwen","left","left+ctx","qwen-chat"}.Select(id=>new {id}).ToArray()
+            })));
+            if (path!="/health?model="+Uri.EscapeDataString(Selected)) throw new Exception(path);
+            Checks++;
+            OnCheck?.Invoke();
+            if (Unloaded) return Task.FromResult(Reject(404,new {code="model_not_found",error="private"}));
+            return Task.FromResult(Reply(Json.Write(new {
+                status="ready",model=Model,arch="qwen4exp",max_context=32768,client_capabilities=new {chat=true},
+                max_concurrent_generations=4,in_flight_admitted=6,max_in_flight=8,
+                replica_status=new[]{new {waiting_requests=2},new {waiting_requests=1}}
+            }),Slot,Model));
+        }
+        static HttpResponseMessage Reply(string body,string slot=null,string model=null)
+        {
+            var result=new HttpResponseMessage(HttpStatusCode.OK) {Content=new StringContent(body)};
+            if (slot!=null) result.Headers.Add("X-B70-Slot",slot);
+            if (model!=null) result.Headers.Add("X-B70-Model",model);
+            return result;
+        }
+        internal static HttpResponseMessage Reject(int status,object body,string retry=null,bool rejected=false)
+        {
+            var result=new HttpResponseMessage((HttpStatusCode)status) {Content=Post(body)};
+            if (rejected) result.Headers.Add("X-Arcane-Admission","rejected");
+            if (retry!=null) result.Headers.TryAddWithoutValidation("Retry-After",retry);
+            return result;
+        }
+    }
+
+    static async Task CheckB70Connections()
+    {
+        const string endpoint="http://127.0.0.1:8001";
+        var token=CancellationToken.None;
+        var mock=new B70Mock {Selected="qwen",Idle=true};
+        using (var host=new ArcaneServer(endpoint,mock)) {
+            string output="";
+            Task<int> Send() => host.Generate(new[]{new Turn("user","Hello")},32,new Generation(),
+                new Turn("assistant",""),(s,t)=>output+=s,token);
+            async Task Expect(Func<Task> call,string fragment,int postCount,string description) {
+                int posts=mock.Posts;
+                output="";
+                try { await call(); throw new Exception(description); }
+                catch (ServerAdvice e) {
+                    Check(e.Message.Contains(fragment) && !e.Message.Contains("private") && output=="" &&
+                        mock.Posts==posts+postCount,description);
+                }
+            }
+            await Expect(()=>host.Connect(token),"idle",0,"idle B70 daemon explains how to load a model");
+            mock.Idle=false;
+            await Expect(()=>host.Connect(token,"gone"),"Reconnect",0,"a vanished selection requires new discovery");
+            await host.Connect(token,mock.Selected);
+            Check(host.RuntimeDetails.Contains("Slot left") && host.RuntimeDetails.Contains("Waiting requests: 3") &&
+                host.RuntimeDetails.Contains("6 of 8") && host.RuntimeDetails.Contains("Parallel generations: 4"),
+                "selected B70 worker reports actual queue counts and admission capacity");
+            mock.Slot="right";
+            await Send();
+            Check(output=="ok" && mock.Posts==1 && mock.Checks==2,"one model ID can balance across B70 replica slots");
+            mock.Unloaded=true;
+            await Expect(Send,"no longer available",0,"missing model stops before the daemon can fall back");
+            mock.Unloaded=false;
+            mock.ReplyModel="different";
+            await Expect(Send,"Reconnect",1,"discard a switched response before accepting text");
+            mock.ReplyModel=null;
+            await Expect(Send,"Reconnect",1,"discard a response missing its known model identity");
+            mock.Slot="left";
+            mock.ReplyModel="qwen";
+            mock.Selected="left+ctx";
+            await host.Connect(token,mock.Selected);
+            mock.Model="new";
+            await Expect(Send,"Reconnect",0,"reassigned +ctx alias blocks a prompt before submission");
+            mock.Model="qwen";
+            mock.Selected="left";
+            await host.Connect(token,mock.Selected);
+            mock.ReplySlot="right";
+            await Expect(Send,"Reconnect",1,"an explicit slot name cannot move to another replica");
+            await Expect(()=>host.PlanControlsAsync("show", "[[1,\"button\",\"Show\"]]",token),"Reconnect",1,
+                "the control planner discards a reply from a different slot without retrying");
+            mock.ReplySlot="left";
+            using (var stop=new CancellationTokenSource()) {
+                int before=mock.Posts;
+                mock.OnCheck=stop.Cancel;
+                try {
+                    await host.Generate(new[]{new Turn("user","Never send")},32,new Generation(),
+                        new Turn("assistant",""),(_,t)=>{},stop.Token);
+                    throw new Exception("Ignored stop during health check");
+                } catch (OperationCanceledException) {
+                    Check(mock.Posts==before,"cancelling a B70 route check prevents the generation request");
+                }
+            }
+        }
+        mock=new B70Mock();
+        using (var host=new ArcaneServer(endpoint,mock) {Model="test"}) {
+            async Task Rejected(Func<HttpResponseMessage> response,string hint) {
+                mock.Problem=response;
+                int before=mock.Posts;
+                try {
+                    await host.Generate(new[]{new Turn("user","Hello")},32,new Generation(),new Turn("assistant",""),(_,t)=>{},token);
+                    throw new Exception("Unexpectedly accepted "+hint);
+                } catch (ServerAdvice ex) {
+                    Check(ex.Message.Contains(hint) && !ex.Message.Contains("private") && mock.Posts==before+1 &&
+                        mock.Checks==0,"server advice and one POST only: "+hint);
+                }
+            }
+            await Rejected(()=>B70Mock.Reject(409,new {code="worker_busy",error="private"}),"cannot switch models");
+            await Rejected(()=>B70Mock.Reject(409,new {code="slot_changed",error="private"}),"Reconnect");
+            await Rejected(()=>B70Mock.Reject(503,new {error=new {code="model_not_found",message="private"}}),"idle");
+            await Rejected(()=>B70Mock.Reject(503,new {error=new {code="server_busy",message="private"}},"1"),"1 second.");
+            await Rejected(()=>B70Mock.Reject(503,new {error="private"},"19"),"19 seconds.");
+            await Rejected(()=>B70Mock.Reject(503,new {error="private"},"2",true),"not queued. Try again in 2 seconds.");
+            await Rejected(()=>B70Mock.Reject(429,new {error="private"},DateTimeOffset.UtcNow.AddMinutes(1).ToString("R")),"Try again in");
+            await Rejected(()=>B70Mock.Reject(429,new {error="private"},"bad hint"),"Wait for capacity");
+            await Rejected(()=>B70Mock.Reject(401,new {error="private"}),"API key");
+            var chat=FreshWindow();
+            try {
+                chat.SwitchServer(host);
+                int before=mock.Posts;
+                mock.Problem=()=>B70Mock.Reject(503,new {error="private"},"3",true);
+                chat.Prompt.Text="Keep this draft";
+                await chat.Send();
+                Check(chat.Prompt.Text=="Keep this draft" && chat.History.Count==0 && mock.Posts==before+1,
+                    "an admission refusal restores the draft without creating a phantom turn");
+            } finally { chat.Window.Close(); }
+        }
+        await CheckB70Bookmark();
+    }
+
+    static async Task CheckB70Bookmark()
+    {
+        var dir=Directory.CreateDirectory(Path.GetFullPath("build/b70-review-"+Guid.NewGuid())).FullName;
+        var prefs=new Preferences(Path.Combine(dir,"settings.txt"),@"Software\ArcaneDesktopTest-"+Guid.NewGuid());
+        string url="http://127.0.0.1:"+FreePort();
+        var book=new ConnectionBook(Path.ChangeExtension(prefs.HistoryPath,".connections"));
+        book.Update(new ConnectionProfile(url,"saved"));
+        var chat=new ChatWindow(prefs);
+        T Find<T>(string name) where T:FrameworkElement => (T)chat.Window.FindName(name);
+        try {
+            using (var mock=new HttpListener()) {
+                mock.Prefixes.Add(url+"/");
+                mock.Start();
+                chat.OpenServerDialog();
+                var choices=Find<ComboBox>("ConnectionList");
+                choices.SelectedItem=choices.Items.Cast<ComboBoxItem>().Single(item=>item.Tag is ConnectionProfile);
+                var models=Find<ComboBox>("ServerModel");
+                var connect=Find<Button>("Connect");
+                async Task Offer(string name) {
+                    connect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var incoming=mock.GetContextAsync();
+                    if (await Task.WhenAny(incoming,Task.Delay(5000))!=incoming) throw new Exception("No model lookup");
+                    var ctx=await incoming;
+                    if (ctx.Request.HttpMethod!="GET" || ctx.Request.RawUrl!="/health") throw new Exception("Expected health only");
+                    using (var response=ctx.Response) {
+                        response.Close(Encoding.UTF8.GetBytes(Json.Write(new {model=name,arch="test",capabilities=new {}})),false);
+                    }
+                    for (int i=0;i<100 && !connect.IsEnabled;i++) await Task.Delay(10);
+                }
+                await Offer("replacement");
+                Check(chat.server==null && Equals(models.SelectedItem,"replacement") && Equals(connect.Content,"Use model"),
+                    "a different single model at a saved address requires explicit review");
+                await Offer("different");
+                Check(chat.server==null && models.Items.Count==0 && Equals(connect.Content,"Connect") &&
+                    Find<TextBlock>("ConnectError").Text.Contains("Reconnect"),"a changed model invalidates the old picker and allows rediscovery");
+                await Offer("replacement");
+                await Offer("replacement");
+                var saved=new ConnectionBook(Path.ChangeExtension(prefs.HistoryPath,".connections"));
+                Check(chat.server?.Model=="replacement" && saved.Saved.Single().Model=="saved",
+                    "reviewed replacement connects without editing the original bookmark");
+            }
+        } finally {
+            chat.Window.Close();
+            Directory.Delete(dir,true);
+        }
+    }
+}

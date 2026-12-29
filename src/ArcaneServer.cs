@@ -23,6 +23,9 @@ namespace ArcaneDesktop
         internal string Status;
         internal bool Keeper;
         bool routed;
+        B70Route route;
+        string snapshot="";
+        internal string RuntimeDetails => Address+snapshot;
         internal bool UsesKeeper => Keeper || (routed && Model?.EndsWith("+ctx",StringComparison.Ordinal)==true);
         internal bool CanResume, Transcriptions;
         internal string[] Models = Array.Empty<string>();
@@ -53,6 +56,8 @@ namespace ArcaneDesktop
 
         internal async Task Connect(CancellationToken token, string selected = null)
         {
+            route=null;
+            snapshot="";
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 deadline.CancelAfter(12000);
                 if (Compatible) {
@@ -61,10 +66,10 @@ namespace ArcaneDesktop
                         var data=Json.Get(Json.Read(await response.Content.ReadAsStringAsync()),"data") as object[];
                         Models=(data ?? Array.Empty<object>()).Select(m=>Json.Str(m,"id"))
                             .Where(id=>!string.IsNullOrWhiteSpace(id) && id.Length<=512).Distinct().ToArray();
-                        if (Models.Length==0) throw new IOException("No models listed at this address.");
+                        if (Models.Length==0) throw new ServerAdvice("No models listed at this address.",true);
                         if (selected==null && Models.Length>1) return;
                         Model=selected ?? Models[0];
-                        if (!Models.Contains(Model)) throw new IOException("That model is no longer available.");
+                        if (!Models.Contains(Model)) throw ServerAdvice.Changed();
                         var entry=data.First(m=>Json.Str(m,"id")==Model);
                         if ((Json.Get(entry,"context_length") ?? Json.Get(entry,"max_context")) is int size && size>0)
                             Caps.Context=size;
@@ -83,13 +88,12 @@ namespace ArcaneDesktop
                 using (var response = await client.GetAsync("health", deadline.Token)) {
                     await Check(response);
                     var health = Json.Read(await response.Content.ReadAsStringAsync());
-                    if (Json.Str(health,"status")=="idle")
-                        throw new IOException("This server is idle. Load a chat model on it, then connect again.");
+                    if (Json.Str(health,"status")=="idle") throw ServerAdvice.Idle();
                     // The daemon always routes standalone transcription to its primary worker.
                     Transcriptions=Json.Flag(Json.Get(health,"client_capabilities"),"audio_transcriptions") ||
                         Json.Flag(health,"audio_helper");
                     routed=!Keeper && response.Headers.Contains("X-B70-Slot");
-                    if (selected!=null && !routed) throw new IOException("The server changed. Reopen the connection.");
+                    if (selected!=null && !routed) throw ServerAdvice.Changed();
                     if (routed) {
                         using (var listing=await client.GetAsync("v1/models",deadline.Token)) {
                             await Check(listing);
@@ -97,15 +101,19 @@ namespace ArcaneDesktop
                             Models=(ids ?? Array.Empty<object>()).Select(i=>Json.Str(i,"id"))
                                 .Where(id=>!string.IsNullOrWhiteSpace(id) && id.Length<=512).Distinct().ToArray();
                         }
-                        if (Models.Length==0) throw new IOException("No models loaded on the server.");
+                        if (Models.Length==0) throw ServerAdvice.Idle();
                         if (selected==null && Models.Length>1) return;
                         selected=selected ?? Models[0];
-                        if (!Models.Contains(selected)) throw new IOException("This model was unloaded. Reopen the connection.");
-                        using (var route=await client.GetAsync("health?model="+Uri.EscapeDataString(selected),deadline.Token)) {
-                            await Check(route);
-                            health=Json.Read(await route.Content.ReadAsStringAsync());
+                        if (!Models.Contains(selected)) throw ServerAdvice.Changed();
+                        using (var named=await client.GetAsync("health?model="+Uri.EscapeDataString(selected),deadline.Token)) {
+                            await Check(named);
+                            health=Json.Read(await named.Content.ReadAsStringAsync());
+                            if (Json.Str(health,"status")=="idle") throw ServerAdvice.Idle();
+                            route=B70Route.Read(selected,named,health);
+                            if (route==null && response.Headers.Contains("X-B70-Model")) throw ServerAdvice.Changed();
+                            snapshot=B70Route.Snapshot(named,health);
                         }
-                    }
+                    } else snapshot=B70Route.Snapshot(response,health);
                     var effective = Json.Get(health,"client_capabilities");
                     if (Equals(Json.Get(effective,"chat"),false))
                         throw new IOException("This worker cannot chat. Choose another model.");
@@ -156,25 +164,62 @@ namespace ArcaneDesktop
             internal ContextRejected() : base("The server's context is full. Shorten the request or project, or choose a larger context.") { }
         }
 
-        static async Task Check(HttpResponseMessage response)
+        static string ErrorCode(object obj)
+        {
+            var error=Json.Get(obj,"error");
+            return Json.Str(error,"code") ?? Json.Str(obj,"code") ?? Json.Str(error,"type");
+        }
+
+        static async Task Check(HttpResponseMessage response,bool generating=false)
         {
             if (response.IsSuccessStatusCode) return;
+            int status=(int)response.StatusCode;
+            var headerAdvice=ServerAdvice.Failure(status,null,response);
+            if (headerAdvice!=null) throw headerAdvice;
             string message = response.ReasonPhrase;
-            string code=null;
+            string code=null,state=null;
             try {
                 await response.Content.LoadIntoBufferAsync(65536);
                 var obj = Json.Read(await response.Content.ReadAsStringAsync());
                 var error=Json.Get(obj,"error");
-                code=Json.Str(error,"code") ?? Json.Str(error,"type");
+                code=ErrorCode(obj);
+                state=Json.Str(obj,"status");
                 message = Json.Str(error,"message") ?? Json.Str(obj,"error") ?? message;
             } catch (Exception) { }
-            int status=(int)response.StatusCode;
-            if ((status==400 || status==413 || status==422) && (code=="context_length_exceeded" ||
+            var advice=ServerAdvice.Failure(status,code,response);
+            if (advice!=null) throw advice;
+            if (status==503 && state=="idle") throw ServerAdvice.Idle();
+            if (status==503 && state=="error")
+                throw new ServerAdvice("No worker is ready. Check the model on the server, then reconnect.",true);
+            if (status==503 && response.Headers.RetryAfter!=null)
+                throw ServerAdvice.Failure(status,"server_busy",response);
+            if (generating && (status==400 || status==413 || status==422) && (code=="context_length_exceeded" ||
                 code=="exceed_context_size_error" || code=="context_full" || Regex.IsMatch(message ?? "",
                     @"\b(maximum context length|context (?:window|length|size) (?:is )?exceeded|prompt (?:is )?too long|context is full)\b",
                     RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)))
                 throw new ContextRejected();
             throw new IOException("Arcane server " + (int)response.StatusCode + " · " + message);
+        }
+
+        // b70d's named health lookup has no fallback. A completion can fall
+        // back to the last worker if the selected model was unloaded. Also
+        // check the POST response in case routing changed between requests.
+        async Task CheckRoute(CancellationToken token)
+        {
+            if (route==null) return;
+            using (var deadline=CancellationTokenSource.CreateLinkedTokenSource(token))
+            using (var request=new HttpRequestMessage(HttpMethod.Get,route.HealthPath)) {
+                deadline.CancelAfter(12000);
+                request.Headers.CacheControl=new System.Net.Http.Headers.CacheControlHeaderValue {NoCache=true};
+                using (var response=await client.SendAsync(request,deadline.Token).ConfigureAwait(false)) {
+                    await Check(response).ConfigureAwait(false);
+                    var health=Json.Read(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
+                    if (Json.Str(health,"status")=="idle") throw ServerAdvice.Idle();
+                    if (health==null) throw ServerAdvice.Changed();
+                    route.Verify(response,health);
+                    snapshot=B70Route.Snapshot(response,health);
+                }
+            }
         }
 
         static object Message(Turn turn)
@@ -359,9 +404,10 @@ namespace ArcaneDesktop
                     string result=await work.ConfigureAwait(false);
                     cancel.ThrowIfCancellationRequested();
                     return result;
-                } catch (Exception) {
+                } catch (Exception ex) {
                     token.ThrowIfCancellationRequested();
                     if (cancel.IsCancellationRequested) throw new TimeoutException("Control suggestion timed out.");
+                    if (ex is ServerAdvice) throw;
                     throw new IOException("Could not verify a complete control suggestion. Check the model or try a simpler task.");
                 } finally { stop.Cancel(); }
             }
@@ -378,7 +424,11 @@ namespace ArcaneDesktop
             var clock=usage==null ? null : System.Diagnostics.Stopwatch.StartNew();
             using (var request=new HttpRequestMessage(HttpMethod.Post,"v1/chat/completions")) {
                 request.Content=new StringContent(payload,Encoding.UTF8,"application/json");
+                await CheckRoute(token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
                 using (var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,token).ConfigureAwait(false)) {
+                    await Check(response).ConfigureAwait(false);
+                    route?.Verify(response);
                     if (response.StatusCode!=System.Net.HttpStatusCode.OK || response.Headers.Contains("X-Arcane-Warning") ||
                         !string.Equals(response.Content.Headers.ContentType?.MediaType,"application/json",StringComparison.OrdinalIgnoreCase) ||
                         response.Content.Headers.ContentLength>limit) throw new InvalidDataException();
@@ -467,7 +517,10 @@ namespace ArcaneDesktop
         async Task<int> GenerateOnce(IList<Turn> history,int limit,Generation opt,Turn reply,
             Action<string,bool> append,CancellationToken token,bool resume)
         {
-            var payload = await Task.Run(() => Request(history, limit, opt), token);
+            var build=Task.Run(() => Request(history, limit, opt), token);
+            if (route!=null) await Task.WhenAll(build,CheckRoute(token));
+            var payload=await build;
+            token.ThrowIfCancellationRequested();
             using (var request = new HttpRequestMessage(HttpMethod.Post, opt.Raw ? "v1/completions" : "v1/chat/completions"))
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 timeout.CancelAfter(TimeSpan.FromMinutes(10));
@@ -475,7 +528,8 @@ namespace ArcaneDesktop
                 if (UsesKeeper && !opt.Raw && Session != null) request.Headers.Add("X-Ctx-Session",Session);
                 if (resume) request.Headers.Add("X-Arcane-Session",Session);
                 using (var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)) {
-                    await Check(response);
+                    await Check(response,generating:true);
+                    route?.Verify(response);
                     if (resume && response.Headers.TryGetValues("X-Arcane-Session",out var ids) && ids.FirstOrDefault()==Session &&
                         response.Headers.TryGetValues("X-Arcane-Prefix-Restored",out var counts) &&
                         int.TryParse(counts.FirstOrDefault(),out int restored) && restored>=0) Restored=restored;
@@ -493,7 +547,11 @@ namespace ArcaneDesktop
                             if (json == "[DONE]") break;
                             object item = Json.Read(json);
                             var error = Json.Get(item,"error");
-                            if (error != null) throw new IOException(Json.Str(error,"message") ?? error.ToString());
+                            if (error != null) {
+                                var advice=ServerAdvice.Failure(0,ErrorCode(item));
+                                if (advice!=null) throw advice;
+                                throw new IOException(Json.Str(error,"message") ?? error.ToString());
+                            }
                             var usage = Json.Get(item,"usage");
                             if (Json.Get(usage,"completion_tokens") is int n) tokens = n;
                             if (Json.Get(usage,"prompt_tokens") is int prompt) Caps.PromptTokens = prompt;
