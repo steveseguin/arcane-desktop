@@ -96,6 +96,10 @@ While a local worker reads the prompt, the status shows its token count. In **Ad
 
 ![Qwen3 final answer with reasoning folded](docs/desktop.png)
 
+## Check on work while chatting
+
+In the Windows source preview, **Check in** (Ctrl+Shift+B) shows local projects and the latest known state of paired tasks while a reply runs. Type `/btw` in an idle chat or say “What’s the progress on Orchard?” with Voice. **Voice chat** in paired Live chat can read an answer as it arrives and listen for an interruption. [Try the controls and review what is shared](docs/check-in.md).
+
 ## Images, audio, video and tools
 
 **Camera** opens a local preview. Take a photo and review it. Choose **Retake**, **Add to message** to type a question, or **Ask by voice** to speak it. You can also **Save to Creations** in a local chat with no model loaded. The camera stops after capture. Only the selected still is attached. It stays in the draft if you cancel Voice before sending.
