@@ -222,12 +222,16 @@ internal static partial class Smoke
             if (await Replay(clear,true)!=clear) throw new Exception("Dropped a clear interruption: "+clear);
         }
         Check(true,"local controls, progress checks and complete replacement questions survive overlap");
+        foreach (string phrase in Distractors)
+            if (LocalControl(phrase)) throw new Exception("Unexpected local control: "+phrase);
+        Check(LocalControl("Pause.") && LocalControl("Stop listening.") && LocalControl("List projects."),
+            "intact negations and quotations stay distinct from local controls");
     }
 
     // Only generated speech goes into this local fixture. Keep both original
     // PCM streams so replay exercises resampling, AEC and the detector as well
     // as recognition. Increment the format when phrases, rates or mix change.
-    const int ReplayVersion=2, RenderCount=6;
+    const int ReplayVersion=2, RenderCount=6, DistractorVersion=3, DistractorRenders=3;
     static bool Replacement(string text,string keyword) => !CheckIn.Quiet(text) && !CheckIn.End(text) &&
         !CheckIn.Aside(text) && text.IndexOf(keyword,StringComparison.OrdinalIgnoreCase)>=0;
     static readonly (string Phrase,Func<string,bool> Accept)[] ReplayPhrases={
@@ -246,23 +250,36 @@ internal static partial class Smoke
         ("Please switch to orchard.",s=>CheckIn.Switch(s) && CheckIn.Topic(s).Equals("Orchard",StringComparison.OrdinalIgnoreCase))
     };
 
-    static async Task SaveEchoFixture(string path)
+    // A quotation or negation can become a command if recognition loses the
+    // start of the utterance. Include commands in the far-end playback too.
+    static readonly string[] Distractors={
+        "Do not stop listening.", "Don't pause.", "You said list projects.", "Keep talking.",
+        "No, it's a pause.", "Please keep going.", "The last project.", "Which one?",
+        "They said stop talking.", "Please continue."
+    };
+    static bool LocalControl(string text) => CheckIn.Quiet(text) || CheckIn.End(text) || CheckIn.Aside(text);
+
+    static async Task SaveEchoFixture(string path,bool negative=false)
     {
         if (File.Exists(path)) throw new IOException("Choose a new file for the synthetic replay.");
+        int renders=negative ? DistractorRenders : RenderCount;
+        string reply=negative ? "The three voice commands are stop listening, list projects, and please pause. You can use them at any time." :
+            "I have finished reviewing the documents and I am starting the next task.";
         using (var data=new MemoryStream())
         using (var writer=new BinaryWriter(data))
         using (var speech=new Speech()) {
             Check(speech.Piper.Ready,"Piper installed to create a synthetic replay");
             writer.Write(0x41524345);
-            writer.Write(ReplayVersion);
+            writer.Write(negative ? DistractorVersion : ReplayVersion);
             void Write(byte[] pcm) {
                 writer.Write(pcm.Length);
                 writer.Write(pcm);
             }
-            foreach (var item in ReplayPhrases) Write(SpeechSamples(item.Phrase));
-            for (int i=0;i<RenderCount;i++) {
+            if (negative) foreach (var phrase in Distractors) Write(SpeechSamples(phrase));
+            else foreach (var item in ReplayPhrases) Write(SpeechSamples(item.Phrase));
+            for (int i=0;i<renders;i++) {
                 using (var output=new MemoryStream()) {
-                    await Task.Run(()=>speech.Speak("I have finished reviewing the documents and I am starting the next task.",
+                    await Task.Run(()=>speech.Speak(reply,
                         Speech.Neural,"",(rate,pcm)=>{
                             if (rate!=22050) throw new InvalidDataException("Expected 22.05 kHz Piper speech.");
                             output.Write(pcm,0,pcm.Length);
@@ -273,17 +290,22 @@ internal static partial class Smoke
             writer.Flush();
             using (var file=new FileStream(path,FileMode.CreateNew,FileAccess.Write)) data.WriteTo(file);
         }
-        Check(true,"created synthetic near speech and six Piper renderings without using audio devices");
+        Check(true,"created synthetic near speech and "+renders+" Piper renderings without using audio devices");
     }
 
     static async Task ReplayEchoFixture(string path)
     {
-        var near=new byte[ReplayPhrases.Length][];
-        var far=new byte[RenderCount][];
+        byte[][] near,far;
+        bool negative;
         using (var stream=File.OpenRead(path))
         using (var reader=new BinaryReader(stream)) {
-            if (reader.ReadInt32()!=0x41524345 || reader.ReadInt32()!=ReplayVersion)
+            if (reader.ReadInt32()!=0x41524345)
                 throw new InvalidDataException("Unknown synthetic speech fixture.");
+            int version=reader.ReadInt32();
+            negative=version==DistractorVersion;
+            if (!negative && version!=ReplayVersion) throw new InvalidDataException("Unknown synthetic speech fixture.");
+            near=new byte[negative ? Distractors.Length : ReplayPhrases.Length][];
+            far=new byte[negative ? DistractorRenders : RenderCount][];
             byte[] Read(int rate) {
                 int bytes=reader.ReadInt32();
                 if ((bytes&1)!=0 || bytes<320 || bytes>rate*2*15 || bytes>stream.Length-stream.Position)
@@ -313,12 +335,12 @@ internal static partial class Smoke
                 tested++;
                 for (int j=0;j<near.Length;j++) {
                     int correct=0,repeat=0,missed=0,wrong=0;
-                    var item=ReplayPhrases[j];
+                    string phrase=negative ? Distractors[j] : ReplayPhrases[j].Phrase;
                     for (int i=0;i<far.Length;i++) {
                         var room=rooms[i,j];
                         if (room.Interrupts!=1 || room.Start<0 || room.Cut<room.Start || !room.Overlap) {
                             missed++;
-                            Console.WriteLine(key+" render "+i+" missed "+item.Phrase+" -> no valid interruption");
+                            Console.WriteLine(key+" render "+i+" missed "+phrase+" -> no valid interruption");
                             continue;
                         }
                         string text;
@@ -328,21 +350,29 @@ internal static partial class Smoke
                         catch (NoWords) { text=""; }
                         if (text.Length==0 || LiveTranscript.RepeatAfterOverlap(text)) {
                             repeat++;
-                            Console.WriteLine(key+" render "+i+" held "+item.Phrase+" -> "+text);
+                            Console.WriteLine(key+" render "+i+" held "+phrase+" -> "+text);
                         }
-                        else if (item.Accept(text)) correct++;
+                        else if (negative ? !LocalControl(text) : ReplayPhrases[j].Accept(text)) {
+                            correct++;
+                            if (negative) Console.WriteLine(key+" render "+i+" chat "+phrase+" -> "+text);
+                        }
                         else {
                             wrong++;
-                            Console.WriteLine(key+" render "+i+" wrong route "+item.Phrase+" -> "+text);
+                            Console.WriteLine(key+" render "+i+" wrong route "+phrase+" -> "+text);
                         }
                     }
-                    Console.WriteLine(key+" "+item.Phrase+" correct="+correct+" repeat="+repeat+" missed="+missed+" wrong="+wrong);
+                    if (!negative) Console.WriteLine(key+" "+phrase+" correct="+correct+" repeat="+repeat+" missed="+missed+" wrong="+wrong);
                     held+=repeat;
                     accepted+=correct;
                     totalWrong+=wrong;
                     misses+=missed;
                 }
             }
+        }
+        if (negative) {
+            Console.WriteLine($"Distractors packs={tested} chat={accepted} repeat={held} missed={misses} false_controls={totalWrong}");
+            Check(tested>0 && totalWrong==0 && misses==0,"no distractor becomes a local control and all interruptions detected");
+            return;
         }
         Console.WriteLine($"Total correct={accepted} repeat={held} missed={misses} wrong={totalWrong}");
         Check(tested>0 && accepted>0 && totalWrong==0 && misses==0,"no incorrect routes or missed interruptions in the fixed mix");

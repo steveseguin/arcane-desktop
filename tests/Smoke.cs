@@ -673,6 +673,7 @@ internal static partial class Smoke
         if (args.Length==1 && args[0]=="--echo-stress") { await EchoStress(); return; }
         if (args.Length==1 && args[0]=="--echo-commands") { await EchoCommands(); return; }
         if (args.Length==2 && args[0]=="--echo-create") { await SaveEchoFixture(args[1]); return; }
+        if (args.Length==2 && args[0]=="--echo-create-distractors") { await SaveEchoFixture(args[1],true); return; }
         if (args.Length==2 && args[0]=="--echo-replay") { await ReplayEchoFixture(args[1]); return; }
         if (args.Length==1 && (args[0]=="--echo" || args[0]=="--echo-asr")) {
             await EchoReplay(args[0]=="--echo-asr");

@@ -65,7 +65,16 @@ Build with `.\build.ps1 -Test`. Generating the optional replays needs an install
 | `build\Smoke.exe --echo-commands` | Six fresh Piper replies mixed with “Stop talking” and a new question per installed live recognizer. Reports correct stops, repeats and questions separately. Requires Piper. |
 | `build\Smoke.exe --echo-stress` | Generate 36 variations of one Piper phrase and mix two interruption phrases at six delays. Report counts without transcribing. |
 | `build\Smoke.exe --echo-create build\room.bin` | Save thirteen synthesized interruptions and six Piper replies in a new local file. Keeps both input streams so later runs can retest the echo processor. Existing files are never replaced. |
-| `build\Smoke.exe --echo-replay build\room.bin` | Replay the saved speech against each installed live recognizer. Requires the echo-enabled build. Reports the input digest, detector misses, correct routes, holds for repetition and incorrect routes. |
+| `build\Smoke.exe --echo-create-distractors build\quotes.bin` | Save ten negations, quotations and similar phrases alongside three Piper replies that mention local commands. |
+| `build\Smoke.exe --echo-replay build\room.bin` | Replay a saved fixture against each installed live recognizer. Requires the echo-enabled build. Reports the input digest and outcomes for the fixture type. |
+
+### Check for unintended voice commands
+
+Run `build\Smoke.exe --echo-create-distractors build\quotes.bin` once. Use `build\Smoke.exe --echo-replay build\quotes.bin` before and after a change. Each phrase should avoid triggering a local control. The test fails if a phrase becomes a control or the detector misses an interruption. It also checks playback alone. A **chat** result means a transcript would have gone to chat. It does not establish transcript accuracy. A **repeat** means the phrase stayed local. The test never sends chat or performs an action. Review both sets of transcripts.
+
+**Open Windows release blocker.** On December 29, 2026, three recognizers produced one false control, 80 repeats and nine chat transcripts in 90 synthetic cases. X-ASR lost the first word of “Don't pause” and returned “Pause” once. The text handler rejected the intact negation as a command. The short, altered transcript looked like an exact local control. The first stage can already mute playback when it hears speech. A fresh set of three Piper replies with the same ten phrases produced zero false controls, 80 repeats and ten chat transcripts. Both runs detected every interruption. Keep the failing fixture locally to recheck the same audio. These runs used synthesized audio only.
+
+### Compare requested commands
 
 To check the 90% interruption goal on Windows, save the output of the stock and candidate builds running `--echo-replay` on the **same file**. The [comparison tool](../tools/voice-score.cjs) reads both Windows PowerShell and UTF-8 logs. For example, with all three speech packs installed, use the following commands before and after a rebuild.
 
@@ -81,7 +90,9 @@ The report pairs each phrase, recognizer and rendering. It shows recovered cases
 
 Repeat the comparison on a separately generated fixture that was left out of tuning. The score measures routing on those mixes. A passing score still needs review for words leaked from playback, changes in recognizer latency and performance on varied voices, devices and rooms. The tool reads existing logs only and never changes the app.
 
-For a matched test, create the fixture once and reuse it before and after each change. Confirm that the SHA-256 digest and set of recognizers match. Compare the counts per command. **A held phrase did not succeed.** The routing check fails on a wrong route or a missed interruption. It permits a request to repeat, so evaluate recognition separately. Replacement questions and corrections have keyword checks. No chat request or project switch actually runs. Use fresh speech and varied room conditions as separate tests before accepting a change.
+Use `voice-score.cjs` only on the requested-command fixture. **A held phrase did not succeed.** The replay itself permits a repeat and uses keywords to check replacement questions and corrections. No chat request or project switch actually runs. Review the separate distractor results before adopting a higher score.
+
+### Earlier room and stress tests
 
 On the Core Ultra 7 265K on December 28, 2026, the fixed [synthetic room suite](../tests/Echo.cs) measured at least 32.7 dB of playback reduction after the first second, no false triggers in 32 echo-only cases and a maximum of 320 ms to detect speech in 64 overlap cases. Processing averaged about 0.16 ms per 40 ms buffer. Across 128 randomized pairs there were no missed or false triggers, and nine interruptions took more than 400 ms.
 
