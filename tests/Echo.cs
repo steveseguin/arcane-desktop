@@ -200,7 +200,9 @@ internal static partial class Smoke
             return t.Listen(()=>true);
         }
         foreach (string fragment in new[]{"Talking","I'm talking.","Stoff talking","OFF talking","Tough talking",
-            "Stop the","Please stop the","Not that","Let's review stop talking","", "listening"}) {
+            "Stop the","Please stop the","Not that","Let's review stop talking","", "listening",
+            "I use list project","Let's switch to Orchard","I switch to orchard","Heard open project Pine",
+            "Noise what needs my attention?","To which to orchard","Which to Project Alpha","I switched to Orchard"}) {
             var answer=new TaskCompletionSource<bool>();
             var next=Replay(fragment,true);
             bool cancelled=false;
@@ -213,10 +215,136 @@ internal static partial class Smoke
         }
         Check(true,"clipped interruptions stay local, leave paired work running and can be repeated after playback");
         foreach (string clear in new[]{"Stop talking!","Stop listening.","Wait.","How’s it going?",
-            "Any updates?","List projects","Switch to Orchard","What is the next step?","请帮我看看这个文件"}) {
+            "Any updates?","List projects","Switch to Orchard","What is the next step?","请帮我看看这个文件",
+            "Please switch to Orchard","Please list projects","Please pause","How does the project list work?",
+            "I have a different question about Orchard","Should I switch to Python instead?",
+            "Can you explain which to choose?"}) {
             if (await Replay(clear,true)!=clear) throw new Exception("Dropped a clear interruption: "+clear);
         }
         Check(true,"local controls, progress checks and complete replacement questions survive overlap");
+    }
+
+    // Only generated speech goes into this local fixture. Keep both original
+    // PCM streams so replay exercises resampling, AEC and the detector as well
+    // as recognition. Increment the format when phrases, rates or mix change.
+    const int ReplayVersion=2, RenderCount=6;
+    static bool Replacement(string text,string keyword) => !CheckIn.Quiet(text) && !CheckIn.End(text) &&
+        !CheckIn.Aside(text) && text.IndexOf(keyword,StringComparison.OrdinalIgnoreCase)>=0;
+    static readonly (string Phrase,Func<string,bool> Accept)[] ReplayPhrases={
+        ("Stop talking.",CheckIn.Quiet),
+        ("Stop listening.",CheckIn.End),
+        ("Pause.",CheckIn.Quiet),
+        ("How's it going?",s=>CheckIn.Aside(s) && CheckIn.Topic(s)=="" && !CheckIn.ListProjects(s) && !CheckIn.Needs(s)),
+        ("What needs my attention?",CheckIn.Needs),
+        ("List projects.",CheckIn.ListProjects),
+        ("Switch to Orchard.",s=>CheckIn.Switch(s) && CheckIn.Topic(s).Equals("Orchard",StringComparison.OrdinalIgnoreCase)),
+        ("Wait, I have a different question.",s=>Replacement(s,"question")),
+        ("No, I meant next Friday morning.",s=>Replacement(s,"Friday")),
+        ("Please stop talking.",CheckIn.Quiet),
+        ("Please pause.",CheckIn.Quiet),
+        ("Please list projects.",CheckIn.ListProjects),
+        ("Please switch to orchard.",s=>CheckIn.Switch(s) && CheckIn.Topic(s).Equals("Orchard",StringComparison.OrdinalIgnoreCase))
+    };
+
+    static async Task SaveEchoFixture(string path)
+    {
+        if (File.Exists(path)) throw new IOException("Choose a new file for the synthetic replay.");
+        using (var data=new MemoryStream())
+        using (var writer=new BinaryWriter(data))
+        using (var speech=new Speech()) {
+            Check(speech.Piper.Ready,"Piper installed to create a synthetic replay");
+            writer.Write(0x41524345);
+            writer.Write(ReplayVersion);
+            void Write(byte[] pcm) {
+                writer.Write(pcm.Length);
+                writer.Write(pcm);
+            }
+            foreach (var item in ReplayPhrases) Write(SpeechSamples(item.Phrase));
+            for (int i=0;i<RenderCount;i++) {
+                using (var output=new MemoryStream()) {
+                    await Task.Run(()=>speech.Speak("I have finished reviewing the documents and I am starting the next task.",
+                        Speech.Neural,"",(rate,pcm)=>{
+                            if (rate!=22050) throw new InvalidDataException("Expected 22.05 kHz Piper speech.");
+                            output.Write(pcm,0,pcm.Length);
+                        },CancellationToken.None));
+                    Write(output.ToArray());
+                }
+            }
+            writer.Flush();
+            using (var file=new FileStream(path,FileMode.CreateNew,FileAccess.Write)) data.WriteTo(file);
+        }
+        Check(true,"created synthetic near speech and six Piper renderings without using audio devices");
+    }
+
+    static async Task ReplayEchoFixture(string path)
+    {
+        var near=new byte[ReplayPhrases.Length][];
+        var far=new byte[RenderCount][];
+        using (var stream=File.OpenRead(path))
+        using (var reader=new BinaryReader(stream)) {
+            if (reader.ReadInt32()!=0x41524345 || reader.ReadInt32()!=ReplayVersion)
+                throw new InvalidDataException("Unknown synthetic speech fixture.");
+            byte[] Read(int rate) {
+                int bytes=reader.ReadInt32();
+                if ((bytes&1)!=0 || bytes<320 || bytes>rate*2*15 || bytes>stream.Length-stream.Position)
+                    throw new InvalidDataException("Bad synthetic PCM length.");
+                return reader.ReadBytes(bytes);
+            }
+            for (int i=0;i<near.Length;i++) near[i]=Read(16000);
+            for (int i=0;i<far.Length;i++) far[i]=Read(22050);
+            if (stream.Position!=stream.Length) throw new InvalidDataException("Unexpected trailing samples.");
+            stream.Position=0;
+            using (var sha=System.Security.Cryptography.SHA256.Create())
+                Console.WriteLine("Synthetic replay SHA256 "+BitConverter.ToString(sha.ComputeHash(stream)).Replace("-",""));
+        }
+
+        var rooms=new Room[far.Length,near.Length];
+        for (int i=0;i<far.Length;i++) {
+            Room Mix(byte[] pcm) => new Room(null,pcm,70,22050,.52,90,original:far[i]);
+            var alone=Mix(null);
+            Check(alone.Cut<0 && !alone.Speech,"render "+i+" alone never starts a message");
+            for (int j=0;j<near.Length;j++) rooms[i,j]=Mix(near[j]);
+        }
+        await CheckInterruptionRouting();
+        int tested=0,totalWrong=0,misses=0,held=0,accepted=0;
+        foreach (string key in new[]{"xasr","nemotron","nemotron35"}) {
+            using (var pack=new SpeechPack(key)) {
+                if (!pack.Ready) continue;
+                tested++;
+                for (int j=0;j<near.Length;j++) {
+                    int correct=0,repeat=0,missed=0,wrong=0;
+                    var item=ReplayPhrases[j];
+                    for (int i=0;i<far.Length;i++) {
+                        var room=rooms[i,j];
+                        if (room.Interrupts!=1 || room.Start<0 || room.Cut<room.Start || !room.Overlap) {
+                            missed++;
+                            continue;
+                        }
+                        string text;
+                        // Apply the production guard separately here so the test can
+                        // report clipped synthetic words without logging user speech.
+                        try { text=await RecognizeRoom(room,pack,false); }
+                        catch (NoWords) { text=""; }
+                        if (text.Length==0 || LiveTranscript.RepeatAfterOverlap(text)) {
+                            repeat++;
+                            Console.WriteLine(key+" render "+i+" held "+item.Phrase+" -> "+text);
+                        }
+                        else if (item.Accept(text)) correct++;
+                        else {
+                            wrong++;
+                            Console.WriteLine(key+" render "+i+" wrong route "+item.Phrase+" -> "+text);
+                        }
+                    }
+                    Console.WriteLine(key+" "+item.Phrase+" correct="+correct+" repeat="+repeat+" missed="+missed+" wrong="+wrong);
+                    held+=repeat;
+                    accepted+=correct;
+                    totalWrong+=wrong;
+                    misses+=missed;
+                }
+            }
+        }
+        Console.WriteLine($"Total correct={accepted} repeat={held} missed={misses} wrong={totalWrong}");
+        Check(tested>0 && accepted>0 && totalWrong==0 && misses==0,"no incorrect routes or missed interruptions in the fixed mix");
     }
 
     static async Task<string> RecognizeRoom(Room room,SpeechPack pack,bool guard)

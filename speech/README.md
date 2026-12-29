@@ -56,7 +56,7 @@ Desktop uses the [WebRTC audio processing module](https://webrtc.googlesource.co
 
 ### Reproduce the tests
 
-Build with `.\build.ps1 -Test`. These optional replays need an installed US English Windows voice. They do not open microphone or speaker devices.
+Build with `.\build.ps1 -Test`. Generating the optional replays needs an installed US English Windows voice. The tests do not open microphone or speaker devices.
 
 | Command | Scope |
 | --- | --- |
@@ -64,6 +64,10 @@ Build with `.\build.ps1 -Test`. These optional replays need an installed US Engl
 | `build\Smoke.exe --echo-asr` | Raw recognition with installed live packs and Piper when available, before the short interruption check |
 | `build\Smoke.exe --echo-commands` | Six fresh Piper replies mixed with “Stop talking” and a new question per installed live recognizer. Reports correct stops, repeats and questions separately. Requires Piper. |
 | `build\Smoke.exe --echo-stress` | Generate 36 variations of one Piper phrase and mix two interruption phrases at six delays. Report counts without transcribing. |
+| `build\Smoke.exe --echo-create build\room.bin` | Save thirteen synthesized interruptions and six Piper replies in a new local file. Keeps both input streams so later runs can retest the echo processor. Existing files are never replaced. |
+| `build\Smoke.exe --echo-replay build\room.bin` | Replay the saved speech against each installed live recognizer. Requires the echo-enabled build. Reports the input digest, detector misses, correct routes, holds for repetition and incorrect routes. |
+
+For a matched test, create the fixture once and reuse it before and after each change. Confirm that the SHA-256 digest and set of recognizers match. Compare the counts per command. **A held phrase did not succeed.** The routing check fails on a wrong route or a missed interruption. It permits a request to repeat, so evaluate recognition separately. Replacement questions and corrections have keyword checks. No chat request or project switch actually runs. Use fresh speech and varied room conditions as separate tests before accepting a change.
 
 On the Core Ultra 7 265K on December 28, 2026, the fixed [synthetic room suite](../tests/Echo.cs) measured at least 32.7 dB of playback reduction after the first second, no false triggers in 32 echo-only cases and a maximum of 320 ms to detect speech in 64 overlap cases. Processing averaged about 0.16 ms per 40 ms buffer. Across 128 randomized pairs there were no missed or false triggers, and nine interruptions took more than 400 ms.
 
@@ -72,5 +76,7 @@ Four additional Piper stress runs produced one false trigger in 864 echo-only re
 ### When Arcane asks you to repeat
 
 Current Windows source guards the final transcript of an interruption in local, server and paired chat, including spoken status updates. Exact local controls such as “Wait” and “Stop talking” still work. If an interruption sounds like a clipped command or has three words or fewer in a space-delimited language, Arcane can ask you to repeat it after playback stops. The held text stays local and leaves the original job running. This can include legitimate short questions. Say the short phrase again once the reply is quiet.
+
+An unclear beginning before a project command can also cause a repeat. For example, the recognizer sometimes returned “I switch to Orchard” while the synthetic voice was saying “Please switch to Orchard.” Arcane holds that overlap locally to avoid sending a possible project name to chat or switching projects on a guess. After the reply is quiet, use “Switch to Orchard” or open **Check in** and choose the project.
 
 This check uses speech detection and text patterns. It cannot recover missing words or detect every error. With echo cancellation off, the check also applies when interrupting while the model is thinking. The raw replay can still fail on a newly synthesized reply. The command test counts requests to repeat separately from recognized commands and fails if a test stop gets through as an ordinary request.

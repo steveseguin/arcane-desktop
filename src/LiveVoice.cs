@@ -115,6 +115,21 @@ namespace ArcaneDesktop
             string words=CheckIn.Clean(text);
             if (words.Length>0 && Regex.IsMatch(words,@"\b(?:talking|listening|speaking|reading)(?:,? please)?$",
                 RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)) return true;
+            // Overlap can change "switch" into "which" or "switched".
+            // These short fragments are never permission to switch.
+            if (Regex.IsMatch(words,@"^(?:(?:to|please|i|we|let's) )?(?:which|switched) to \S+(?: \S+){0,3}$",
+                RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)) return true;
+            // During playback an echo or a damaged "please" can add a word
+            // or two before a project command. Never act on a guessed prefix
+            // or forward a possible local project name as a new question.
+            int space=words.IndexOf(' ');
+            for (int n=0;n<2 && space>=0;n++) {
+                string rest=words.Substring(space+1);
+                // Two framing words can be an ordinary question, such as
+                // "Should I switch to Python?" Keep that distinction.
+                if (CheckIn.ListProjects(rest) || CheckIn.Needs(rest) || (n==0 && CheckIn.Switch(rest))) return true;
+                space=words.IndexOf(' ',space+1);
+            }
             // Limit the short-phrase rule to space-delimited scripts. Do not
             // turn a complete unsegmented sentence into a one-word fragment.
             return !Regex.IsMatch(words,@"[\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff]") &&
