@@ -80,6 +80,7 @@ internal static partial class Smoke
 
     static async Task PairedWorkTests()
     {
+        await VoicePanelChecks();
         await CheckInPickerTests();
         var root=Directory.CreateDirectory(Path.GetFullPath("build/work-"+Guid.NewGuid().ToString("N"))).FullName;
         var prefs=new Preferences(Path.Combine(root,"prefs.txt"),@"Software\ArcaneNoInstallTest") {

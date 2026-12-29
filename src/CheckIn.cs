@@ -198,7 +198,7 @@ namespace ArcaneDesktop
 
         // Keep the microphone live during the local aside too. The audio token
         // has no connection to generation or to any durable task.
-        async Task<string> ReadAside(string summary,Action<string> display,CancellationToken token,DuplexAudio duplex)
+        async Task<string> ReadAside(string summary,Action<string> display,CancellationToken token,DuplexAudio duplex,VoiceInput input=null)
         {
             using (var speaking=CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 var audio=speaking.Token;
@@ -207,15 +207,19 @@ namespace ArcaneDesktop
                     catch (Exception) { } // The on-screen answer remains available.
                     finally { speaking.Cancel(); }
                 });
-                bool active=true;
-                try {
-                    var transcript=MicrophoneTranscript(services.EnglishVoice,token,text=>
+                async Task<string> Listen(CancellationToken micToken) {
+                    bool active=true;
+                    var transcript=MicrophoneTranscript(services.EnglishVoice,micToken,text=>
                         Window.Dispatcher.BeginInvoke(new Action(()=>{
-                            if (active && !token.IsCancellationRequested) display(text);
+                            if (active && !micToken.IsCancellationRequested) display(text);
                         })),warm:true);
-                    return await Microphone.Listen(token,_=>{},false,transcript,()=>speaking.Cancel(),null,audio,duplex);
+                    try {
+                        return await Microphone.Listen(micToken,_=>{},false,transcript,()=>speaking.Cancel(),null,audio,duplex);
+                    } finally { active=false; }
+                }
+                try {
+                    return await (input==null ? Listen(token) : input.Read(token,Listen));
                 } finally {
-                    active=false;
                     speaking.Cancel();
                     await output;
                 }

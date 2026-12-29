@@ -237,6 +237,7 @@ namespace ArcaneDesktop
             guideFrame=frame;
             selectedView=view;
             selectedCamera=camera;
+            VoiceIdentity();
             Get<Image>("VoicePhoto").Source=frame;
             Label("VoiceIcon").Visibility=Visibility.Collapsed;
             Label("VoiceTitle").Text=camera!=null ? "Camera guide" : "Window guide";

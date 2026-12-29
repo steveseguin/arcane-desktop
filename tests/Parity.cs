@@ -1044,6 +1044,10 @@ internal static partial class Smoke
         bool listening=false;
         var thinking=chat.VoiceTurn("Skip before playback",CancellationToken.None,(a,v,url,ct)=>{},()=>listening=true);
         Check(listening,"headset is armed before the first reply token");
+        Click("QuietVoice");
+        await Task.Delay(60);
+        Check(!thinking.IsCompleted && ((Button)chat.Window.FindName("QuietVoice")).Visibility==Visibility.Collapsed &&
+            skip.Visibility==Visibility.Visible,"silencing a reply leaves generation running and Skip available");
         Click("SkipVoice");
         await thinking;
         fixture.WaitForStop=false;

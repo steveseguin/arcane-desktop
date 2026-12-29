@@ -450,13 +450,31 @@
       </Border>
     </Grid>
     <Grid x:Name="VoiceOverlay" Visibility="Collapsed" Background="#550E1026">
-      <Border MaxWidth="470" Margin="10" VerticalAlignment="Center" Padding="20" Background="White" CornerRadius="18">
+      <Border x:Name="VoiceCard" MaxWidth="504" Margin="10" VerticalAlignment="Center" Padding="18" Background="White" CornerRadius="18">
         <DockPanel>
-          <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
-            <Button x:Name="EndVoice" Content="Cancel" Margin="0,0,6,0"/>
-            <Button x:Name="Dictate" Content="Dictate" Margin="0,0,6,0" ToolTip="Add your words to the draft without sending"/>
-            <Button x:Name="SkipVoice" Visibility="Collapsed" Style="{StaticResource Primary}" Content="Skip to listening"/>
-            <Button x:Name="StartVoice" Style="{StaticResource Primary}" Content="Start listening"/>
+          <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="0,0,0,10" Margin="0,0,0,12">
+            <DockPanel>
+              <Image DockPanel.Dock="Left" Source="{StaticResource Mark}" Width="24" Height="24" Margin="0,0,10,0"/>
+              <Button DockPanel.Dock="Right" x:Name="FloatVoice" Content="Float" Foreground="{StaticResource Violet}" Background="{StaticResource Pale}" Padding="10,5" Margin="8,0,0,0"/>
+              <Button DockPanel.Dock="Right" x:Name="VoiceProgress" Content="Check in" Padding="8,5" ToolTip="Check project activity without interrupting (Ctrl+Shift+B)"/>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="VoiceDestination" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="VoiceSource" FontSize="12" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+            <Border x:Name="VoiceMuted" Visibility="Collapsed" Padding="8,5" Margin="0,0,0,9" Background="{StaticResource Pale}" CornerRadius="8">
+              <TextBlock Text="Microphone muted · Resume to listen again" TextAlignment="Center" FontSize="13" Foreground="#463894" AutomationProperties.LiveSetting="Polite"/>
+            </Border>
+            <WrapPanel HorizontalAlignment="Center">
+              <Button x:Name="MuteVoiceMic" Content="Mute mic" Visibility="Collapsed" Margin="2" Padding="9,7" BorderBrush="{StaticResource Line}" ToolTip="Mute the microphone and discard unfinished speech. Your current answer continues."/>
+              <Button x:Name="QuietVoice" Content="Silence" Visibility="Collapsed" Margin="2" Padding="9,7" BorderBrush="{StaticResource Line}" ToolTip="Silence this reply and let the text finish in chat"/>
+              <Button x:Name="SkipVoice" Visibility="Collapsed" Margin="2" Padding="9,7" BorderBrush="{StaticResource Line}" Content="Skip reply" ToolTip="Stop this answer and listen for the next question"/>
+              <Button x:Name="EndVoice" Content="Cancel" Margin="2" Padding="9,7" Foreground="#9F2341" Background="#FFF4F6" ToolTip="End the current voice session (Esc)"/>
+              <Button x:Name="Dictate" Content="Dictate" Margin="2" ToolTip="Add your words to the draft without sending"/>
+              <Button x:Name="StartVoice" Style="{StaticResource Primary}" Content="Start listening" Margin="2"/>
+            </WrapPanel>
           </StackPanel>
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
           <Image x:Name="VoicePhoto" MaxHeight="84" MaxWidth="154" Stretch="Uniform" AutomationProperties.Name="Photo for your first question"/>
@@ -687,7 +705,8 @@
               <StackPanel>
                 <TextBlock Text="Background activity" FontSize="17" FontWeight="SemiBold"/>
                 <CheckBox x:Name="KeepTray" Content="Keep Desktop running in the system tray when I close it"/>
-                <CheckBox x:Name="GlobalCompanion" Content="Open the companion from other apps with Ctrl+Alt+Space"/>
+                <CheckBox x:Name="GlobalCompanion" Content="Open the companion from other apps with Ctrl+Alt+Space"
+                          ToolTip="During a Desktop voice session, Ctrl+Alt+F10 also stops voice from any app when available."/>
                 <CheckBox x:Name="GlobalNavigate" Content="Use Ctrl+Alt+F9 to choose the current window in Cylon" Margin="0,8,0,0"/>
                 <CheckBox x:Name="GlobalAssist" Content="Review selected text from another app with Ctrl+Alt+Shift+Space" Margin="0,8,0,0"/>
                 <CheckBox x:Name="Login" Content="Start Desktop in the tray when I sign in to Windows"/>

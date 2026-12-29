@@ -17,6 +17,8 @@ namespace ArcaneDesktop
         const int CompanionKey=0x50CA;
         const int AssistKey=0x50CB;
         const int NavigateKey=0x50CC;
+        const int StopVoiceKey=0x50CD;
+        bool voiceKeyRegistered;
         [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr handle,int id,uint modifiers,uint key);
         [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr handle,int id);
 
@@ -36,11 +38,27 @@ namespace ArcaneDesktop
                 UpdateShortcutKeys();
             };
             Window.Closed+=(_,e)=>{
+                ReleaseVoiceKey();
                 if (registered && host!=null && !host.IsDisposed) UnregisterHotKey(host.Handle,CompanionKey);
                 if (assistRegistered && host!=null && !host.IsDisposed) UnregisterHotKey(host.Handle,AssistKey);
                 if (navigateRegistered && host!=null && !host.IsDisposed) UnregisterHotKey(host.Handle,NavigateKey);
                 host=null;
             };
+        }
+
+        void ArmVoiceKey()
+        {
+            if (!services.GlobalCompanion || voiceKeyRegistered || host==null || host.IsDisposed) return;
+            voiceKeyRegistered=RegisterHotKey(host.Handle,StopVoiceKey,0x4003,0x79);
+            Button("EndVoice").ToolTip=voiceKeyRegistered ? "Esc here or Ctrl+Alt+F10 in any app" :
+                "Ctrl+Alt+F10 is unavailable. Press Esc in Arcane to stop voice.";
+        }
+
+        void ReleaseVoiceKey()
+        {
+            if (voiceKeyRegistered && host!=null && !host.IsDisposed)
+                UnregisterHotKey(host.Handle,StopVoiceKey);
+            voiceKeyRegistered=false;
         }
 
         void UpdateShortcutKeys()
@@ -63,6 +81,14 @@ namespace ArcaneDesktop
 
         IntPtr OnShortcut(IntPtr hwnd,int message,IntPtr w,IntPtr l,ref bool handled)
         {
+            if (message==0x0312 && w==new IntPtr(StopVoiceKey) && voiceKeyRegistered) {
+                handled=true;
+                var session=voiceStop;
+                Window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send,new Action(()=>{
+                    if (session!=null && session==voiceStop && !closing) CloseCapture();
+                }));
+                return IntPtr.Zero;
+            }
             if (message==0x0312 && w==new IntPtr(NavigateKey) && navigateRegistered) {
                 handled=true;
                 if (!services.GlobalNavigate || !CanAssist) return IntPtr.Zero;
@@ -87,13 +113,14 @@ namespace ArcaneDesktop
             if (message==0x0312 && w==new IntPtr(CompanionKey)) {
                 handled=true;
                 Window.Dispatcher.BeginInvoke(new Action(()=>{
-                    if (closing || Editing || Window.OwnedWindows.Count!=0) return;
+                    if (closing || Editing && !PanelOpen("VoiceOverlay") || Window.OwnedWindows.Count!=0) return;
                     bool active=Window.IsActive;
                     Window.Show();
                     if (Window.WindowState==WindowState.Minimized) Window.WindowState=WindowState.Normal;
                     Window.Activate();
                     if (!companion || active) ToggleCompanion();
-                    Prompt.Focus();
+                    if (PanelOpen("VoiceOverlay")) Button("EndVoice").Focus();
+                    else Prompt.Focus();
                 }));
             }
             return IntPtr.Zero;
@@ -103,7 +130,8 @@ namespace ArcaneDesktop
 
         void ToggleCompanion()
         {
-            if (!companion && (Editing || InGallery || InLibrary)) return;
+            bool voice=PanelOpen("VoiceOverlay");
+            if (!companion && (Editing && !voice || InGallery || InLibrary)) return;
             if (!companion) {
                 previousState=Window.WindowState;
                 Window.WindowState=WindowState.Normal;
@@ -132,7 +160,10 @@ namespace ArcaneDesktop
             Label("PinIcon").Text=companion ? "\uE77A" : "\uE718";
             Button("Companion").ToolTip=companion ? "Return to full window" : "Keep a small chat above other apps (Ctrl+Alt+Space)";
             Refresh(Busy ? Label("Status").Text : null);
-            Prompt.Focus();
+            if (voice) {
+                VoiceLayout(voiceInput!=null);
+                Button("EndVoice").Focus();
+            } else Prompt.Focus();
         }
 
         void CompanionLayout()

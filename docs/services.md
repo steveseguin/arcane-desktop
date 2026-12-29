@@ -9,7 +9,7 @@ Open **… → Voice settings** or **Advanced → Local services → Speech**. C
 - **Dictate** inserts words at the cursor or replaces your selection. Nothing is sent until you press **Send**. A draft with text opens directly in dictation mode. Without a microphone, **Open recording** adds a local transcript if Whisper Small is installed.
 - **Start listening** turns on the default microphone. Live models display partial text and send the final transcript after 400 ms of quiet, or 560 ms for short questions. Live dictation waits 800 ms. Whisper and TinyASR use 700–1,100 ms and can show previews. Each turn lasts up to 45 seconds. Listening stops after 15 quiet seconds.
 - **Camera → Take photo → Ask by voice** lets you review a still before starting. The first spoken question includes the photo. Follow-ups include the earlier conversation, including images.
-- Desktop keeps microphone audio on this PC. A connected server receives the transcript, conversation and any attached photos. By default the microphone closes for replies. **Skip to listening** works as soon as Arcane starts thinking, including before you hear the first word. **Stop voice chat**, **Esc**, minimizing or closing the window ends the session.
+- Desktop keeps microphone audio on this PC. A connected server receives the transcript, conversation and any attached photos. By default the microphone closes for replies. **Skip reply** (**Skip to listening** in earlier previews) works as soon as Arcane starts thinking, including before you hear the first word. **Stop voice chat**, **Esc**, minimizing or closing the window ends the session.
 - To use speakers, open **Voice → Test speakers and mic** and stay quiet during the short phrase. Desktop measures the microphone locally with echo cancellation on. It saves no test audio and sends nothing. A “very little” result can mean the mic is muted or the device already removes echo. If the test interrupts, turn down the speakers, move the mic and repeat. If problems persist, use headphones.
 - Choose **Speak to interrupt** and leave **Echo cancellation for speakers** checked. The mic stays on while the model thinks and speaks. Desktop uses its own playback to reduce echo, suppress background noise and adjust gain locally. Sound from other apps or other people can still trigger a message. With headphones, uncheck echo cancellation for the original volume detector. If the echo option is missing, use headphones for interruption. The interrupt choice resets when you reopen Voice.
 - Talking over a reply mutes its audio. After recognition, a new question replaces the live reply. “Stop talking” silences speech while generation continues. “Stop listening” ends voice mode. A [progress question](check-in.md) stays local and leaves the original task running. The 15-second quiet timeout for a follow-up starts after playback ends.
@@ -18,6 +18,22 @@ Open **… → Voice settings** or **Advanced → Local services → Speech**. C
 - Desktop loads speech models when you start listening. Live packs stream 40 ms frames to a local decoder and keep up to 400 ms of audio leading into speech, or 800 ms of cleaned audio for an interruption with echo cancellation. Whisper and TinyASR keep up to half a second of quieter sound at the start and can reuse a preview if you finish speaking at that pause. The app asks for short replies and turns off automatic reasoning where supported. It starts playback at a short phrase boundary and keeps the audio stream open across phrases in a reply. The spoken response excludes separate reasoning and stops at a code fence. Interrupting during generation can require the local worker to reload.
 - If your camera is unavailable, choose **Retry camera** or, with a vision model, **Choose photo** to review a file before attaching it. For a live camera or one shared window see [Visual guidance](guide.md#show-arcane-what-you-see). Mentioning an enabled app can propose a tool. Review is on by default. See [app permissions](guide.md#ask-about-ssnapp) for limited exceptions.
 - Local text transcripts follow the history setting. Active voice chat skips Windows shortcuts and automatic project creation. Review dictated messages before sending them as regular chat.
+
+### Voice beside your work
+
+In the current Windows source build, open **Voice** and choose **Float**. Use **Expand** to return without starting a new session. The header shows the model destination and what view, if any, goes with your question. Check earlier messages for photos already in the chat. Float and Expand keep the same chat and do not switch the microphone on.
+
+| Control | Effect |
+| --- | --- |
+| **Mute mic** | Stop capture and discard unfinished input, including words still being decoded. The current answer continues. Choose **Resume mic** to start a fresh listen. |
+| **Silence** | Mute a reply while the text continues in chat. |
+| **Skip reply** | Stop this answer and return to listening. A local model may need to reload. |
+| **Check in** or **Ctrl+Shift+B** | Read project and paired activity in another panel. Type a question there without stopping the original reply. While voice is active, the panel cannot open a second microphone. |
+| **Stop voice chat**, **Stop sharing** or **Esc** | End the current session and stop its foreground reply. Separate saved jobs are unaffected. |
+
+With the optional **Desktop → Open the companion from other apps** shortcut enabled, **Ctrl+Alt+Space** brings the companion forward. While a Desktop voice session is active, **Ctrl+Alt+F10** also ends it from another app when Windows grants the shortcut. Check the stop button tooltip for availability. It does not control a paired worker or other applications.
+
+If the microphone hears a short, uncertain phrase over playback, Arcane can [ask you to repeat it locally](../speech/README.md#when-arcane-asks-you-to-repeat). Exact controls such as “Stop talking” stay local. Check the transcript before giving instructions with consequences.
 
 ### Live microphone models
 

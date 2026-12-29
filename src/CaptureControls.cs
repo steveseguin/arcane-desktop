@@ -26,6 +26,7 @@ namespace ArcaneDesktop
 
         void InitializeCapture()
         {
+            InitializeVoicePanel();
             Button("Camera").Click += async (_,e) => await OpenCamera();
             Button("RetryCamera").Click += async (_,e) => { CloseCapture(); await OpenCamera(); };
             Button("PickPhoto").Click += async (_,e) => {
@@ -81,6 +82,9 @@ namespace ArcaneDesktop
             Check("OfferTip").IsChecked=false;
             Check("OfferTip").Visibility=Visibility.Collapsed;
             if (voiceStop!=null) { voiceStop.Cancel(); Stop(); }
+            ReleaseVoiceKey();
+            RestoreVoiceSize();
+            setupHint=null;
             Cameras.ItemsSource=null;
             pickedPhoto=null;
             Viewfinder.Source=null;
@@ -288,6 +292,11 @@ namespace ArcaneDesktop
             Button("TestSpeakers").Visibility=DuplexAudio.Available && mic && Microphone.HasOutput && !Guiding ?
                 Visibility.Visible : Visibility.Collapsed;
             Check("InterruptVoice").IsChecked=false;
+            setupHint=Label("VoiceHint").Text;
+            VoiceIdentity(dictateOnly);
+            VoiceLayout(false);
+            RefreshMicrophone();
+            Button("QuietVoice").Visibility=Visibility.Collapsed;
             Check("InterruptVoice").Visibility=needsModel ? Visibility.Collapsed : Button("Dictate").Visibility;
             Check("EchoCancel").Visibility=DuplexAudio.Available ? Check("InterruptVoice").Visibility : Visibility.Collapsed;
             if (!DuplexAudio.Available) Check("InterruptVoice").Content="Speak to interrupt (headphones required)";
@@ -296,6 +305,7 @@ namespace ArcaneDesktop
                 !ready || !mic ? "Speech settings" : dictateOnly ? "Dictate" : "Start listening";
             Button("StartVoice").Visibility=Visibility.Visible;
             Button("EndVoice").Content="Cancel";
+            Button("EndVoice").ToolTip="Close voice (Esc)";
             Button("StartVoice").Focus();
         }
 
@@ -334,7 +344,12 @@ namespace ArcaneDesktop
             bool offer=Guiding && !dictate && Check("OfferTip").IsChecked==true;
             ListeningControls(dictate);
             var current=voiceStop=new CancellationTokenSource();
+            ArmVoiceKey();
             var token=current.Token;
+            var input=voiceInput=dictate ? null : new VoiceInput();
+            VoiceIdentity(dictate);
+            VoiceLayout(!dictate);
+            RefreshMicrophone();
             Task<string> next=null;
             bool interrupted=false;
             try {
@@ -357,7 +372,10 @@ namespace ArcaneDesktop
                     bool repeat=false;
                     while (true) {
                         string words;
-                        try { words=follow ?? await Capture(replying,repeat); }
+                        try {
+                            words=follow ?? await (input==null ? Capture(replying,repeat,token) :
+                                input.Read(token,ct=>Capture(replying,repeat,ct)));
+                        }
                         catch (NoWords ex) when (handsFree && misses++<2) { repeat=ex.Overlap; continue; }
                         repeat=false;
                         follow=null;
@@ -385,6 +403,7 @@ namespace ArcaneDesktop
                                 summary="Your current work is still open. Switch projects in Check in when you’re ready.";
                             else {
                                 OpenWorkspace(picked.Id);
+                                VoiceIdentity();
                                 summary=workspace?.Id==picked.Id ? "Opened "+workspace.Name+"." : "Couldn’t switch. Check your draft.";
                                 if (!CanTalk) { CloseCapture(); Notice(summary+" Review the draft before speaking again."); return null; }
                             }
@@ -394,7 +413,7 @@ namespace ArcaneDesktop
                         ShowVoiceText(summary);
                         if (handsFree) {
                             Label("VoiceHint").Text="Mic on. Speak to interrupt or ask another question.";
-                            try { follow=await ReadAside(summary,ShowVoiceText,token,duplex); }
+                            try { follow=await ReadAside(summary,ShowVoiceText,token,duplex,input); }
                             catch (NoWords ex) when (misses++<2) { repeat=ex.Overlap; }
                         } else {
                             try { await Task.Run(()=>SpeakNow(summary,LocalVoice,"",token),token); }
@@ -406,7 +425,7 @@ namespace ArcaneDesktop
                     }
                 }
 
-                async Task<string> Capture(CancellationTokenSource replying,bool repeat)
+                async Task<string> Capture(CancellationTokenSource replying,bool repeat,CancellationToken micToken)
                 {
                     bool duringReply=replying!=null && !replying.IsCancellationRequested;
                     string hint=dictate ? "Pause to add your words to the draft." :
@@ -421,31 +440,32 @@ namespace ArcaneDesktop
                     var meter=Get<ProgressBar>("VoiceLevel");
                     meter.Value=0;
                     meter.Visibility=Visibility.Visible;
-                    IProgress<double> level=new Progress<double>(value=>{ if (!token.IsCancellationRequested) meter.Value=value; });
+                    IProgress<double> level=new Progress<double>(value=>{ if (!micToken.IsCancellationRequested) meter.Value=value; });
                     bool listening=true;
-                    var transcript=MicrophoneTranscript(!dictate && services.EnglishVoice,token,
+                    var transcript=MicrophoneTranscript(!dictate && services.EnglishVoice,micToken,
                         partial=>Window.Dispatcher.BeginInvoke(new Action(()=>{
-                            if (listening && !token.IsCancellationRequested) ShowVoiceText(partial);
+                            if (listening && !micToken.IsCancellationRequested) ShowVoiceText(partial);
                         })),warm:true);
                     if (!transcript.Streaming) transcript.Captured=()=>Window.Dispatcher.BeginInvoke(new Action(()=>{
-                        if (!listening || token.IsCancellationRequested) return;
+                        if (!listening || micToken.IsCancellationRequested) return;
                         meter.Visibility=Visibility.Collapsed;
                         Label("VoiceTitle").Text="Transcribing…";
                         Label("VoiceHint").Text="On this PC";
                     }));
                     Action interrupt=null;
                     if (duringReply) interrupt=()=>Window.Dispatcher.BeginInvoke(new Action(()=>{
-                        if (!listening || token.IsCancellationRequested) return;
+                        if (!listening || micToken.IsCancellationRequested) return;
                         interrupted=true;
                         if (replying==replyAudio) replying.Cancel();
+                        Button("QuietVoice").Visibility=Visibility.Collapsed;
                         Listening();
                     }));
                     var detector=duringReply ? null : tip;
                     var reply=duringReply ? replying.Token : CancellationToken.None;
                     try {
-                        var text=await Microphone.Listen(token,level.Report,dictate,transcript,interrupt,
+                        var text=await Microphone.Listen(micToken,level.Report,dictate,transcript,interrupt,
                             ()=>detector?.Ready==true,reply,duplex);
-                        token.ThrowIfCancellationRequested();
+                        micToken.ThrowIfCancellationRequested();
                         if (text==null && !(detector?.Ready==true && Guiding && offer))
                             throw new IOException("The view changed again. Start sharing to try again.");
                         return text;
@@ -481,7 +501,7 @@ namespace ArcaneDesktop
                     } finally {player?.Dispose();}
                     if (offer && Guiding && !token.IsCancellationRequested) tip=new GuideChange();
                     if (next==null) await Task.Delay(160,token);
-                    else if (!next.IsCompleted && !interrupted) {
+                    else if (!next.IsCompleted && !interrupted && !input.Muted) {
                         Label("VoiceWords").Text="";
                         Label("VoiceTitle").Text="Listening…";
                         Label("VoiceHint").Text=Guiding ? "Pause to send your words and this view." : "Pause to send.";
@@ -498,6 +518,9 @@ namespace ArcaneDesktop
                     try { await next; } catch (Exception) { } // The turn's error was already reported.
                 }
                 duplex?.Dispose();
+                ReleaseVoiceKey();
+                voiceInput=null;
+                RefreshMicrophone();
                 voiceStop=null;
                 current.Dispose();
             }
@@ -509,6 +532,7 @@ namespace ArcaneDesktop
             Check("InterruptVoice").Visibility=Check("EchoCancel").Visibility=Button("TestSpeakers").Visibility=Visibility.Collapsed;
             Check("OfferTip").Visibility=Visibility.Collapsed;
             Button("EndVoice").Content=dictate ? "Cancel" : Guiding ? "Stop sharing" : "Stop voice chat";
+            Button("EndVoice").ToolTip="End the current voice session (Esc)";
             Button("EndVoice").Focus();
         }
 
@@ -544,16 +568,18 @@ namespace ArcaneDesktop
             Label("VoiceHint").Text=monitor==null ? "Microphone off" : "Microphone on. Speak to interrupt.";
             if (!Guiding) {
                 Get<Image>("VoicePhoto").Source=null;
-                Label("VoiceIcon").Visibility=Visibility.Visible;
+                Label("VoiceIcon").Visibility=companion && voiceInput!=null ? Visibility.Collapsed : Visibility.Visible;
             }
             int before=History.Count;
             var opt=services;
             using (var audio=CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 replyAudio=audio;
                 Button("SkipVoice").Visibility=Visibility.Visible;
+                Button("QuietVoice").Visibility=Visibility.Visible;
                 liveSpeech=new LiveSpeech(part=>play(part,opt.Voice,opt.Native,audio.Token),()=>{
                     Label("VoiceTitle").Text="Speaking…";
-                    Label("VoiceHint").Text=monitor==null ? "The microphone is off until the reply ends." : "Microphone on. Speak to interrupt.";
+                    Label("VoiceHint").Text=monitor==null || voiceInput?.Muted==true ?
+                        "The microphone is off." : "Microphone on. Speak to interrupt.";
                 },audio.Token);
                 try {
                     // An automatic tip can never ask an app to do work.
@@ -565,6 +591,7 @@ namespace ArcaneDesktop
                     // Arm the microphone during first-token latency as well as playback.
                     monitor?.Invoke();
                     await Run(text,spoken:true,view:guideFrame,allowApps:!automatic);
+                    if (PanelOpen("VoiceOverlay")) VoiceIdentity();
                     audio.Token.ThrowIfCancellationRequested();
                     if (History.Count!=before+2) throw new IOException(Label("Notice").Text);
                     var reply=History[History.Count-1];
@@ -580,6 +607,7 @@ namespace ArcaneDesktop
                     try { await liveSpeech.Complete; } catch (Exception) { }
                     liveSpeech=null;
                     replyAudio=null;
+                    Button("QuietVoice").Visibility=Visibility.Collapsed;
                     Button("SkipVoice").Visibility=Visibility.Collapsed;
                 }
             }

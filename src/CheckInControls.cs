@@ -90,7 +90,11 @@ namespace ArcaneDesktop
                 delegateTask.IsEnabled=open.IsEnabled && !string.IsNullOrWhiteSpace(box.Text) &&
                     !CheckIn.Aside(box.Text) && !check.Matches(box.Text).Any();
                 open.Visibility=delegateTask.Visibility=owner==null ? Visibility.Visible : Visibility.Collapsed;
-                if (verifying) {
+                if (voiceStop!=null && idle) {
+                    voice.IsEnabled=read.IsEnabled=false;
+                    info.Text=voiceInput?.Muted==true ? "The voice session is muted. Check progress here by typing." :
+                        "Voice is open. Type here or use the microphone in the voice window.";
+                } else if (verifying) {
                     voice.IsEnabled=read.IsEnabled=false;
                     info.Text="Checking the selected project…";
                 } else if (idle) {
@@ -217,6 +221,7 @@ namespace ArcaneDesktop
             delegateTask.Click+=async (_,e)=>await Target(true);
             async Task Audio(bool listen) {
                 if (sound!=null) { sound.Cancel(); return; }
+                if (voiceStop!=null) return;
                 using (var active=CancellationTokenSource.CreateLinkedTokenSource(token)) {
                     quiet?.Invoke();
                     playback?.Cancel();
