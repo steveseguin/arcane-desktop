@@ -79,6 +79,22 @@ COHERE = {
 }
 
 PACKS = {
+    'kokoro': (
+        'kokoro-onnx==0.7.0',
+        'thewh1teagle/kokoro-onnx', 'model-files-v1.0', '',
+        {
+            'kokoro-v1.0.int8.onnx': '6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb',
+            'voices-v1.0.bin': 'bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d',
+        }),
+    'piper-joe': (
+        'piper-tts==1.9.1',
+        'rhasspy/piper-voices', '787e2bde51f316fdd6727dbe37b765f37c766413',
+        'en/en_US/joe/medium/',
+        {
+            'en_US-joe-medium.onnx': 'abf4b998e34045cbd00eaf050de2de620f81ded6eb8b85a24b022a1c2b3f08d2',
+            'en_US-joe-medium.onnx.json': '9b91a652090ffa8a49e36569afa9acc8ead2b3a22a950e8e6ca11914f3e85d56',
+            'MODEL_CARD': '4b319248135916e8f5433ce7a9fe5271026b05cb598bab05807b22cb17fd129b',
+        }),
     'tiny': (
         None, 'Systran/faster-whisper-tiny.en', '0d3d19a32d3338f10357c0889762bd8d64bbdeba', '',
         {
@@ -130,6 +146,9 @@ def install(pack):
         (dest / 'ready').unlink(missing_ok=True)
     else:
         package, repo, revision, prefix, files = PACKS[pack]
+    if pack in ('piper-joe', 'kokoro'):
+        # A user can re-install a pack after removing a graph or its runtime.
+        (dest / 'ready').unlink(missing_ok=True)
     if (dest / 'ready').exists():
         print('Already installed')
         return
@@ -158,13 +177,18 @@ def install(pack):
             if source.is_file() and checksum(source) == digest:
                 shutil.copyfile(source, tmp)
             else:
-                url = 'https://huggingface.co/' + repo + '/resolve/' + revision + '/' + prefix + name
+                if pack == 'kokoro':
+                    url = 'https://github.com/' + repo + '/releases/download/' + revision + '/' + name
+                else:
+                    url = 'https://huggingface.co/' + repo + '/resolve/' + revision + '/' + prefix + name
                 with urllib.request.urlopen(url, timeout=120) as response, tmp.open('wb') as out:
                     shutil.copyfileobj(response, out)
             if checksum(tmp) != digest:
                 raise ValueError('SHA-256 mismatch for ' + name)
             tmp.replace(target)
-    module = 'piper_tts' if pack == 'piper' else 'faster_whisper'
+    module = 'piper_tts' if pack in ('piper', 'piper-joe') else 'faster_whisper'
+    if pack == 'kokoro':
+        module = 'kokoro_onnx, numpy, onnxruntime'
     if pack in COHERE:
         module = 'sherpa_onnx, numpy, av'
     subprocess.run([str(python), '-I', '-c', 'import ' + module], check=True)

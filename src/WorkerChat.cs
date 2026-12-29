@@ -385,7 +385,7 @@ namespace ArcaneDesktop
                         RefreshChat();
                         if (clean) duplex=await Task.Run(()=>new DuplexAudio(),token);
                         token.ThrowIfCancellationRequested();
-                        var warm=LocalPiper && !speech.Piper.Loaded ? WarmPiper(token) : Task.CompletedTask;
+                        var warm=WarmVoice(LocalVoice,token);
                         string question=await Question(token);
                         await warm;
                         string previous="";

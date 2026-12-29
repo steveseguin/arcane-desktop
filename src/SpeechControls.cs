@@ -30,7 +30,8 @@ namespace ArcaneDesktop
             if (installing) return;
             if (System.Windows.MessageBox.Show(Window,
                 "Install " + name + " for this account? The model is about " + size +
-                (pack.Cohere ? " from Hugging Face (sakurasui quantized ONNX conversion), plus a Python environment from PyPI. Requires 64-bit Python 3.11+ with the py launcher." :
+                (pack==speech.Kokoro ? " from the kokoro-onnx GitHub release, plus a separate Python environment from PyPI. Requires 64-bit Python 3.11–3.14 with the py launcher. Choose Heart, Michael, Emma or George from the voice list after installation." :
+                pack.Cohere ? " from Hugging Face (sakurasui quantized ONNX conversion), plus a Python environment from PyPI. Requires 64-bit Python 3.11+ with the py launcher." :
                 pack.Streaming ? " from the sherpa-onnx GitHub release, plus a Python environment from PyPI. Requires 64-bit Python 3.11+ with the py launcher." :
                 pack==speech.Tiny ? " from Hugging Face. Uses your Whisper installation when faster English voice chat is selected. It may miss more words." :
                 " plus a separate Python environment. Setup uses the Python launcher (py -3), PyPI and Hugging Face.")+" Keep Desktop open during setup.",
@@ -48,7 +49,8 @@ namespace ArcaneDesktop
                     Feedback("Installing "+name(pack)+"…");
                     await pack.Install();
                 }
-                Feedback("Voice setup complete.");
+                Feedback(packs.Length==1 && (packs[0]==speech.PiperJoe || packs[0]==speech.Kokoro)
+                    ? "Installed. Choose a voice above, preview it, then save settings." : "Voice setup complete.");
             }
             catch (System.ComponentModel.Win32Exception) { Feedback("Install 64-bit Python 3.11+ with the Windows py launcher first."); }
             catch (Exception ex) { Feedback(ex.Message); }

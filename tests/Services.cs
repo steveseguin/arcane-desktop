@@ -26,8 +26,140 @@ internal static partial class Smoke
     }
     static StringContent Post(object body) => new StringContent(Json.Write(body),Encoding.UTF8,"application/json");
 
+    static void CheckPcmQueue()
+    {
+        using (var stop=new CancellationTokenSource()) {
+            stop.Cancel();
+            try {
+                Speech.PlayBlocks((send,token)=>{throw new Exception("Pre-cancelled producer started");},_=>{},stop.Token);
+                throw new Exception("Pre-cancelled output succeeded");
+            } catch (OperationCanceledException) {}
+        }
+        using (var stop=new CancellationTokenSource())
+        using (var queued=new ManualResetEventSlim()) {
+            bool finished=false;
+            int played=0;
+            try {
+                Speech.PlayBlocks((send,token)=>{
+                    try {
+                        send(new byte[]{1});
+                        send(new byte[]{2});
+                        queued.Set();
+                        send(new byte[]{3});
+                    } finally { finished=true; }
+                },block=>{
+                    played+=block[0];
+                    if (!queued.Wait(5000)) throw new TimeoutException("The worker blocked on the first audio write.");
+                    stop.Cancel();
+                },stop.Token);
+                throw new Exception("Ignored cancellation while draining PCM");
+            } catch (OperationCanceledException) {}
+            Check(played==1 && finished,"stop drops queued speech and releases a blocked producer");
+        }
+        int sequence=0;
+        Speech.PlayBlocks((send,ct)=>{send(new byte[]{4});send(new byte[]{5});},
+            b=>sequence=10*sequence+b[0],CancellationToken.None);
+        Check(sequence==45,"following request plays only its own ordered PCM");
+        try {
+            Speech.PlayBlocks((send,token)=>{
+                for (int i=0;i<8;i++) send(new byte[]{1});
+            },b=>{throw new IOException("device closed");},CancellationToken.None);
+            throw new Exception("Output error lost");
+        } catch (IOException ex) when (ex.Message=="device closed") {}
+        try {
+            Speech.PlayBlocks((send,token)=>{throw new ServiceError(429,"busy");},b=>{},CancellationToken.None);
+            throw new Exception("Producer error lost");
+        } catch (ServiceError ex) when (ex.Status==429) {}
+        Check(true,"speech preserves playback and worker errors");
+    }
+
+    // Real local synthesis, no microphone, playback device or online service.
+    static async Task CheckVoicePacks()
+    {
+        await Task.Run(CheckPcmQueue);
+        var prefs=new Preferences(Path.GetFullPath(Path.Combine("build",Guid.NewGuid()+".txt")),@"Software\ArcaneNoInstallTest");
+        var chat=new ChatWindow(prefs);
+        var speech=chat.speech;
+        try {
+            if (!speech.PiperJoe.Ready || !speech.Kokoro.Ready)
+                throw new InvalidOperationException("Install Piper Joe and Kokoro in Local services first.");
+            chat.ServicesPanel(true);
+            ((TabControl)chat.Window.FindName("ServiceTabs")).SelectedIndex=1;
+            ((CheckBox)chat.Window.FindName("Login")).IsEnabled=false;
+            var voiceList=(ComboBox)chat.Window.FindName("Voice");
+            var choice=Speech.KokoroVoices.Keys.First();
+            voiceList.SelectedItem=choice;
+            ((Button)chat.Window.FindName("SaveServices")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            chat.ServicesPanel(false);
+            Check(ServiceOptions.Read(prefs.ServicePath).Voice==choice && !speech.Kokoro.Loaded,
+                "Kokoro selection persists with no synthesis on save");
+            using (var api=new LocalApi(new ServiceOptions {Port=FreePort()},speech,(job,ct)=>{}))
+            using (var client=Browser(api)) {
+                var health=Json.Read(await client.GetStringAsync("health"));
+                var choices=(object[])Json.Get(health,"voices");
+                foreach (string voice in new[]{Speech.Joe}.Concat(Speech.KokoroVoices.Keys)) {
+                    int rate=voice==Speech.Joe ? Speech.Rate : 24000;
+                    Check(choices.Contains(voice) && voiceList.Items.Contains(voice),voice+" in Desktop and API");
+                    var result=await client.PostAsync("v1/audio/speech",Post(new {
+                        voice,input="The blue train arrives at seven on Monday morning."
+                    }));
+                    result.EnsureSuccessStatusCode();
+                    var wav=await result.Content.ReadAsByteArrayAsync();
+                    Check(wav.Length>rate && BitConverter.ToInt32(wav,24)==rate && BitConverter.ToInt32(wav,40)==wav.Length-44 &&
+                        wav.Skip(44).Any(b=>b!=0),voice+" speech WAV and sample rate");
+                    if (speech.RecordingPack(Speech.TranscribeNano).Ready) {
+                        var words=await Task.Run(()=>speech.Transcribe(wav,CancellationToken.None,Speech.TranscribeNano,"en"));
+                        Check(words.ToLowerInvariant().Contains("blue train"),voice+" round trip through Cohere Nano");
+                    }
+                    var pcm=await client.PostAsync("v1/audio/speech",Post(new {voice,input="Ready. Here is the result.",stream=true}));
+                    pcm.EnsureSuccessStatusCode();
+                    Check(pcm.Headers.TransferEncodingChunked==true &&
+                        pcm.Headers.GetValues("X-Arcane-Audio-Sample-Rate").Single()==rate.ToString() &&
+                        (await pcm.Content.ReadAsByteArrayAsync()).Length>rate,voice+" streamed PCM");
+                }
+            }
+            await Task.Run(()=>{
+                foreach (var voice in new[]{Speech.Joe,Speech.KokoroVoices.Keys.First()}) {
+                    var pack=speech.VoicePack(voice);
+                    int writes=0;
+                    using (var stop=new CancellationTokenSource()) {
+                        try {
+                            speech.Speak("Start here. Continue with another phrase.",voice,"",(rate,bytes)=>{
+                                writes++;
+                                // Simulate a slow speaker. The completed request should release
+                                // the pipe while its first phrase is still playing.
+                                for (int n=0;;n++) {
+                                    try { pack.Run(Array.Empty<byte>(),_=>{},CancellationToken.None); break; }
+                                    catch (ServiceError ex) when (ex.Status==429 && n<200) { Thread.Sleep(10); }
+                                }
+                                stop.Cancel();
+                            },stop.Token);
+                            throw new Exception("Ignored voice cancellation");
+                        } catch (OperationCanceledException) {}
+                    }
+                    Check(writes==1 && pack.Loaded && speech.Wave("Ready.",voice,"",CancellationToken.None).Length>1000,
+                        voice+" stopping playback keeps a finished worker warm");
+                    // An in-flight pipe has no safe boundary yet. The following
+                    // request must start fresh, even if the end marker was buffered.
+                    using (var stop=new CancellationTokenSource()) {
+                        var prefix=pack==speech.Kokoro ? Speech.KokoroVoices[voice]+"\n" : "";
+                        try {
+                            pack.Run(Encoding.UTF8.GetBytes(prefix+"Start here."),_=>stop.Cancel(),stop.Token);
+                            throw new Exception("Ignored cancellation inside synthesis");
+                        } catch (OperationCanceledException) {}
+                    }
+                    Check(!pack.Loaded && speech.Wave("Ready.",voice,"",CancellationToken.None).Length>1000,
+                        voice+" interrupted synthesis discards the unfinished pipe and restarts");
+                }
+            });
+            chat.ExpireIdle(DateTime.UtcNow.AddDays(2));
+            Check(!speech.PiperJoe.Loaded && !speech.Kokoro.Loaded,"idle local voices released");
+        } finally { chat.Window.Close(); File.Delete(prefs.ServicePath); }
+    }
+
     static async Task CheckServices(ChatWindow chat)
     {
+        await Task.Run(CheckPcmQueue);
         await CheckB70Connections();
         await CheckTinyAsr(false);
         var cfg = new ServiceOptions { Port=FreePort(),Origins="https://example.org" };
@@ -107,7 +239,11 @@ internal static partial class Smoke
                     Json.Flag(info,"tts")==chat.speech.Voices("").Any(v=>v!=Speech.Auto),
                     "speech-only health has no chat capacity");
                 var voices = (object[])Json.Get(info,"voices");
-                var voice = voices.Cast<string>().FirstOrDefault(v => v != Speech.Neural && v != Speech.Auto);
+                Check(voices.Contains(Speech.Joe)==chat.speech.PiperJoe.Ready &&
+                    Speech.KokoroVoices.Keys.All(v=>voices.Contains(v)==chat.speech.Kokoro.Ready) &&
+                    chat.speech.VoicePack(Speech.Auto)==(chat.speech.Piper.Ready ? chat.speech.Piper : null),
+                    "optional local voices follow installations without changing Automatic");
+                var voice = voices.Cast<string>().FirstOrDefault(v => v!=Speech.Auto && v!=Speech.Native && chat.speech.VoicePack(v)==null);
                 if (voice != null) {
                     var response = await client.PostAsync("v1/audio/speech",Post(new {input="This is a short test.",voice}));
                     var wav = await response.Content.ReadAsByteArrayAsync();

@@ -369,10 +369,8 @@ namespace ArcaneDesktop
                     guideFrame=null;
                     _=Watch(token);
                 }
-                Task speechReady=Task.CompletedTask;
-                if (!dictate && speech.Piper.Ready && !speech.Piper.Loaded &&
-                    (services.Voice==Speech.Neural || (services.Voice==Speech.Auto && string.IsNullOrEmpty(services.Native))))
-                    speechReady=WarmPiper(token);
+                var speechReady=dictate || (services.Voice==Speech.Auto && !string.IsNullOrEmpty(services.Native))
+                    ? Task.CompletedTask : WarmVoice(services.Voice,token);
                 async Task<string> Listen(bool duringReply)
                 {
                     var replying=duringReply ? replyAudio : null;
@@ -558,9 +556,12 @@ namespace ArcaneDesktop
             Button("EndVoice").Focus();
         }
 
-        async Task WarmPiper(CancellationToken token)
+        async Task WarmVoice(string voice,CancellationToken token)
         {
-            try { await Task.Run(()=>speech.Piper.Run(Array.Empty<byte>(),_=>{},token),token); }
+            var pack=speech.VoicePack(voice);
+            if (pack==null || !pack.Ready || pack.Loaded) return;
+            var request=pack==speech.Kokoro ? System.Text.Encoding.UTF8.GetBytes(Speech.KokoroVoices[voice]+"\n") : Array.Empty<byte>();
+            try { await Task.Run(()=>pack.Run(request,_=>{},token),token); }
             catch (Exception) { } // Playback handles pack errors and cancellation.
         }
 

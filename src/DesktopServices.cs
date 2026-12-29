@@ -65,6 +65,8 @@ namespace ArcaneDesktop
                 if (e.OriginalSource==sender && Get<TabItem>("DiagnosticsTab").IsSelected) ReadDiagnostics();
             };
             Button("InstallPiper").Click += async (_,e) => await InstallPack(speech.Piper,"Piper","64 MB");
+            Button("InstallJoe").Click += async (_,e) => await InstallPack(speech.PiperJoe,"Piper Joe","63 MB");
+            Button("InstallKokoro").Click += async (_,e) => await InstallPack(speech.Kokoro,"Kokoro","121 MB");
             Button("InstallWhisper").Click += async (_,e) => await InstallPack(speech.Whisper,"Whisper Small","486 MB");
             Button("InstallTiny").Click += async (_,e) => await InstallPack(speech.Tiny,"Whisper Tiny English","78 MB");
             Button("TinyAsrGuide").Click += (_,e) => Browse("https://github.com/steveseguin/arcane-desktop/tree/main/speech/tinyasr");
@@ -118,6 +120,8 @@ namespace ArcaneDesktop
                 Notice(IdleNotice,true);
             }
             speech.Piper.Expire(cutoff);
+            speech.PiperJoe.Expire(cutoff);
+            speech.Kokoro.Expire(cutoff);
             speech.Whisper.Expire(cutoff);
             speech.Tiny.Expire(cutoff);
             speech.TinyAsr.Expire(cutoff);
@@ -284,6 +288,7 @@ namespace ArcaneDesktop
                     "\nWorker " + (Engine?.Device ?? "idle") + " " + Engine?.Architecture + " " + Engine?.Memory +
                     "\nPiper " + PackState(speech.Piper) + " · Whisper " + PackState(speech.Whisper) +
                     " · TinyASR " + PackState(speech.TinyAsr) +
+                    "\nPiper Joe " + PackState(speech.PiperJoe) + " · Kokoro " + PackState(speech.Kokoro) +
                     "\nCohere Transcribe 2 " + PackState(speech.Cohere[Speech.Transcribe2]) +
                     " · Nano " + PackState(speech.Cohere[Speech.TranscribeNano]) +
                     "\nLive speech " + string.Join(" · ",speech.Streaming.Select(p=>p.Key+" "+PackState(p.Value))) +
@@ -339,6 +344,8 @@ namespace ArcaneDesktop
                 Button(id).IsEnabled = !pack.Ready && !installing;
             }
             Pack("InstallPiper",speech.Piper);
+            Pack("InstallJoe",speech.PiperJoe);
+            Pack("InstallKokoro",speech.Kokoro);
             Pack("InstallWhisper",speech.Whisper);
             Pack("InstallTiny",speech.Tiny);
             Button("InstallTiny").IsEnabled &= speech.Whisper.Ready;
@@ -348,7 +355,7 @@ namespace ArcaneDesktop
             setup.Content="Set up Whisper and Piper";
             Label("VoiceSetupHint").Text=setup.Visibility==Visibility.Visible ?
                 "Optional voice packs require Python 3.11+. TinyASR runs separately." :
-                "Voice packs installed." + (!Microphone.HasInput ? " Connect a microphone to talk." :
+                "Whisper and Piper installed." + (!Microphone.HasInput ? " Connect a microphone to talk." :
                     !Microphone.HasOutput ? " Connect speakers to hear replies." : " Choose Voice in chat to start.");
         }
 

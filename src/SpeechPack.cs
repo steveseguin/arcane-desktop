@@ -28,6 +28,8 @@ namespace ArcaneDesktop
                 Path.Combine(runtime, "env", "Scripts", "python.exe");
         }
         internal bool Ready => File.Exists(executable) && File.Exists(Path.Combine(root, "ready")) &&
+            (name!="piper-joe" || (ModelFile("en_US-joe-medium.onnx") && ModelFile("en_US-joe-medium.onnx.json"))) &&
+            (name!="kokoro" || (ModelFile("kokoro-v1.0.int8.onnx") && ModelFile("voices-v1.0.bin"))) &&
             (!Cohere || (ModelFile("tokens.txt") && ModelFile("encoder.onnx") && ModelFile("decoder.onnx") &&
                 ModelFile("encoder.onnx.data") && ModelFile("decoder.onnx.data"))) &&
             (!Streaming || (ModelFile("tokens.txt") && ModelFile("encoder.int8.onnx") && ModelFile("joiner.int8.onnx") &&

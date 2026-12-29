@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -7,12 +8,19 @@ using System.Speech.AudioFormat;
 using System.Speech.Synthesis;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace ArcaneDesktop
 {
     internal sealed class Speech : IDisposable
     {
         internal const string Auto = "Automatic", Neural = "Piper · LJ Speech", Native = "Arcane server";
+        internal const string Joe = "Piper · Joe";
+        internal readonly SpeechPack PiperJoe = new SpeechPack("piper-joe"), Kokoro = new SpeechPack("kokoro");
+        internal static readonly Dictionary<string,string> KokoroVoices = new Dictionary<string,string> {
+            { "Kokoro · Heart (US)", "af_heart" }, { "Kokoro · Michael (US)", "am_michael" },
+            { "Kokoro · Emma (UK)", "bf_emma" }, { "Kokoro · George (UK)", "bm_george" }
+        };
         internal readonly SpeechPack Piper = new SpeechPack("piper"), Whisper = new SpeechPack("whisper"), Tiny=new SpeechPack("tiny");
         internal readonly SpeechPack TinyAsr = new SpeechPack("tinyasr");
         internal const string Transcribe2="cohere-transcribe-2.0", TranscribeNano="cohere-transcribe-2.0-nano";
@@ -63,6 +71,16 @@ namespace ArcaneDesktop
             if (!string.IsNullOrEmpty(endpoint)) yield return Native;
             if (Piper.Ready) yield return Neural;
             foreach (var name in windows.Value) yield return name;
+            if (PiperJoe.Ready) yield return Joe;
+            if (Kokoro.Ready) foreach (var name in KokoroVoices.Keys) yield return name;
+        }
+
+        // Optional voices never change the Automatic route.
+        internal SpeechPack VoicePack(string voice)
+        {
+            if (voice==Neural || (voice==Auto && Piper.Ready)) return Piper;
+            if (voice==Joe) return PiperJoe;
+            return voice!=null && KokoroVoices.ContainsKey(voice) ? Kokoro : null;
         }
 
         internal static bool OffersPcm(object data)
@@ -146,6 +164,35 @@ namespace ArcaneDesktop
             }
         }
 
+        // Deliver each block immediately. While the audio device drains it, the
+        // producer can read the end marker and release the warm worker. A stop
+        // must still abort unfinished synthesis and discard any queued block.
+        internal static void PlayBlocks(Action<Action<byte[]>,CancellationToken> render,
+            Action<byte[]> output,CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            using (var blocks=new BlockingCollection<byte[]>(1))
+            using (var stop=CancellationTokenSource.CreateLinkedTokenSource(token)) {
+                var producer=Task.Run(()=>{
+                    try { render(b=>blocks.Add(b,stop.Token),stop.Token); }
+                    finally { blocks.CompleteAdding(); }
+                });
+                try {
+                    foreach (var block in blocks.GetConsumingEnumerable(token)) {
+                        token.ThrowIfCancellationRequested();
+                        output(block);
+                    }
+                    token.ThrowIfCancellationRequested();
+                } catch {
+                    stop.Cancel();
+                    try { producer.GetAwaiter().GetResult(); }
+                    catch (Exception) { } // Preserve the original output or cancellation error.
+                    throw;
+                }
+                producer.GetAwaiter().GetResult();
+            }
+        }
+
         internal void Speak(string text, string voice, string endpoint, Action<int,byte[]> output, CancellationToken token)
         {
             if (string.IsNullOrWhiteSpace(text) || text.Length > 8192)
@@ -156,9 +203,14 @@ namespace ArcaneDesktop
                 FromServer(endpoint,text,output,token);
                 return;
             }
-            if (voice == Neural || (voice == Auto && Piper.Ready)) {
-                foreach (string part in Phrases(text))
-                    Piper.Run(Encoding.UTF8.GetBytes(part), b => output(Rate,b), token);
+            var pack=VoicePack(voice);
+            if (pack!=null) {
+                int rate=pack==Kokoro ? 24000 : Rate;
+                string prefix=pack==Kokoro ? KokoroVoices[voice]+"\n" : "";
+                foreach (string part in Phrases(text)) {
+                    var input=Encoding.UTF8.GetBytes(prefix+part);
+                    PlayBlocks((write,ct)=>pack.Run(input,write,ct), b=>output(rate,b), token);
+                }
                 return;
             }
             if (windows.Value.Length == 0) throw new ServiceError(503,"No Windows voice installed. Try the Piper pack.");
@@ -238,7 +290,8 @@ namespace ArcaneDesktop
         {
             foreach (var pack in Streaming.Values) pack.Dispose();
             foreach (var pack in Cohere.Values) pack.Dispose();
-            Piper.Dispose(); Whisper.Dispose(); Tiny.Dispose(); TinyAsr.Dispose(); client.Dispose();
+            Piper.Dispose(); PiperJoe.Dispose(); Kokoro.Dispose();
+            Whisper.Dispose(); Tiny.Dispose(); TinyAsr.Dispose(); client.Dispose();
         }
     }
 }

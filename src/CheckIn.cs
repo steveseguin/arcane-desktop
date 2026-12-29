@@ -194,7 +194,6 @@ namespace ArcaneDesktop
 
         // Paired sessions and local progress never use an external speech endpoint.
         string LocalVoice => services.Voice==Speech.Native ? Speech.Auto : services.Voice;
-        bool LocalPiper => speech.Piper.Ready && (LocalVoice==Speech.Auto || LocalVoice==Speech.Neural);
 
         // Keep the microphone live during the local aside too. The audio token
         // has no connection to generation or to any durable task.

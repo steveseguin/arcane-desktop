@@ -13,14 +13,58 @@ def emit(data):
     writer.write(data)
     writer.flush()
 
-if sys.argv[1] == 'piper':
+if sys.argv[1] in ('piper', 'piper-joe'):
     from piper_tts import PiperVoice
-    voice = PiperVoice.load('en_US-ljspeech-medium.onnx')
+    model = 'en_US-joe-medium.onnx' if sys.argv[1] == 'piper-joe' else 'en_US-ljspeech-medium.onnx'
+    if (os.cpu_count() or 0) >= 16:
+        # The default ORT pool on a large CPU can take longer to synchronize
+        # than to render a short clause. Leave CPU time for recognition.
+        import json
+        import onnxruntime as ort
+        from piper_tts.config import PiperConfig
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 8
+        options.add_session_config_entry('session.intra_op.spin_duration_us', '1000')
+        with open(model + '.json', encoding='utf-8') as config:
+            voice = PiperVoice(
+                config=PiperConfig.from_dict(json.load(config)),
+                session=ort.InferenceSession(model, sess_options=options, providers=['CPUExecutionProvider']))
+    else:
+        voice = PiperVoice.load(model)
     def run(data):
         for chunk in voice.synthesize(data.decode('utf-8')):
             if chunk.sample_rate != 22050 or chunk.sample_channels != 1 or chunk.sample_width != 2:
                 raise ValueError('Unexpected Piper audio format')
             emit(chunk.audio_int16_bytes)
+elif sys.argv[1] == 'kokoro':
+    import asyncio
+    import numpy as np
+    import onnxruntime as ort
+    from kokoro_onnx import Kokoro
+
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = min(6, os.cpu_count() or 1)
+    options.add_session_config_entry('session.intra_op.spin_duration_us', '1000')
+    voice = Kokoro.from_session(
+        ort.InferenceSession('kokoro-v1.0.int8.onnx', sess_options=options, providers=['CPUExecutionProvider']),
+        'voices-v1.0.bin')
+    styles = {'af_heart': 'en-us', 'am_michael': 'en-us', 'bf_emma': 'en-gb', 'bm_george': 'en-gb'}
+
+    async def speak(speaker, text):
+        async for samples, rate in voice.create_stream(
+                text, voice=speaker, lang=styles[speaker], max_phoneme_length=100):
+            if rate != 24000 or not np.isfinite(samples).all():
+                raise ValueError('Unexpected Kokoro audio')
+            if len(samples):
+                emit((np.clip(samples, -1, 1) * 32767).astype('<i2').tobytes())
+
+    def run(data):
+        speaker, text = data.decode('utf-8').split('\n', 1)
+        if not text:
+            # Preparing eSpeak is the expensive part of the first short turn.
+            voice.tokenizer.phonemize('Ready.', lang=styles[speaker])
+            return
+        asyncio.run(speak(speaker, text))
 elif sys.argv[1] in ('cohere-transcribe-2.0', 'cohere-transcribe-2.0-nano'):
     import av
     import numpy as np

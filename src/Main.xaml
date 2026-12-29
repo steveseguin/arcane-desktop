@@ -665,7 +665,7 @@
                   <ComboBox x:Name="Voice" AutomationProperties.Name="Speech voice" Padding="8,6"/>
                 </DockPanel>
                 <CheckBox x:Name="ReadReplies" Content="Read new chat replies aloud" Margin="0,2,0,5"/>
-                <TextBlock Text="Automatic uses Arcane speech when available, then Piper or a Windows voice." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13"/>
+                <TextBlock Text="Automatic uses Arcane speech when available, then Piper LJ Speech or a Windows voice. Install more voices in Voice packs below." TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13"/>
                 <DockPanel Margin="0,14,0,8">
                   <Button x:Name="VoiceSetup" DockPanel.Dock="Right" Content="Set up voice" Style="{StaticResource Primary}" VerticalAlignment="Center" Margin="12,0,0,0"/>
                   <TextBlock x:Name="VoiceSetupHint" TextWrapping="Wrap" VerticalAlignment="Center"/>
@@ -695,7 +695,15 @@
                 <TextBox x:Name="NativeSpeech" AutomationProperties.Name="Native speech server" Style="{StaticResource Input}" MaxLength="120"/>
                 <DockPanel Margin="0,11,0,0">
                   <Button x:Name="InstallPiper" DockPanel.Dock="Right" Content="Install" Padding="12,6" Style="{StaticResource Tile}"/>
-                  <TextBlock Text="Piper · English neural voice" VerticalAlignment="Center"/>
+                  <TextBlock Text="Piper · LJ Speech · US English" VerticalAlignment="Center"/>
+                </DockPanel>
+                <DockPanel Margin="0,6,0,0">
+                  <Button x:Name="InstallJoe" DockPanel.Dock="Right" Content="Install" Padding="12,6" Style="{StaticResource Tile}"/>
+                  <TextBlock Text="Piper · Joe · US English" VerticalAlignment="Center"/>
+                </DockPanel>
+                <DockPanel Margin="0,6,0,0">
+                  <Button x:Name="InstallKokoro" DockPanel.Dock="Right" Content="Install" Padding="12,6" Style="{StaticResource Tile}"/>
+                  <TextBlock Text="Kokoro · Four US and UK English voices" VerticalAlignment="Center" TextWrapping="Wrap"/>
                 </DockPanel>
                 <DockPanel Margin="0,6,0,0">
                   <Button x:Name="InstallWhisper" DockPanel.Dock="Right" Content="Install" Padding="12,6" Style="{StaticResource Tile}"/>
