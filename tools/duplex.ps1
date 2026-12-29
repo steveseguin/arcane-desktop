@@ -17,8 +17,15 @@ if ((Get-FileHash -LiteralPath $archive).Hash -ne $sha) { throw 'Unexpected WebR
 Push-Location -LiteralPath $dir
 try {
     New-Item -ItemType Directory -Path webrtc -Force | Out-Null
-    & tar.exe -xf $archive -C webrtc include release NOTICE
-    if ($LASTEXITCODE) { throw 'Cannot extract WebRTC SDK.' }
+    # The Windows Server 2022 inbox tar lacks the LZMA codec. The hosted
+    # build image includes 7-Zip. Recent Windows tar also works on its own.
+    $sevenZip=Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+    if (Test-Path -LiteralPath $sevenZip -PathType Leaf) {
+        & $sevenZip x -y -bd -owebrtc $archive 'include\*' 'release\*' NOTICE
+    } else {
+        & tar.exe -xf $archive -C webrtc include release NOTICE
+    }
+    if ($LASTEXITCODE) { throw 'Cannot extract WebRTC SDK. Install 7-Zip or build with -NoEcho.' }
     & ..\..\tools\duplex.cmd $VS
     if ($LASTEXITCODE) { throw 'WebRTC processor build failed.' }
 } finally { Pop-Location }

@@ -1000,7 +1000,8 @@ internal static partial class Smoke
         Snapshot(chat.Window,"voice-photo",844,580);
         Check(((Image)chat.Window.FindName("VoicePhoto")).Source!=null && chat.History.Count==0 &&
             attachments.Children.Count==1 && ((TextBlock)chat.Window.FindName("VoiceHint")).Text.Contains(
-                !chat.speech.Whisper.Ready ? "Whisper" : !Microphone.HasInput ? "recording" :
+                !Microphone.HasInput && chat.speech.Whisper.Ready ? "recording" :
+                !chat.RecognitionReady ? "microphone model" : !Microphone.HasInput ? "microphone" :
                 !Microphone.HasOutput ? "speakers" : server.Address),"voice reviews a photo before sharing");
         Click("EndVoice");
         Check(attachments.Children.Count==1 && chat.History.Count==0,"cancelling voice keeps the unsent photo");
