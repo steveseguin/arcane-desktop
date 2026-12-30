@@ -780,7 +780,7 @@ namespace ArcaneDesktop
                 }
                 int count;
                 if (server != null) {
-                    if (server.UsesKeeper || Options.Resume) server.Session = editLines || projectInput!=null ? "edit-"+Guid.NewGuid().ToString("N") :
+                    if (!server.Compatible || server.UsesKeeper || Options.Resume) server.Session = editLines || projectInput!=null ? "edit-"+Guid.NewGuid().ToString("N") :
                         sessionIds.GetValue(History,_=>"desktop-"+Guid.NewGuid().ToString("N"));
                     count = await server.Generate(turns,requestLimit,generation,reply,stream.Push,token,compact);
                 } else {

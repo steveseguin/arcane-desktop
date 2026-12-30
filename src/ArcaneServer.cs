@@ -31,6 +31,29 @@ namespace ArcaneDesktop
         internal string[] Models = Array.Empty<string>();
         internal int? Restored;
         internal string Session;
+        internal bool NativeOmni, OmniVideoStreaming;
+        internal int? VisionMaxSliceNumsDefault, StickyHits, StickyFallbacks;
+        internal string NativeAudio, NativeTts, NativeToken2Wav;
+
+        static readonly Regex SessionIdPattern = new Regex(@"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+            RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        internal static bool IsValidSessionId(string value) =>
+            !string.IsNullOrEmpty(value) && SessionIdPattern.IsMatch(value) &&
+            !value.EndsWith(".lock", StringComparison.Ordinal);
+
+        void ReadV211Health(object health)
+        {
+            NativeOmni = Json.Flag(health, "native_omni");
+            OmniVideoStreaming = Json.Flag(health, "omni_video_streaming");
+            VisionMaxSliceNumsDefault = Json.Get(health, "vision_max_slice_nums_default") is int slices && slices > 0
+                ? (int?)slices : null;
+            NativeAudio = Json.Str(health, "native_audio");
+            NativeTts = Json.Str(health, "native_tts");
+            NativeToken2Wav = Json.Str(health, "native_token2wav");
+            StickyHits = Json.Get(health, "sticky_hits") is int hits && hits >= 0 ? (int?)hits : null;
+            StickyFallbacks = Json.Get(health, "sticky_fallbacks") is int fb && fb >= 0 ? (int?)fb : null;
+        }
 
         internal ArcaneServer(string address, HttpMessageHandler handler = null,bool compatible=false,string key=null,bool images=false)
         {
@@ -58,6 +81,11 @@ namespace ArcaneDesktop
         {
             route=null;
             snapshot="";
+            NativeOmni=false;
+            OmniVideoStreaming=false;
+            VisionMaxSliceNumsDefault=null;
+            NativeAudio=NativeTts=NativeToken2Wav=null;
+            StickyHits=StickyFallbacks=null;
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 deadline.CancelAfter(12000);
                 if (Compatible) {
@@ -114,13 +142,16 @@ namespace ArcaneDesktop
                         var entry=llmItems.First(m=>Json.Str(m,"id")==Model);
                         Arch="studio";
                         var studioCaps = Json.Get(health,"capabilities");
+                        ReadV211Health(health);
+                        bool entryOmni = Json.Flag(entry,"native_omni");
+                        if (entryOmni) NativeOmni = true;
                         bool entryVision = Json.Flag(entry,"vision") ||
                             (Json.Get(entry,"input_modalities") is object[] mods && mods.Contains("image"));
                         Caps.Sampling = true;
                         Caps.Json = true;
                         Caps.Tools = true;
-                        Caps.Images = entryVision || Json.Flag(studioCaps,"vision") || Json.Flag(health,"vision_helper");
-                        Caps.Video = Caps.Images || Json.Flag(health,"native_video");
+                        Caps.Images = entryVision || NativeOmni || Json.Flag(studioCaps,"vision") || Json.Flag(health,"vision_helper");
+                        Caps.Video = Caps.Images || Json.Flag(health,"native_video") || OmniVideoStreaming;
                         Caps.Audio = Json.Flag(health,"audio_helper") || Json.Flag(studioCaps,"stt_stream_ws");
                         snapshot = " (Studio)";
                         return;
@@ -157,10 +188,13 @@ namespace ArcaneDesktop
                         await ConnectSingleModel(deadline.Token);
                         return;
                     }
+                    ReadV211Health(health);
                     Caps.Sampling = Json.Flag(caps,"sampling");
                     Caps.Json = Json.Flag(caps,"json_schema");
-                    Caps.Images = Json.Flag(caps,"vision") || (effective == null && Json.Flag(health,"vision_helper"));
-                    Caps.Video = Caps.Images || Json.Flag(health,"native_video");
+                    bool omniVision = NativeOmni || OmniVideoStreaming ||
+                        (Json.Str(health,"vision_framing")=="minicpmo5" && !string.IsNullOrWhiteSpace(Json.Str(health,"vision")));
+                    Caps.Images = Json.Flag(caps,"vision") || omniVision || (effective == null && Json.Flag(health,"vision_helper"));
+                    Caps.Video = Caps.Images || Json.Flag(health,"native_video") || OmniVideoStreaming;
                     Caps.Audio = effective != null ? Json.Flag(effective,"audio_input") : Json.Flag(health,"audio_helper");
                     var checkpoint=Json.Get(health,"prefix_checkpoint");
                     CanResume=!UsesKeeper && Json.Flag(checkpoint,"enabled") && Json.Flag(checkpoint,"dir_configured")
@@ -248,6 +282,7 @@ namespace ArcaneDesktop
                     if (Json.Str(health,"status")=="idle") throw ServerAdvice.Idle();
                     if (health==null) throw ServerAdvice.Changed();
                     route.Verify(response,health);
+                    ReadV211Health(health);
                     snapshot=B70Route.Snapshot(response,health);
                 }
             }
@@ -558,6 +593,8 @@ namespace ArcaneDesktop
                 request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
                 if (UsesKeeper && !opt.Raw && Session != null) request.Headers.Add("X-Ctx-Session",Session);
                 if (resume) request.Headers.Add("X-Arcane-Session",Session);
+                else if (!Compatible && !CanResume && !opt.Raw && IsValidSessionId(Session))
+                    request.Headers.Add("X-Arcane-Session-Id",Session);
                 using (var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)) {
                     await Check(response,generating:true);
                     route?.Verify(response);

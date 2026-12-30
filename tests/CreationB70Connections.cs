@@ -156,6 +156,7 @@ internal static partial class Smoke
         }
         await CheckB70Bookmark();
         await CheckStudioVisionConnection();
+        await CheckV211HealthAndSessionAffinity();
     }
 
     sealed class StudioMock : HttpMessageHandler
@@ -266,6 +267,144 @@ internal static partial class Smoke
             await compat.Connect(token,"vl");
             Check(compat.Model=="vl" && compat.Caps.Images,
                 "OpenAI-compatible listing with input_modalities=['text','image'] enables local vision");
+        }
+    }
+
+    sealed class V211Mock : HttpMessageHandler
+    {
+        internal readonly System.Collections.Generic.List<string> StickyHeaders=new System.Collections.Generic.List<string>();
+        internal readonly System.Collections.Generic.List<string> SessionHeaders=new System.Collections.Generic.List<string>();
+        internal bool CompatibleMode;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+        {
+            var path=request.RequestUri.PathAndQuery;
+            if (request.Method==HttpMethod.Get && path=="/v1/models") {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content=new StringContent(Json.Write(new {
+                        data=new[]{new {id="minicpm-o-5.5",input_modalities=new[]{"text","image"}}}
+                    }))
+                });
+            }
+            if (request.Method==HttpMethod.Get && (path=="/health" || path.StartsWith("/health?"))) {
+                var resp=new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content=new StringContent(Json.Write(new {
+                        status="ready",model="minicpm-o-5.5",arch="qwen35moe",slots=4,max_context=32768,
+                        vision="MiniCPM-o-5_5-vision-F16.gguf",
+                        native_audio="MiniCPM-o-5_5-audio-F16.gguf",
+                        native_tts="MiniCPM-o-5_5-tts-F16.gguf",
+                        native_token2wav="token2wav-gguf",
+                        native_omni=true,
+                        vision_framing="minicpmo5",
+                        vision_max_slice_nums_default=9,
+                        omni_video_streaming=true,
+                        audio_helper=false,
+                        tts_helper=false,
+                        tts=new {enabled=false},
+                        sticky_hits=12,
+                        sticky_fallbacks=1,
+                        capabilities=new {sampling=true,json_schema=true},
+                        client_capabilities=new {chat=true,vision=true,audio_input=false,audio_transcriptions=false,thinking_control=true}
+                    }))
+                };
+                resp.Headers.Add("X-B70-Slot","minicpm-o-5.5");
+                resp.Headers.Add("X-B70-Model","minicpm-o-5.5");
+                return Task.FromResult(resp);
+            }
+            if (request.Method==HttpMethod.Post && path.EndsWith("/v1/chat/completions")) {
+                StickyHeaders.Add(request.Headers.TryGetValues("X-Arcane-Session-Id",out var sid) ? sid.Single() : null);
+                SessionHeaders.Add(request.Headers.TryGetValues("X-Arcane-Session",out var s) ? s.Single() : null);
+                bool stream=request.Content.ReadAsStringAsync().Result.Contains("\"stream\":true");
+                var resp=new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content=stream
+                        ? new StringContent("data: {\"choices\":[{\"delta\":{\"content\":\"v211 ok\"}}]}\n\ndata: [DONE]\n\n")
+                        : new StringContent(Json.Write(new {choices=new[]{new {index=0,finish_reason="stop",message=new {role="assistant",content="1 activate"}}}}),Encoding.UTF8,"application/json")
+                };
+                if (!CompatibleMode) {
+                    resp.Headers.Add("X-B70-Slot","minicpm-o-5.5");
+                    resp.Headers.Add("X-B70-Model","minicpm-o-5.5");
+                }
+                return Task.FromResult(resp);
+            }
+            throw new Exception("unexpected v211 mock path "+path);
+        }
+    }
+
+    static async Task CheckV211HealthAndSessionAffinity()
+    {
+        var token=CancellationToken.None;
+        // 1. Validate _session_id()-compatible session ID guard.
+        Check(ArcaneServer.IsValidSessionId("desktop-0123456789abcdef0123456789abcdef") &&
+            ArcaneServer.IsValidSessionId("thread.1") &&
+            !ArcaneServer.IsValidSessionId(null) &&
+            !ArcaneServer.IsValidSessionId("") &&
+            !ArcaneServer.IsValidSessionId("../escape") &&
+            !ArcaneServer.IsValidSessionId("bad.lock") &&
+            !ArcaneServer.IsValidSessionId(".hidden") &&
+            !ArcaneServer.IsValidSessionId("has space") &&
+            !ArcaneServer.IsValidSessionId(new string('a',65)),
+            "ArcaneServer.IsValidSessionId enforces universal_server.py _session_id rules");
+
+        // 2. Parse v2.11 /health fields cleanly (native_omni, vision_max_slice_nums_default, sticky counters).
+        var mock=new V211Mock();
+        using (var host=new ArcaneServer("http://127.0.0.1:8001",mock)) {
+            await host.Connect(token,"minicpm-o-5.5");
+            Check(host.NativeOmni && host.OmniVideoStreaming && host.VisionMaxSliceNumsDefault==9 &&
+                host.NativeAudio=="MiniCPM-o-5_5-audio-F16.gguf" &&
+                host.NativeTts=="MiniCPM-o-5_5-tts-F16.gguf" &&
+                host.NativeToken2Wav=="token2wav-gguf" &&
+                host.StickyHits==12 && host.StickyFallbacks==1 &&
+                host.Caps.Images && host.Caps.Video && !host.Transcriptions &&
+                host.RuntimeDetails.Contains("Native omni active"),
+                "v2.11 /health parses native_omni, vision_max_slice_nums_default, and sticky counters cleanly");
+
+            // 3. Invalid session IDs are never emitted, and control planner omits session headers.
+            host.Session="../invalid";
+            string outText="";
+            await host.Generate(new[]{new Turn("user","hi")},16,new Generation(),new Turn("assistant",""),(s,t)=>outText+=s,token);
+            Check(mock.StickyHeaders.Count==1 && mock.StickyHeaders[0]==null && mock.SessionHeaders[0]==null,
+                "invalid session ID is never sent on the wire");
+
+            host.Session="desktop-valid123";
+            string plan=await host.PlanControlsAsync("click","[[1,\"button\",\"Go\"]]",token);
+            Check(plan=="1 activate" && mock.StickyHeaders.Count==2 && mock.StickyHeaders[1]==null && mock.SessionHeaders[1]==null,
+                "control planner never leaks X-Arcane-Session-Id or X-Arcane-Session");
+
+            // 4. Per-chat stable X-Arcane-Session-Id across multi-turn chat, distinct across new chats.
+            mock.StickyHeaders.Clear();
+            mock.SessionHeaders.Clear();
+            var chat=FreshWindow();
+            try {
+                chat.SwitchServer(host);
+                chat.Prompt.Text="Turn 1";
+                await chat.Send();
+                chat.Prompt.Text="Turn 2";
+                await chat.Send();
+                Check(mock.StickyHeaders.Count==2 &&
+                    ArcaneServer.IsValidSessionId(mock.StickyHeaders[0]) &&
+                    mock.StickyHeaders[0]==mock.StickyHeaders[1] &&
+                    mock.SessionHeaders.All(s=>s==null),
+                    "local Arcane multi-turn chat emits one stable validated X-Arcane-Session-Id across turns");
+
+                // Switching to a fresh conversation produces a distinct session ID.
+                chat.SelectChat(new System.Collections.Generic.List<Turn>());
+                chat.Prompt.Text="New chat turn 1";
+                await chat.Send();
+                Check(mock.StickyHeaders.Count==3 &&
+                    ArcaneServer.IsValidSessionId(mock.StickyHeaders[2]) &&
+                    mock.StickyHeaders[2]!=mock.StickyHeaders[0],
+                    "a separate chat conversation gets a distinct X-Arcane-Session-Id");
+            } finally { chat.Window.Close(); }
+        }
+
+        // 5. Remote OpenAI / third-party Compatible servers NEVER receive X-Arcane-Session-Id.
+        var remoteMock=new V211Mock {CompatibleMode=true};
+        using (var remote=new ArcaneServer("https://api.openai.com/v1",remoteMock,compatible:true,key:"sk-test")) {
+            await remote.Connect(token,"minicpm-o-5.5");
+            remote.Session="desktop-should-not-leak";
+            string outText="";
+            await remote.Generate(new[]{new Turn("user","hi")},16,new Generation(),new Turn("assistant",""),(s,t)=>outText+=s,token);
+            Check(remoteMock.StickyHeaders.Count==1 && remoteMock.StickyHeaders[0]==null && remoteMock.SessionHeaders[0]==null,
+                "remote OpenAI-compatible endpoints never receive X-Arcane-Session-Id");
         }
     }
 

@@ -104,6 +104,7 @@ namespace ArcaneDesktop
                 admitted>=0 && admitted<=limit && limit>0) lines.Add($"Requests admitted: {admitted} of {limit}");
             if (Json.Get(health,"ready_replicas") is int ready && Json.Get(health,"replicas") is int total &&
                 ready>=0 && ready<total) lines.Add($"Workers ready: {ready} of {total}");
+            if (Json.Flag(health,"native_omni")) lines.Add("Native omni active");
             return lines.Count==0 ? "" : "\nLast checked "+DateTime.Now.ToString("T")+"\n"+string.Join("\n",lines);
         }
     }
