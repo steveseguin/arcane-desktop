@@ -360,29 +360,39 @@ internal static partial class Smoke
     {
         const string healthJson = "{\"status\":\"ready\",\"backend\":\"arcane-voice\",\"model\":\"kokoro-82m\"," +
             "\"sample_rate\":24000,\"channels\":1,\"sample_format\":\"s16le\",\"voices\":[\"af_heart\",\"am_michael\"]," +
-            "\"formats\":[\"wav\",\"pcm\"],\"streaming\":true,\"loaded\":true,\"stt_enabled\":true}";
+            "\"formats\":[\"wav\",\"pcm\"],\"streaming\":true,\"loaded\":true,\"stt_enabled\":true," +
+            "\"stt_model\":\"whisper-tiny-en\",\"multilingual\":false}";
+        const string multiHealthJson = "{\"status\":\"ready\",\"backend\":\"arcane-voice\",\"model\":\"kokoro-82m\"," +
+            "\"sample_rate\":24000,\"channels\":1,\"sample_format\":\"s16le\",\"voices\":[\"af_heart\",\"am_michael\"]," +
+            "\"formats\":[\"wav\",\"pcm\"],\"streaming\":true,\"loaded\":true,\"stt_enabled\":true," +
+            "\"stt_model\":\"whisper-base\",\"multilingual\":true}";
         var health = Json.Read(healthJson);
-        Check(Speech.OffersPcm(health) && Speech.OffersStt(health) &&
+        var multiHealth = Json.Read(multiHealthJson);
+        Check(Speech.OffersPcm(health) && Speech.OffersStt(health) && !Speech.OffersMultilingualStt(health) &&
+            Speech.OffersStt(multiHealth) && Speech.OffersMultilingualStt(multiHealth) &&
             Speech.OffersVoice(health,"af_heart") && Speech.OffersVoice(health,"am_michael") &&
             Speech.OffersVoice(health,null) && !Speech.OffersVoice(health,"bf_emma"),
-            "arcane-voice health advertises PCM, STT and supported Kokoro voices");
+            "arcane-voice health advertises PCM, STT, multilingual flag and supported Kokoro voices");
         Check(Speech.OffersStt(Json.Read("{\"status\":\"ok\",\"stt\":{\"enabled\":true}}")) &&
+            !Speech.OffersMultilingualStt(Json.Read("{\"status\":\"ok\",\"stt\":{\"enabled\":true}}")) &&
+            Speech.OffersMultilingualStt(Json.Read("{\"status\":\"ok\",\"stt\":{\"enabled\":true,\"multilingual\":true}}")) &&
+            !Speech.OffersMultilingualStt(Json.Read("{\"status\":\"ok\",\"stt\":{\"enabled\":false,\"multilingual\":true}}")) &&
             !Speech.OffersStt(Json.Read("{\"status\":\"ok\",\"stt\":{\"enabled\":false}}")) &&
             !Speech.OffersStt(Json.Read("{}")) && !Speech.OffersStt(null),
-            "OffersStt recognizes nested stt.enabled and rejects missing or disabled STT");
-        var gateway = Json.Read("{\"desktop_gateway\":true,\"backend\":\"arcane-voice\",\"streaming\":true,\"stt_enabled\":true,\"voices\":[\"af_heart\"]}");
-        var errored = Json.Read("{\"status\":\"error\",\"backend\":\"arcane-voice\",\"streaming\":true,\"stt_enabled\":true,\"voices\":[\"af_heart\"]}");
+            "OffersStt and OffersMultilingualStt recognize nested stt flags and reject disabled STT");
+        var gateway = Json.Read("{\"desktop_gateway\":true,\"backend\":\"arcane-voice\",\"streaming\":true,\"stt_enabled\":true,\"multilingual\":true,\"voices\":[\"af_heart\"]}");
+        var errored = Json.Read("{\"status\":\"error\",\"backend\":\"arcane-voice\",\"streaming\":true,\"stt_enabled\":true,\"multilingual\":true,\"voices\":[\"af_heart\"]}");
         var wavOnly = Json.Read("{\"status\":\"ready\",\"backend\":\"arcane-voice\",\"formats\":[\"wav\"],\"streaming\":true,\"voices\":[\"af_heart\"]}");
         var noVoices = Json.Read("{\"tts\":{\"enabled\":true,\"formats\":[\"pcm\"]}}");
-        Check(!Speech.OffersPcm(gateway) && !Speech.OffersStt(gateway) && !Speech.OffersVoice(gateway,"af_heart") &&
-            !Speech.OffersPcm(errored) && !Speech.OffersStt(errored) && !Speech.OffersVoice(errored,"af_heart") &&
+        Check(!Speech.OffersPcm(gateway) && !Speech.OffersStt(gateway) && !Speech.OffersMultilingualStt(gateway) && !Speech.OffersVoice(gateway,"af_heart") &&
+            !Speech.OffersPcm(errored) && !Speech.OffersStt(errored) && !Speech.OffersMultilingualStt(errored) && !Speech.OffersVoice(errored,"af_heart") &&
             !Speech.OffersVoice(wavOnly,"af_heart") && Speech.OffersVoice(noVoices,"af_heart"),
             "native capability checks reject desktop_gateway, error status and WAV-only while allowing unlisted voices");
 
         // Local loopback fake arcane-voice server: Kokoro voice forwarding + Whisper STT + cache.
         var address = "http://127.0.0.1:" + FreePort();
-        int healthHits = 0;
-        string postedVoice = null, postedInput = null, postedFormat = null, sttContentType = null;
+        int healthHits = 0, sttHits = 0;
+        string postedVoice = null, postedInput = null, postedFormat = null, sttContentType = null, sttQuery = null;
         bool postedStream = false;
         byte[] postedWav = null;
         var samplePcm = new byte[4800];
@@ -423,7 +433,9 @@ internal static partial class Smoke
                             res.OutputStream.Write(samplePcm,samplePcm.Length / 2,samplePcm.Length - samplePcm.Length / 2);
                             res.Close();
                         } else if (path == "/v1/audio/transcriptions") {
+                            Interlocked.Increment(ref sttHits);
                             sttContentType = ctx.Request.ContentType;
+                            sttQuery = ctx.Request.Url.Query;
                             using (var ms = new MemoryStream()) {
                                 ctx.Request.InputStream.CopyTo(ms);
                                 postedWav = ms.ToArray();
@@ -447,20 +459,36 @@ internal static partial class Smoke
                 Check(await Task.Run(() => speech.HasNativeStt(address,stop.Token)) && healthHits == 1,
                     "HasNativeStt reuses cached health probe without extra round-trips");
                 var transcript = await Task.Run(() => speech.TranscribeFromServer(address,wave,stop.Token));
-                Check(transcript == "Check fleet status." &&
+                Check(transcript == "Check fleet status." && string.IsNullOrEmpty(sttQuery) &&
                     (sttContentType ?? "").StartsWith("audio/wav",StringComparison.OrdinalIgnoreCase) &&
                     postedWav != null && postedWav.SequenceEqual(wave),
                     "TranscribeFromServer posts audio/wav to /v1/audio/transcriptions and trims text");
+                var frTranscript = await Task.Run(() => speech.TranscribeFromServer(address,wave,stop.Token,"fr"));
+                Check(frTranscript == "Check fleet status." && sttQuery == "?language=fr",
+                    "TranscribeFromServer forwards explicit language query parameter");
 
                 // Cohere selection must never divert to native STT; English Whisper uses native STT.
+                // Multilingual Whisper must NOT divert to an English-only native server.
                 var prefs = new Preferences(Path.GetFullPath(Path.Combine("build","nv-" + Guid.NewGuid() + ".txt")),@"Software\ArcaneNoInstallTest");
                 var nativeOpt = new ServiceOptions { Port = FreePort(), Native = address, EnglishVoice = true };
                 nativeOpt.Save(prefs.ServicePath);
                 var voiceWin = new ChatWindow(prefs);
                 try {
                     var enDecoder = voiceWin.MicrophoneDecoder(true,stop.Token);
-                    Check(await Task.Run(() => enDecoder(wave)) == "Check fleet status.",
+                    Check(await Task.Run(() => enDecoder(wave)) == "Check fleet status." && string.IsNullOrEmpty(sttQuery),
                         "MicrophoneDecoder routes Whisper English through native STT");
+                    int beforeAutoStt = sttHits;
+                    var autoDecoder = voiceWin.MicrophoneDecoder(false,stop.Token);
+                    if (!voiceWin.speech.Whisper.Ready) {
+                        bool failedLocally = false;
+                        try { await Task.Run(() => autoDecoder(wave)); }
+                        catch (ServiceError ex) when (ex.Status == 503 && ex.Code == "model_not_found") { failedLocally = true; }
+                        Check(failedLocally && sttHits == beforeAutoStt,
+                            "MicrophoneDecoder does not route non-English Whisper to an English-only native server");
+                    } else {
+                        Check(!await Task.Run(() => voiceWin.speech.HasNativeMultilingualStt(address,stop.Token)) && sttHits == beforeAutoStt,
+                            "English-only native server reports HasNativeMultilingualStt=false");
+                    }
                 } finally { voiceWin.Window.Close(); }
                 var cohereOpt = new ServiceOptions { Port = FreePort(), Native = address, CohereModel = Speech.TranscribeNano };
                 cohereOpt.Save(prefs.ServicePath);
@@ -481,6 +509,59 @@ internal static partial class Smoke
                 stop.Cancel();
                 mock.Close();
                 try { await server; } catch (Exception) { }
+            }
+        }
+
+        // Multilingual native server (whisper-base): non-English MicrophoneDecoder routes with ?language=auto.
+        var multiAddress = "http://127.0.0.1:" + FreePort();
+        string multiQuery = null;
+        int multiSttHits = 0;
+        using (var multiMock = new HttpListener())
+        using (var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15))) {
+            multiMock.Prefixes.Add(multiAddress + "/");
+            multiMock.Start();
+            var server = Task.Run(async () => {
+                while (!stop.IsCancellationRequested) {
+                    HttpListenerContext ctx;
+                    try { ctx = await multiMock.GetContextAsync(); }
+                    catch (Exception) { break; }
+                    using (var res = ctx.Response) {
+                        if (ctx.Request.Url.AbsolutePath == "/health") {
+                            res.ContentType = "application/json";
+                            res.Close(Encoding.UTF8.GetBytes(multiHealthJson),false);
+                        } else if (ctx.Request.Url.AbsolutePath == "/v1/audio/transcriptions") {
+                            Interlocked.Increment(ref multiSttHits);
+                            multiQuery = ctx.Request.Url.Query;
+                            res.ContentType = "application/json";
+                            res.Close(Encoding.UTF8.GetBytes("{\"text\":\"  Bonjour la flotte.  \"}"),false);
+                        } else {
+                            res.StatusCode = 404;
+                            res.Close();
+                        }
+                    }
+                }
+            });
+            var prefs = new Preferences(Path.GetFullPath(Path.Combine("build","nvm-" + Guid.NewGuid() + ".txt")),@"Software\ArcaneNoInstallTest");
+            try {
+                new ServiceOptions { Port = FreePort(), Native = multiAddress, EnglishVoice = false }.Save(prefs.ServicePath);
+                var multiWin = new ChatWindow(prefs);
+                try {
+                    Check(await Task.Run(() => multiWin.speech.HasNativeMultilingualStt(multiAddress,stop.Token)),
+                        "multilingual native server advertises HasNativeMultilingualStt=true");
+                    var autoDecoder = multiWin.MicrophoneDecoder(false,stop.Token);
+                    var multiText = await Task.Run(() => autoDecoder(new byte[]{1,2,3,4}));
+                    Check(multiText == "Bonjour la flotte." && multiSttHits == 1 && multiQuery == "?language=auto",
+                        "MicrophoneDecoder routes non-English Whisper to multilingual native STT with ?language=auto");
+                    var enDecoder = multiWin.MicrophoneDecoder(true,stop.Token);
+                    var enText = await Task.Run(() => enDecoder(new byte[]{1,2,3,4}));
+                    Check(enText == "Bonjour la flotte." && multiSttHits == 2 && multiQuery == "?language=en",
+                        "MicrophoneDecoder pins ?language=en when English Whisper routes to a multilingual native server");
+                } finally { multiWin.Window.Close(); }
+            } finally {
+                stop.Cancel();
+                multiMock.Close();
+                try { await server; } catch (Exception) { }
+                File.Delete(prefs.ServicePath);
             }
         }
 

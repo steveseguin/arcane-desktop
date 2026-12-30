@@ -326,13 +326,14 @@ namespace ArcaneDesktop
         {
             var pack=services.CohereModel!=null ? speech.RecordingPack(services.CohereModel) : speech.Recognizer(english,services.TinyAsr);
             var language=pack.Cohere ? services.CohereLanguage : null;
-            string endpoint=english && !pack.Cohere && pack!=speech.TinyAsr ? services.Native : null;
+            string endpoint=!pack.Cohere && pack!=speech.TinyAsr ? services.Native : null;
             bool canNative=!string.IsNullOrEmpty(endpoint);
+            bool NativeReady() => english ? speech.HasNativeStt(endpoint,token) : speech.HasNativeMultilingualStt(endpoint,token);
             Task ready=Task.CompletedTask;
             if (warm) {
                 if (canNative) {
                     ready=Task.Run(()=>{
-                        if (!speech.HasNativeStt(endpoint,token) && pack.Ready && !pack.Loaded)
+                        if (!NativeReady() && pack.Ready && !pack.Loaded)
                             pack.Run(Array.Empty<byte>(),_=>{},token,language);
                     },token);
                 } else if (!pack.Loaded) {
@@ -340,8 +341,9 @@ namespace ArcaneDesktop
                 }
             }
             return data=>{
-                if (canNative && speech.HasNativeStt(endpoint,token)) {
-                    try { return speech.TranscribeFromServer(endpoint,data,token); }
+                if (canNative && NativeReady()) {
+                    string nativeLanguage=english ? (speech.HasNativeMultilingualStt(endpoint,token) ? "en" : null) : "auto";
+                    try { return speech.TranscribeFromServer(endpoint,data,token,nativeLanguage); }
                     catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                     catch (Exception) { } // Fall back silently to local Whisper on any server error.
                 }

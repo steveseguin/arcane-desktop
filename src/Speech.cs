@@ -125,6 +125,14 @@ namespace ArcaneDesktop
             return stt is IDictionary<string,object> && Json.Flag(stt,"enabled");
         }
 
+        internal static bool OffersMultilingualStt(object data)
+        {
+            if (!OffersStt(data)) return false;
+            if (Json.Flag(data,"multilingual")) return true;
+            var stt = Json.Get(data,"stt");
+            return stt is IDictionary<string,object> && Json.Flag(stt,"multilingual");
+        }
+
         void InvalidateHealth(string endpoint)
         {
             string key = (endpoint ?? "").TrimEnd('/');
@@ -175,6 +183,9 @@ namespace ArcaneDesktop
         internal bool HasNativeStt(string endpoint, CancellationToken token) =>
             OffersStt(ProbeHealth(endpoint,token));
 
+        internal bool HasNativeMultilingualStt(string endpoint, CancellationToken token) =>
+            OffersMultilingualStt(ProbeHealth(endpoint,token));
+
         // Use the native server's binary PCM stream when it advertises speech.
         // Keep rate metadata with the bytes. Never forward chat history or user settings.
         void FromServer(string endpoint, string text, Action<int,byte[]> output, CancellationToken token, string voiceId = null)
@@ -216,13 +227,16 @@ namespace ArcaneDesktop
             }
         }
 
-        internal string TranscribeFromServer(string endpoint, byte[] wav, CancellationToken token)
+        internal string TranscribeFromServer(string endpoint, byte[] wav, CancellationToken token, string language = null)
         {
             if (string.IsNullOrWhiteSpace(endpoint)) throw new ServiceError(400,"Configure a native speech endpoint first.");
             if (wav == null || wav.Length == 0) return "";
             string key = endpoint.TrimEnd('/');
+            string url = key + "/v1/audio/transcriptions";
+            if (!string.IsNullOrWhiteSpace(language))
+                url += "?language=" + Uri.EscapeDataString(language.Trim());
             try {
-                using (var request = new HttpRequestMessage(HttpMethod.Post, key + "/v1/audio/transcriptions"))
+                using (var request = new HttpRequestMessage(HttpMethod.Post, url))
                 using (var content = new ByteArrayContent(wav)) {
                     content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
                     request.Content = content;
