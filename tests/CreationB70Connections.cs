@@ -155,6 +155,53 @@ internal static partial class Smoke
             } finally { chat.Window.Close(); }
         }
         await CheckB70Bookmark();
+        await CheckStudioVisionConnection();
+    }
+
+    sealed class StudioMock : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+        {
+            var path=request.RequestUri.PathAndQuery;
+            if (path=="/health") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                Content=new StringContent(Json.Write(new {
+                    status="ready",studio=true,capabilities=new {vision=true,realtime=true,stt_stream_ws=true},
+                    models=new {
+                        vl=new {state="ready",kind="llm",vision=true},
+                        chat=new {state="ready",kind="llm",vision=false}
+                    }
+                }))
+            });
+            if (path=="/v1/models") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                Content=new StringContent(Json.Write(new {
+                    @object="list",
+                    data=new object[] {
+                        new {id="vl",kind="llm",vision=true,input_modalities=new[]{"text","image"}},
+                        new {id="chat",kind="llm",vision=false,input_modalities=new[]{"text"}}
+                    }
+                }))
+            });
+            throw new Exception("unexpected studio path "+path);
+        }
+    }
+
+    static async Task CheckStudioVisionConnection()
+    {
+        const string endpoint="http://127.0.0.1:8001";
+        var token=CancellationToken.None;
+        using (var host=new ArcaneServer(endpoint,new StudioMock())) {
+            await host.Connect(token);
+            Check(host.Model==null && host.Models.SequenceEqual(new[]{"vl","chat"}),
+                "multi-model Studio server lists LLM models for picker selection");
+            await host.Connect(token,"vl");
+            Check(host.Model=="vl" && host.Arch=="studio" && host.Caps.Images && host.Caps.Video && host.Transcriptions,
+                "selected Studio vision model enables local image, video, and transcription capabilities");
+        }
+        using (var compat=new ArcaneServer(endpoint,new StudioMock(),compatible:true)) {
+            await compat.Connect(token,"vl");
+            Check(compat.Model=="vl" && compat.Caps.Images,
+                "OpenAI-compatible listing with input_modalities=['text','image'] enables local vision");
+        }
     }
 
     static async Task CheckB70Bookmark()

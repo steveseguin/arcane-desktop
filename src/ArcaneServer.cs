@@ -73,6 +73,8 @@ namespace ArcaneDesktop
                         var entry=data.First(m=>Json.Str(m,"id")==Model);
                         if ((Json.Get(entry,"context_length") ?? Json.Get(entry,"max_context")) is int size && size>0)
                             Caps.Context=size;
+                        if (Json.Flag(entry,"vision") || (Json.Get(entry,"input_modalities") is object[] mods && mods.Contains("image")))
+                            Caps.Images=true;
                         Arch="compatible";
                         return;
                     }
@@ -91,9 +93,38 @@ namespace ArcaneDesktop
                     if (Json.Str(health,"status")=="idle") throw ServerAdvice.Idle();
                     // The daemon always routes standalone transcription to its primary worker.
                     Transcriptions=Json.Flag(Json.Get(health,"client_capabilities"),"audio_transcriptions") ||
-                        Json.Flag(health,"audio_helper");
-                    routed=!Keeper && response.Headers.Contains("X-B70-Slot");
+                        Json.Flag(health,"audio_helper") || Json.Flag(Json.Get(health,"capabilities"),"stt_stream_ws");
+                    bool studio = !Keeper && Json.Flag(health,"studio");
+                    routed=!Keeper && (studio || response.Headers.Contains("X-B70-Slot"));
                     if (selected!=null && !routed) throw ServerAdvice.Changed();
+                    if (studio) {
+                        object[] data;
+                        using (var listing=await client.GetAsync("v1/models",deadline.Token)) {
+                            await Check(listing);
+                            data=(Json.Get(Json.Read(await listing.Content.ReadAsStringAsync()),"data") as object[]) ?? Array.Empty<object>();
+                        }
+                        var llmItems = data.Where(m => Json.Str(m,"kind") == null || Json.Str(m,"kind") == "llm").ToArray();
+                        if (llmItems.Length == 0) llmItems = data;
+                        Models=llmItems.Select(i=>Json.Str(i,"id"))
+                            .Where(id=>!string.IsNullOrWhiteSpace(id) && id.Length<=512).Distinct().ToArray();
+                        if (Models.Length==0) throw ServerAdvice.Idle();
+                        if (selected==null && Models.Length>1) return;
+                        Model=selected ?? Models[0];
+                        if (!Models.Contains(Model)) throw ServerAdvice.Changed();
+                        var entry=llmItems.First(m=>Json.Str(m,"id")==Model);
+                        Arch="studio";
+                        var studioCaps = Json.Get(health,"capabilities");
+                        bool entryVision = Json.Flag(entry,"vision") ||
+                            (Json.Get(entry,"input_modalities") is object[] mods && mods.Contains("image"));
+                        Caps.Sampling = true;
+                        Caps.Json = true;
+                        Caps.Tools = true;
+                        Caps.Images = entryVision || Json.Flag(studioCaps,"vision") || Json.Flag(health,"vision_helper");
+                        Caps.Video = Caps.Images || Json.Flag(health,"native_video");
+                        Caps.Audio = Json.Flag(health,"audio_helper") || Json.Flag(studioCaps,"stt_stream_ws");
+                        snapshot = " (Studio)";
+                        return;
+                    }
                     if (routed) {
                         using (var listing=await client.GetAsync("v1/models",deadline.Token)) {
                             await Check(listing);
