@@ -5,11 +5,15 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
 
 // Uses temporary folders laid out like ~/.ninja-p2p. Never opens the user's own fleet.
 internal static class FleetTests
@@ -78,6 +82,7 @@ internal static class FleetTests
             Routing(Path.Combine(root,"routing","arcane_voice"));
             Speech();
             await Helper(Path.Combine(root,"helper","arcane_voice"));
+            await EndToEnd(Path.Combine(root,"e2e"));
         } finally { if (Directory.Exists(root)) Directory.Delete(root,true); }
         Console.WriteLine("Fleet: "+count+" checks passed.");
     }
@@ -448,6 +453,175 @@ internal static class FleetTests
                 child.StandardInput.Close();
                 Check(child.WaitForExit(5000) && child.ExitCode==0,"the Node helper exits when its input closes");
             } finally { if (!child.HasExited) child.Kill(); }
+        }
+    }
+
+    sealed class MockLlm : HttpMessageHandler
+    {
+        internal int Requests;
+        internal string Answer="Paris.";
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken ct)
+        {
+            if (req.RequestUri.AbsolutePath=="/v1/chat/completions") {
+                Interlocked.Increment(ref Requests);
+                string sse="data: "+Json.Write(new {choices=new[]{new {delta=new {content=Answer}}}})+"\n\n"+
+                    "data: "+Json.Write(new {choices=new[]{new {finish_reason="stop"}}})+"\n\n"+"data: [DONE]\n\n";
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content=new StringContent(sse,Encoding.UTF8,"text/event-stream")
+                });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+    }
+
+    static string MessagesText(ChatWindow chat)
+    {
+        var panel=(StackPanel)chat.Window.FindName("Messages");
+        var texts=new List<string>();
+        void Walk(DependencyObject node) {
+            if (node is TextBox box && !string.IsNullOrEmpty(box.Text)) texts.Add(box.Text);
+            if (node is TextBlock block && !string.IsNullOrEmpty(block.Text)) texts.Add(block.Text);
+            foreach (var child in LogicalTreeHelper.GetChildren(node))
+                if (child is DependencyObject dep) Walk(dep);
+        }
+        Walk(panel);
+        return string.Join("\n",texts);
+    }
+
+    static async Task EndToEnd(string root)
+    {
+        string folder=Path.Combine(root,"arcane_voice");
+        long now=Now;
+        Session(folder,now);
+        Publish(Path.Combine(folder,"peers.json"),new[]{
+            Peer("ag_cloud_coordinator","AG Cloud Coordinator",new {task="Reviewing PR #7",repo="arcane-desktop",owns=new[]{"src/VoicePanel.cs"},updatedAt=now},status:"busy"),
+            Peer("ag_turind8_arcane","TurinD8 Arcane",new {task="Running kernels",repo="arcane-desktop",owns=new[]{"src/VoicePanel.cs"},updatedAt=now},status:"idle"),
+            Peer("ag_ai5090_main","AI 5090",connected:false)
+        });
+        var prefs=new Preferences(Path.Combine(root,"prefs.txt"),@"Software\ArcaneNoInstallTest");
+        var chat=new ChatWindow(prefs);
+        var lazyChat=new ChatWindow(prefs);
+        var mockLlm=new MockLlm();
+        var server=new ArcaneServer("http://127.0.0.1:8001",mockLlm,compatible:true) {Model="LocalModel"};
+        using (var bridge=new FleetBridge(folder))
+        using (var session=new CancellationTokenSource()) {
+            try {
+                // Verify lazy factory injection works without touching real ~/.ninja-p2p.
+                int opens=0;
+                lazyChat.FleetBridgeFactory=()=>{ opens++; return new FleetBridge(folder); };
+                var lazySummary=lazyChat.CurrentFleetSummary();
+                Check(opens==1 && lazySummary!=null && lazySummary.OnlinePeers==2 && lazySummary.Conflicts==1,
+                    "lazy FleetBridge factory opens once and populates live roster summary");
+
+                chat.SwitchServer(server);
+                chat.SetFleetBridge(bridge);
+                var fleetBadge=(Button)chat.Window.FindName("VoiceFleetBadge");
+                var fleetLabel=(TextBlock)chat.Window.FindName("VoiceFleetLabel");
+                var targetLabel=(TextBlock)chat.Window.FindName("VoiceTargetLabel");
+                var attentionBanner=(Border)chat.Window.FindName("VoiceAttentionBanner");
+
+                // (a) CurrentFleetSummary() and /btw fleet read live roster & conflicts from FleetBridge.
+                var summary=chat.CurrentFleetSummary();
+                Check(summary!=null && summary.OnlinePeers==2 && summary.Conflicts==1 &&
+                    summary.Peers.Length==2 && summary.Alerts.Length==1 && summary.Alerts[0].Contains("VoicePanel.cs"),
+                    "CurrentFleetSummary reads live online peers, conflicts and peer summaries from FleetBridge");
+                string btw=await chat.QuickStatus("/btw fleet",null,CancellationToken.None);
+                Check(btw.Contains("2 peers online") && btw.Contains("1 conflict") &&
+                    btw.Contains("AG Cloud Coordinator") && btw.Contains("TurinD8 Arcane") && btw.Contains("VoicePanel.cs"),
+                    "/btw fleet reports live FleetBridge roster, peer summaries and conflicts");
+                string peerAside=await chat.QuickStatus("how is cloud doing?",null,CancellationToken.None);
+                Check(peerAside.Contains("AG Cloud Coordinator") && peerAside.Contains("Reviewing PR #7"),
+                    "read-only voice aside resolves named fleet peer via FleetBridge");
+
+                // (b) SetFleetBadge updates automatically from FleetBridge.
+                Check(fleetBadge.Visibility==Visibility.Visible && fleetLabel.Text=="1 conflict" &&
+                    attentionBanner.Visibility==Visibility.Visible && chat.NeedsAttentionCount==1,
+                    "SetFleetBadge reflects live FleetBridge conflicts and proactive banner");
+                Publish(Path.Combine(folder,"peers.json"),new[]{
+                    Peer("ag_cloud_coordinator","AG Cloud Coordinator",new {task="Reviewing PR #7",repo="arcane-desktop",owns=new[]{"src/VoicePanel.cs"},updatedAt=now},status:"busy"),
+                    Peer("ag_turind8_arcane","TurinD8 Arcane",new {task="Running kernels",repo="arcane-desktop",owns=new[]{"src/Kernels.cs"},updatedAt=now},status:"idle"),
+                    Peer("ag_ai5090_main","AI 5090",connected:false)
+                });
+                chat.RefreshFleetBadgeFromBridge();
+                Check(fleetBadge.Visibility==Visibility.Visible && fleetLabel.Text=="2 peers online" &&
+                    attentionBanner.Visibility==Visibility.Collapsed && chat.NeedsAttentionCount==0,
+                    "resolving FleetBridge conflict updates companion strip badge to calm online peers");
+
+                // (c) Spoken fleet utterances intercepted by FleetRouter, queue into outbox/, speak aloud, skip local LLM.
+                var input=chat.SimulateListening(session);
+                var spoken=new List<string>();
+                string targetDuringSpeech=null;
+                string ReadTarget() => chat.Window.Dispatcher.Invoke(()=>targetLabel.Text);
+
+                await chat.VoiceTurn("who is online",session.Token,(part,v,u,ct)=>{
+                    targetDuringSpeech=ReadTarget();
+                    spoken.Add(part);
+                });
+                string whoSpoken=string.Join(" ",spoken);
+                Check(mockLlm.Requests==0 && chat.History.Count==0 && Queued(folder).Length==0 &&
+                    whoSpoken.Contains("2 agents online") && whoSpoken.Contains("AG Cloud Coordinator") &&
+                    targetDuringSpeech=="Fleet" && targetLabel.Text=="LocalModel",
+                    "spoken fleet status query speaks live roster with Fleet target pill without calling LLM");
+
+                spoken.Clear();
+                targetDuringSpeech=null;
+                await chat.VoiceTurn("tell cloud hello",session.Token,(part,v,u,ct)=>{
+                    targetDuringSpeech=ReadTarget();
+                    spoken.Add(part);
+                });
+                string dmSpoken=string.Join(" ",spoken);
+                var queued=Queued(folder);
+                Check(mockLlm.Requests==0 && chat.History.Count==0 && queued.Length==1 &&
+                    Json.Str(queued[0],"kind")=="dm" && Json.Str(queued[0],"target")=="ag_cloud_coordinator" && Json.Str(queued[0],"text")=="hello" &&
+                    dmSpoken.Contains("Sending that to AG Cloud Coordinator") &&
+                    targetDuringSpeech!=null && targetDuringSpeech.Contains("Fleet") && targetDuringSpeech.Contains("AG Cloud Coordinator") &&
+                    targetLabel.Text=="LocalModel" && MessagesText(chat).Contains("tell cloud hello"),
+                    "spoken fleet DM queues into outbox, updates target pill and chat view, and skips LLM");
+
+                // (d) Ordinary local utterance falls through untouched to local LLM.
+                spoken.Clear();
+                await chat.VoiceTurn("What is the capital of France?",session.Token,(part,v,u,ct)=>spoken.Add(part));
+                Check(mockLlm.Requests==1 && chat.History.Count==2 &&
+                    chat.History[0].Text=="What is the capital of France?" && chat.History[1].Text=="Paris." &&
+                    string.Join(" ",spoken).Contains("Paris.") && Queued(folder).Length==1,
+                    "ordinary local voice utterance falls through untouched to the LLM");
+
+                // (e) Active voice watcher surfaces incoming chat/dm/command_response, refreshes badge, respects mute.
+                var incomingSpoken=new ConcurrentQueue<string>();
+                chat.StartFleetWatch(session.Token,play:(part,v,u,ct)=>incomingSpoken.Enqueue(part));
+                Publish(Path.Combine(folder,"peers.json"),new[]{
+                    Peer("ag_cloud_coordinator","AG Cloud Coordinator",new {task="Reviewing PR #7",repo="arcane-desktop",owns=new[]{"src/VoicePanel.cs"},updatedAt=now},status:"busy"),
+                    Peer("ag_turind8_arcane","TurinD8 Arcane",new {task="Editing voice",repo="arcane-desktop",owns=new[]{"src/VoicePanel.cs"},updatedAt=now},status:"busy")
+                });
+                Mail(folder,"chat",new {text="Build is green"},from:"ag_cloud_coordinator",name:"AG Cloud Coordinator",to:"arcane_voice");
+                string firstIncoming=null;
+                for (int i=0;i<150 && !incomingSpoken.TryDequeue(out firstIncoming);i++) await Task.Delay(20);
+                Check(firstIncoming=="AG Cloud Coordinator says: Build is green." &&
+                    fleetLabel.Text=="1 conflict" && MessagesText(chat).Contains("Build is green"),
+                    "incoming fleet DM during voice refreshes badge, posts transcript line and speaks aloud");
+
+                input.SetMuted(true);
+                Mail(folder,"command_response",new {requestId="r9",ok=true,result=new {summary="Kernels passed"}},
+                    from:"ag_turind8_arcane",name:"TurinD8 Arcane",to:"arcane_voice");
+                bool postedMuted=false;
+                for (int i=0;i<150 && !(postedMuted=MessagesText(chat).Contains("Kernels passed"));i++) await Task.Delay(20);
+                await Task.Delay(300);
+                Check(postedMuted && incomingSpoken.IsEmpty,
+                    "incoming fleet command_response posts to chat view but skips playback while muted");
+
+                chat.StopFleetWatch();
+                input.SetMuted(false);
+                Mail(folder,"chat",new {text="After stop"},from:"ag_cloud_coordinator",name:"AG Cloud Coordinator");
+                await Task.Delay(350);
+                Check(incomingSpoken.IsEmpty && !MessagesText(chat).Contains("After stop"),
+                    "stopping fleet watch cleanly halts incoming message announcements");
+            } finally {
+                session.Cancel();
+                chat.StopFleetWatch();
+                chat.Window.Close();
+                lazyChat.Window.Close();
+                server.Dispose();
+            }
         }
     }
 }

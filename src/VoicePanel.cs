@@ -1,7 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -20,6 +24,17 @@ namespace ArcaneDesktop
         string customVoiceTarget;
         int fleetOnlinePeers, fleetNeedsAttention, fleetConflicts;
         DateTime fleetUpdated;
+        readonly object fleetLock = new object();
+        FleetBridge fleetBridge;
+        bool fleetBridgeExplicit, fleetBridgeOwned;
+        DateTime fleetProbeAt;
+        IDisposable fleetWatch;
+        CancellationTokenSource fleetWatchStop, fleetCurrentSpeech;
+        Action<string,string,string,CancellationToken> fleetPlay;
+        DuplexAudio fleetDuplex;
+        Task fleetSpeakQueue = Task.CompletedTask;
+        bool voiceUserSpeaking, voiceInterrupted;
+        internal Func<FleetBridge> FleetBridgeFactory { get; set; }
         EventHandler voiceTitleChanged;
         readonly AttentionTracker attentionTracker = new AttentionTracker();
         readonly DropShadowEffect companionStripShadow = new DropShadowEffect {
@@ -49,6 +64,10 @@ namespace ArcaneDesktop
             voiceTitleChanged=(_,e)=>SyncVoiceState();
             titleDescriptor?.AddValueChanged(titleBlock,voiceTitleChanged);
             Window.Closed+=(_,e)=>{
+                StopFleetWatch();
+                if (fleetBridgeOwned) fleetBridge?.Dispose();
+                fleetBridge=null;
+                fleetBridgeOwned=false;
                 if (titleDescriptor!=null && voiceTitleChanged!=null)
                     titleDescriptor.RemoveValueChanged(titleBlock,voiceTitleChanged);
             };
@@ -61,6 +80,7 @@ namespace ArcaneDesktop
             Button("MuteVoiceMic").Click+=(_,e)=>{
                 if (voiceInput==null || voiceStop==null) return;
                 voiceInput.SetMuted(!voiceInput.Muted);
+                if (voiceInput.Muted) InterruptFleetSpeech();
                 RefreshMicrophone();
                 if (!voiceInput.Muted || replyAudio!=null && !replyAudio.IsCancellationRequested) return;
                 Label("VoiceTitle").Text="Listening paused";
@@ -68,6 +88,7 @@ namespace ArcaneDesktop
                 ShowVoiceText("");
             };
             Button("QuietVoice").Click+=(_,e)=>{
+                InterruptFleetSpeech();
                 if (replyAudio==null || replyAudio.IsCancellationRequested) return;
                 replyAudio.Cancel();
                 Button("QuietVoice").Visibility=Visibility.Collapsed;
@@ -190,8 +211,120 @@ namespace ArcaneDesktop
             }
         }
 
+        internal FleetBridge EnsureFleetBridge()
+        {
+            lock (fleetLock) {
+                if (fleetBridge!=null || fleetBridgeExplicit) return fleetBridge;
+                var factory=FleetBridgeFactory;
+                if (factory==null && !settings.RealProfile) return null;
+                if (factory==null && (DateTime.UtcNow-fleetProbeAt).TotalSeconds<5) return null;
+                fleetProbeAt=DateTime.UtcNow;
+                var opened=(factory ?? (()=>FleetBridge.Open()))();
+                if (opened!=null) {
+                    fleetBridge=opened;
+                    fleetBridgeOwned=true;
+                }
+                return fleetBridge;
+            }
+        }
+
+        internal void SetFleetBridge(FleetBridge bridge,bool own=false)
+        {
+            StopFleetWatch();
+            FleetBridge old=null;
+            lock (fleetLock) {
+                if (fleetBridgeOwned && fleetBridge!=bridge) old=fleetBridge;
+                fleetBridge=bridge;
+                fleetBridgeExplicit=true;
+                fleetBridgeOwned=own;
+            }
+            old?.Dispose();
+            if (bridge!=null) RefreshFleetBadgeFromBridge();
+        }
+
+        static string FleetDisplayName(string name,string fallback="Fleet")
+        {
+            string clean=FleetRouter.Clean(Regex.Replace(name ?? "",@"\([^()]*\)","").Replace('_',' '),48).TrimEnd('.');
+            return clean.Any(char.IsLetterOrDigit) ? clean : fallback;
+        }
+
+        static string FleetPeerLeaf(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return "folder";
+            string trimmed=path.Trim().TrimEnd('/','\\');
+            string leaf=FleetRouter.Clean(trimmed.Substring(trimmed.LastIndexOfAny(new[]{'/','\\'})+1),60);
+            return leaf.Length>0 ? leaf : "folder";
+        }
+
+        static string FleetTargetLabel(FleetIntent fleet,FleetBridge bridge)
+        {
+            if (fleet==null || string.IsNullOrEmpty(fleet.PeerId) || bridge==null) return "Fleet";
+            var roster=bridge.GetRoster();
+            var peer=roster.Peers.Concat(new[]{roster.Self}).FirstOrDefault(p=>p!=null && p.Id==fleet.PeerId);
+            if (peer==null) return "Fleet";
+            string name=FleetDisplayName(peer.Name,peer.Id);
+            return name.IndexOf("fleet",StringComparison.OrdinalIgnoreCase)>=0 ? name : "Fleet · "+name;
+        }
+
+        CheckIn.FleetSummary BuildFleetSummary(FleetBridge bridge,out FleetRoster roster)
+        {
+            var current=roster=bridge.GetRoster();
+            if (!current.Live) {
+                SetFleetBadge(0,0,0);
+                return new CheckIn.FleetSummary {
+                    Room="Fleet",
+                    OnlinePeers=0,
+                    NeedsAttention=0,
+                    Conflicts=0,
+                    Updated=DateTime.Now
+                };
+            }
+            var agents=current.Peers.Where(p=>p.Online && p.Role!="dashboard").ToArray();
+            var conflicts=current.Conflicts ?? Array.Empty<FleetConflict>();
+            var handoffs=bridge.ReadPendingReplies().Where(m=>m.Kind=="handoff").ToArray();
+            string Who(string id) => FleetDisplayName(
+                current.Peers.Concat(new[]{current.Self}).FirstOrDefault(p=>p!=null && p.Id==id)?.Name ?? id,id);
+            var alerts=new List<string>();
+            foreach (var c in conflicts) {
+                string path=FleetPeerLeaf(c.PathA.Length>=c.PathB.Length ? c.PathA : c.PathB);
+                string repo=string.IsNullOrWhiteSpace(c.Repo) ? "" : " ("+FleetRouter.Clean(c.Repo,40)+")";
+                alerts.Add(c.Kind=="owns_overlap"
+                    ? Who(c.PeerA)+" & "+Who(c.PeerB)+" both own "+path+repo+"."
+                    : Who(c.PeerA)+" owns "+path+repo+", changed by "+Who(c.PeerB)+".");
+            }
+            foreach (var h in handoffs) {
+                string line=FleetRouter.FormatForSpeech(h);
+                if (!string.IsNullOrWhiteSpace(line)) alerts.Add(line);
+            }
+            var peerLines=agents.Select(peer=>{
+                string name=FleetDisplayName(peer.Name,peer.Id);
+                string status=FleetRouter.Clean(peer.Status,32).TrimEnd('.');
+                string task=FleetRouter.Clean(peer.Work!=null && !peer.Expired && !string.IsNullOrWhiteSpace(peer.Work.Task)
+                    ? peer.Work.Task : peer.Expired ? "" : peer.Detail,90);
+                return name+" · "+(status.Length>0 ? status : "online")+(task.Length>0 ? " · "+task : "");
+            }).ToArray();
+            SetFleetBadge(agents.Length,handoffs.Length,conflicts.Length);
+            return new CheckIn.FleetSummary {
+                Room="Fleet",
+                OnlinePeers=agents.Length,
+                NeedsAttention=handoffs.Length,
+                Conflicts=conflicts.Length,
+                Peers=peerLines,
+                Alerts=alerts.ToArray(),
+                Updated=DateTime.Now
+            };
+        }
+
+        internal void RefreshFleetBadgeFromBridge()
+        {
+            var bridge=EnsureFleetBridge();
+            if (bridge!=null) BuildFleetSummary(bridge,out _);
+        }
+
         internal CheckIn.FleetSummary CurrentFleetSummary()
         {
+            var bridge=EnsureFleetBridge();
+            if (bridge!=null) return BuildFleetSummary(bridge,out _);
             if (fleetUpdated==default(DateTime)) return null;
             return new CheckIn.FleetSummary {
                 Room=customVoiceTarget,
@@ -200,6 +333,126 @@ namespace ArcaneDesktop
                 Conflicts=fleetConflicts,
                 Updated=fleetUpdated
             };
+        }
+
+        internal void StartFleetWatch(CancellationToken token,DuplexAudio duplex=null,
+            Action<string,string,string,CancellationToken> play=null)
+        {
+            StopFleetWatch();
+            var bridge=EnsureFleetBridge();
+            if (bridge==null) return;
+            BuildFleetSummary(bridge,out _);
+            var watchStop=CancellationTokenSource.CreateLinkedTokenSource(token);
+            IDisposable watcher=null;
+            lock (fleetLock) {
+                if (closing || watchStop.IsCancellationRequested) { watchStop.Dispose(); return; }
+                fleetWatchStop=watchStop;
+                fleetDuplex=duplex;
+                fleetPlay=play;
+                watcher=bridge.StartWatching(msg=>OnFleetMessage(bridge,msg,watchStop));
+                fleetWatch=watcher;
+            }
+        }
+
+        internal void StopFleetWatch()
+        {
+            IDisposable watch;
+            CancellationTokenSource stop,speech;
+            lock (fleetLock) {
+                watch=fleetWatch; fleetWatch=null;
+                stop=fleetWatchStop; fleetWatchStop=null;
+                speech=fleetCurrentSpeech; fleetCurrentSpeech=null;
+                fleetPlay=null;
+                fleetDuplex=null;
+            }
+            try { speech?.Cancel(); } catch (ObjectDisposedException) { }
+            try { stop?.Cancel(); } catch (ObjectDisposedException) { }
+            watch?.Dispose();
+            stop?.Dispose();
+        }
+
+        void InterruptFleetSpeech()
+        {
+            CancellationTokenSource speech;
+            lock (fleetLock) speech=fleetCurrentSpeech;
+            try { speech?.Cancel(); } catch (ObjectDisposedException) { }
+        }
+
+        bool CanPlayIncomingFleet(CancellationTokenSource watchStop,bool hasCustomPlay)
+        {
+            if (closing || watchStop.IsCancellationRequested) return false;
+            lock (fleetLock) if (fleetWatchStop!=watchStop) return false;
+            if (voiceStop==null || voiceStop.IsCancellationRequested || !PanelOpen("VoiceOverlay")) return false;
+            if (voiceInput?.Muted==true || voiceUserSpeaking || voiceInterrupted) return false;
+            if (Busy || playback!=null || (replyAudio!=null && !replyAudio.IsCancellationRequested)) return false;
+            return hasCustomPlay || Microphone.HasOutput;
+        }
+
+        void OnFleetMessage(FleetBridge bridge,FleetMessage message,CancellationTokenSource watchStop)
+        {
+            if (message==null || message.Notice || watchStop.IsCancellationRequested) return;
+            BuildFleetSummary(bridge,out var roster);
+            if (roster.Self!=null && string.Equals(message.From,roster.Self.Id,StringComparison.Ordinal)) return;
+            string spoken=FleetRouter.FormatForSpeech(message);
+            if (string.IsNullOrWhiteSpace(spoken)) return;
+            string sender=FleetDisplayName(message.FromName,"Fleet");
+            string author=sender.IndexOf("fleet",StringComparison.OrdinalIgnoreCase)>=0 ? sender : "Fleet · "+sender;
+            Window.Dispatcher.BeginInvoke(new Action(()=>{
+                if (closing || watchStop.IsCancellationRequested) return;
+                Action<string,string,string,CancellationToken> playFn;
+                DuplexAudio duplexRef;
+                lock (fleetLock) {
+                    if (fleetWatchStop!=watchStop) return;
+                    playFn=fleetPlay;
+                    duplexRef=fleetDuplex;
+                }
+                AddFleetMessage(author,spoken,user:false);
+                bool canSpeak=CanPlayIncomingFleet(watchStop,playFn!=null);
+                if (!Busy && (replyAudio==null || replyAudio.IsCancellationRequested) && !voiceUserSpeaking && PanelOpen("VoiceOverlay"))
+                    ShowVoiceText(spoken);
+                if (!canSpeak) return;
+                string voiceName=LocalVoice;
+                var previous=fleetSpeakQueue;
+                fleetSpeakQueue=SpeakIncomingFleetAsync(previous,spoken,author,voiceName,duplexRef,playFn,watchStop);
+            }));
+        }
+
+        async Task SpeakIncomingFleetAsync(Task previous,string spoken,string author,string voiceName,
+            DuplexAudio duplexRef,Action<string,string,string,CancellationToken> playFn,CancellationTokenSource watchStop)
+        {
+            try { await previous.ConfigureAwait(false); } catch (Exception) { }
+            if (watchStop.IsCancellationRequested) return;
+            string previousTarget=null;
+            bool allowed=await Window.Dispatcher.InvokeAsync(()=>{
+                if (!CanPlayIncomingFleet(watchStop,playFn!=null)) return false;
+                previousTarget=customVoiceTarget;
+                SetTargetLabel(author);
+                ShowVoiceText(spoken);
+                return true;
+            });
+            if (!allowed) return;
+            CancellationTokenSource single=null;
+            lock (fleetLock) {
+                if (fleetWatchStop!=watchStop || watchStop.IsCancellationRequested) return;
+                single=CancellationTokenSource.CreateLinkedTokenSource(watchStop.Token);
+                fleetCurrentSpeech=single;
+            }
+            using (single) {
+                try {
+                    await Task.Run(()=>{
+                        single.Token.ThrowIfCancellationRequested();
+                        if (playFn!=null) playFn(spoken,voiceName,"",single.Token);
+                        else SpeakNow(spoken,voiceName,"",single.Token,duplexRef);
+                    },single.Token).ConfigureAwait(false);
+                } catch (Exception) { }
+                finally {
+                    lock (fleetLock) if (fleetCurrentSpeech==single) fleetCurrentSpeech=null;
+                    _=Window.Dispatcher.BeginInvoke(new Action(()=>{
+                        if (!closing && string.Equals(customVoiceTarget,author,StringComparison.Ordinal))
+                            SetTargetLabel(previousTarget);
+                    }));
+                }
+            }
         }
 
         void RefreshTargetPill(bool draft=false)

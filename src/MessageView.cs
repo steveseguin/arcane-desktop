@@ -42,6 +42,34 @@ namespace ArcaneDesktop
             return body;
         }
 
+        internal void AddFleetMessage(string author, string text, bool user = false)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            var panel = new StackPanel();
+            var header = new DockPanel { Margin = new Thickness(2,0,0,6) };
+            if (!user) {
+                var copy = ActionButton("Copy", () => CopyText(text));
+                DockPanel.SetDock(copy, Dock.Right);
+                header.Children.Add(copy);
+            }
+            header.Children.Add(new TextBlock {
+                Text = string.IsNullOrWhiteSpace(author) ? (user ? "You · Fleet" : "Fleet") : author,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = user ? Brush("Muted") : new SolidColorBrush(Color.FromRgb(0x1D,0x5A,0x9A)),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            panel.Children.Add(header);
+            panel.Children.Add(Plain(text));
+            Get<StackPanel>("Messages").Children.Add(new Border {
+                Background = user ? new SolidColorBrush(Color.FromRgb(241,240,251)) : new SolidColorBrush(Color.FromRgb(0xEA,0xF4,0xFF)),
+                BorderBrush = user ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xC4,0xDD,0xF7)),
+                BorderThickness = user ? new Thickness(0) : new Thickness(1),
+                CornerRadius = new CornerRadius(15), Padding = new Thickness(15,13,15,15),
+                Margin = new Thickness(0,0,0,12), Child = panel
+            });
+            Get<ScrollViewer>("Scroll").ScrollToEnd();
+        }
+
         Action<bool> AddMessage(Turn turn, bool streaming = false, StackPanel liveChat = null)
         {
             bool user = turn.Role != "assistant";

@@ -114,6 +114,7 @@ namespace ArcaneDesktop
             }
         }
         readonly string file, uninstallKey;
+        internal bool RealProfile => uninstallKey == UninstallKey;
         internal string HistoryPath => Path.ChangeExtension(file, ".chats");
         internal string CreationsRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Arcane Creations");
         internal string ServicePath => Path.ChangeExtension(file, ".services");

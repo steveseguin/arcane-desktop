@@ -62,6 +62,7 @@ namespace ArcaneDesktop
 
         void InterruptReply()
         {
+            InterruptFleetSpeech();
             if (replyAudio==null) return;
             replyAudio.Cancel();
             if (Busy) Stop();
@@ -84,6 +85,9 @@ namespace ArcaneDesktop
             Check("OfferTip").IsChecked=false;
             Check("OfferTip").Visibility=Visibility.Collapsed;
             if (voiceStop!=null) { voiceStop.Cancel(); Stop(); }
+            StopFleetWatch();
+            voiceUserSpeaking=false;
+            voiceInterrupted=false;
             ReleaseVoiceKey();
             RestoreVoiceSize();
             setupHint=null;
@@ -300,6 +304,7 @@ namespace ArcaneDesktop
             VoiceIdentity(dictateOnly);
             VoiceLayout(false);
             RefreshMicrophone();
+            if (!dictateOnly) RefreshFleetBadgeFromBridge();
             Button("QuietVoice").Visibility=Visibility.Collapsed;
             Check("InterruptVoice").Visibility=needsModel ? Visibility.Collapsed : Button("Dictate").Visibility;
             Check("ShortVoice").Visibility=advanced && Options.SystemPrompt.Length==0 ?
@@ -364,6 +369,7 @@ namespace ArcaneDesktop
             try {
                 if (clean) duplex=await Task.Run(()=>new DuplexAudio(),token);
                 token.ThrowIfCancellationRequested();
+                if (!dictate) StartFleetWatch(token,duplex);
                 if (Guiding && !dictate) {
                     if (offer) tip=new GuideChange();
                     guideFrame=null;
@@ -446,7 +452,10 @@ namespace ArcaneDesktop
                     bool listening=true;
                     var transcript=MicrophoneTranscript(!dictate && services.EnglishVoice,micToken,
                         partial=>Window.Dispatcher.BeginInvoke(new Action(()=>{
-                            if (listening && !micToken.IsCancellationRequested) ShowVoiceText(partial);
+                            if (listening && !micToken.IsCancellationRequested) {
+                                if (!string.IsNullOrWhiteSpace(partial)) { voiceUserSpeaking=true; InterruptFleetSpeech(); }
+                                ShowVoiceText(partial);
+                            }
                         })),warm:true);
                     input?.Track(transcript);
                     if (!transcript.Streaming) transcript.Captured=()=>Window.Dispatcher.BeginInvoke(new Action(()=>{
@@ -459,6 +468,9 @@ namespace ArcaneDesktop
                     if (duringReply) interrupt=()=>Window.Dispatcher.BeginInvoke(new Action(()=>{
                         if (!listening || micToken.IsCancellationRequested) return;
                         interrupted=true;
+                        voiceInterrupted=true;
+                        voiceUserSpeaking=true;
+                        InterruptFleetSpeech();
                         if (replying==replyAudio) replying.Cancel();
                         Button("QuietVoice").Visibility=Visibility.Collapsed;
                         Listening();
@@ -474,6 +486,7 @@ namespace ArcaneDesktop
                         return text;
                     } finally {
                         listening=false;
+                        voiceUserSpeaking=false;
                         meter.Visibility=Visibility.Collapsed;
                     }
                 }
@@ -490,7 +503,8 @@ namespace ArcaneDesktop
                         text="[Guide tip] Suggest one useful next step for this new view.";
                     }
                     Action monitor=null;
-                    if (handsFree) monitor=()=>{ interrupted=false; next=Listen(true); };
+                    if (handsFree) monitor=()=>{ interrupted=false; voiceInterrupted=false; next=Listen(true); };
+                    voiceInterrupted=false;
                     // Hold one playback queue for the turn. The next phrase can be
                     // synthesized while the previous buffers are still playing.
                     Speaker player=null;
@@ -528,6 +542,9 @@ namespace ArcaneDesktop
                 }
             } finally {
                 current.Cancel(); // Also stop an outstanding voice listener if the turn failed.
+                StopFleetWatch();
+                voiceUserSpeaking=false;
+                voiceInterrupted=false;
                 if (next!=null) {
                     try { await next; } catch (Exception) { } // The turn's error was already reported.
                 }
@@ -582,6 +599,17 @@ namespace ArcaneDesktop
         {
             token.ThrowIfCancellationRequested();
             if (!CanTalk || string.IsNullOrWhiteSpace(text)) throw new IOException("Review your draft before continuing.");
+            if (!automatic) {
+                var bridge=EnsureFleetBridge();
+                if (bridge!=null) {
+                    var fleet=await Task.Run(()=>FleetRouter.Handle(text,bridge),token);
+                    token.ThrowIfCancellationRequested();
+                    if (fleet!=null) {
+                        await VoiceFleetTurn(text,fleet,bridge,token,play,monitor,drain,timing);
+                        return;
+                    }
+                }
+            }
             ShowVoiceText(text);
             Label("VoiceTitle").Text="Thinking…";
             Label("VoiceHint").Text=monitor==null ? "Microphone off" : "Microphone on. Speak to interrupt.";
@@ -635,6 +663,55 @@ namespace ArcaneDesktop
                     replyAudio=null;
                     Button("QuietVoice").Visibility=Visibility.Collapsed;
                     Button("SkipVoice").Visibility=Visibility.Collapsed;
+                }
+            }
+        }
+
+        async Task VoiceFleetTurn(string text,FleetIntent fleet,FleetBridge bridge,CancellationToken token,
+            Action<string,string,string,CancellationToken> play,Action monitor,Action drain,VoiceLatency timing)
+        {
+            InterruptFleetSpeech();
+            string targetLabel=FleetTargetLabel(fleet,bridge);
+            string previousTarget=customVoiceTarget;
+            SetTargetLabel(targetLabel);
+            RefreshFleetBadgeFromBridge();
+            ShowVoiceText(fleet.Speech);
+            AddFleetMessage("You · "+targetLabel,text,user:true);
+            AddFleetMessage(targetLabel,fleet.Speech,user:false);
+            Label("VoiceTitle").Text="Fleet";
+            Label("VoiceHint").Text=monitor==null ? "Microphone off" : "Microphone on. Speak to interrupt.";
+            if (!Guiding) {
+                Get<Image>("VoicePhoto").Source=null;
+                Label("VoiceIcon").Visibility=companion && voiceInput!=null ? Visibility.Collapsed : Visibility.Visible;
+            }
+            var opt=services;
+            using (var audio=CancellationTokenSource.CreateLinkedTokenSource(token)) {
+                replyAudio=audio;
+                Button("SkipVoice").Visibility=Visibility.Visible;
+                Button("QuietVoice").Visibility=Visibility.Visible;
+                liveSpeech=new LiveSpeech(part=>play(part,opt.Voice,opt.Native,audio.Token),()=>{
+                    Label("VoiceTitle").Text="Speaking…";
+                    Label("VoiceHint").Text=monitor==null || voiceInput?.Muted==true ?
+                        "The microphone is off." : "Microphone on. Speak to interrupt.";
+                },audio.Token,timing);
+                try {
+                    monitor?.Invoke();
+                    if (!string.IsNullOrWhiteSpace(fleet.Speech)) {
+                        liveSpeech.Push(fleet.Speech,true);
+                        await liveSpeech.Complete;
+                        if (drain!=null) await Task.Run(drain,audio.Token);
+                    }
+                } catch (Exception) when (audio.IsCancellationRequested) {
+                    token.ThrowIfCancellationRequested();
+                } finally {
+                    audio.Cancel();
+                    try { await liveSpeech.Complete; } catch (Exception) { }
+                    liveSpeech=null;
+                    replyAudio=null;
+                    Button("QuietVoice").Visibility=Visibility.Collapsed;
+                    Button("SkipVoice").Visibility=Visibility.Collapsed;
+                    if (string.Equals(customVoiceTarget,targetLabel,StringComparison.Ordinal))
+                        SetTargetLabel(previousTarget);
                 }
             }
         }

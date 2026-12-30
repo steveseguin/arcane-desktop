@@ -26,6 +26,7 @@ namespace ArcaneDesktop
             internal int OnlinePeers;
             internal int NeedsAttention;
             internal int Conflicts;
+            internal string[] Peers=Array.Empty<string>();
             internal string[] Alerts=Array.Empty<string>();
             internal DateTime Updated;
         }
@@ -202,6 +203,7 @@ namespace ArcaneDesktop
         IEnumerable<object> Computers() => Rows("pairs").Where(p=>!string.IsNullOrEmpty(Json.Str(p,"id")) &&
             (Json.Str(p,"phase")==null || Json.Str(p,"phase")=="paired"));
         bool HasFleetData => Fleet!=null && (Fleet.OnlinePeers>0 || Fleet.NeedsAttention>0 || Fleet.Conflicts>0 ||
+            (Fleet.Peers!=null && Fleet.Peers.Any(p=>!string.IsNullOrWhiteSpace(p))) ||
             (Fleet.Alerts!=null && Fleet.Alerts.Any(a=>!string.IsNullOrWhiteSpace(a))));
 
         string FleetLine()
@@ -227,6 +229,12 @@ namespace ArcaneDesktop
                 int limit=brief ? 3 : 10;
                 lines.AddRange(alerts.Take(limit));
                 if (alerts.Length>limit) lines.Add((alerts.Length-limit)+" more fleet alerts.");
+            }
+            if (Fleet?.Peers!=null) {
+                var peers=Fleet.Peers.Where(p=>!string.IsNullOrWhiteSpace(p)).Select(p=>p.Trim()).ToArray();
+                int limit=brief ? 5 : 15;
+                lines.AddRange(peers.Take(limit));
+                if (peers.Length>limit) lines.Add((peers.Length-limit)+" more fleet peers.");
             }
             if (Problem==null && Computers().Any()) lines.Add(ComputerList(brief));
             else if (lines.Count==0) lines.Add(Problem ?? "No fleet room or paired computers connected.");
@@ -499,6 +507,14 @@ namespace ArcaneDesktop
             token.ThrowIfCancellationRequested();
             check.Projects=projects.Result.Projects;
             check.Missing=projects.Result.Missing;
+            if (!CheckIn.Command(query) && !CheckIn.ListFleet(query) && check.Find(query)==null) {
+                var bridge=EnsureFleetBridge();
+                if (bridge!=null) {
+                    var intent=FleetRouter.Route(query,bridge.GetRoster());
+                    if (intent!=null && !intent.Sends && !string.IsNullOrWhiteSpace(intent.Speech))
+                        return intent.Speech;
+                }
+            }
             return check.Answer(query,(live==null || CheckIn.Topic(query)!="" ? "" : live()+"  ")+HereStatus(),true,
                 activeProject:workspace?.Id);
         }
