@@ -612,6 +612,34 @@ internal static partial class Smoke
             }
         }
 
+        // Local whisper-base auto-preference over whisper-base.en / whisper-tiny-en while honoring explicit override.
+        var weightsRoot = Path.Combine(Path.GetTempPath(),"arcane-whisper-pref-" + Guid.NewGuid().ToString("N"));
+        try {
+            Directory.CreateDirectory(weightsRoot);
+            void Stage(string name) {
+                var d = Path.Combine(weightsRoot,name);
+                Directory.CreateDirectory(d);
+                File.WriteAllText(Path.Combine(d,"config.json"),"{}");
+                File.WriteAllBytes(Path.Combine(d,"model.safetensors"),new byte[]{1});
+            }
+            Check(Speech.PreferredWhisperModel(weightsRoot) == null,"empty weights dir returns null");
+            Stage("whisper-tiny-en");
+            Check(Speech.PreferredWhisperModel(weightsRoot) == "whisper-tiny-en","falls back to whisper-tiny-en when alone");
+            Stage("whisper-base.en");
+            Check(Speech.PreferredWhisperModel(weightsRoot) == "whisper-base.en","prefers whisper-base.en over whisper-tiny-en");
+            Stage("whisper-base");
+            Check(Speech.PreferredWhisperModel(weightsRoot) == "whisper-base",
+                "auto-prefers multilingual whisper-base over whisper-base.en when both are staged");
+            Check(Speech.PreferredWhisperModel(weightsRoot,"whisper-base.en") == "whisper-base.en" &&
+                Speech.PreferredWhisperModel(weightsRoot,"whisper-tiny-en") == "whisper-tiny-en",
+                "explicit whisper model override always wins over auto-preference");
+            Check(speech.Recognizer(true,explicitWhisper:"whisper-base.en") == speech.BaseEn &&
+                speech.Recognizer(false,explicitWhisper:"whisper-base") == speech.Base,
+                "Speech.Recognizer honors explicit whisper-base / whisper-base.en overrides");
+        } finally {
+            try { Directory.Delete(weightsRoot,true); } catch (Exception) { }
+        }
+
         // Unreachable endpoint fails fast and falls back cleanly.
         var deadAddress = "http://127.0.0.1:" + FreePort();
         Check(!await Task.Run(() => speech.HasNativeStt(deadAddress,CancellationToken.None)) &&

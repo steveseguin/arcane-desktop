@@ -101,7 +101,13 @@ namespace ArcaneDesktop
             if (intent==null) return null;
             if (intent.Action==FleetAction.Inbox)
                 return Say(FleetAction.Inbox,SummarizeInbox(bridge.ReadPendingReplies(consume:false),roster));
-            if (!intent.Sends) return intent;
+            return intent.Sends ? Dispatch(intent,bridge) : intent;
+        }
+
+        // Executes a previously routed mutating fleet intent (DM, handoff, or room chat).
+        internal static FleetIntent Dispatch(FleetIntent intent,FleetBridge bridge)
+        {
+            if (intent==null || !intent.Sends) return intent;
             try {
                 if (intent.Action==FleetAction.Dm) bridge.SendDm(intent.PeerId,intent.Text);
                 else if (intent.Action==FleetAction.Handoff) bridge.SendHandoff(intent.PeerId,intent.Text);
@@ -110,6 +116,36 @@ namespace ArcaneDesktop
             } catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) {
                 return Say(FleetAction.Clarify,"I couldn't queue that fleet message. Nothing was sent.",intent.PeerId);
             }
+        }
+
+        internal static string ConfirmPrompt(FleetIntent intent,FleetRoster roster)
+        {
+            if (intent==null || !intent.Sends) return "";
+            string body=Clean(intent.Text,120);
+            if (intent.Action==FleetAction.Chat)
+                return "Send to everyone: \""+body+"\"? Say send to confirm, or cancel.";
+            var peer=roster?.Peers?.FirstOrDefault(p=>string.Equals(p.Id,intent.PeerId,StringComparison.Ordinal));
+            string target=peer!=null ? Name(peer) : Clean(intent.PeerId,40);
+            string verb=intent.Action==FleetAction.Handoff ? "Hand off to " : "Send to ";
+            return verb+target+": \""+body+"\"? Say send to confirm, or cancel.";
+        }
+
+        // Parses an explicit spoken confirmation or cancellation for a pending voice-to-fleet send.
+        internal static bool? ParseConfirmation(string transcript)
+        {
+            if (string.IsNullOrWhiteSpace(transcript)) return null;
+            string s=Regex.Replace(transcript.Trim().ToLowerInvariant(),@"[^\w\s']+"," ").Trim();
+            s=Regex.Replace(s,@"\s+"," ");
+            if (s.Length==0) return null;
+            if (s=="yes" || s=="yep" || s=="yeah" || s=="sure" || s=="ok" || s=="okay" ||
+                s=="send" || s=="send it" || s=="confirm" || s=="go ahead" || s=="do it" ||
+                s=="yes send" || s=="yes send it" || s=="yes please" || s=="confirm send")
+                return true;
+            if (s=="no" || s=="nope" || s=="cancel" || s=="cancel it" || s=="stop" || s=="abort" ||
+                s=="skip" || s=="never mind" || s=="nevermind" || s=="don't" || s=="do not" ||
+                s=="don't send" || s=="do not send" || s=="no cancel")
+                return false;
+            return null;
         }
 
         static FleetIntent Say(FleetAction action,string speech,string peer=null) => new FleetIntent {Action=action,Speech=speech,PeerId=peer};

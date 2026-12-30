@@ -13,6 +13,8 @@ namespace ArcaneDesktop
     {
         CancellationTokenSource cameraStop, voiceStop, replyAudio;
         LiveSpeech liveSpeech;
+        FleetIntent pendingFleetSend;
+        internal bool ConfirmFleetSends = true;
         bool CanTalk => !Options.Raw && !Options.Structured && Options.ToolText.Length==0 &&
             string.IsNullOrWhiteSpace(Prompt.Text) && pending.All(p=>p.Kind=="image" && Caps.Images) &&
             (History.Count==0 || History.Last().Calls.Count==0);
@@ -85,6 +87,7 @@ namespace ArcaneDesktop
             Check("OfferTip").IsChecked=false;
             Check("OfferTip").Visibility=Visibility.Collapsed;
             if (voiceStop!=null) { voiceStop.Cancel(); Stop(); }
+            pendingFleetSend=null;
             StopFleetWatch();
             voiceUserSpeaking=false;
             voiceInterrupted=false;
@@ -623,7 +626,41 @@ namespace ArcaneDesktop
             if (!automatic) {
                 var bridge=EnsureFleetBridge();
                 if (bridge!=null) {
-                    var fleet=await Task.Run(()=>FleetRouter.Handle(text,bridge),token);
+                    FleetIntent fleet=null;
+                    if (pendingFleetSend!=null) {
+                        var decision=FleetRouter.ParseConfirmation(text);
+                        var queued=pendingFleetSend;
+                        pendingFleetSend=null;
+                        if (decision==true) {
+                            fleet=await Task.Run(()=>FleetRouter.Dispatch(queued,bridge),token);
+                        } else if (decision==false) {
+                            fleet=new FleetIntent { Action=FleetAction.Clarify, PeerId=queued.PeerId, Speech="Cancelled. Nothing was sent." };
+                        }
+                    }
+                    if (fleet==null) {
+                        var routed=await Task.Run(()=>{
+                            var roster=bridge.GetRoster();
+                            var intent=FleetRouter.Route(text,roster);
+                            if (intent==null) return Tuple.Create<FleetIntent,FleetRoster>(null,roster);
+                            if (intent.Action==FleetAction.Inbox)
+                                return Tuple.Create(new FleetIntent {
+                                    Action=FleetAction.Inbox,
+                                    Speech=FleetRouter.SummarizeInbox(bridge.ReadPendingReplies(consume:false),roster)
+                                },roster);
+                            if (intent.Sends && !ConfirmFleetSends)
+                                return Tuple.Create(FleetRouter.Dispatch(intent,bridge),roster);
+                            return Tuple.Create(intent,roster);
+                        },token);
+                        fleet=routed.Item1;
+                        if (fleet!=null && fleet.Sends && ConfirmFleetSends) {
+                            pendingFleetSend=fleet;
+                            fleet=new FleetIntent {
+                                Action=FleetAction.Clarify,
+                                PeerId=fleet.PeerId,
+                                Speech=FleetRouter.ConfirmPrompt(fleet,routed.Item2)
+                            };
+                        }
+                    }
                     token.ThrowIfCancellationRequested();
                     if (fleet!=null) {
                         await VoiceFleetTurn(text,fleet,bridge,token,play,monitor,drain,timing);

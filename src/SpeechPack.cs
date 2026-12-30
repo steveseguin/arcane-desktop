@@ -23,7 +23,8 @@ namespace ArcaneDesktop
             this.name = name;
             root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "Arcane Desktop", "Speech", name);
-            var runtime=name=="tiny" ? Path.Combine(Path.GetDirectoryName(root),"whisper") : root;
+            var runtime=(name=="tiny" || name=="whisper-base" || name=="whisper-base.en")
+                ? Path.Combine(Path.GetDirectoryName(root),"whisper") : root;
             executable = name=="tinyasr" ? Path.Combine(root,"worker.exe") :
                 Path.Combine(runtime, "env", "Scripts", "python.exe");
         }

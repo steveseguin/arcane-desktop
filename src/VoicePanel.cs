@@ -279,6 +279,7 @@ namespace ArcaneDesktop
 
         internal void SetFleetBridge(FleetBridge bridge,bool own=false)
         {
+            pendingFleetSend=null;
             StopFleetWatch();
             FleetBridge old=null;
             lock (fleetLock) {

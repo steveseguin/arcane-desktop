@@ -22,6 +22,7 @@ namespace ArcaneDesktop
             { "Kokoro · Emma (UK)", "bf_emma" }, { "Kokoro · George (UK)", "bm_george" }
         };
         internal readonly SpeechPack Piper = new SpeechPack("piper"), Whisper = new SpeechPack("whisper"), Tiny=new SpeechPack("tiny");
+        internal readonly SpeechPack Base = new SpeechPack("whisper-base"), BaseEn = new SpeechPack("whisper-base.en");
         internal readonly SpeechPack TinyAsr = new SpeechPack("tinyasr");
         internal const string Transcribe2="cohere-transcribe-2.0", TranscribeNano="cohere-transcribe-2.0-nano";
         internal readonly Dictionary<string,SpeechPack> Cohere = new Dictionary<string,SpeechPack> {
@@ -51,9 +52,36 @@ namespace ArcaneDesktop
             {"nemotron",new SpeechPack("nemotron")},
             {"nemotron35",new SpeechPack("nemotron35")}
         };
-        internal SpeechPack Recognizer(bool english,bool tinyAsr=false,string streaming=null) =>
-            streaming!=null && Streaming.TryGetValue(streaming,out var pack) ? pack :
-            tinyAsr ? TinyAsr : english && Tiny.Ready ? Tiny : Whisper;
+        // Auto-prefer staged multilingual whisper-base over whisper-base.en / whisper-tiny-en,
+        // while always honoring an explicit user/CLI override verbatim.
+        internal static string PreferredWhisperModel(string weightsDir, string explicitOverride = null)
+        {
+            if (!string.IsNullOrWhiteSpace(explicitOverride)) return explicitOverride.Trim();
+            if (string.IsNullOrWhiteSpace(weightsDir) || !Directory.Exists(weightsDir)) return null;
+            bool HasWeights(string dir) =>
+                Directory.Exists(dir) && File.Exists(Path.Combine(dir,"config.json")) &&
+                (File.Exists(Path.Combine(dir,"model.safetensors")) || File.Exists(Path.Combine(dir,"model.bin")));
+            foreach (var candidate in new[] { "whisper-base", "whisper-base.en", "whisper-base-en", "whisper-tiny-en", "whisper-tiny.en" }) {
+                if (HasWeights(Path.Combine(weightsDir,candidate))) return candidate;
+            }
+            return null;
+        }
+
+        internal SpeechPack Recognizer(bool english,bool tinyAsr=false,string streaming=null,string explicitWhisper=null)
+        {
+            if (streaming!=null && Streaming.TryGetValue(streaming,out var pack)) return pack;
+            if (tinyAsr) return TinyAsr;
+            if (!string.IsNullOrWhiteSpace(explicitWhisper)) {
+                string key = explicitWhisper.Trim().ToLowerInvariant();
+                if (key=="whisper-base") return Base;
+                if (key=="whisper-base.en" || key=="whisper-base-en") return BaseEn;
+                if (key=="tiny" || key=="whisper-tiny-en" || key=="whisper-tiny.en") return Tiny;
+                if (key=="whisper" || key=="whisper-small" || key=="whisper-1") return Whisper;
+            }
+            if (Base.Ready) return Base;
+            if (BaseEn.Ready && english) return BaseEn;
+            return english && Tiny.Ready ? Tiny : Whisper;
+        }
         internal const int Rate = 22050;
         readonly Lazy<string[]> windows = new Lazy<string[]>(() => {
             try {
@@ -419,7 +447,7 @@ namespace ArcaneDesktop
             foreach (var pack in Streaming.Values) pack.Dispose();
             foreach (var pack in Cohere.Values) pack.Dispose();
             Piper.Dispose(); PiperJoe.Dispose(); Kokoro.Dispose();
-            Whisper.Dispose(); Tiny.Dispose(); TinyAsr.Dispose(); client.Dispose();
+            Whisper.Dispose(); Tiny.Dispose(); Base.Dispose(); BaseEn.Dispose(); TinyAsr.Dispose(); client.Dispose();
         }
     }
 }

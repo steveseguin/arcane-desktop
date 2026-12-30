@@ -673,6 +673,18 @@ internal static class FleetTests
                     targetDuringSpeech=ReadTarget();
                     spoken.Add(part);
                 });
+                string promptSpoken=string.Join(" ",spoken);
+                Check(mockLlm.Requests==0 && chat.History.Count==0 && Queued(folder).Length==0 &&
+                    promptSpoken.Contains("Send to AG Cloud Coordinator") && promptSpoken.Contains("hello") &&
+                    promptSpoken.Contains("Say send to confirm"),
+                    "spoken fleet DM asks for explicit confirmation before writing anything to outbox");
+
+                spoken.Clear();
+                targetDuringSpeech=null;
+                await chat.VoiceTurn("send",session.Token,(part,v,u,ct)=>{
+                    targetDuringSpeech=ReadTarget();
+                    spoken.Add(part);
+                });
                 string dmSpoken=string.Join(" ",spoken);
                 var queued=Queued(folder);
                 Check(mockLlm.Requests==0 && chat.History.Count==0 && queued.Length==1 &&
@@ -680,15 +692,31 @@ internal static class FleetTests
                     dmSpoken.Contains("Sending that to AG Cloud Coordinator") &&
                     targetDuringSpeech!=null && targetDuringSpeech.Contains("Fleet") && targetDuringSpeech.Contains("AG Cloud Coordinator") &&
                     targetLabel.Text=="LocalModel" && MessagesText(chat).Contains("tell cloud hello"),
-                    "spoken fleet DM queues into outbox, updates target pill and chat view, and skips LLM");
+                    "confirming spoken fleet DM dispatches into outbox, updates target pill and chat view, and skips LLM");
 
-                // (d) Ordinary local utterance falls through untouched to local LLM.
+                // Cancelling a pending handoff discards it without writing to outbox.
+                spoken.Clear();
+                await chat.VoiceTurn("hand off to turin run the benchmark",session.Token,(part,v,u,ct)=>spoken.Add(part));
+                Check(Queued(folder).Length==1 && string.Join(" ",spoken).Contains("Hand off to TurinD8 Arcane"),
+                    "spoken fleet handoff asks for confirmation without sending");
+                spoken.Clear();
+                await chat.VoiceTurn("cancel",session.Token,(part,v,u,ct)=>spoken.Add(part));
+                Check(Queued(folder).Length==1 && string.Join(" ",spoken).Contains("Cancelled"),
+                    "saying cancel discards pending fleet send without touching outbox");
+
+                // Unrelated utterance clears any pending fleet send and falls through cleanly.
+                spoken.Clear();
+                await chat.VoiceTurn("tell everyone pull main",session.Token,(part,v,u,ct)=>spoken.Add(part));
+                Check(Queued(folder).Length==1 && string.Join(" ",spoken).Contains("Send to everyone"),
+                    "spoken room broadcast asks for confirmation without sending");
+
+                // (d) Ordinary local utterance clears pending confirmation and falls through untouched to local LLM.
                 spoken.Clear();
                 await chat.VoiceTurn("What is the capital of France?",session.Token,(part,v,u,ct)=>spoken.Add(part));
                 Check(mockLlm.Requests==1 && chat.History.Count==2 &&
                     chat.History[0].Text=="What is the capital of France?" && chat.History[1].Text=="Paris." &&
                     string.Join(" ",spoken).Contains("Paris.") && Queued(folder).Length==1,
-                    "ordinary local voice utterance falls through untouched to the LLM");
+                    "ordinary local voice utterance clears pending fleet confirmation and falls through to the LLM");
 
                 // (e) Active voice watcher surfaces incoming chat/dm/command_response, refreshes badge, respects mute.
                 var incomingSpoken=new ConcurrentQueue<string>();
