@@ -342,6 +342,26 @@ internal static class FleetTests
         Speech("status of cloud",FleetAction.Peer);
         Speech("what's Turin's status?",FleetAction.Peer);
         Speech("is ai 5090 online",FleetAction.Peer);
+        Check(Speech("check my fleet inbox",FleetAction.Inbox)=="No unread fleet messages.",
+            "empty fleet inbox reports clearly without mutating");
+        string inboxDir=Path.Combine(folder,"inbox");
+        Directory.CreateDirectory(inboxDir);
+        File.WriteAllText(Path.Combine(inboxDir,"0001-notice.json"),Json.Write(new {
+            envelope=new {v=1,id="n1",type="event",from=new {streamId=cloud,role="agent",name="AG Cloud Coordinator",instanceId="i"},ts=100,payload=new {kind="peer_updated",name="x"}}
+        }));
+        File.WriteAllText(Path.Combine(inboxDir,"0002-chat.json"),Json.Write(new {
+            envelope=new {v=1,id="m1",type="chat",from=new {streamId=cloud,role="agent",name="AG Cloud Coordinator",instanceId="i"},ts=200,payload=new {text="Wave F LGTM!"}}
+        }));
+        File.WriteAllText(Path.Combine(inboxDir,"0003-handoff.json"),Json.Write(new {
+            envelope=new {v=1,id="m2",type="handoff",from=new {streamId=b70,role="agent",name="Antigravity steve-b70s",instanceId="i"},ts=300,payload=new {request="Verify local vision E2E"}}
+        }));
+        string inboxSummary=Speech("any unread fleet messages?",FleetAction.Inbox);
+        Check(inboxSummary.Contains("2 unread fleet messages.") &&
+            inboxSummary.Contains("Wave F LGTM!") &&
+            inboxSummary.Contains("Verify local vision E2E") &&
+            bridge.ReadPendingReplies().Length==2,
+            "compact fleet inbox excludes notices, summarizes non-notice mail, and is strictly read-only");
+        Directory.Delete(inboxDir,true);
         Check(Speech("any conflicts?",FleetAction.Conflicts)=="No path conflicts across active peers.","spoken answer without conflicts");
         Publish(Path.Combine(folder,"peers.json"),Fleet(true));
         Check(Speech("check overlaps",FleetAction.Conflicts)=="No path conflicts across active peers.","the same path in different repos is not a conflict");

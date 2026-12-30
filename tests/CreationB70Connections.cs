@@ -160,10 +160,19 @@ internal static partial class Smoke
 
     sealed class StudioMock : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+        internal string LastBody;
+        internal int Posts;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
         {
             var path=request.RequestUri.PathAndQuery;
-            if (path=="/health") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+            if (request.Method==HttpMethod.Post && path=="/v1/chat/completions") {
+                Posts++;
+                LastBody=await request.Content.ReadAsStringAsync();
+                return new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content=new StringContent("data: {\"choices\":[{\"delta\":{\"content\":\"I see a red banner on your screen.\"}}]}\n\ndata: [DONE]\n\n")
+                };
+            }
+            if (path=="/health") return new HttpResponseMessage(HttpStatusCode.OK) {
                 Content=new StringContent(Json.Write(new {
                     status="ready",studio=true,capabilities=new {vision=true,realtime=true,stt_stream_ws=true},
                     models=new {
@@ -171,8 +180,8 @@ internal static partial class Smoke
                         chat=new {state="ready",kind="llm",vision=false}
                     }
                 }))
-            });
-            if (path=="/v1/models") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+            };
+            if (path=="/v1/models") return new HttpResponseMessage(HttpStatusCode.OK) {
                 Content=new StringContent(Json.Write(new {
                     @object="list",
                     data=new object[] {
@@ -180,7 +189,7 @@ internal static partial class Smoke
                         new {id="chat",kind="llm",vision=false,input_modalities=new[]{"text"}}
                     }
                 }))
-            });
+            };
             throw new Exception("unexpected studio path "+path);
         }
     }
@@ -189,13 +198,69 @@ internal static partial class Smoke
     {
         const string endpoint="http://127.0.0.1:8001";
         var token=CancellationToken.None;
-        using (var host=new ArcaneServer(endpoint,new StudioMock())) {
+        var studioMock=new StudioMock();
+        using (var host=new ArcaneServer(endpoint,studioMock)) {
             await host.Connect(token);
             Check(host.Model==null && host.Models.SequenceEqual(new[]{"vl","chat"}),
                 "multi-model Studio server lists LLM models for picker selection");
             await host.Connect(token,"vl");
             Check(host.Model=="vl" && host.Arch=="studio" && host.Caps.Images && host.Caps.Video && host.Transcriptions,
                 "selected Studio vision model enables local image, video, and transcription capabilities");
+
+            // ScreenVision intent classifier (positive screen/window + negative general prompts).
+            Check(ScreenVision.DetectIntent("What is on my screen?")==ScreenCaptureTarget.Screen,
+                "detects spoken/typed screen vision question");
+            Check(ScreenVision.DetectIntent("Look at my screen and summarize it")==ScreenCaptureTarget.Screen,
+                "detects imperative look-at-screen prompt");
+            Check(ScreenVision.DetectIntent("What is in this active window?")==ScreenCaptureTarget.ActiveWindow,
+                "detects active window vision prompt");
+            Check(ScreenVision.DetectIntent("How do I take a screenshot on Windows?")==ScreenCaptureTarget.None,
+                "how-to screenshot question does not auto-capture");
+            Check(ScreenVision.DetectIntent("Fix the CSS layout on small screens")==ScreenCaptureTarget.None,
+                "CSS screen question does not auto-capture");
+
+            // Auto screen-capture -> local Studio Vision turn in ChatWindow (both chat & voice paths).
+            var pixels=new byte[32*32*3];
+            for (int i=0;i<pixels.Length;i+=3) { pixels[i]=220; pixels[i+1]=40; pixels[i+2]=40; }
+            var sampleFrame=System.Windows.Media.Imaging.BitmapSource.Create(
+                32,32,96,96,System.Windows.Media.PixelFormats.Rgb24,null,pixels,32*3);
+            sampleFrame.Freeze();
+
+            var chat=FreshWindow();
+            try {
+                ScreenCaptureTarget seenTarget=ScreenCaptureTarget.None;
+                chat.SwitchServer(host);
+                chat.ScreenCaptureProvider=t=>{ seenTarget=t; return sampleFrame; };
+                chat.Prompt.Text="What is on my screen?";
+                await chat.Send();
+                Check(seenTarget==ScreenCaptureTarget.Screen && studioMock.Posts==1 &&
+                    studioMock.LastBody!=null && studioMock.LastBody.Contains("data:image/jpeg;base64,") &&
+                    chat.History.Count==2 && chat.History[1].Text.Contains("red banner") &&
+                    chat.History[0].Files.Count==0,
+                    "screen vision prompt attaches live JPEG to local Studio Vision without bloating chat history");
+
+                // VoiceTurn path with active-window capture & zero cloud APIs.
+                seenTarget=ScreenCaptureTarget.None;
+                string spokenOut="";
+                await chat.VoiceTurn("Look at this window",token,(part,v,n,ct)=>spokenOut+=part);
+                Check(seenTarget==ScreenCaptureTarget.ActiveWindow && studioMock.Posts==2 &&
+                    spokenOut.Contains("red banner"),
+                    "VoiceTurn auto-captures active window and speaks local Studio Vision answer");
+            } finally { chat.Window.Close(); }
+
+            // Non-vision model refuses cleanly without fabricating screen contents.
+            using (var textOnly=new ArcaneServer(endpoint,new StudioMock(),compatible:true,images:false)) {
+                await textOnly.Connect(token,"chat");
+                Check(!textOnly.Caps.Images,"non-vision compatible model keeps Caps.Images false");
+                var chat2=FreshWindow();
+                try {
+                    chat2.SwitchServer(textOnly);
+                    chat2.Prompt.Text="What is on my screen?";
+                    await chat2.Send();
+                    Check(chat2.History.Count==0 && ((TextBlock)chat2.Window.FindName("Notice")).Text.Contains("vision model"),
+                        "non-vision model explains clearly instead of guessing screen contents");
+                } finally { chat2.Window.Close(); }
+            }
         }
         using (var compat=new ArcaneServer(endpoint,new StudioMock(),compatible:true)) {
             await compat.Connect(token,"vl");

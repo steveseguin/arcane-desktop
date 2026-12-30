@@ -653,6 +653,26 @@ namespace ArcaneDesktop
                     var features=Caps;
                     guide=await Task.Run(()=>GuideQuestion(prompt,view,features),token);
                     token.ThrowIfCancellationRequested();
+                } else if (!continuation && !test && workspace==null && pending.Count==0 && !Options.Raw && !string.IsNullOrWhiteSpace(prompt)) {
+                    var screenTarget=ScreenVision.DetectIntent(prompt);
+                    if (screenTarget!=ScreenCaptureTarget.None) {
+                        if (!Caps.Images) {
+                            string msg="Connect a vision model (such as local Studio Vision) to look at your screen.";
+                            Notice(msg);
+                            if (spoken) throw new IOException(msg);
+                            return;
+                        }
+                        var features=Caps;
+                        var captureFn=ScreenCaptureProvider ?? ScreenVision.Capture;
+                        var frame=await Task.Run(()=>captureFn(screenTarget),token);
+                        token.ThrowIfCancellationRequested();
+                        if (spoken && PanelOpen("VoiceOverlay")) {
+                            Get<Image>("VoicePhoto").Source=frame;
+                            Label("VoiceIcon").Visibility=Visibility.Collapsed;
+                        }
+                        guide=await Task.Run(()=>ScreenVision.ScreenQuestion(prompt,frame,features,screenTarget==ScreenCaptureTarget.ActiveWindow),token);
+                        token.ThrowIfCancellationRequested();
+                    }
                 }
                 string appData=null;
                 if (!continuation && allowApps && AppsAllowed && pending.Count==0 && enabledApps.Count>0) {

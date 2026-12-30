@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace ArcaneDesktop
 {
-    internal enum FleetAction { Status, Peer, Conflicts, Clarify, Dm, Handoff, Chat }
+    internal enum FleetAction { Status, Peer, Conflicts, Inbox, Clarify, Dm, Handoff, Chat }
 
     // Speech is always ready to read aloud. Only Dm, Handoff and Chat send anything.
     internal sealed class FleetIntent
@@ -38,6 +38,11 @@ namespace ArcaneDesktop
             @"(?:(?:are|is) there|do we have|does anyone have|show(?: me)?|list|check(?: for)?|any|find)(?: any| the)? "+
             @"(?:(?:file|path|work|fleet|edit|ownership) )?(?:conflicts?|overlaps?|overlapping (?:files|work|paths))"+
             @"(?: (?:in|across|on) the fleet| between (?:the )?(?:agents|peers))?"+Now);
+        static readonly Regex InboxQuery=Rule(
+            @"(?:check|read|show(?: me)?|list|summarize)(?: my| the)? (?:(?:unread|new|pending|latest|recent) )?(?:fleet )?(?:inbox|messages|mail|handoffs|replies)"+Now+
+            @"|(?:(?:are|is) there|do i have|any)(?: any)? (?:new |unread |pending |recent )?fleet (?:messages|mail|handoffs|replies|updates)"+Now+
+            @"|what(?:'s|s| is) in (?:my|the) fleet inbox"+Now+
+            @"|what did (?:the )?(?:fleet|other agents|peers) say"+Now);
         static readonly Regex[] Questions={
             Rule(@"what(?:'s|s| is| are) (?<p>.+?) (?:working on|doing|up to|busy with)"+Now),
             Rule(@"(?:(?:what(?:'s|s| is)|get|give me|check|show(?: me)?) )?(?:the )?(?:current )?status (?:of|on|for) (?<p>.+?)"+Now),
@@ -64,6 +69,7 @@ namespace ArcaneDesktop
             string question=Regex.Replace(text.TrimEnd('.','?','!',' '),@"[\s,]+"," ");
             if (Online.IsMatch(question)) return Say(FleetAction.Status,Summary(roster));
             if (Overlaps.IsMatch(question)) return Say(FleetAction.Conflicts,Conflicts(roster));
+            if (InboxQuery.IsMatch(question)) return Say(FleetAction.Inbox,"");
             foreach (var rule in Questions) {
                 var match=rule.Match(question);
                 if (!match.Success) continue;
@@ -90,8 +96,12 @@ namespace ArcaneDesktop
         // Routes and performs one utterance. Null means the local model should answer.
         internal static FleetIntent Handle(string transcript,FleetBridge bridge)
         {
-            var intent=Route(transcript,bridge.GetRoster());
-            if (intent?.Sends!=true) return intent;
+            var roster=bridge.GetRoster();
+            var intent=Route(transcript,roster);
+            if (intent==null) return null;
+            if (intent.Action==FleetAction.Inbox)
+                return Say(FleetAction.Inbox,SummarizeInbox(bridge.ReadPendingReplies(consume:false),roster));
+            if (!intent.Sends) return intent;
             try {
                 if (intent.Action==FleetAction.Dm) bridge.SendDm(intent.PeerId,intent.Text);
                 else if (intent.Action==FleetAction.Handoff) bridge.SendHandoff(intent.PeerId,intent.Text);
@@ -345,6 +355,31 @@ namespace ArcaneDesktop
             string trimmed=path.Trim().TrimEnd('/','\\');
             string leaf=Clean(trimmed.Substring(trimmed.LastIndexOfAny(new[]{'/','\\'})+1),60);
             return leaf.Length>0 ? leaf : "the whole folder";
+        }
+
+        internal static string SummarizeInbox(FleetMessage[] messages,FleetRoster roster)
+        {
+            string selfId=roster?.Self?.Id;
+            var items=(messages ?? Array.Empty<FleetMessage>())
+                .Where(m=>m!=null && !m.Notice && (selfId==null || !string.Equals(m.From,selfId,StringComparison.Ordinal)))
+                .Select(m=>FormatForSpeech(m))
+                .Where(s=>!string.IsNullOrWhiteSpace(s))
+                .ToArray();
+            string prefix=roster!=null && !roster.Live ? NotLive(roster)+" " : "";
+            if (items.Length==0) return prefix+"No unread fleet messages.";
+            var parts=new List<string> { prefix+items.Length+(items.Length==1 ? " unread fleet message." : " unread fleet messages.") };
+            const int maxShown=4;
+            int start=Math.Max(0,items.Length-maxShown);
+            for (int i=start;i<items.Length;i++) {
+                string line=items[i];
+                if (line.Length>180) {
+                    int cut=line.LastIndexOf(' ',179);
+                    line=line.Substring(0,cut>40 ? cut : 179).TrimEnd(',',';',':',' ')+"…";
+                }
+                parts.Add(Sentence(line));
+            }
+            if (start>0) parts.Add("And "+start+(start==1 ? " earlier message." : " earlier messages."));
+            return string.Join(" ",parts);
         }
 
         // Empty when there is nothing worth interrupting someone for.
