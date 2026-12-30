@@ -107,6 +107,7 @@ namespace ArcaneDesktop
             string Focus() => aside==null && filter.Length==0 ? Selected()?.Id : null;
             void Render() {
                 if (token.IsCancellationRequested) return;
+                check.Fleet=CurrentFleetSummary();
                 var project=Selected();
                 status.Text=error.Length>0 ? error : (live==null ? "" : live()+"  ")+HereStatus();
                 // Resolve typed names again. A manual selection or draft follows its ID.
@@ -119,7 +120,7 @@ namespace ArcaneDesktop
                 needs.Foreground=Brush(requests ? "Violet" : "Ink");
                 computers.Foreground=Brush(CheckIn.ListComputers(view) ? "Violet" : "Ink");
                 activity.Foreground=Brush((project==null || aside!=null) && view.Length==0 ? "Violet" : "Ink");
-                needs.Content=check.Problem==null ? "Needs you ("+check.NeedCount+")" : "Needs you";
+                needs.Content=check.Problem==null || check.Fleet!=null ? "Needs you ("+check.NeedsAttentionCount+")" : "Needs you";
                 refresh.IsEnabled=idle && !reading;
                 resume.Visibility=aside==null ? Visibility.Collapsed : Visibility.Visible;
                 resume.IsEnabled=idle;
@@ -154,15 +155,15 @@ namespace ArcaneDesktop
             }
             // An external /btw or a spoken progress question must not replace
             // a task draft or silently change its intended project.
-            bool PreserveDraft(string text) {
-                if (aside==null && (Selected()==null || !Draft())) return false;
+            bool PreserveDraft(string text,bool allowUnselected=false) {
+                if (aside==null && ((!allowUnselected && Selected()==null) || !Draft())) return false;
                 aside=text;
                 Render();
                 return true;
             }
             resume.Click+=(_,e)=>{ aside=null; Render(); box.Focus(); };
             changeCheck=text=>{
-                if (PreserveDraft(text)) return;
+                if (PreserveDraft(text,allowUnselected:true)) return;
                 box.Text=text; Select(text); box.Focus(); box.SelectAll();
             };
             picker.Items.Add("All projects and paired work");
@@ -224,6 +225,8 @@ namespace ArcaneDesktop
                     check.Remote=next.Remote;
                     check.Checked=next.Checked;
                     check.Problem=next.Problem;
+                    check.Fleet=CurrentFleetSummary();
+                    if (PanelOpen("VoiceOverlay") && check.Problem==null) NotifyProactiveAttention(check);
                     Render();
                 } catch (OperationCanceledException) { }
                 finally { mailing=false; }

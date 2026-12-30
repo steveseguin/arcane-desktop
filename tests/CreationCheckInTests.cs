@@ -118,6 +118,74 @@ internal static partial class Smoke
             "unavailable mailbox never reports previous computer activity as fresh");
     }
 
+    static void ProactiveAttentionTests()
+    {
+        Check(CheckIn.FormatProactiveNotice(0,0)=="" &&
+            CheckIn.FormatProactiveNotice(1,0)=="1 item needs your attention." &&
+            CheckIn.FormatProactiveNotice(2,0)=="2 items need your attention." &&
+            CheckIn.FormatProactiveNotice(0,1)=="1 conflict needs your attention." &&
+            CheckIn.FormatProactiveNotice(2,1,"Orchard merge")=="2 items and 1 conflict need your attention: Orchard merge.",
+            "proactive notice formatter produces concise singular/plural summaries");
+        Check(CheckIn.ListFleet("Fleet status") && CheckIn.Aside("/btw fleet") &&
+            CheckIn.Aside("How is the fleet doing?") && !CheckIn.Aside("Build a fleet of ships"),
+            "fleet status queries match read-only phrases without swallowing ordinary prompts");
+        var snapshot=new CheckIn {
+            Projects=new[] { new CheckIn.Project { Id="orchard",Name="Orchard" } },
+            Checked=DateTime.Now,
+            Remote=Json.Read(Json.Write(new {
+                connected=true,
+                pairs=new[] { new {id="a",peer="studio",label="Studio",online=true} },
+                jobs=new object[] {
+                    new {pair="a",peer="studio",localProject="orchard",incoming=true,status="review"},
+                    new {pair="a",peer="studio",localProject="orchard",incoming=true,status="finished",ended=true}
+                }
+            })),
+            Fleet=new CheckIn.FleetSummary {
+                Room="Fleet",
+                OnlinePeers=3,
+                NeedsAttention=1,
+                Conflicts=1,
+                Alerts=new[] { "Studio B70 merge conflict on Orchard" },
+                Updated=DateTime.Now
+            }
+        };
+        Check(snapshot.NeedCount==1 && snapshot.ConflictCount==1 && snapshot.NeedsAttentionCount==3 &&
+            snapshot.OnlinePeerCount==3,"attention counts combine open incoming jobs, fleet needs and conflicts");
+        string fleetAnswer=snapshot.Answer("Fleet status",null,true);
+        Check(fleetAnswer.Contains("Fleet") && fleetAnswer.Contains("3 peers online") &&
+            fleetAnswer.Contains("1 conflict") && fleetAnswer.Contains("Studio B70 merge conflict"),
+            "fleet status query reports peers, conflicts, alerts and paired computers");
+        string needsAnswer=snapshot.Answer("What needs my attention?",null,true);
+        Check(needsAnswer.Contains("1 needs you") && needsAnswer.Contains("From Studio") &&
+            !needsAnswer.Contains("No open incoming requests"),
+            "attention query combines fleet alerts with incoming paired requests");
+        var namedFleet=new CheckIn {
+            Projects=new[] { new CheckIn.Project { Id="f1",Name="Fleet",Replies=2,Sources=1,Saved=DateTime.UtcNow } },
+            Fleet=snapshot.Fleet
+        };
+        Check(namedFleet.Answer("/btw Fleet",null,true).Contains("2 saved replies"),
+            "an exact local project named Fleet takes precedence over the generic fleet view");
+        var tracker=new AttentionTracker();
+        string first=tracker.FormatProactiveNotice(snapshot);
+        Check(!string.IsNullOrEmpty(first) && first.Contains("2 items and 1 conflict") &&
+            first.Contains("Studio B70 merge conflict") && tracker.NeedsAttentionCount==3,
+            "proactive tracker emits a concise notice on the first alert");
+        snapshot.Checked=DateTime.Now.AddSeconds(5);
+        snapshot.Fleet.OnlinePeers=4;
+        Check(tracker.FormatProactiveNotice(snapshot)==null,
+            "repeated polls with only timestamp or peer count changes are deduplicated");
+        snapshot.Fleet.Conflicts=2;
+        string updated=tracker.FormatProactiveNotice(snapshot);
+        Check(!string.IsNullOrEmpty(updated) && updated.Contains("2 conflicts") && tracker.NeedsAttentionCount==4,
+            "an increased conflict count emits a fresh proactive notice");
+        var clear=new CheckIn();
+        Check(tracker.FormatProactiveNotice(clear)==null && tracker.NeedsAttentionCount==0,
+            "clearing all alerts resets tracker counts without emitting a notice");
+        string rearmed=tracker.FormatProactiveNotice(snapshot);
+        Check(!string.IsNullOrEmpty(rearmed) && rearmed.Contains("2 conflicts"),
+            "a new alert after clearing emits again cleanly");
+    }
+
     static async Task SwitchBackByVoice()
     {
         string root=Directory.CreateDirectory(Path.GetFullPath("build/return-"+Guid.NewGuid().ToString("N"))).FullName;
@@ -164,6 +232,7 @@ internal static partial class Smoke
     static async Task CheckInPickerTests()
     {
         ComputerCheckIns();
+        ProactiveAttentionTests();
         await SwitchBackByVoice();
         var root=Directory.CreateDirectory(Path.GetFullPath("build/check-"+Guid.NewGuid().ToString("N"))).FullName;
         var prefs=new Preferences(Path.Combine(root,"prefs.txt"),@"Software\ArcaneNoInstallTest");
@@ -314,6 +383,27 @@ internal static partial class Smoke
                     answer.Text.Contains("From editor") && box.Text=="/btw Customer needs" &&
                     !job.IsCancellationRequested && chat.History.Count==0,
                     "All activity restores completed and outgoing work without consuming the query or chat");
+                box.Text="/btw Customer needs.";
+                chat.SetTargetLabel("Fleet");
+                chat.SetFleetBadge(2,1,1);
+                string quickFleet=await chat.QuickStatus("/btw fleet",slow,CancellationToken.None);
+                string quickNeeds=await chat.QuickStatus("What needs my attention?",slow,CancellationToken.None);
+                Check(quickFleet.Contains("Fleet") && quickFleet.Contains("2 peers online") && quickFleet.Contains("1 conflict") &&
+                    quickNeeds.Contains("From editor") && quickNeeds.Contains("1 needs you") &&
+                    !job.IsCancellationRequested && chat.Prompt.Text=="Keep this draft" && chat.History.Count==0,
+                    "in-flight read-only /btw queries inspect local, paired and fleet status without disrupting an active turn");
+                picker.SelectedIndex=0;
+                box.Text="Draft task before selecting a project";
+                chat.OpenCheckIn("/btw fleet");
+                var busyResume=Find<Button>("CheckReturn");
+                Check(box.Text=="Draft task before selecting a project" && busyResume.Visibility==Visibility.Visible &&
+                    answer.Text.Contains("2 peers online") && !job.IsCancellationRequested,
+                    "an external in-flight /btw preserves an unselected pending task draft");
+                Click("CheckReturn");
+                Check(box.Text=="Draft task before selecting a project" && busyResume.Visibility==Visibility.Collapsed &&
+                    !job.IsCancellationRequested,"returning from an in-flight /btw restores the pending task draft intact");
+                chat.SetFleetBadge(0,0,0);
+                chat.SetTargetLabel("");
                 box.Text="/btw Customer needs.";
                 chat.SetCheckBusy(null);
                 await Until(()=>open.IsEnabled,"the selected project becomes available once generation is idle");

@@ -20,9 +20,20 @@ namespace ArcaneDesktop
             public override string ToString() => Name+PickerHint;
         }
 
+        internal sealed class FleetSummary
+        {
+            internal string Room;
+            internal int OnlinePeers;
+            internal int NeedsAttention;
+            internal int Conflicts;
+            internal string[] Alerts=Array.Empty<string>();
+            internal DateTime Updated;
+        }
+
         internal Project[] Projects=Array.Empty<Project>();
         internal bool Missing;
         internal object Remote;
+        internal FleetSummary Fleet;
         internal string Problem;
         internal DateTime Checked;
         const RegexOptions Match=RegexOptions.IgnoreCase|RegexOptions.CultureInvariant;
@@ -48,6 +59,8 @@ namespace ArcaneDesktop
         // only in a complete, read-only request for the computer list.
         internal static bool ListComputers(string text) => Regex.IsMatch(Query(text),
             @"^(?:list|show)(?: me)?(?: my| all| all my)? (?:(?:paired|peered) )?computers(?:,? please)?$",Match);
+        internal static bool ListFleet(string text) => Regex.IsMatch(Query(text),
+            @"^(?:(?:show|list)(?: me)?(?: the)? fleet|fleet(?: status| summary| overview)?|what(?:'?s| is)(?: the)? fleet status|how(?:'?s| is) the fleet(?: doing)?)(?:,? please)?$",Match);
         const string Requests=@"(?:what needs (?:me|my attention)|needs (?:me|you|my attention))";
         const string Running=@"what(?:'?s| is) running";
         const string Blocked=@"what(?:'?s| is) blocked";
@@ -62,13 +75,15 @@ namespace ArcaneDesktop
         {
             if (Command(text) || Regex.IsMatch(Clean(text),@"^slash b[. ]*t[. ]*w\.?(?:[, :]+|$)",Match)) return true;
             string query=Query(text);
-            return Needs(text) || Previous(text) || ListProjects(text) || ListComputers(text) || ComputerQuery(text).Success || Blockers(text).Success ||
+            return Needs(text) || Previous(text) || ListProjects(text) || ListComputers(text) || ListFleet(text) ||
+                ComputerQuery(text).Success || Blockers(text).Success ||
                 Regex.IsMatch(query,General,Match) || Regex.IsMatch(query,Named,Match);
         }
         internal static string Topic(string query)
         {
             string s=Query(query);
             if (ListComputers(query) || ComputerQuery(query).Success) return "";
+            if (ListFleet(query)) return "";
             var blocked=Blockers(query);
             if (blocked.Success) return blocked.Groups[1].Value;
             var found=Regex.Match(s,Named,Match);
@@ -121,7 +136,64 @@ namespace ArcaneDesktop
         }
         object[] Rows(string key) => Json.Get(Remote,key) as object[] ?? Array.Empty<object>();
         static bool Incoming(object job) => Json.Flag(job,"incoming") && !Json.Flag(job,"ended");
+        static bool ConflictJob(object job) => !Json.Flag(job,"ended") &&
+            string.Equals(Json.Str(job,"status"),"conflict",StringComparison.OrdinalIgnoreCase);
         internal int NeedCount => Rows("jobs").Count(Incoming);
+        internal int ConflictCount => Math.Max(0,Fleet?.Conflicts ?? 0)+Rows("jobs").Count(ConflictJob);
+        internal int NeedsAttentionCount => NeedCount+Math.Max(0,Fleet?.NeedsAttention ?? 0)+ConflictCount;
+        internal int OnlinePeerCount => Math.Max(Computers().Count(Online),Math.Max(0,Fleet?.OnlinePeers ?? 0));
+
+        internal static string FormatProactiveNotice(int needsAttention,int conflicts,string detail=null)
+        {
+            int needs=Math.Max(0,needsAttention);
+            int conflictCount=Math.Max(0,conflicts);
+            string note=string.IsNullOrWhiteSpace(detail) ? null : detail.Trim();
+            if (needs==0 && conflictCount==0 && note==null) return "";
+            string head;
+            if (needs>0 && conflictCount>0)
+                head=(needs==1 ? "1 item" : needs+" items")+" and "+(conflictCount==1 ? "1 conflict" : conflictCount+" conflicts")+" need your attention";
+            else if (conflictCount>0)
+                head=conflictCount==1 ? "1 conflict needs your attention" : conflictCount+" conflicts need your attention";
+            else if (needs>0)
+                head=needs==1 ? "1 item needs your attention" : needs+" items need your attention";
+            else
+                head=note;
+            string combined=head==note || note==null ? head : head+": "+note;
+            char tail=combined[combined.Length-1];
+            return tail=='.' || tail=='!' || tail=='?' ? combined : combined+".";
+        }
+
+        internal string FormatProactiveNotice()
+        {
+            int needs=NeedCount+Math.Max(0,Fleet?.NeedsAttention ?? 0);
+            int conflicts=ConflictCount;
+            if (needs==0 && conflicts==0) return "";
+            string detail=(Fleet?.Alerts ?? Array.Empty<string>()).FirstOrDefault(a=>!string.IsNullOrWhiteSpace(a));
+            if (detail==null) detail=Jobs(needs:true).FirstOrDefault();
+            return FormatProactiveNotice(needs,conflicts,detail);
+        }
+
+        internal string AttentionSignature()
+        {
+            if (NeedsAttentionCount<=0) return "";
+            var parts=new List<string> {
+                "n="+(NeedCount+Math.Max(0,Fleet?.NeedsAttention ?? 0)),
+                "c="+ConflictCount
+            };
+            var jobKeys=Rows("jobs")
+                .Where(j=>Incoming(j) || ConflictJob(j))
+                .Select(j=>(Json.Str(j,"pair") ?? "")+":"+(Json.Str(j,"peer") ?? "")+":"+(Json.Str(j,"localProject") ?? "")+":"+(Json.Str(j,"status") ?? ""))
+                .OrderBy(k=>k,StringComparer.Ordinal);
+            parts.AddRange(jobKeys);
+            if (Fleet?.Alerts!=null) {
+                var alertKeys=Fleet.Alerts
+                    .Select(Clean)
+                    .Where(a=>a.Length>0)
+                    .OrderBy(a=>a,StringComparer.OrdinalIgnoreCase);
+                foreach (var alert in alertKeys) parts.Add("a="+alert.ToLowerInvariant());
+            }
+            return string.Join("|",parts);
+        }
 
         static string ComputerName(object pair) => string.IsNullOrWhiteSpace(Json.Str(pair,"label")) ?
             Json.Str(pair,"peer") : Json.Str(pair,"label");
@@ -129,6 +201,38 @@ namespace ArcaneDesktop
         string MailTime => Checked==default(DateTime) ? "" : "Local mailbox checked "+Checked.ToString("T")+".";
         IEnumerable<object> Computers() => Rows("pairs").Where(p=>!string.IsNullOrEmpty(Json.Str(p,"id")) &&
             (Json.Str(p,"phase")==null || Json.Str(p,"phase")=="paired"));
+        bool HasFleetData => Fleet!=null && (Fleet.OnlinePeers>0 || Fleet.NeedsAttention>0 || Fleet.Conflicts>0 ||
+            (Fleet.Alerts!=null && Fleet.Alerts.Any(a=>!string.IsNullOrWhiteSpace(a))));
+
+        string FleetLine()
+        {
+            if (!HasFleetData) return null;
+            string name=string.IsNullOrWhiteSpace(Fleet.Room) ? "Fleet" : Fleet.Room.Trim();
+            var parts=new List<string> {
+                name,
+                Fleet.OnlinePeers==1 ? "1 peer online" : Fleet.OnlinePeers+" peers online"
+            };
+            if (Fleet.NeedsAttention>0) parts.Add(Fleet.NeedsAttention+" needs you");
+            if (Fleet.Conflicts>0) parts.Add(Fleet.Conflicts+(Fleet.Conflicts==1 ? " conflict" : " conflicts"));
+            return string.Join(" · ",parts)+".";
+        }
+
+        string FleetStatusText(bool brief)
+        {
+            var lines=new List<string>();
+            string summary=FleetLine();
+            if (summary!=null) lines.Add(summary);
+            if (Fleet?.Alerts!=null) {
+                var alerts=Fleet.Alerts.Where(a=>!string.IsNullOrWhiteSpace(a)).Select(a=>a.Trim()).ToArray();
+                int limit=brief ? 3 : 10;
+                lines.AddRange(alerts.Take(limit));
+                if (alerts.Length>limit) lines.Add((alerts.Length-limit)+" more fleet alerts.");
+            }
+            if (Problem==null && Computers().Any()) lines.Add(ComputerList(brief));
+            else if (lines.Count==0) lines.Add(Problem ?? "No fleet room or paired computers connected.");
+            return string.Join(brief ? "  " : "\n",lines);
+        }
+
         string ComputerList(bool brief)
         {
             if (Problem!=null) return Problem;
@@ -177,7 +281,14 @@ namespace ArcaneDesktop
         internal string Answer(string query,string current,bool brief=false,string focus=null,string activeProject=null)
         {
             if (ListComputers(query)) return ComputerList(brief);
-            var p=focus==null ? Find(query) : Projects.FirstOrDefault(x=>x.Id==focus);
+            Project p=null;
+            if (focus==null && ListFleet(query)) {
+                var fleetProjects=string.Equals(Query(query),"fleet",StringComparison.OrdinalIgnoreCase)
+                    ? Names("fleet").Take(2).ToArray() : Array.Empty<Project>();
+                if (fleetProjects.Length==1) p=fleetProjects[0];
+                else return FleetStatusText(brief);
+            }
+            if (p==null) p=focus==null ? Find(query) : Projects.FirstOrDefault(x=>x.Id==focus);
             string topic=Topic(query),machine=ComputerQuery(query).Groups[1].Value;
             // An exact local name takes precedence over splitting "Orchard on Studio".
             if (focus==null && machine=="" && topic!="" && !Switch(query) && Aside(query) && !Matches(query).Any()) {
@@ -218,11 +329,24 @@ namespace ArcaneDesktop
                     (brief ? "." : " · saved "+p.Saved.ToLocalTime().ToString("g")));
                 if (!brief && !string.IsNullOrEmpty(p.Last)) lines.Add("Last saved reply · "+p.Last);
             } else if (!needs && !string.IsNullOrEmpty(current)) lines.Add(current);
-            if (Problem!=null) lines.Add(Problem);
-            else if (jobs.Length==0) {
+            bool fleetAttention=computer==null && p==null && HasFleetData &&
+                (Fleet.NeedsAttention>0 || Fleet.Conflicts>0 || (Fleet.Alerts!=null && Fleet.Alerts.Any(a=>!string.IsNullOrWhiteSpace(a))));
+            if (needs && fleetAttention) {
+                string fleetLine=FleetLine();
+                if (fleetLine!=null) lines.Add(fleetLine);
+                if (Fleet.Alerts!=null)
+                    lines.AddRange(Fleet.Alerts.Where(a=>!string.IsNullOrWhiteSpace(a)).Select(a=>a.Trim()).Take(brief ? 2 : 10));
+            } else if (!needs && !blocked && !active && computer==null && p==null) {
+                string fleetLine=FleetLine();
+                if (fleetLine!=null) lines.Add(fleetLine);
+            }
+            if (Problem!=null) {
+                if (!(needs && fleetAttention)) lines.Add(Problem);
+            } else if (jobs.Length==0) {
                 if (computer==null && Remote!=null && !Json.Flag(Remote,"connected")) lines.Add("Offline. Last known mailbox status.");
-                lines.Add(needs ? "No open incoming requests." : active ? "No open paired tasks." :
-                    blocked ? "No waiting, failed or offline tasks in this mailbox view." : "No paired tasks here.");
+                if (!(needs && fleetAttention))
+                    lines.Add(needs ? "No open incoming requests." : active ? "No open paired tasks." :
+                        blocked ? "No waiting, failed or offline tasks in this mailbox view." : "No paired tasks here.");
             }
             else {
                 int limit=brief ? 3 : 30;
@@ -234,6 +358,62 @@ namespace ArcaneDesktop
             if (brief && MailTime.Length>0) lines.Add(MailTime);
             if (Missing) lines.Add("Some local projects couldn’t be read.");
             return string.Join(brief ? "  " : "\n",lines);
+        }
+    }
+
+    internal sealed class AttentionTracker
+    {
+        string lastSignature;
+        internal int NeedsAttentionCount { get; private set; }
+        internal int ConflictCount { get; private set; }
+        internal int OnlinePeerCount { get; private set; }
+        internal string LastNotice { get; private set; }
+
+        internal string FormatProactiveNotice(CheckIn snapshot)
+        {
+            if (snapshot==null) { Reset(); return null; }
+            OnlinePeerCount=snapshot.OnlinePeerCount;
+            ConflictCount=snapshot.ConflictCount;
+            NeedsAttentionCount=snapshot.NeedsAttentionCount;
+            if (NeedsAttentionCount<=0) {
+                lastSignature=null;
+                LastNotice=null;
+                return null;
+            }
+            string sig=snapshot.AttentionSignature();
+            if (string.Equals(sig,lastSignature,StringComparison.Ordinal)) return null;
+            lastSignature=sig;
+            LastNotice=snapshot.FormatProactiveNotice();
+            return LastNotice;
+        }
+
+        internal string FormatProactiveNotice(int onlinePeers,int needsAttention,int conflicts,string detail=null)
+        {
+            OnlinePeerCount=Math.Max(0,onlinePeers);
+            int needs=Math.Max(0,needsAttention);
+            ConflictCount=Math.Max(0,conflicts);
+            NeedsAttentionCount=needs+ConflictCount;
+            if (NeedsAttentionCount<=0) {
+                lastSignature=null;
+                LastNotice=null;
+                return null;
+            }
+            string cleanDetail=CheckIn.Clean(detail);
+            string sig=needs+"|"+ConflictCount+"|"+cleanDetail.ToLowerInvariant();
+            if (string.Equals(sig,lastSignature,StringComparison.Ordinal)) return null;
+            lastSignature=sig;
+            LastNotice=CheckIn.FormatProactiveNotice(needs,ConflictCount,
+                string.IsNullOrEmpty(cleanDetail) ? null : detail.Trim());
+            return LastNotice;
+        }
+
+        internal void Reset()
+        {
+            lastSignature=null;
+            LastNotice=null;
+            NeedsAttentionCount=0;
+            ConflictCount=0;
+            OnlinePeerCount=0;
         }
     }
 
@@ -309,9 +489,9 @@ namespace ArcaneDesktop
             }
         }
 
-        async Task<string> QuickStatus(string query,IPairedInbox inbox,CancellationToken token,Func<string> live=null)
+        internal async Task<string> QuickStatus(string query,IPairedInbox inbox,CancellationToken token,Func<string> live=null)
         {
-            var check=new CheckIn();
+            var check=new CheckIn { Fleet=CurrentFleetSummary() };
             var projects=Task.Run(()=>CheckIn.Read(projectStore,token),token);
             var mail=CheckIn.ListProjects(query) ? Task.CompletedTask :
                 Task.Run(()=>ReadPairedStatus(check,inbox,token),token);

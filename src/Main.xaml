@@ -452,28 +452,52 @@
     <Grid x:Name="VoiceOverlay" Visibility="Collapsed" Background="#550E1026">
       <Border x:Name="VoiceCard" MaxWidth="504" Margin="10" VerticalAlignment="Center" Padding="18" Background="White" CornerRadius="18">
         <DockPanel>
-          <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="0,0,0,10" Margin="0,0,0,12">
-            <DockPanel>
-              <Image DockPanel.Dock="Left" Source="{StaticResource Mark}" Width="24" Height="24" Margin="0,0,10,0"/>
-              <Button DockPanel.Dock="Right" x:Name="FloatVoice" Content="Float" Foreground="{StaticResource Violet}" Background="{StaticResource Pale}" Padding="10,5" Margin="8,0,0,0"/>
-              <Button DockPanel.Dock="Right" x:Name="VoiceProgress" Content="Check in" Padding="8,5" Margin="8,0,0,0" ToolTip="Check project activity without interrupting (Ctrl+Shift+B)"/>
-              <StackPanel VerticalAlignment="Center">
-                <TextBlock x:Name="VoiceDestination" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                <TextBlock x:Name="VoiceSource" FontSize="12" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
-              </StackPanel>
-            </DockPanel>
+          <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="0,0,0,10" Margin="0,0,0,10">
+            <StackPanel>
+              <DockPanel>
+                <Image DockPanel.Dock="Left" Source="{StaticResource Mark}" Width="24" Height="24" Margin="0,0,10,0"/>
+                <Button DockPanel.Dock="Right" x:Name="FloatVoice" Content="Float" Foreground="{StaticResource Violet}" Background="{StaticResource Pale}" Padding="10,5" Margin="8,0,0,0" AutomationProperties.Name="Float voice companion strip"/>
+                <Button DockPanel.Dock="Right" x:Name="VoiceProgress" Content="Check in" Padding="8,5" Margin="8,0,0,0" ToolTip="Check project activity without interrupting (Ctrl+Shift+B)" AutomationProperties.Name="Check in"/>
+                <StackPanel VerticalAlignment="Center">
+                  <TextBlock x:Name="VoiceDestination" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock x:Name="VoiceSource" FontSize="12" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+              </DockPanel>
+              <WrapPanel x:Name="VoicePillBar" Margin="0,7,0,0">
+                <Border x:Name="VoiceStateBadge" CornerRadius="10" Padding="8,2" Margin="0,0,6,2" Background="#F1F1F8" BorderBrush="{StaticResource Line}" BorderThickness="1">
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse x:Name="VoiceStateDot" Width="7" Height="7" Fill="#898CA0" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="VoiceStateLabel" Text="Ready" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Ink}" AutomationProperties.LiveSetting="Polite"/>
+                  </StackPanel>
+                </Border>
+                <Border x:Name="VoiceTargetPill" CornerRadius="10" Padding="8,2" Margin="0,0,6,2" Background="{StaticResource Pale}" BorderBrush="#DDD8F7" BorderThickness="1">
+                  <TextBlock x:Name="VoiceTargetLabel" Text="This PC" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Violet}" MaxWidth="200" TextTrimming="CharacterEllipsis" AutomationProperties.Name="Active voice target"/>
+                </Border>
+                <Button x:Name="VoiceFleetBadge" Visibility="Collapsed" Padding="8,2" Margin="0,0,0,2" FontSize="12" FontWeight="SemiBold" Foreground="#8A4B14" Background="#FFF4E5" BorderBrush="#E8C08E" BorderThickness="1" AutomationProperties.Name="Fleet and attention status">
+                  <TextBlock x:Name="VoiceFleetLabel" Text="" FontSize="12" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite"/>
+                </Button>
+              </WrapPanel>
+            </StackPanel>
           </Border>
           <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+            <Border x:Name="VoiceAttentionBanner" Visibility="Collapsed" Padding="9,5" Margin="0,0,0,8" Background="#FFF4E5" BorderBrush="#E8C08E" BorderThickness="1" CornerRadius="8">
+              <DockPanel>
+                <Button x:Name="DismissVoiceAttention" DockPanel.Dock="Right" Content="×" Padding="6,0" FontSize="14" Foreground="#8A4B14" ToolTip="Dismiss notice" AutomationProperties.Name="Dismiss attention notice"/>
+                <Button x:Name="OpenVoiceAttention" Padding="2,1" HorizontalContentAlignment="Left" Foreground="#8A4B14" ToolTip="Open Check in to inspect items needing attention" AutomationProperties.Name="Inspect attention notice">
+                  <TextBlock x:Name="VoiceAttentionText" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                </Button>
+              </DockPanel>
+            </Border>
             <Border x:Name="VoiceMuted" Visibility="Collapsed" Padding="8,5" Margin="0,0,0,9" Background="{StaticResource Pale}" CornerRadius="8">
               <TextBlock Text="Microphone muted · Resume to listen again" TextAlignment="Center" FontSize="13" Foreground="#463894" AutomationProperties.LiveSetting="Polite"/>
             </Border>
             <WrapPanel HorizontalAlignment="Center">
-              <Button x:Name="MuteVoiceMic" Content="Mute mic" Visibility="Collapsed" Margin="2" Padding="9,7" BorderBrush="{StaticResource Line}" ToolTip="Mute the microphone and discard unfinished speech. Your current answer continues."/>
-              <Button x:Name="QuietVoice" Content="Silence" Visibility="Collapsed" Margin="2" Padding="9,7" BorderBrush="{StaticResource Line}" ToolTip="Silence this reply and let the text finish in chat"/>
-              <Button x:Name="SkipVoice" Visibility="Collapsed" Margin="2" Padding="9,7" BorderBrush="{StaticResource Line}" Content="Skip reply" ToolTip="Stop this answer and listen for the next question"/>
-              <Button x:Name="EndVoice" Content="Cancel" Margin="2" Padding="9,7" Foreground="#9F2341" Background="#FFF4F6" ToolTip="End the current voice session (Esc)"/>
-              <Button x:Name="Dictate" Content="Dictate" Margin="2" ToolTip="Add your words to the draft without sending"/>
-              <Button x:Name="StartVoice" Style="{StaticResource Primary}" Content="Start listening" Margin="2"/>
+              <Button x:Name="MuteVoiceMic" Content="Mute mic" Visibility="Collapsed" Margin="2" Padding="9,7" BorderBrush="{StaticResource Line}" ToolTip="Mute the microphone and discard unfinished speech. Your current answer continues." AutomationProperties.Name="Mute microphone"/>
+              <Button x:Name="QuietVoice" Content="Stop speaking" Visibility="Collapsed" Margin="2" Padding="9,7" BorderBrush="{StaticResource Line}" ToolTip="Silence this reply and let the text finish in chat" AutomationProperties.Name="Stop speaking"/>
+              <Button x:Name="SkipVoice" Visibility="Collapsed" Margin="2" Padding="9,7" BorderBrush="{StaticResource Line}" Content="Skip reply" ToolTip="Stop this answer and listen for the next question" AutomationProperties.Name="Skip reply"/>
+              <Button x:Name="EndVoice" Content="Cancel" Margin="2" Padding="9,7" Foreground="#9F2341" Background="#FFF4F6" ToolTip="End the current voice session (Esc)" AutomationProperties.Name="End voice session"/>
+              <Button x:Name="Dictate" Content="Dictate" Margin="2" ToolTip="Add your words to the draft without sending" AutomationProperties.Name="Dictate to draft"/>
+              <Button x:Name="StartVoice" Style="{StaticResource Primary}" Content="Start listening" Margin="2" AutomationProperties.Name="Start listening"/>
             </WrapPanel>
           </StackPanel>
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
@@ -489,7 +513,7 @@
           <CheckBox x:Name="OfferTip" Content="Send one extra view for a tip if the scene changes" FontSize="13" HorizontalAlignment="Center" Margin="0,0,0,6" Visibility="Collapsed" ToolTip="Once per session, after a change settles and you are quiet. Stop sharing to cancel."/>
           <ProgressBar x:Name="VoiceLevel" Visibility="Collapsed" Foreground="{StaticResource Violet}" Background="#EFEEFA" BorderThickness="0" Width="136" Height="5" Maximum="1" AutomationProperties.Name="Microphone level"/>
           <ScrollViewer x:Name="VoiceScroll" MaxHeight="134" VerticalScrollBarVisibility="Auto">
-            <TextBlock x:Name="VoiceWords" TextWrapping="Wrap" TextAlignment="Center" FontSize="16"/>
+            <TextBlock x:Name="VoiceWords" TextWrapping="Wrap" TextAlignment="Center" FontSize="16" AutomationProperties.Name="Live voice transcript" AutomationProperties.LiveSetting="Polite"/>
           </ScrollViewer>
           </StackPanel></ScrollViewer>
         </DockPanel>
