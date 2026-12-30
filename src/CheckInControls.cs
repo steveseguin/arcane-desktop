@@ -12,8 +12,10 @@ namespace ArcaneDesktop
 {
     internal sealed partial class ChatWindow
     {
+        static readonly object LocalCheckContext=new object();
         Window checkWindow;
         Action<string> changeCheck;
+        object checkContext;
         internal async Task<(bool opened,string summary)> SwitchProjectByVoice(string words,CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
@@ -36,16 +38,27 @@ namespace ArcaneDesktop
                 (false,"Couldn’t switch. Check your draft and project name.");
         }
 
-        internal void OpenCheckIn(string query="",Window owner=null,IPairedInbox inbox=null,Func<string> live=null,
-            Action quiet=null,Func<VoiceInput> pairedMic=null)
+        internal void CloseCheckInForContext(object context)
         {
+            if (context!=null && checkWindow!=null && ReferenceEquals(checkContext,context))
+                checkWindow.Close();
+        }
+
+        internal void OpenCheckIn(string query="",Window owner=null,IPairedInbox inbox=null,Func<string> live=null,
+            Action quiet=null,Func<VoiceInput> pairedMic=null,object context=null)
+        {
+            object ctx=context ?? (owner==null ? LocalCheckContext : (object)owner);
             if (checkWindow!=null) {
-                checkWindow.Activate();
-                if (query.Length>0) changeCheck(query);
-                return;
+                if (ReferenceEquals(checkContext,ctx)) {
+                    checkWindow.Activate();
+                    if (query.Length>0) changeCheck(query);
+                    return;
+                }
+                checkWindow.Close();
             }
             var dialog=ProjectDialog("Check in",out var page,out var footer);
             checkWindow=dialog;
+            checkContext=ctx;
             if (owner!=null) dialog.Owner=owner;
             var life=new CancellationTokenSource();
             var token=life.Token;
@@ -359,8 +372,11 @@ namespace ArcaneDesktop
                 timer.Stop();
                 life.Cancel();
                 life.Dispose();
-                checkWindow=null;
-                changeCheck=null;
+                if (checkWindow==dialog) {
+                    checkWindow=null;
+                    changeCheck=null;
+                    checkContext=null;
+                }
             };
             dialog.StateChanged+=(_,e)=>{ if (dialog.WindowState==WindowState.Minimized) sound?.Cancel(); };
             dialog.Loaded+=async (_,e)=>{

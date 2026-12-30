@@ -136,7 +136,7 @@ namespace ArcaneDesktop
                 received==0 ? "Waiting for "+name+"." : name+" has returned "+received+" characters so far.";
             void CheckProgress(string text) {
                 if (!Here() || closed) return;
-                OpenCheckIn(text,ui.Dialog,inbox,Progress,Quiet,()=>voiceGate);
+                OpenCheckIn(text,ui.Dialog,inbox,Progress,Quiet,()=>voiceGate,context:chat);
             }
             check.Click+=(_,e)=>CheckProgress("");
             mute.Click+=(_,e)=>{ Quiet(); RefreshChat(); };
@@ -213,6 +213,7 @@ namespace ArcaneDesktop
             };
             chat.Close=()=>{
                 closed=true;
+                CloseCheckInForContext(chat);
                 ui.Dialog.StateChanged-=Minimized;
                 ui.Dialog.PreviewKeyDown-=Shortcut;
                 StopAll();

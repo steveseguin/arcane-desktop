@@ -448,6 +448,59 @@ internal static partial class Smoke
             Check(CheckIn.Quiet("Wait!") && CheckIn.Quiet("Hang on, please.") && CheckIn.Quiet("Pause.") &&
                 !CheckIn.Quiet("Wait for the test") && !CheckIn.Quiet("Pause the build"),
                 "short interruption commands do not consume instructions for a task");
+
+            // #7: Check in panel must only reuse an open dialog for the same chat context.
+            dialog.Close();
+            var workerA=new object();
+            var workerB=new object();
+            chat.OpenCheckIn("/btw Home",owner:chat.Window,inbox:inbox,live:()=>"Worker Alpha running",context:workerA);
+            var dialogA=chat.TestCheckWindow;
+            dialog=dialogA;
+            dialogA.Opacity=0;
+            await Until(()=>Find<TextBlock>("CheckStatus").Text.Contains("Worker Alpha running"),
+                "paired Check in binds to worker A's live progress");
+            Check(Find<Button>("CheckSwitch").Visibility==Visibility.Collapsed,
+                "paired worker A Check in hides local project switching");
+            chat.OpenCheckIn("/btw Customer needs",owner:chat.Window,inbox:inbox,live:()=>"Worker Alpha running",context:workerA);
+            Check(ReferenceEquals(dialogA,chat.TestCheckWindow) && Find<TextBox>("CheckQuestion").Text=="/btw Customer needs",
+                "re-opening Check in for the same worker A context reuses the existing panel");
+            chat.OpenCheckIn("/btw Home",owner:chat.Window,inbox:inbox,live:()=>"Worker Beta waiting",context:workerB);
+            var dialogB=chat.TestCheckWindow;
+            dialog=dialogB;
+            dialogB.Opacity=0;
+            await Until(()=>Find<TextBlock>("CheckStatus").Text.Contains("Worker Beta waiting"),
+                "switching to worker B replaces worker A's Check in panel with worker B's live progress");
+            Check(!ReferenceEquals(dialogA,dialogB) && !dialogA.IsVisible &&
+                !Find<TextBlock>("CheckStatus").Text.Contains("Worker Alpha running"),
+                "worker B Check in never reuses worker A's stale window or progress callback");
+            chat.CloseCheckInForContext(workerA);
+            Check(ReferenceEquals(dialogB,chat.TestCheckWindow) && dialogB.IsVisible,
+                "closing worker A never closes worker B's active Check in panel");
+            chat.OpenCheckIn("/btw Home",owner:chat.Window,inbox:inbox,live:()=>"Worker Alpha resumed",context:workerA);
+            var dialogA2=chat.TestCheckWindow;
+            dialog=dialogA2;
+            dialogA2.Opacity=0;
+            await Until(()=>Find<TextBlock>("CheckStatus").Text.Contains("Worker Alpha resumed"),
+                "returning to worker A rebinds Check in back to worker A");
+            Check(!ReferenceEquals(dialogB,dialogA2) && !dialogB.IsVisible,
+                "returning to worker A closes worker B's panel");
+            chat.OpenCheckIn("/btw Home",inbox:inbox);
+            var localDialog=chat.TestCheckWindow;
+            dialog=localDialog;
+            localDialog.Opacity=0;
+            await Until(()=>Find<Button>("CheckSwitch").Visibility==Visibility.Visible &&
+                !Find<TextBlock>("CheckStatus").Text.Contains("Worker Alpha"),
+                "switching from paired worker to local Check in replaces the paired panel and restores local controls");
+            chat.OpenCheckIn("/btw Customer needs",inbox:inbox);
+            Check(ReferenceEquals(localDialog,chat.TestCheckWindow),
+                "re-opening local Check in reuses the local panel");
+            chat.OpenCheckIn("/btw Home",owner:chat.Window,inbox:inbox,live:()=>"Worker Beta final",context:workerB);
+            dialog=chat.TestCheckWindow;
+            dialog.Opacity=0;
+            await Until(()=>Find<TextBlock>("CheckStatus").Text.Contains("Worker Beta final"),
+                "switching from local back to paired worker B replaces the local panel");
+            chat.CloseCheckInForContext(workerB);
+            Check(chat.TestCheckWindow==null,"closing the active worker context closes its bound Check in panel");
         } finally {
             chat.SetCheckBusy(null);
             chat.TestCheckWindow?.Close();
