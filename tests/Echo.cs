@@ -26,6 +26,61 @@ internal static partial class Smoke
             } catch (InvalidDataException) { }
         }
         CheckOnsetRecovery();
+        CheckBargeInAcoustics();
+    }
+
+    // Deterministic synthetic acoustic replay covering:
+    // 1. Speaker playback echo alone (linear, nonlinear soft-clipped, pre-convergence + noise) -> zero false triggers.
+    // 2. Short interruption words ("stop", "wait", "hold on", "cancel", "actually...") overlapping playback + noise
+    //    -> reliable single interruption with preserved onset audio.
+    static void CheckBargeInAcoustics()
+    {
+        var far=SpeechSamples("An update on your project. I have finished reviewing the documents and I am starting the next task.");
+        // Nonlinear speaker distortion (soft clipping) + multi-path echo + room noise without user speech.
+        var clipped=new byte[far.Length];
+        for (int i=0;i<far.Length;i+=2) {
+            double s=BitConverter.ToInt16(far,i)/32768.0;
+            short v=(short)Math.Max(-32768,Math.Min(32767,Math.Round(Math.Tanh(s*2.2)*26000)));
+            clipped[i]=(byte)v;
+            clipped[i+1]=(byte)(v>>8);
+        }
+        foreach (int delay in new[]{15,65,140,220}) {
+            var cleanEcho=new Room(far,null,delay,22050,0.65,180);
+            Check(cleanEcho.Interrupts==0 && !cleanEcho.Speech && cleanEcho.Cut<0,
+                "echo-only playback never false-triggers at delay="+delay);
+            var nonlinearEcho=new Room(clipped,null,delay,24000,0.58,260);
+            Check(nonlinearEcho.Interrupts==0 && !nonlinearEcho.Speech && nonlinearEcho.Cut<0,
+                "nonlinear distorted playback + room noise never false-triggers at delay="+delay);
+        }
+        // Short barge-in words overlapping playback + elevated background noise.
+        var phrases=new[]{
+            ("stop","Stop."),
+            ("wait","Wait."),
+            ("hold on","Hold on."),
+            ("cancel","Cancel."),
+            ("actually","Actually, let's check the other branch.")
+        };
+        foreach (var item in phrases) {
+            var near=SpeechSamples(item.Item2);
+            var room=new Room(far,near,70,22050,0.50,240,onset:1800);
+            Check(room.Interrupts==1 && room.Overlap && room.Start>=0 && room.Cut>=room.Start && room.Cut-room.Start<=400,
+                "short barge-in \""+item.Item1+"\" interrupts playback + noise cleanly ("+(room.Cut-room.Start)+" ms)");
+            Check(room.Onset!=null && room.Onset.Length>=320*32,
+                "short barge-in \""+item.Item1+"\" preserves recovered onset audio");
+            long onsetPower=0;
+            for (int i=0;i<room.Onset.Length;i+=2) {
+                int sample=BitConverter.ToInt16(room.Onset,i);
+                onsetPower+=(long)sample*sample;
+            }
+            Check(onsetPower>=200L*200*(room.Onset.Length/2),
+                "preserved onset for \""+item.Item1+"\" retains audible near-end speech energy");
+        }
+        // Standalone short barge-in commands vs full requests.
+        Check(CheckIn.Quiet("Stop.") && CheckIn.Quiet("Wait.") && CheckIn.Quiet("Hold on.") &&
+            CheckIn.Quiet("Cancel.") && CheckIn.Quiet("Cancel, please.") &&
+            !CheckIn.Quiet("Cancel the build.") && !CheckIn.Quiet("Actually, let's check the other branch.") &&
+            !LiveTranscript.RepeatAfterOverlap("Actually, let's check the other branch."),
+            "short barge-in commands stay local while \"actually...\" replacement questions pass overlap guard");
     }
 
     // Use an unseen echo delay and no recognizer. A stable echo path must
@@ -36,8 +91,9 @@ internal static partial class Smoke
         var random=new Random(816);
         var far=new short[count];
         for (int i=0;i<count;i++) far[i]=(short)random.Next(-4500,4501);
-        foreach (string mode in new[]{"stable","late","changed","unrelated","alone"}) {
+        foreach (string mode in new[]{"stable","noisy","late","changed","unrelated","alone"}) {
             bool late=mode=="late";
+            bool noisy=mode=="noisy";
             short Near(int i) => i>=count-(late ? 6000 : 3200) ? (short)(1800*Math.Sin(i*.09)) : (short)0;
             using (var audio=new DuplexAudio()) {
                 var data=GCHandle.Alloc(far,GCHandleType.Pinned);
@@ -49,14 +105,15 @@ internal static partial class Smoke
                         int i=offset+n;
                         int lag=mode=="changed" && i>=count-6000 ? delay+115 : delay;
                         int echo=mode=="unrelated" ? random.Next(-2000,2001) : i>=lag ? far[i-lag]/2 : 0;
-                        short v=(short)(echo+(mode=="alone" ? 0 : Near(i)));
+                        int bg=noisy ? random.Next(-1100,1101) : 0;
+                        short v=(short)Math.Max(short.MinValue,Math.Min(short.MaxValue,echo+bg+(mode=="alone" ? 0 : Near(i))));
                         frame[2*n]=(byte)v;
                         frame[2*n+1]=(byte)(v>>8);
                     }
                     audio.Filter(frame);
                 }
                 var onset=audio.RecoverOnset();
-                if (mode!="stable" && !late) {
+                if (mode!="stable" && !late && !noisy) {
                     Check(onset==null,"no onset replacement for "+mode+" playback");
                     continue;
                 }
@@ -68,7 +125,7 @@ internal static partial class Smoke
                     signal+=x*x;
                     output+=y*y;
                 }
-                Check(dot>.95*Math.Sqrt(signal*output),"recovered onset stays aligned with the near voice");
+                Check(dot>(noisy ? .70 : .95)*Math.Sqrt(signal*output),"recovered onset stays aligned with the near voice");
                 audio.BeginCapture();
                 Check(audio.RecoverOnset()==null,"a new capture cannot reuse a previous onset");
             }

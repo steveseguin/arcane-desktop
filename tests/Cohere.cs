@@ -108,6 +108,7 @@ internal static partial class Smoke
         }
         await CohereFeedback();
         await CohereEndpoints();
+        await CoherePartialStability();
         Check(LiveTranscript.RepeatAfterOverlap("List of optimized projects.") &&
             !LiveTranscript.RepeatAfterOverlap("List projects.") &&
             !LiveTranscript.RepeatAfterOverlap("How do you organize projects?"),"hold ambiguous project lists during overlap");
@@ -202,6 +203,83 @@ internal static partial class Smoke
                 Check(await transcript.Finish(vad.RecognitionWave(audio))=="the whole sentence" && calls==2,
                     "a display snapshot never supplies the final for "+mode);
             }
+        }
+    }
+
+    static async Task CoherePartialStability()
+    {
+        // 1. Deterministic local-agreement stabilizer: monotonic prefix commit,
+        //    no backwards flicker on transient short hypotheses, deduplication,
+        //    and sliding-window overlap merging past 6 seconds.
+        var stab=new PartialStabilizer();
+        Check(stab.Update("The blue train")=="The blue train" && stab.CommittedCount==0,
+            "first partial emits draft immediately before agreement");
+        Check(stab.Update("The blue train arrives at")=="The blue train arrives at" &&
+            stab.Committed=="The blue train" && stab.CommittedCount==3,
+            "second partial commits agreed prefix monotonically");
+        Check(stab.Update("The blue")=="The blue train" && stab.Committed=="The blue train",
+            "transient shorter hypothesis never flickers backwards past committed prefix");
+        Check(stab.Update("The blue")==null,"unchanged stabilized output is deduplicated");
+        Check(stab.Update("The blue train arrives at seven")=="The blue train arrives at seven" &&
+            stab.Committed=="The blue train",
+            "advancing partial preserves committed prefix and extends speculative tail");
+        Check(stab.Update("The blue train arrives at seven on")=="The blue train arrives at seven on" &&
+            stab.Committed=="The blue train arrives at seven",
+            "agreed continuation advances committed prefix");
+        Check(stab.Update("arrives at seven on Monday morning",sliding:true)==
+            "The blue train arrives at seven on Monday morning" &&
+            stab.Committed=="The blue train arrives at seven on",
+            "sliding-window tail merges onto committed prefix without duplicating overlap");
+
+        // 2. Bounded sliding window & adaptive latency pacing across long (>6s) utterances.
+        using (var audio=new MemoryStream()) {
+            var emitted=new System.Collections.Generic.List<string>();
+            var sizes=new System.Collections.Generic.List<int>();
+            int call=0;
+            int maxWindowBytes=44+16000*2*3/10+6000*16000*2/1000;
+            var vad=new Microphone.Utterance(true);
+            var sound=Enumerable.Repeat((byte)8,32*Microphone.LiveMs).ToArray();
+            var silence=new byte[sound.Length];
+            int frameIndex=0;
+            var transcript=new LiveTranscript(wave=>{
+                sizes.Add(wave.Length);
+                int n=Interlocked.Increment(ref call);
+                Thread.Sleep(25);
+                // Before 6s (frame <= 150) the decoder receives the full utterance;
+                // past 6s it receives a bounded 6s sliding window ending at the latest audio.
+                if (frameIndex>150) {
+                    return frameIndex>168
+                        ? "on Monday morning in Toronto every single week"
+                        : "arrives at seven on Monday morning in Toronto";
+                }
+                if (n==1) return "The blue train";
+                if (n==2) return "The blue train arrives at";
+                if (n==3) return "The blue train arrives at seven";
+                return "The blue train arrives at seven on Monday";
+            },text=>emitted.Add(text),CancellationToken.None) {AfterPause=true};
+            // Feed 7.6 seconds (190 frames) of continuous speech, waiting briefly
+            // whenever a preview launches so deterministic order is preserved.
+            for (int i=0;i<190;i++) {
+                frameIndex=i;
+                bool trim=vad.ReadFrame(sound,false,null);
+                vad.CaptureAudio(audio,sound,trim,transcript,feedback:true);
+                if (!transcript.Available)
+                    Check(await Task.Run(()=>SpinWait.SpinUntil(()=>transcript.Available,3000)),
+                        "incremental preview completes promptly at frame "+i);
+            }
+            for (int i=0;i<2;i++) {
+                bool trim=vad.ReadFrame(silence,false,null);
+                vad.CaptureAudio(audio,silence,trim,transcript,feedback:true);
+            }
+            Check(emitted.Count>=4 && emitted.Last().StartsWith("The blue train",StringComparison.Ordinal) &&
+                emitted.Last().Contains("Toronto") && emitted.Last().Contains("week") &&
+                transcript.CommittedPrefix.StartsWith("The blue train",StringComparison.Ordinal),
+                "incremental Cohere partials stabilize prefix and continue past 6s ("+emitted.Count+" updates)");
+            Check(sizes.All(len=>len<=maxWindowBytes+1280) && sizes.Last()<=maxWindowBytes,
+                "sliding-window previews stay bounded at <=6s audio for bounded latency variance");
+            int p90=transcript.PreviewP90Ms();
+            Check(p90>0 && p90<500 && transcript.NextPreviewFrames(Microphone.LiveMs)>=16,
+                "preview latency tracker reports bounded p90 ("+p90+" ms) and adaptive cadence");
         }
     }
 

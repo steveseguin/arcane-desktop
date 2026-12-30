@@ -23,11 +23,14 @@ namespace ArcaneDesktop
         internal sealed class FleetSummary
         {
             internal string Room;
+            internal string ConnectionState;
             internal int OnlinePeers;
             internal int NeedsAttention;
             internal int Conflicts;
+            internal int QueuedPending;
             internal string[] Peers=Array.Empty<string>();
             internal string[] Alerts=Array.Empty<string>();
+            internal string[] Completions=Array.Empty<string>();
             internal DateTime Updated;
         }
 
@@ -43,7 +46,7 @@ namespace ArcaneDesktop
         static string Query(string text) => Regex.Replace(Clean(text),
             @"^(?:(?:/btw|hey arcane|arcane|by the way|(?:slash )?b[. ]*t[. ]*w\.?|please)(?:[, :]+|$)){1,3}","",Match);
         internal static bool Quiet(string text) => Regex.IsMatch(Query(text),
-            @"^(stop|stop (?:reading|speaking|talking)|quiet|hold on|wait|hang on|pause|mute(?: the)? reply|pause audio|give me a second|one moment)(?:,? please)?$",Match);
+            @"^(stop|stop (?:reading|speaking|talking)|quiet|hold on|wait|hang on|pause|cancel|mute(?: the)? reply|pause audio|give me a second|one moment)(?:,? please)?$",Match);
         internal static bool End(string text) => Regex.IsMatch(Query(text),
             @"^(?:stop listening|(?:end|stop|close) voice (?:chat|mode))$",Match);
         internal static bool Previous(string text) => Regex.IsMatch(Query(text),
@@ -203,13 +206,23 @@ namespace ArcaneDesktop
         IEnumerable<object> Computers() => Rows("pairs").Where(p=>!string.IsNullOrEmpty(Json.Str(p,"id")) &&
             (Json.Str(p,"phase")==null || Json.Str(p,"phase")=="paired"));
         bool HasFleetData => Fleet!=null && (Fleet.OnlinePeers>0 || Fleet.NeedsAttention>0 || Fleet.Conflicts>0 ||
+            !string.IsNullOrWhiteSpace(Fleet.ConnectionState) ||
             (Fleet.Peers!=null && Fleet.Peers.Any(p=>!string.IsNullOrWhiteSpace(p))) ||
-            (Fleet.Alerts!=null && Fleet.Alerts.Any(a=>!string.IsNullOrWhiteSpace(a))));
+            (Fleet.Alerts!=null && Fleet.Alerts.Any(a=>!string.IsNullOrWhiteSpace(a))) ||
+            (Fleet.Completions!=null && Fleet.Completions.Any(c=>!string.IsNullOrWhiteSpace(c))));
 
         string FleetLine()
         {
             if (!HasFleetData) return null;
             string name=string.IsNullOrWhiteSpace(Fleet.Room) ? "Fleet" : Fleet.Room.Trim();
+            if (string.Equals(Fleet.ConnectionState,"reconnecting",StringComparison.OrdinalIgnoreCase)) {
+                string pending=Fleet.QueuedPending>0 ? " · "+Fleet.QueuedPending+" queued" : "";
+                return name+" · reconnecting"+pending+".";
+            }
+            if (string.Equals(Fleet.ConnectionState,"stopped",StringComparison.OrdinalIgnoreCase) && Fleet.OnlinePeers==0) {
+                string pending=Fleet.QueuedPending>0 ? " · "+Fleet.QueuedPending+" queued" : "";
+                return name+" · offline"+pending+".";
+            }
             var parts=new List<string> {
                 name,
                 Fleet.OnlinePeers==1 ? "1 peer online" : Fleet.OnlinePeers+" peers online"
@@ -229,6 +242,12 @@ namespace ArcaneDesktop
                 int limit=brief ? 3 : 10;
                 lines.AddRange(alerts.Take(limit));
                 if (alerts.Length>limit) lines.Add((alerts.Length-limit)+" more fleet alerts.");
+            }
+            if (Fleet?.Completions!=null) {
+                var completions=Fleet.Completions.Where(c=>!string.IsNullOrWhiteSpace(c)).Select(c=>c.Trim()).ToArray();
+                int limit=brief ? 2 : 8;
+                lines.AddRange(completions.Take(limit));
+                if (completions.Length>limit) lines.Add((completions.Length-limit)+" more peer completions.");
             }
             if (Fleet?.Peers!=null) {
                 var peers=Fleet.Peers.Where(p=>!string.IsNullOrWhiteSpace(p)).Select(p=>p.Trim()).ToArray();
@@ -339,7 +358,7 @@ namespace ArcaneDesktop
             } else if (!needs && !string.IsNullOrEmpty(current)) lines.Add(current);
             bool fleetAttention=computer==null && p==null && HasFleetData &&
                 (Fleet.NeedsAttention>0 || Fleet.Conflicts>0 || (Fleet.Alerts!=null && Fleet.Alerts.Any(a=>!string.IsNullOrWhiteSpace(a))));
-            if (needs && fleetAttention) {
+            if ((needs || blocked) && fleetAttention) {
                 string fleetLine=FleetLine();
                 if (fleetLine!=null) lines.Add(fleetLine);
                 if (Fleet.Alerts!=null)
@@ -349,10 +368,10 @@ namespace ArcaneDesktop
                 if (fleetLine!=null) lines.Add(fleetLine);
             }
             if (Problem!=null) {
-                if (!(needs && fleetAttention)) lines.Add(Problem);
+                if (!((needs || blocked) && fleetAttention)) lines.Add(Problem);
             } else if (jobs.Length==0) {
                 if (computer==null && Remote!=null && !Json.Flag(Remote,"connected")) lines.Add("Offline. Last known mailbox status.");
-                if (!(needs && fleetAttention))
+                if (!((needs || blocked) && fleetAttention))
                     lines.Add(needs ? "No open incoming requests." : active ? "No open paired tasks." :
                         blocked ? "No waiting, failed or offline tasks in this mailbox view." : "No paired tasks here.");
             }
@@ -507,12 +526,16 @@ namespace ArcaneDesktop
             token.ThrowIfCancellationRequested();
             check.Projects=projects.Result.Projects;
             check.Missing=projects.Result.Missing;
-            if (!CheckIn.Command(query) && !CheckIn.ListFleet(query) && check.Find(query)==null) {
+            if (!CheckIn.ListFleet(query) && check.Find(query)==null) {
                 var bridge=EnsureFleetBridge();
                 if (bridge!=null) {
-                    var intent=FleetRouter.Route(query,bridge.GetRoster());
-                    if (intent!=null && !intent.Sends && !string.IsNullOrWhiteSpace(intent.Speech))
-                        return intent.Speech;
+                    string stripped=CheckIn.Command(query) ? Regex.Replace(query,@"^\s*/btw(?:[, :]+|$)","",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant).Trim() : query;
+                    if (!string.IsNullOrWhiteSpace(stripped)) {
+                        var intent=FleetRouter.Route(stripped,bridge.GetRoster());
+                        // Strictly read-only: /btw and voice asides never queue or send fleet messages.
+                        if (intent!=null && !intent.Sends && !string.IsNullOrWhiteSpace(intent.Speech))
+                            return intent.Speech;
+                    }
                 }
             }
             return check.Answer(query,(live==null || CheckIn.Topic(query)!="" ? "" : live()+"  ")+HereStatus(),true,

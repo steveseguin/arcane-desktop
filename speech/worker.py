@@ -75,7 +75,24 @@ elif sys.argv[1] in ('cohere-transcribe-2.0', 'cohere-transcribe-2.0-nano'):
         raise ValueError('Unsupported Cohere language')
     model = sherpa_onnx.OfflineRecognizer.from_cohere_transcribe(
         encoder='encoder.onnx', decoder='decoder.onnx', tokens='tokens.txt',
-        language=language, use_itn=False, use_punct=True, num_threads=4, provider='cpu')
+        language=language, use_itn=False, use_punct=True,
+        num_threads=min(4, max(1, os.cpu_count() or 4)), provider='cpu')
+
+    def trim_dead_silence(samples, rate=16000):
+        # Trim excess dead leading/trailing silence beyond a 200 ms safety margin
+        # on live microphone snapshots to bound encoder work and reduce p90 latency
+        # variance while preserving soft consonant onsets and releases.
+        if len(samples) <= rate:
+            return samples
+        active = np.flatnonzero(np.abs(samples) >= 0.002)
+        if active.size == 0:
+            return samples
+        margin = rate // 5  # 200 ms
+        start = max(0, int(active[0]) - margin)
+        end = min(len(samples), int(active[-1]) + 1 + margin)
+        if start + (len(samples) - end) >= 2 * margin and end - start >= rate // 5:
+            return np.ascontiguousarray(samples[start:end])
+        return samples
 
     def segments(data):
         # Keep the 35 s model limit independent of the upload size. Decode
@@ -90,7 +107,7 @@ elif sys.argv[1] in ('cohere-transcribe-2.0', 'cohere-transcribe-2.0-nano'):
                 1, 1, rate, rate * 2, 2, 16, b'data', size):
             samples = np.frombuffer(data, dtype='<i2', offset=44).astype(np.float32)
             samples *= 1.0 / 32768
-            yield samples
+            yield trim_dead_silence(samples, rate)
             return
         buf = np.empty(30 * rate, dtype=np.float32)
         pos = total = 0

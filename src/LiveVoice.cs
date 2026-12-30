@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -16,6 +17,104 @@ namespace ArcaneDesktop
             "I didn’t catch that. Try again closer to the microphone.") { Overlap=overlap; }
     }
 
+    // Stabilizes incremental partial hypotheses via local agreement.
+    // Words confirmed by two consecutive hypotheses are committed monotonically
+    // so live drafts never flicker backwards, and sliding windows past 6s merge
+    // seamlessly onto the committed prefix.
+    internal sealed class PartialStabilizer
+    {
+        readonly List<string> committed=new List<string>();
+        string[] previous;
+        string lastEmitted="";
+
+        internal string Committed => string.Join(" ",committed);
+        internal int CommittedCount => committed.Count;
+
+        static string[] SplitWords(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return Array.Empty<string>();
+            return Regex.Split(text.Trim(),@"\s+").Where(w=>w.Length>0).ToArray();
+        }
+
+        static string NormalizeWord(string word) =>
+            Regex.Replace((word ?? "").Replace('’','\'').ToLowerInvariant(),@"^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$","");
+
+        static bool SameWord(string a,string b)
+        {
+            string na=NormalizeWord(a),nb=NormalizeWord(b);
+            return na.Length>0 ? na==nb : string.Equals(a,b,StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal string Update(string hypothesis,bool sliding=false)
+        {
+            var words=SplitWords(hypothesis);
+            if (words.Length==0) return null;
+            if (previous==null) {
+                previous=words;
+                string first=string.Join(" ",words);
+                lastEmitted=first;
+                return first;
+            }
+            if (sliding && committed.Count>0) {
+                words=MergeSliding(words);
+            }
+            int limit=Math.Min(previous.Length,words.Length);
+            int agreed=0;
+            while (agreed<limit && SameWord(previous[agreed],words[agreed])) agreed++;
+            if (agreed>committed.Count) {
+                committed.Clear();
+                for (int i=0;i<agreed;i++) committed.Add(words[i]);
+            }
+            previous=words;
+            string merged;
+            if (words.Length<=committed.Count) {
+                merged=string.Join(" ",committed);
+            } else {
+                var combined=new List<string>(words.Length);
+                combined.AddRange(committed);
+                for (int i=committed.Count;i<words.Length;i++) combined.Add(words[i]);
+                merged=string.Join(" ",combined);
+            }
+            if (string.Equals(merged,lastEmitted,StringComparison.Ordinal)) return null;
+            lastEmitted=merged;
+            return merged;
+        }
+
+        string[] MergeSliding(string[] windowWords)
+        {
+            // Find the longest suffix of committed that matches a prefix of windowWords.
+            int maxOverlap=Math.Min(committed.Count,windowWords.Length);
+            int bestOverlap=0;
+            for (int len=maxOverlap;len>=1;len--) {
+                bool match=true;
+                for (int i=0;i<len;i++) {
+                    if (!SameWord(committed[committed.Count-len+i],windowWords[i])) { match=false; break; }
+                }
+                if (match) { bestOverlap=len; break; }
+            }
+            if (bestOverlap==0) {
+                // Also try matching the tail of previous (including uncommitted words).
+                int prevMax=Math.Min(previous.Length,windowWords.Length);
+                for (int len=prevMax;len>=1;len--) {
+                    bool match=true;
+                    for (int i=0;i<len;i++) {
+                        if (!SameWord(previous[previous.Length-len+i],windowWords[i])) { match=false; break; }
+                    }
+                    if (match) {
+                        var keep=new List<string>(previous.Length-len+windowWords.Length);
+                        for (int i=0;i<previous.Length-len;i++) keep.Add(previous[i]);
+                        keep.AddRange(windowWords);
+                        return keep.ToArray();
+                    }
+                }
+            }
+            var result=new List<string>(committed.Count+windowWords.Length-bestOverlap);
+            result.AddRange(committed);
+            for (int i=bestOverlap;i<windowWords.Length;i++) result.Add(windowWords[i]);
+            return result.ToArray();
+        }
+    }
+
     // Live packs stream each frame once. Legacy packs may reuse a complete
     // preview after a pause. Only final text can leave the microphone session.
     internal sealed class LiveTranscript
@@ -23,12 +122,18 @@ namespace ArcaneDesktop
         readonly Func<byte[],string> decode;
         readonly Action<string> display;
         readonly CancellationToken token;
+        readonly PartialStabilizer stabilizer=new PartialStabilizer();
+        readonly List<int> previewLatencies=new List<int>();
         Task<string> preview=Task.FromResult("");
         int last=-1;
         int previewWord=-1;
+        bool previewSliding;
+        int lastPreviewMs;
         string shown;
         internal int FinalWord;
         internal bool Available => preview.IsCompleted;
+        internal string CommittedPrefix => stabilizer.Committed;
+        internal int LastPreviewMs => Volatile.Read(ref lastPreviewMs);
         internal byte[] FinalWave;
         internal Action Captured;
         internal VoiceLatency Latency;
@@ -213,11 +318,35 @@ namespace ArcaneDesktop
         {
             if (previewWord<0 || preview.Status!=TaskStatus.RanToCompletion || token.IsCancellationRequested) return;
             int age=(word-previewWord)*Microphone.LiveMs;
+            bool sliding=previewSliding;
             previewWord=-1;
+            previewSliding=false;
             string text=preview.Result;
-            if (age>800 || string.IsNullOrWhiteSpace(text) || text==shown) return;
-            shown=text;
-            display(text.TrimEnd('.','…',' ')+"…");
+            int maxAge=Math.Min(1600,Math.Max(800,LastPreviewMs+400));
+            if (age>maxAge || string.IsNullOrWhiteSpace(text)) return;
+            string stable=stabilizer.Update(text,sliding);
+            if (string.IsNullOrWhiteSpace(stable) || stable==shown) return;
+            shown=stable;
+            display(stable.TrimEnd('.','…',' ')+"…");
+        }
+
+        // Adapt spacing between display-only previews to observed decode time
+        // so the single offline worker pipe stays free for pause speculation.
+        internal int NextPreviewFrames(int frameMs)
+        {
+            int observed=LastPreviewMs;
+            int intervalMs=Math.Max(640,Math.Min(1600,observed*2+200));
+            return Math.Max(16,(intervalMs+frameMs-1)/frameMs);
+        }
+
+        internal int PreviewP90Ms()
+        {
+            lock (previewLatencies) {
+                if (previewLatencies.Count==0) return 0;
+                var sorted=previewLatencies.OrderBy(v=>v).ToArray();
+                int idx=Math.Min(sorted.Length-1,(int)Math.Ceiling(sorted.Length*0.9)-1);
+                return sorted[idx];
+            }
         }
 
         // Only a reusable pause decode may shorten the wait. Cohere adds
@@ -230,14 +359,19 @@ namespace ArcaneDesktop
             return !string.IsNullOrEmpty(text) && Regex.IsMatch(text,@"(?:\S+\s+){3}\S+[.!?。！？]$");
         }
 
-        internal void Start(byte[] wave,int word,bool displayOnly=false)
+        internal void Start(byte[] wave,int word,bool displayOnly=false,bool sliding=false)
         {
             if (!Available || last==word) return;
             last=displayOnly ? -1 : word;
             previewWord=word;
+            previewSliding=sliding;
             preview=Task.Run(()=>{
+                var watch=System.Diagnostics.Stopwatch.StartNew();
                 try {
                     var text=decode(wave);
+                    int elapsed=(int)watch.ElapsedMilliseconds;
+                    Volatile.Write(ref lastPreviewMs,elapsed);
+                    lock (previewLatencies) previewLatencies.Add(elapsed);
                     if (AfterPause) {
                         // A local action must always be recognized from the complete recording.
                         if (CheckIn.Quiet(text) || CheckIn.End(text) || CheckIn.Aside(text) || CheckIn.Switch(text)) return "";

@@ -145,9 +145,24 @@ namespace ArcaneDesktop
         internal string Kind, Repo, PathA, PathB, PeerA, PeerB;
     }
 
+    internal enum FleetHealthState { Unknown, Live, Reconnecting, Stopped }
+
+    internal sealed class FleetHealth
+    {
+        internal FleetHealthState State;
+        internal FleetRoster Roster;
+        internal bool Restarted;
+        internal int ReconnectAttempts;
+        internal int NextRetryMs;
+        internal int QueuedPending;
+    }
+
     internal sealed class FleetRoster
     {
         internal string State;
+        internal bool Connected;
+        internal int Pid;
+        internal int QueuedCount;
         internal FleetPeer Self;
         internal FleetPeer[] Peers;
         internal FleetConflict[] Conflicts;
@@ -266,7 +281,14 @@ namespace ArcaneDesktop
             var session=ReadJson(Path.Combine(Folder,"session.json"));
             var presence=ReadJson(Path.Combine(Folder,"presence.json"));
             var updated=FleetWork.Number(Json.Get(session,"updatedAt"));
+            int pid=Json.Get(session,"pid") is int p && p>0 ? p : 0;
             string state=!Running(Json.Get(session,"pid")) ? "stopped" : !(updated>0) || now-updated>StaleMs ? "stale" : "live";
+            bool connected=state=="live" && Equals(Json.Get(session,"connected"),true);
+            int queued=0;
+            try { queued=Directory.GetFiles(Path.Combine(Folder,"outbox"),"*.json").Count(IsJson); }
+            catch (DirectoryNotFoundException) {}
+            catch (IOException) {}
+            catch (UnauthorizedAccessException) {}
             string Text(object data,string key,string missing) {
                 string value=Json.Str(data,key);
                 return string.IsNullOrWhiteSpace(value) ? missing : value;
@@ -284,7 +306,8 @@ namespace ArcaneDesktop
                 .Where(item=>Text(item,"streamId",null)!=null)
                 .Select(item=>Peer(item,item,Json.Str(item,"streamId"),state=="live" && Equals(Json.Get(item,"connected"),true)))
                 .OrderByDescending(peer=>peer.Online).ThenBy(peer=>peer.Id,StringComparer.Ordinal).ToArray();
-            return new FleetRoster {State=state,Self=self,Peers=peers,Conflicts=FindConflicts(peers.Concat(new[]{self}))};
+            return new FleetRoster {State=state,Connected=connected,Pid=pid,QueuedCount=queued,Self=self,Peers=peers,
+                Conflicts=FindConflicts(peers.Concat(new[]{self}))};
         }
 
         internal FleetConflict[] GetConflicts() => GetRoster().Conflicts;
@@ -349,6 +372,18 @@ namespace ArcaneDesktop
             CheckText(request);
             return Queue(new Dictionary<string,object> {{"kind","handoff"},{"target",peer},{"request",request}});
         }
+        // Matches `ninja-p2p respond` outbox format: {kind:"response",target,requestId,result?,error?}.
+        internal FleetReceipt SendResponse(string peer,string requestId,object result=null,string error=null)
+        {
+            CheckPeer(peer);
+            if (string.IsNullOrEmpty(requestId) || requestId.Length>128 || requestId.Contains('\0'))
+                throw new ArgumentException("Check the fleet request ID.");
+            if (error!=null && error.Contains('\0')) throw new ArgumentException("Check the fleet error.");
+            var action=new Dictionary<string,object> {{"kind","response"},{"target",peer},{"requestId",requestId}};
+            if (error!=null) action["error"]=error;
+            else if (result!=null) action["result"]=result;
+            return Queue(action);
+        }
         // Without work, Ninja keeps the current claim. Clear removes it.
         internal FleetReceipt SetWorkStatus(string state,string detail=null,FleetWork work=null,bool clear=false)
         {
@@ -361,7 +396,17 @@ namespace ArcaneDesktop
         FleetReceipt Queue(IDictionary<string,object> action)
         {
             // Never create a folder for a sidecar that does not exist.
-            if (!File.Exists(Path.Combine(Folder,"session.json"))) throw new IOException("Start Ninja first.");
+            // If the folder exists (e.g. sidecar is restarting and replacing session.json),
+            // allow a short grace retry before failing so queued requests are not lost.
+            string sessionFile=Path.Combine(Folder,"session.json");
+            bool hasSession=File.Exists(sessionFile);
+            if (!hasSession && Directory.Exists(Folder)) {
+                for (int attempt=0;attempt<5 && !hasSession;attempt++) {
+                    Thread.Sleep(20);
+                    hasSession=File.Exists(sessionFile);
+                }
+            }
+            if (!hasSession) throw new IOException("Start Ninja first.");
             string outbox=Path.Combine(Folder,"outbox");
             Directory.CreateDirectory(outbox);
             var bytes=new byte[12];
@@ -436,9 +481,13 @@ namespace ArcaneDesktop
 
         // Reports each message that arrives from now on, once, on a pool thread.
         // It leaves mail in place because another agent may share this sidecar.
-        internal IDisposable StartWatching(Action<FleetMessage> onMessage)
+        internal IDisposable StartWatching(Action<FleetMessage> onMessage) =>
+            StartWatching(onMessage,null);
+
+        internal IDisposable StartWatching(Action<FleetMessage> onMessage,Action<FleetHealth> onHealth,
+            int initialBackoffMs=500,int maxBackoffMs=15000,int livePollMs=2000)
         {
-            var watcher=new Watcher(this,onMessage);
+            var watcher=new Watcher(this,onMessage,onHealth,initialBackoffMs,maxBackoffMs,livePollMs);
             lock (watchLock) watchers.Add(watcher);
             return watcher;
         }
@@ -454,38 +503,155 @@ namespace ArcaneDesktop
         {
             readonly FleetBridge bridge;
             readonly Action<FleetMessage> report;
+            readonly Action<FleetHealth> healthCallback;
+            readonly int initialBackoffMs, maxBackoffMs, livePollMs;
             readonly HashSet<string> seen;
             readonly ConcurrentQueue<string> arrived=new ConcurrentQueue<string>();
             readonly Dictionary<string,FileSystemWatcher> folders=new Dictionary<string,FileSystemWatcher>();
             readonly Timer timer;
+            readonly object stateLock=new object();
             int signals;
+            int backoffMs, reconnectAttempts, lastPid;
+            bool everLive;
+            string lastHealthSignature;
+            FleetHealthState lastState=FleetHealthState.Unknown;
             volatile bool stopped;
 
-            internal Watcher(FleetBridge bridge,Action<FleetMessage> report)
+            internal Watcher(FleetBridge bridge,Action<FleetMessage> report,Action<FleetHealth> healthCallback,
+                int initialBackoffMs,int maxBackoffMs,int livePollMs)
             {
                 this.bridge=bridge;
                 this.report=report;
+                this.healthCallback=healthCallback;
+                this.initialBackoffMs=Math.Max(20,initialBackoffMs);
+                this.maxBackoffMs=Math.Max(this.initialBackoffMs,maxBackoffMs);
+                this.livePollMs=Math.Max(20,livePollMs);
+                backoffMs=this.initialBackoffMs;
                 seen=new HashSet<string>(bridge.Pending().Select(Path.GetFileName),StringComparer.OrdinalIgnoreCase);
                 Attach();
-                // Covers missed notifications and a handoff folder created later.
-                timer=new Timer(_=>{ Attach(); Signal(); },null,0,2000);
+                // Single-shot timer rescheduled after each check so exponential backoff
+                // during sidecar drops/restarts is deterministic and non-overlapping.
+                timer=new Timer(_=>OnTick(),null,0,Timeout.Infinite);
+            }
+
+            void OnTick()
+            {
+                if (stopped) return;
+                int delay=livePollMs;
+                try {
+                    Attach();
+                    Signal();
+                    delay=CheckHealth();
+                } catch (Exception) {
+                    delay=Math.Min(maxBackoffMs,backoffMs);
+                } finally {
+                    if (!stopped) {
+                        try { timer.Change(delay,Timeout.Infinite); }
+                        catch (ObjectDisposedException) {}
+                    }
+                }
+            }
+
+            static string RosterSignature(FleetRoster r,FleetHealthState state,int attempts)
+            {
+                var peerSig=string.Join(";",(r.Peers ?? Array.Empty<FleetPeer>())
+                    .Select(p=>p.Id+":"+(p.Online?"1":"0")+":"+p.Status+":"+p.Detail+":"+(p.Work?.Task ?? "")+":"+(p.Work?.Repo ?? "")+":"+string.Join(",",p.Work?.Owns ?? Array.Empty<string>())));
+                var conflictSig=string.Join(";",(r.Conflicts ?? Array.Empty<FleetConflict>())
+                    .Select(c=>c.Kind+":"+c.PeerA+":"+c.PeerB+":"+c.PathA+":"+c.PathB));
+                return state+"|"+r.State+"|"+(r.Connected?"1":"0")+"|"+r.Pid+"|"+r.QueuedCount+"|"+attempts+"|"+peerSig+"|"+conflictSig;
+            }
+
+            int CheckHealth()
+            {
+                FleetRoster current;
+                try { current=bridge.GetRoster(); }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) {
+                    current=new FleetRoster {State="stopped",Peers=Array.Empty<FleetPeer>(),Conflicts=Array.Empty<FleetConflict>()};
+                }
+                FleetHealth update=null;
+                int nextDelay;
+                bool reattach=false;
+                lock (stateLock) {
+                    bool live=current.Live;
+                    bool restarted=false;
+                    FleetHealthState nextState;
+                    if (live) {
+                        restarted=everLive && ((lastPid>0 && current.Pid>0 && current.Pid!=lastPid) || lastState==FleetHealthState.Reconnecting || lastState==FleetHealthState.Stopped);
+                        if (restarted) reattach=true;
+                        everLive=true;
+                        lastPid=current.Pid;
+                        backoffMs=initialBackoffMs;
+                        reconnectAttempts=0;
+                        nextState=FleetHealthState.Live;
+                        nextDelay=livePollMs;
+                    } else {
+                        nextState=everLive ? FleetHealthState.Reconnecting : FleetHealthState.Stopped;
+                        reconnectAttempts++;
+                        nextDelay=backoffMs;
+                        backoffMs=Math.Min(maxBackoffMs,backoffMs*2);
+                    }
+                    string sig=RosterSignature(current,nextState,reconnectAttempts);
+                    if (restarted || nextState!=lastState || !string.Equals(sig,lastHealthSignature,StringComparison.Ordinal)) {
+                        lastState=nextState;
+                        lastHealthSignature=sig;
+                        if (healthCallback!=null) {
+                            update=new FleetHealth {
+                                State=nextState,
+                                Roster=current,
+                                Restarted=restarted,
+                                ReconnectAttempts=reconnectAttempts,
+                                NextRetryMs=nextDelay,
+                                QueuedPending=current.QueuedCount
+                            };
+                        }
+                    }
+                }
+                if (reattach) {
+                    // Sidecar restarted or recovered: drop stale watcher handles and re-attach cleanly.
+                    ResetWatchers();
+                    Attach();
+                    Signal();
+                }
+                if (update!=null && !stopped) healthCallback(update);
+                return nextDelay;
+            }
+
+            void ResetWatchers()
+            {
+                lock (folders) {
+                    foreach (var watcher in folders.Values) watcher.Dispose();
+                    folders.Clear();
+                }
             }
 
             void Attach()
             {
                 lock (folders) {
-                    foreach (var name in new[]{"inbox","handoffs"}) {
-                        string path=Path.Combine(bridge.Folder,name);
+                    foreach (var name in new[]{"inbox","handoffs","."}) {
+                        string path=name=="." ? bridge.Folder : Path.Combine(bridge.Folder,name);
                         if (stopped || folders.ContainsKey(name) || !Directory.Exists(path)) continue;
                         FileSystemWatcher watcher=null;
                         try {
-                            watcher=new FileSystemWatcher(path,"*.json") {NotifyFilter=NotifyFilters.FileName,InternalBufferSize=65536};
+                            watcher=new FileSystemWatcher(path,"*.json") {
+                                NotifyFilter=NotifyFilters.FileName | NotifyFilters.LastWrite,
+                                InternalBufferSize=65536
+                            };
                             void Arrived(object sender,FileSystemEventArgs e) {
                                 if (!IsJson(e.Name)) return;
+                                if (name==".") {
+                                    if (healthCallback!=null && (
+                                        string.Equals(e.Name,"session.json",StringComparison.OrdinalIgnoreCase) ||
+                                        string.Equals(e.Name,"peers.json",StringComparison.OrdinalIgnoreCase) ||
+                                        string.Equals(e.Name,"presence.json",StringComparison.OrdinalIgnoreCase))) {
+                                        ThreadPool.QueueUserWorkItem(_=>{ if (!stopped) CheckHealth(); });
+                                    }
+                                    return;
+                                }
                                 if (name=="inbox") arrived.Enqueue(e.Name);
                                 Signal();
                             }
                             watcher.Created+=Arrived;
+                            if (name==".") watcher.Changed+=Arrived;
                             watcher.Renamed+=(sender,e)=>Arrived(sender,e);
                             watcher.Error+=(sender,e)=>{
                                 lock (folders) if (folders.Remove(name)) ((IDisposable)sender).Dispose();

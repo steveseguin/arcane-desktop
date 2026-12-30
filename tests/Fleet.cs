@@ -82,6 +82,7 @@ internal static class FleetTests
             Routing(Path.Combine(root,"routing","arcane_voice"));
             Speech();
             await Helper(Path.Combine(root,"helper","arcane_voice"));
+            await ReconnectRecovery(Path.Combine(root,"reconnect","arcane_voice"));
             await EndToEnd(Path.Combine(root,"e2e"));
         } finally { if (Directory.Exists(root)) Directory.Delete(root,true); }
         Console.WriteLine("Fleet: "+count+" checks passed.");
@@ -185,26 +186,32 @@ internal static class FleetTests
         var receipt=bridge.SendChat("Hello “all” <b>");
         bridge.SendDm("ag_cloud_coordinator","Run tests");
         bridge.SendHandoff("ag_turind8_arcane","Benchmark it");
+        bridge.SendResponse("ag_cloud_coordinator","req-42",new {ok="done"});
+        bridge.SendResponse("ag_cloud_coordinator","req-43",error:"GPU busy");
         bridge.SetWorkStatus("busy","Voice",new FleetWork {Task="Voice",Repo="arcane-desktop",Owns=new[]{"src/Fleet.cs"},TtlSec=1800});
         bridge.SetWorkStatus("idle");
         bridge.SetWorkStatus("idle",clear:true);
         var queued=Queued(folder);
         string Keys(object item) => string.Join(",",Json.Map(item).Keys.OrderBy(key=>key));
-        Check(queued.Select(item=>Json.Str(item,"kind")).SequenceEqual(new[]{"chat","dm","handoff","status","status","status"}) &&
-            queued.Select(item=>(long)Json.Get(item,"createdAt")).Distinct().Count()==6,"a burst keeps its order in the outbox");
+        Check(queued.Select(item=>Json.Str(item,"kind")).SequenceEqual(new[]{"chat","dm","handoff","response","response","status","status","status"}) &&
+            queued.Select(item=>(long)Json.Get(item,"createdAt")).Distinct().Count()==8,"a burst keeps its order in the outbox");
         Check(Keys(queued[0])=="createdAt,id,kind,text" && Json.Str(queued[0],"text")=="Hello “all” <b>" &&
             Path.GetFileName(receipt.Path)==receipt.CreatedAt+"_"+receipt.Id+".json" && Regex.IsMatch(receipt.Id,@"\A[A-Za-z0-9_-]{16}\z") &&
             Json.Str(queued[0],"id")==receipt.Id && File.ReadAllBytes(receipt.Path)[0]=='{',"chat uses Ninja's file name, ID and UTF-8 format");
         Check(Keys(queued[1])=="createdAt,id,kind,target,text" && Json.Str(queued[1],"target")=="ag_cloud_coordinator" &&
             Keys(queued[2])=="createdAt,id,kind,request,target" && Json.Str(queued[2],"request")=="Benchmark it","direct message and handoff fields");
-        var work=Json.Get(queued[3],"work");
-        Check(Json.Str(queued[3],"status")=="busy" && Json.Str(queued[3],"detail")=="Voice" && Keys(work)=="owns,repo,task,ttlSec,updatedAt" &&
+        Check(Keys(queued[3])=="createdAt,id,kind,requestId,result,target" && Json.Str(queued[3],"requestId")=="req-42" &&
+            Keys(queued[4])=="createdAt,error,id,kind,requestId,target" && Json.Str(queued[4],"error")=="GPU busy",
+            "response outbox format matches ninja-p2p respond for result and error");
+        var work=Json.Get(queued[5],"work");
+        Check(Json.Str(queued[5],"status")=="busy" && Json.Str(queued[5],"detail")=="Voice" && Keys(work)=="owns,repo,task,ttlSec,updatedAt" &&
             Json.Get(work,"updatedAt") is long && FleetWork.Parse(work).Owns.Single()=="src/Fleet.cs","status carries structured work without empty fields");
-        Check(!Json.Map(queued[4]).ContainsKey("work") && Json.Map(queued[5]).ContainsKey("work") && Json.Get(queued[5],"work")==null,
+        Check(!Json.Map(queued[6]).ContainsKey("work") && Json.Map(queued[7]).ContainsKey("work") && Json.Get(queued[7],"work")==null,
             "status keeps the current claim unless it is explicitly cleared");
-        Check(Directory.GetFiles(Path.Combine(folder,"outbox")).Length==6,"no temporary files remain in the outbox");
+        Check(Directory.GetFiles(Path.Combine(folder,"outbox")).Length==8,"no temporary files remain in the outbox");
         Check(Throws<ArgumentException>(()=>bridge.SendChat(" "))!=null && Throws<ArgumentException>(()=>bridge.SendDm("","Hi"))!=null &&
-            Throws<ArgumentException>(()=>bridge.SendHandoff("a",new string('x',32001)))!=null && Queued(folder).Length==6,
+            Throws<ArgumentException>(()=>bridge.SendHandoff("a",new string('x',32001)))!=null &&
+            Throws<ArgumentException>(()=>bridge.SendResponse("a",""))!=null && Queued(folder).Length==8,
             "reject empty, unaddressed and oversized messages");
     }
 
@@ -425,7 +432,84 @@ internal static class FleetTests
         var ids=shared.SelectMany(result=>(object[])Json.Get(result,"messages")).Select(m=>Json.Str(m,"id")).ToArray();
         Check(ids.Length==150 && ids.Distinct().Count()==150 && Directory.GetDirectories(Path.Combine(folder,"archive")).Length==0,
             "four Node helpers share a mailbox without repeating a message");
+        // Verify ninja-p2p CLI-aligned protocol actions: status, peers, dm, set-status, respond, inbox, wait.
+        var statusReply=await Ask(new {action="status"});
+        Check(Json.Str(statusReply,"state")=="live" && Json.Flag(statusReply,"running") && Json.Flag(statusReply,"connected") &&
+            !Json.Flag(statusReply,"stale") && Equals(Json.Get(statusReply,"queued"),4) && !Json.Write(statusReply).Contains("private-room"),
+            "Node helper status action matches ninja-p2p status format without leaking room");
+        var peersReply=await Ask(new {action="peers"});
+        Check(Json.Str(peersReply,"state")=="live" && ((object[])Json.Get(peersReply,"peers")).Length==4,
+            "Node helper peers action matches roster");
+        await Ask(new {action="dm",target="a",text="CLI alias dm"});
+        await Ask(new {action="set-status",status="blocked",detail="Waiting on review",work=new {repo="r",owns=new[]{"src/a.cs"},ttlSec=300}});
+        await Ask(new {action="respond",target="a",requestId="req-99",result=new {passed=true}});
+        var afterAliases=Queued(folder);
+        Check(afterAliases.Length==7 && Json.Str(afterAliases[4],"kind")=="dm" && Json.Str(afterAliases[5],"kind")=="status" &&
+            Json.Str(afterAliases[5],"status")=="blocked" && Json.Str(afterAliases[6],"kind")=="response" &&
+            Json.Str(afterAliases[6],"requestId")=="req-99",
+            "Node helper dm, set-status and respond actions queue exact ninja-p2p outbox envelopes");
+        Mail(folder,"chat",new {text="Wait item"});
+        var inboxPeek=await Ask(new {action="inbox"});
+        var waitNow=await Ask(new {action="wait",timeoutMs=200});
+        Check(Count(inboxPeek)==1 && !Json.Flag(waitNow,"timedOut") && Count(waitNow)==1,
+            "Node helper inbox peeks pending mail and wait returns immediately when mail is present");
+        await Ask(new {action="inbox",consume=true});
+        var waitTimeout=await Ask(new {action="wait",timeoutMs=80});
+        Check(Json.Flag(waitTimeout,"timedOut") && Count(waitTimeout)==0,
+            "Node helper wait times out cleanly when inbox is empty");
         await HelperWatch(node,folder);
+    }
+
+    static async Task ReconnectRecovery(string folder)
+    {
+        long now=Now;
+        Session(folder,now);
+        Publish(Path.Combine(folder,"peers.json"),new[]{
+            Peer("ag_cloud_coordinator","AG Cloud Coordinator",new {task="Build",repo="arcane-desktop",owns=new[]{"src/VoicePanel.cs"},updatedAt=now},status:"busy")
+        });
+        var events=new ConcurrentQueue<FleetHealth>();
+        var mail=new ConcurrentQueue<FleetMessage>();
+        using (var bridge=new FleetBridge(folder)) {
+            var pendingReceipt=bridge.SendDm("ag_cloud_coordinator","Pending before drop");
+            using (bridge.StartWatching(mail.Enqueue,events.Enqueue,initialBackoffMs:40,maxBackoffMs:160,livePollMs:60)) {
+                FleetHealth WaitFor(Func<FleetHealth,bool> pred,int timeoutMs=3000) {
+                    var sw=Stopwatch.StartNew();
+                    while (sw.ElapsedMilliseconds<timeoutMs) {
+                        while (events.TryDequeue(out var h)) if (pred(h)) return h;
+                        Thread.Sleep(15);
+                    }
+                    return null;
+                }
+                var live1=WaitFor(h=>h.State==FleetHealthState.Live);
+                Check(live1!=null && live1.Roster.Connected && live1.QueuedPending==1,"watcher starts in live state and tracks pending outbox");
+
+                // Simulate sidecar crash/drop (pid=0) and verify exponential backoff.
+                Session(folder,now,pid:0);
+                var recon1=WaitFor(h=>h.State==FleetHealthState.Reconnecting && h.ReconnectAttempts>=1);
+                var recon2=WaitFor(h=>h.State==FleetHealthState.Reconnecting && h.ReconnectAttempts>recon1.ReconnectAttempts);
+                var recon3=WaitFor(h=>h.State==FleetHealthState.Reconnecting && h.ReconnectAttempts>recon2.ReconnectAttempts);
+                Check(recon1!=null && recon2!=null && recon3!=null && recon2.NextRetryMs>=recon1.NextRetryMs &&
+                    recon3.NextRetryMs<=160 && recon3.QueuedPending==1,
+                    "sidecar drop enters Reconnecting with bounded exponential backoff while preserving pending outbox");
+
+                // Queue another request while sidecar is restarting: outbox must retain both.
+                bridge.SendDm("ag_cloud_coordinator","Queued during outage");
+                Check(Queued(folder).Length==2 && File.Exists(pendingReceipt.Path),
+                    "pending outbox requests survive sidecar drop without loss");
+
+                // Sidecar recovers with live heartbeat.
+                Session(folder,Now);
+                var recovered=WaitFor(h=>h.State==FleetHealthState.Live && h.Restarted);
+                Check(recovered!=null && recovered.ReconnectAttempts==0 && recovered.QueuedPending==2,
+                    "sidecar recovery resets backoff and signals clean restart");
+
+                // Confirm watcher resumes receiving live messages after reconnect.
+                Mail(folder,"chat",new {text="Back online"});
+                FleetMessage arrived=null;
+                for (int i=0;i<100 && !mail.TryDequeue(out arrived);i++) await Task.Delay(20);
+                Check(arrived!=null && arrived.Text=="Back online","inbox watcher delivers messages cleanly after sidecar reconnect");
+            }
+        }
     }
 
     // Keep one helper open across several requests, as a standalone client would.
@@ -588,9 +672,10 @@ internal static class FleetTests
 
                 // (e) Active voice watcher surfaces incoming chat/dm/command_response, refreshes badge, respects mute.
                 var incomingSpoken=new ConcurrentQueue<string>();
-                chat.StartFleetWatch(session.Token,play:(part,v,u,ct)=>incomingSpoken.Enqueue(part));
+                chat.StartFleetWatch(session.Token,play:(part,v,u,ct)=>incomingSpoken.Enqueue(part),
+                    initialBackoffMs:40,maxBackoffMs:160,livePollMs:60);
                 Publish(Path.Combine(folder,"peers.json"),new[]{
-                    Peer("ag_cloud_coordinator","AG Cloud Coordinator",new {task="Reviewing PR #7",repo="arcane-desktop",owns=new[]{"src/VoicePanel.cs"},updatedAt=now},status:"busy"),
+                    Peer("ag_cloud_coordinator","AG Cloud Coordinator",new {task="Reviewing PR #7",repo="arcane-desktop",branch="feat/voice",owns=new[]{"src/VoicePanel.cs"},gpu="B70",updatedAt=now},status:"busy"),
                     Peer("ag_turind8_arcane","TurinD8 Arcane",new {task="Editing voice",repo="arcane-desktop",owns=new[]{"src/VoicePanel.cs"},updatedAt=now},status:"busy")
                 });
                 Mail(folder,"chat",new {text="Build is green"},from:"ag_cloud_coordinator",name:"AG Cloud Coordinator",to:"arcane_voice");
@@ -600,14 +685,58 @@ internal static class FleetTests
                     fleetLabel.Text=="1 conflict" && MessagesText(chat).Contains("Build is green"),
                     "incoming fleet DM during voice refreshes badge, posts transcript line and speaks aloud");
 
+                // (f) Proactive blocker & completion alerts + rich dashboard peer info (repo, branch, locks, GPU).
+                Publish(Path.Combine(folder,"peers.json"),new[]{
+                    Peer("ag_cloud_coordinator","AG Cloud Coordinator",new {task="Waiting on GPU lock",repo="arcane-desktop",branch="feat/voice",owns=new[]{"src/VoicePanel.cs"},gpu="B70",updatedAt=now},status:"blocked"),
+                    Peer("ag_turind8_arcane","TurinD8 Arcane",new {task="Kernels verified",repo="arcane-engine",branch="main",owns=new[]{"src/ops.cpp"},updatedAt=now},status:"done")
+                });
+                var richSummary=chat.CurrentFleetSummary();
+                Check(richSummary.NeedsAttention==1 && richSummary.Conflicts==0 &&
+                    richSummary.Alerts.Any(a=>a.Contains("AG Cloud Coordinator is blocked") && a.Contains("GPU lock")) &&
+                    richSummary.Completions.Any(c=>c.Contains("TurinD8 Arcane completed") && c.Contains("Kernels verified")) &&
+                    richSummary.Peers.Any(p=>p.Contains("arcane-desktop@feat/voice") && p.Contains("locks: VoicePanel.cs") && p.Contains("GPU B70")),
+                    "fleet summary surfaces remote peer blockers, completions, active repo/branch, locks and GPU");
+                string blockedBtw=await chat.QuickStatus("/btw what's blocked?",null,CancellationToken.None);
+                string peerBtw=await chat.QuickStatus("/btw how is cloud doing?",null,CancellationToken.None);
+                string blockedSendBtw=await chat.QuickStatus("/btw tell cloud hi",null,CancellationToken.None);
+                Check(blockedBtw.Contains("AG Cloud Coordinator is blocked") &&
+                    peerBtw.Contains("AG Cloud Coordinator") && peerBtw.Contains("Waiting on GPU lock") &&
+                    Queued(folder).Length==1,
+                    "/btw read-only queries resolve fleet blockers and named peers without sending messages");
+
+                // (g) Sidecar drop clears stuck conflict/attention badges -> Fleet reconnecting -> clean recovery.
+                Session(folder,now,pid:0);
+                bool sawReconnecting=false;
+                for (int i=0;i<150;i++) {
+                    if (fleetLabel.Text=="Fleet reconnecting" && attentionBanner.Visibility==Visibility.Collapsed && chat.NeedsAttentionCount==0) {
+                        sawReconnecting=true; break;
+                    }
+                    await Task.Delay(20);
+                }
+                Check(sawReconnecting,"sidecar drop clears stuck attention banner and shows Fleet reconnecting badge");
+                Session(folder,Now);
+                Publish(Path.Combine(folder,"peers.json"),new[]{
+                    Peer("ag_cloud_coordinator","AG Cloud Coordinator",new {task="All green",repo="arcane-desktop",updatedAt=Now},status:"idle"),
+                    Peer("ag_turind8_arcane","TurinD8 Arcane",new {task="Idle",repo="arcane-engine",updatedAt=Now},status:"idle")
+                });
+                bool sawRecovered=false;
+                for (int i=0;i<150;i++) {
+                    if (fleetLabel.Text=="2 peers online" && attentionBanner.Visibility==Visibility.Collapsed) {
+                        sawRecovered=true; break;
+                    }
+                    await Task.Delay(20);
+                }
+                Check(sawRecovered,"sidecar recovery restores calm peer count badge cleanly");
+
                 input.SetMuted(true);
                 Mail(folder,"command_response",new {requestId="r9",ok=true,result=new {summary="Kernels passed"}},
                     from:"ag_turind8_arcane",name:"TurinD8 Arcane",to:"arcane_voice");
                 bool postedMuted=false;
                 for (int i=0;i<150 && !(postedMuted=MessagesText(chat).Contains("Kernels passed"));i++) await Task.Delay(20);
                 await Task.Delay(300);
-                Check(postedMuted && incomingSpoken.IsEmpty,
-                    "incoming fleet command_response posts to chat view but skips playback while muted");
+                Check(postedMuted && incomingSpoken.IsEmpty && attentionBanner.Visibility==Visibility.Visible &&
+                    ((TextBlock)chat.Window.FindName("VoiceAttentionText")).Text.Contains("Kernels passed"),
+                    "incoming fleet command_response posts to chat view, surfaces completion banner and skips playback while muted");
 
                 chat.StopFleetWatch();
                 input.SetMuted(false);

@@ -22,15 +22,18 @@ namespace ArcaneDesktop
         const int Train=48*Frame, Validate=8*Frame, Lead=44*Frame, History=Train+Validate+Lead;
         readonly short[] microphone=new short[History],clean=new short[Lead];
         int recorded;
-        // A short 4 kHz history for the residual echo check below.
+        // A short 4 kHz history for raw and post-AEC residual echo checks.
         const int Lookback=1600;
-        readonly short[] played=new short[Lookback+400],heard=new short[400];
+        readonly short[] played=new short[Lookback+400],heard=new short[400],cleanedHeard=new short[400];
         readonly Stopwatch clock=Stopwatch.StartNew();
         long Now => clock.ElapsedTicks*Rate/Stopwatch.Frequency;
         long first,end,cursor;
-        int renderFrames;
+        int renderFrames,lastEchoLag=-1;
         bool recentVoice;
+        double ambientPower;
         internal bool Settled => renderFrames>=35;
+        // True when the latest voice-positive frame had cleanly low raw and residual echo match.
+        internal bool ClearVoice { get; private set; }
         // Only used on the capture thread, just after processing a frame.
         // A reply can be computing for seconds before any audio is submitted.
         internal bool RecentPlayback { get; private set; }
@@ -53,7 +56,12 @@ namespace ArcaneDesktop
                 cursor=Now;
                 recorded=0;
                 recentVoice=false;
+                ClearVoice=false;
+                lastEchoLag=-1;
+                ambientPower=0;
                 Array.Clear(played,0,played.Length);
+                Array.Clear(heard,0,heard.Length);
+                Array.Clear(cleanedHeard,0,cleanedHeard.Length);
             }
         }
         internal void Submit(object owner,IntPtr data,int bytes,int hz)
@@ -108,11 +116,12 @@ namespace ArcaneDesktop
         // devices can leave enough of a loud phrase for the VAD to trigger.
         // Search up to 400 ms of reference for the strongest time-shifted
         // match. Return squared normalized correlation, independent of volume.
-        double PlaybackMatch(int count)
+        double PlaybackMatch(short[] signal,int count,out int bestLag)
         {
+            bestLag=-1;
             double mic=0,output=0;
             for (int i=0;i<count;i++) {
-                mic+=heard[i]*heard[i];
+                mic+=signal[i]*signal[i];
                 output+=played[i]*played[i];
             }
             if (mic==0) return 0;
@@ -120,10 +129,35 @@ namespace ArcaneDesktop
             for (int start=0;start<=Lookback;start++) {
                 if (output>count*10000) {
                     double dot=0;
-                    for (int i=0;i<count;i++) dot+=heard[i]*played[start+i];
-                    best=Math.Max(best,dot*dot/(mic*output));
+                    for (int i=0;i<count;i++) dot+=signal[i]*played[start+i];
+                    double score=dot*dot/(mic*output);
+                    if (score>best) { best=score; bestLag=start; }
                 }
                 if (start<Lookback) output+=(double)played[start+count]*played[start+count]-played[start]*played[start];
+            }
+            return best;
+        }
+
+        // Measure post-AEC residual correlation only near the detected echo lag
+        // (±1 ms at 4 kHz). Checking the aligned lag rejects real residual echo
+        // (including nonlinear distortion and pre-convergence leakage) without
+        // false-rejecting near-end vowels that happen to match another lag.
+        double AlignedMatch(short[] signal,int count,int centerLag)
+        {
+            if (centerLag<0) return 0;
+            double mic=0;
+            for (int i=0;i<count;i++) mic+=signal[i]*signal[i];
+            if (mic==0) return 0;
+            int min=Math.Max(0,centerLag-4), max=Math.Min(Lookback,centerLag+4);
+            double best=0;
+            for (int start=min;start<=max;start++) {
+                double output=0,dot=0;
+                for (int i=0;i<count;i++) {
+                    double p=played[start+i];
+                    output+=p*p;
+                    dot+=signal[i]*p;
+                }
+                if (output>count*10000) best=Math.Max(best,dot*dot/(mic*output));
             }
             return best;
         }
@@ -199,18 +233,29 @@ namespace ArcaneDesktop
             }
             // A moving device, weak reference or nonlinear path must fall
             // back to the normal AEC. Check unseen playback as well.
-            bool Stable(int start,int end) {
-                double raw=0,error=0;
+            // Under elevated stationary room noise, allow an orthogonal fit on
+            // the training window while requiring the validation window's error
+            // ratio to stay consistent with training (so a late onset still
+            // triggers the wider Lead recovery window).
+            bool Stable(int start,int end,double maxRatio,out double ratio) {
+                double raw=0,error=0,estPower=0,cross=0;
                 for (int i=start;i<end;i++) {
-                    raw+=microphone[skip+i]*microphone[skip+i];
-                    error+=residual[i]*residual[i];
+                    double m=microphone[skip+i],r=residual[i],e=m-r;
+                    raw+=m*m;
+                    error+=r*r;
+                    estPower+=e*e;
+                    cross+=r*e;
                 }
-                return raw>(end-start)*10000L && error<raw*.20;
+                ratio=raw>0 ? error/raw : 1;
+                if (raw<=(end-start)*10000L) return false;
+                if (ratio<.20) return true;
+                return ratio<maxRatio && estPower>raw*.50 && cross*cross<.02*error*estPower;
             }
-            if (!Stable(0,Train)) return null;
+            if (!Stable(0,Train,.45,out double trainRatio)) return null;
             // A late cut can put the first syllable in the validation
             // window. Try one earlier fit with the same acceptance checks.
-            if (!Stable(Train,Train+Validate)) return lead<Lead ? RecoverOnset(Lead) : null;
+            double valLimit=Math.Min(.45,Math.Max(.20,trainRatio*1.35));
+            if (!Stable(Train,Train+Validate,valLimit,out _)) return lead<Lead ? RecoverOnset(Lead) : null;
             // The estimate must not still carry (or over-subtract) the echo.
             double crossPower=0,near=0,far=0;
             for (int i=history-lead;i<history;i++) {
@@ -238,7 +283,7 @@ namespace ArcaneDesktop
         {
             int blocks=pcm.Length/(2*Frame),speech=0,count=pcm.Length/8;
             Array.Copy(played,count,played,0,Lookback);
-            long energy=0,input=0,low=0;
+            long energy=0,input=0,low=0,cleanLow=0;
             for (int block=0;block<blocks;block++) {
                 for (int i=0;i<Frame;i++,cursor++)
                     render[i]=cursor>=first && cursor<end ? reference[cursor%reference.Length] : (short)0;
@@ -265,21 +310,58 @@ namespace ArcaneDesktop
                 if (voice<0) throw new IOException(Unavailable);
                 speech+=voice;
                 for (int i=0;i<Frame;i++) energy+=capture[i]*capture[i];
+                for (int i=0;i<Frame;i+=8) {
+                    int sum=0;
+                    for (int j=i;j<i+8;j++) sum+=capture[j];
+                    cleanLow+=(long)sum*sum;
+                }
+                for (int i=0;i<Frame;i+=4) {
+                    int n=(block*Frame+i)/4;
+                    cleanedHeard[n]=(short)((capture[i]+capture[i+1]+capture[i+2]+capture[i+3])/4);
+                }
                 Buffer.BlockCopy(capture,0,pcm,offset,Frame*2);
             }
             // Reject low-energy VAD hangover and isolated high-frequency
             // hiss. The eight-sample sum measures low-frequency content.
             // Keep one following block eligible after a clear near-end voice
-            // (correlation below .70), even if echo briefly dominates again.
+            // (low raw and residual correlation), even if echo briefly dominates again.
             RecentPlayback=renderFrames>0 && cursor<=end+Rate*4/10;
             bool prior=recentVoice;
             recentVoice=false;
-            if (speech*2<blocks || energy<210L*210*(pcm.Length/2)) return false;
-            if (renderFrames==0) return true;
-            if (low*2<=3*input) return false;
-            double match=PlaybackMatch(count);
-            recentVoice=match<0.70*0.70;
-            bool local=prior || match<0.85*0.85;
+            ClearVoice=false;
+            int samples=pcm.Length/2;
+            if (speech*2<blocks || energy<210L*210*samples) {
+                if (!RecentPlayback && speech==0) {
+                    double mean=(double)energy/samples;
+                    ambientPower=ambientPower==0 ? mean : ambientPower*0.92+mean*0.08;
+                } else if (RecentPlayback && !prior && speech==0 && energy>0 && lastEchoLag>=0) {
+                    // Adaptively duck residual echo aligned with the tracked echo path
+                    // so playback tails do not pollute ASR pre-roll.
+                    double resDuck=AlignedMatch(cleanedHeard,count,lastEchoLag);
+                    if (resDuck>=0.42) Array.Clear(pcm,0,pcm.Length);
+                    else if (resDuck>=0.25) {
+                        for (int i=0;i<pcm.Length;i+=2) {
+                            short s=(short)(BitConverter.ToInt16(pcm,i)/4);
+                            pcm[i]=(byte)s;
+                            pcm[i+1]=(byte)(s>>8);
+                        }
+                    }
+                }
+                return false;
+            }
+            if (renderFrames==0) { ClearVoice=true; return true; }
+            if (low*2<=3*input && cleanLow*2<=3*energy) return false;
+            double match=PlaybackMatch(heard,count,out int echoLag);
+            if (echoLag>=0 && match>=0.36) lastEchoLag=echoLag;
+            int lag=echoLag>=0 ? echoLag : lastEchoLag;
+            double residualMatch=AlignedMatch(cleanedHeard,count,lag);
+            bool residualEcho=RecentPlayback && (
+                residualMatch>=0.52 ||
+                (match>=0.65*0.65 && residualMatch>=0.35) ||
+                (!Settled && (match>=0.70*0.70 || residualMatch>=0.36)));
+            recentVoice=match<0.70*0.70 && residualMatch<0.30;
+            bool local=prior || (match<0.85*0.85 && !residualEcho);
+            ClearVoice=local && recentVoice;
             // Do not let a rejected echo become a word in the ASR pre-roll.
             if (!local) Array.Clear(pcm,0,pcm.Length);
             return local;
@@ -295,6 +377,7 @@ namespace ArcaneDesktop
                 Array.Clear(reference,0,reference.Length);
                 Array.Clear(played,0,played.Length);
                 Array.Clear(heard,0,heard.Length);
+                Array.Clear(cleanedHeard,0,cleanedHeard.Length);
                 Array.Clear(render,0,Frame);
                 Array.Clear(capture,0,Frame);
                 Array.Clear(microphone,0,History);

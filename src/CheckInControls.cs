@@ -60,6 +60,9 @@ namespace ArcaneDesktop
             var computers=AppAction(views,"Computers");
             computers.Name="CheckComputers";
             computers.ToolTip="See paired computers and open task counts in this PC’s mailbox";
+            var fleetView=AppAction(views,"Fleet");
+            fleetView.Name="CheckFleet";
+            fleetView.ToolTip="See live ninja-p2p peers, active projects, locks, blockers and completions";
             var refresh=AppAction(views,"Refresh");
             refresh.Name="CheckRefresh";
             refresh.ToolTip="Read projects and the local mailbox without contacting another computer";
@@ -112,13 +115,31 @@ namespace ArcaneDesktop
                 status.Text=error.Length>0 ? error : (live==null ? "" : live()+"  ")+HereStatus();
                 // Resolve typed names again. A manual selection or draft follows its ID.
                 string view=aside ?? filter;
-                string answer=check.Answer(view,null,focus:Focus());
+                string answer=null;
+                if (!CheckIn.ListFleet(view) && check.Find(view)==null && !string.IsNullOrWhiteSpace(view)) {
+                    var bridge=EnsureFleetBridge();
+                    if (bridge!=null) {
+                        string stripped=CheckIn.Command(view)
+                            ? System.Text.RegularExpressions.Regex.Replace(view,@"^\s*/btw(?:[, :]+|$)","",
+                                System.Text.RegularExpressions.RegexOptions.IgnoreCase|System.Text.RegularExpressions.RegexOptions.CultureInvariant).Trim()
+                            : view;
+                        if (!string.IsNullOrWhiteSpace(stripped)) {
+                            var intent=FleetRouter.Route(stripped,bridge.GetRoster());
+                            if (intent!=null && !intent.Sends && !string.IsNullOrWhiteSpace(intent.Speech))
+                                answer=intent.Speech;
+                        }
+                    }
+                }
+                if (answer==null) answer=check.Answer(view,null,focus:Focus());
                 if (answer!=output.Text) output.Text=answer;
                 bool idle=sound==null && !verifying;
-                activity.IsEnabled=needs.IsEnabled=computers.IsEnabled=idle;
+                activity.IsEnabled=needs.IsEnabled=computers.IsEnabled=fleetView.IsEnabled=idle;
                 bool requests=CheckIn.Needs(view);
                 needs.Foreground=Brush(requests ? "Violet" : "Ink");
                 computers.Foreground=Brush(CheckIn.ListComputers(view) ? "Violet" : "Ink");
+                fleetView.Foreground=Brush(CheckIn.ListFleet(view) ? "Violet" : "Ink");
+                fleetView.Content=check.Fleet?.ConnectionState=="reconnecting" ? "Fleet (reconnecting)" :
+                    check.Fleet!=null && check.Fleet.OnlinePeers>0 ? "Fleet ("+check.Fleet.OnlinePeers+")" : "Fleet";
                 activity.Foreground=Brush((project==null || aside!=null) && view.Length==0 ? "Violet" : "Ink");
                 needs.Content=check.Problem==null || check.Fleet!=null ? "Needs you ("+check.NeedsAttentionCount+")" : "Needs you";
                 refresh.IsEnabled=idle && !reading;
@@ -232,15 +253,16 @@ namespace ArcaneDesktop
                 finally { mailing=false; }
             }
             Task RefreshStatus() => Task.WhenAll(RefreshProjects(),RefreshMail());
-            async Task Ask(string text) {
+            async Task Ask(string text,bool preserveUnselected=false) {
                 error="";
-                if (!PreserveDraft(text)) Select(text);
+                if (!PreserveDraft(text,preserveUnselected)) Select(text);
                 await RefreshStatus();
             }
             ask.Click+=async (_,e)=>await Ask(box.Text);
             activity.Click+=async (_,e)=>await Ask("");
             needs.Click+=async (_,e)=>await Ask("What needs my attention?");
             computers.Click+=async (_,e)=>await Ask("List computers");
+            fleetView.Click+=async (_,e)=>await Ask("Fleet status",preserveUnselected:true);
             refresh.Click+=async (_,e)=>{ error=""; await RefreshStatus(); };
             box.PreviewKeyDown+=async (_,e)=>{
                 if (e.Key!=Key.Enter) return;

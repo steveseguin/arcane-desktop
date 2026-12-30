@@ -2,9 +2,11 @@
 // line, one JSON reply per output line. It only reads and queues files in the
 // sidecar's state folder: no HTTP port, no npm packages, no room password.
 //   {"id":1,"action":"roster","self":"my-id"}      or "directory":"C:\\..."
-//   {"id":2,"action":"send","self":"my-id","kind":"dm","target":"peer","text":"Hi"}
-//   {"id":3,"action":"poll","self":"my-id","consume":true}
-//   {"id":4,"action":"watch","self":"my-id"}       then {"action":"unwatch"}
+//   {"id":2,"action":"status","self":"my-id"}      (ninja-p2p status summary)
+//   {"id":3,"action":"send","self":"my-id","kind":"dm","target":"peer","text":"Hi"}
+//   {"id":4,"action":"poll","self":"my-id","consume":true}
+//   {"id":5,"action":"watch","self":"my-id"}       then {"action":"unwatch"}
+// Also accepts ninja-p2p CLI-aligned aliases: peers, inbox, dm, set-status, respond, wait.
 'use strict';
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const { randomBytes } = require('node:crypto');
@@ -122,11 +124,36 @@ function roster(directory, now = Date.now()) {
         conflicts:findConflicts([...peers, self])};
 }
 
+function status(directory, now = Date.now()) {
+    const report = roster(directory, now);
+    const session = readJson(path.join(directory, 'session.json'));
+    const pending = pendingNames(directory).length;
+    const queued = jsonNames(path.join(directory, 'outbox')).length;
+    return {
+        state:report.state,
+        pid:typeof session?.pid === 'number' ? session.pid : null,
+        running:report.state !== 'stopped',
+        connected:report.self.connected,
+        stale:report.state === 'stale',
+        streamId:report.self.streamId,
+        status:report.self.status,
+        statusDetail:report.self.statusDetail,
+        work:report.self.work,
+        workExpired:report.self.workExpired,
+        pending,
+        queued,
+        peersKnown:report.knownCount,
+        peersConnected:report.onlineCount,
+        peers:report.peers,
+        conflicts:report.conflicts
+    };
+}
+
 let lastQueued = 0;
 function send(directory, request) {
     // A mistyped ID must not create a folder that no sidecar will ever read.
     if (!fs.existsSync(path.join(directory, 'session.json'))) throw Error('Start Ninja first.');
-    const {kind, target, text, status, detail, work} = request;
+    const {kind, target, text, status:statusState, detail, work, requestId, result, error:responseError} = request;
     const message = value => typeof value === 'string' && value.trim() && !value.includes('\0') &&
         Buffer.byteLength(JSON.stringify(value)) <= MAX_TEXT;
     let action;
@@ -137,10 +164,17 @@ function send(directory, request) {
     } else if (kind === 'chat') {
         if (!message(text)) throw Error('Check the message.');
         action = {kind, text};
+    } else if (kind === 'response') {
+        if (!bounded(target, 128) || !bounded(requestId, 128) ||
+            (responseError != null && (typeof responseError !== 'string' || responseError.includes('\0'))))
+            throw Error('Check the peer and request ID.');
+        action = {kind, target, requestId};
+        if (responseError != null) action.error = responseError;
+        else if (result !== undefined) action.result = result;
     } else if (kind === 'status') {
-        if (!bounded(status, 128) || detail != null && typeof detail !== 'string' || work != null && !validWork(work))
+        if (!bounded(statusState, 128) || detail != null && typeof detail !== 'string' || work != null && !validWork(work))
             throw Error('Check the status.');
-        action = {kind, status, detail:detail ?? ''};
+        action = {kind, status:statusState, detail:detail ?? ''};
         // Omitted work keeps the current claim. An explicit null clears it.
         if (work !== undefined) action.work = work && {...work, updatedAt:work.updatedAt ?? Date.now()};
     } else throw Error('Unknown message kind.');
@@ -267,10 +301,34 @@ function main(input = process.stdin, output = process.stdout) {
             if (request.action === 'unwatch') { stop(); return write({id, ok:true, result:{watching:false}}); }
             const directory = resolveDirectory(request);
             let result;
-            if (request.action === 'roster') result = roster(directory);
+            if (request.action === 'roster' || request.action === 'peers') result = roster(directory);
+            else if (request.action === 'status') result = status(directory);
             else if (request.action === 'send') result = send(directory, request);
-            else if (request.action === 'poll') result = poll(directory, request);
-            else if (request.action === 'watch') {
+            else if (request.action === 'dm') result = send(directory, {...request, kind:'dm'});
+            else if (request.action === 'set-status') result = send(directory, {...request, kind:'status', status:request.status ?? request.state});
+            else if (request.action === 'respond') result = send(directory, {...request, kind:'response'});
+            else if (request.action === 'poll' || request.action === 'inbox')
+                result = poll(directory, {...request, consume:request.consume === true || request.peek === false});
+            else if (request.action === 'wait') {
+                const existing = poll(directory, {consume:false, includeNotices:request.includeNotices === true, take:request.take ?? 100});
+                if (existing.messages.length > 0) result = {timedOut:false, messages:existing.messages};
+                else {
+                    const timeoutMs = Number.isSafeInteger(request.timeoutMs) && request.timeoutMs >= 0 ? request.timeoutMs : 5000;
+                    let settled = false;
+                    let timer;
+                    let stopWait;
+                    const finish = payload => {
+                        if (settled) return;
+                        settled = true;
+                        clearTimeout(timer);
+                        stopWait?.();
+                        write({id, ok:true, result:payload});
+                    };
+                    stopWait = watch(directory, request, message => finish({timedOut:false, messages:[message]}));
+                    timer = setTimeout(() => finish({timedOut:true, messages:[]}), timeoutMs);
+                    return;
+                }
+            } else if (request.action === 'watch') {
                 stop();
                 unwatch = watch(directory, request, message => write({id, event:'message', message}));
                 result = {watching:true};
@@ -280,5 +338,5 @@ function main(input = process.stdin, output = process.stdout) {
     });
 }
 
-module.exports = {roster, send, poll, watch, findConflicts, main};
+module.exports = {roster, status, send, poll, watch, findConflicts, main};
 if (require.main === module) main();

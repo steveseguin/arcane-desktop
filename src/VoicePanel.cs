@@ -23,6 +23,8 @@ namespace ArcaneDesktop
         Brush dimVoiceBackground;
         string customVoiceTarget;
         int fleetOnlinePeers, fleetNeedsAttention, fleetConflicts;
+        FleetHealthState fleetHealthState=FleetHealthState.Unknown;
+        int fleetReconnectAttempts, fleetQueuedPending;
         DateTime fleetUpdated;
         readonly object fleetLock = new object();
         FleetBridge fleetBridge;
@@ -56,7 +58,8 @@ namespace ArcaneDesktop
             Button("FloatVoice").Click+=(_,e)=>ToggleCompanion();
             Button("VoiceProgress").Click+=(_,e)=>OpenCheckIn();
             Button("VoiceFleetBadge").Click+=(_,e)=>OpenCheckIn(
-                fleetNeedsAttention>0 || fleetConflicts>0 ? "What needs my attention?" : "List computers");
+                fleetNeedsAttention>0 || fleetConflicts>0 ? "What needs my attention?" :
+                fleetHealthState==FleetHealthState.Live || fleetHealthState==FleetHealthState.Reconnecting ? "Fleet status" : "List computers");
             Button("OpenVoiceAttention").Click+=(_,e)=>OpenCheckIn("What needs my attention?");
             Button("DismissVoiceAttention").Click+=(_,e)=>Get<Border>("VoiceAttentionBanner").Visibility=Visibility.Collapsed;
             var titleBlock=Label("VoiceTitle");
@@ -119,10 +122,13 @@ namespace ArcaneDesktop
             RefreshTargetPill();
         }
 
-        internal void SetFleetBadge(int onlinePeers,int needsAttention,int conflicts)
+        internal void SetFleetBadge(int onlinePeers,int needsAttention,int conflicts) =>
+            SetFleetBadge(onlinePeers,needsAttention,conflicts,null);
+
+        void SetFleetBadge(int onlinePeers,int needsAttention,int conflicts,string detail)
         {
             if (!Window.Dispatcher.CheckAccess()) {
-                Window.Dispatcher.BeginInvoke(new Action(()=>SetFleetBadge(onlinePeers,needsAttention,conflicts)));
+                Window.Dispatcher.BeginInvoke(new Action(()=>SetFleetBadge(onlinePeers,needsAttention,conflicts,detail)));
                 return;
             }
             fleetOnlinePeers=Math.Max(0,onlinePeers);
@@ -130,10 +136,53 @@ namespace ArcaneDesktop
             fleetConflicts=Math.Max(0,conflicts);
             fleetUpdated=DateTime.Now;
             ApplyAttentionBadge(fleetOnlinePeers,fleetNeedsAttention,fleetConflicts);
-            string notice=attentionTracker.FormatProactiveNotice(fleetOnlinePeers,fleetNeedsAttention,fleetConflicts);
+            string notice=attentionTracker.FormatProactiveNotice(fleetOnlinePeers,fleetNeedsAttention,fleetConflicts,detail);
             if (!string.IsNullOrEmpty(notice)) ShowProactiveBanner(notice);
             else if (fleetNeedsAttention==0 && fleetConflicts==0)
                 Get<Border>("VoiceAttentionBanner").Visibility=Visibility.Collapsed;
+        }
+
+        internal void ApplyFleetHealth(FleetHealth health)
+        {
+            if (health==null) return;
+            if (!Window.Dispatcher.CheckAccess()) {
+                Window.Dispatcher.BeginInvoke(new Action(()=>ApplyFleetHealth(health)));
+                return;
+            }
+            fleetHealthState=health.State;
+            fleetReconnectAttempts=health.ReconnectAttempts;
+            fleetQueuedPending=health.QueuedPending;
+            if (health.State==FleetHealthState.Live) {
+                var bridge=EnsureFleetBridge();
+                if (bridge!=null) BuildFleetSummary(bridge,out _);
+                return;
+            }
+            // Sidecar dropped or stopped: immediately clear stale counts & attention
+            // banners so the UI never displays stuck badges or phantom conflicts.
+            fleetOnlinePeers=0;
+            fleetNeedsAttention=0;
+            fleetConflicts=0;
+            fleetUpdated=DateTime.Now;
+            attentionTracker.Reset();
+            Get<Border>("VoiceAttentionBanner").Visibility=Visibility.Collapsed;
+            if (health.State==FleetHealthState.Reconnecting) {
+                var badge=Button("VoiceFleetBadge");
+                var text=Label("VoiceFleetLabel");
+                var checkButton=Button("VoiceProgress");
+                string label="Fleet reconnecting";
+                text.Text=label;
+                badge.Visibility=Visibility.Visible;
+                AutomationProperties.SetName(badge,label);
+                string queued=health.QueuedPending>0 ? " · "+health.QueuedPending+" queued" : "";
+                badge.ToolTip="Ninja sidecar disconnected. Retrying automatically (attempt "+
+                    Math.Max(1,health.ReconnectAttempts)+queued+"). Click to open Check in.";
+                badge.Background=Tint(0xF6,0xF4,0xFF);
+                badge.BorderBrush=Tint(0xD2,0xCA,0xF0);
+                badge.Foreground=text.Foreground=Tint(0x52,0x45,0x91);
+                checkButton.ToolTip="Check in · "+label+" (Ctrl+Shift+B)";
+            } else {
+                ApplyAttentionBadge(0,0,0);
+            }
         }
 
         internal string NotifyProactiveAttention(CheckIn snapshot)
@@ -266,22 +315,78 @@ namespace ArcaneDesktop
             return name.IndexOf("fleet",StringComparison.OrdinalIgnoreCase)>=0 ? name : "Fleet · "+name;
         }
 
+        static bool IsBlockedPeer(FleetPeer peer)
+        {
+            if (peer==null || !peer.Online) return false;
+            string s=(peer.Status ?? "").Trim();
+            return s.Equals("blocked",StringComparison.OrdinalIgnoreCase) ||
+                s.Equals("error",StringComparison.OrdinalIgnoreCase) ||
+                s.Equals("failed",StringComparison.OrdinalIgnoreCase) ||
+                s.Equals("needs_attention",StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool IsCompletedPeer(FleetPeer peer)
+        {
+            if (peer==null || !peer.Online) return false;
+            string s=(peer.Status ?? "").Trim();
+            return s.Equals("done",StringComparison.OrdinalIgnoreCase) ||
+                s.Equals("completed",StringComparison.OrdinalIgnoreCase) ||
+                s.Equals("finished",StringComparison.OrdinalIgnoreCase);
+        }
+
+        static string FormatPeerDashboardLine(FleetPeer peer)
+        {
+            string name=FleetDisplayName(peer.Name,peer.Id);
+            string status=FleetRouter.Clean(peer.Status,32).TrimEnd('.');
+            var work=peer.Work!=null && !peer.Expired ? peer.Work : null;
+            string task=FleetRouter.Clean(work!=null && !string.IsNullOrWhiteSpace(work.Task)
+                ? work.Task : peer.Expired ? "" : peer.Detail,90);
+            var parts=new List<string> { name, status.Length>0 ? status : "online" };
+            if (task.Length>0) parts.Add(task);
+            if (work!=null) {
+                string repo=FleetRouter.Clean(work.Repo,40);
+                string branch=FleetRouter.Clean(work.Branch,32);
+                if (repo.Length>0) parts.Add(branch.Length>0 ? repo+"@"+branch : repo);
+                else if (branch.Length>0) parts.Add("branch "+branch);
+                if (work.Owns!=null && work.Owns.Length>0) {
+                    var leaves=work.Owns.Take(2).Select(FleetPeerLeaf).ToArray();
+                    string locksText="locks: "+string.Join(", ",leaves)+(work.Owns.Length>2 ? ", +"+(work.Owns.Length-2) : "");
+                    parts.Add(locksText);
+                }
+                string gpu=FleetRouter.Clean(work.Gpu,32);
+                if (gpu.Length>0) parts.Add("GPU "+gpu);
+                string busy=FleetRouter.Clean(work.HostBusy,32);
+                if (busy.Length>0) parts.Add("host: "+busy);
+            }
+            return string.Join(" · ",parts);
+        }
+
         CheckIn.FleetSummary BuildFleetSummary(FleetBridge bridge,out FleetRoster roster)
         {
             var current=roster=bridge.GetRoster();
             if (!current.Live) {
-                SetFleetBadge(0,0,0);
+                string connState=fleetHealthState==FleetHealthState.Reconnecting ? "reconnecting" : "stopped";
+                if (fleetHealthState!=FleetHealthState.Reconnecting) SetFleetBadge(0,0,0);
                 return new CheckIn.FleetSummary {
                     Room="Fleet",
+                    ConnectionState=connState,
                     OnlinePeers=0,
                     NeedsAttention=0,
                     Conflicts=0,
+                    QueuedPending=current.QueuedCount,
                     Updated=DateTime.Now
                 };
             }
+            fleetHealthState=FleetHealthState.Live;
+            fleetQueuedPending=current.QueuedCount;
             var agents=current.Peers.Where(p=>p.Online && p.Role!="dashboard").ToArray();
             var conflicts=current.Conflicts ?? Array.Empty<FleetConflict>();
-            var handoffs=bridge.ReadPendingReplies().Where(m=>m.Kind=="handoff").ToArray();
+            var pendingMail=bridge.ReadPendingReplies();
+            var handoffs=pendingMail.Where(m=>m.Kind=="handoff").ToArray();
+            var errorReplies=pendingMail.Where(m=>m.Kind=="command_response" && m.Ok==false).ToArray();
+            var okReplies=pendingMail.Where(m=>m.Kind=="command_response" && m.Ok==true).ToArray();
+            var blockedPeers=agents.Where(IsBlockedPeer).ToArray();
+            var donePeers=agents.Where(IsCompletedPeer).ToArray();
             string Who(string id) => FleetDisplayName(
                 current.Peers.Concat(new[]{current.Self}).FirstOrDefault(p=>p!=null && p.Id==id)?.Name ?? id,id);
             var alerts=new List<string>();
@@ -292,25 +397,43 @@ namespace ArcaneDesktop
                     ? Who(c.PeerA)+" & "+Who(c.PeerB)+" both own "+path+repo+"."
                     : Who(c.PeerA)+" owns "+path+repo+", changed by "+Who(c.PeerB)+".");
             }
+            foreach (var b in blockedPeers) {
+                string detail=FleetRouter.Clean(b.Work!=null && !b.Expired && !string.IsNullOrWhiteSpace(b.Work.Task)
+                    ? b.Work.Task : b.Detail,100);
+                alerts.Add(FleetDisplayName(b.Name,b.Id)+" is blocked"+(detail.Length>0 ? ": "+detail : "."));
+            }
+            foreach (var err in errorReplies) {
+                string line=FleetRouter.FormatForSpeech(err);
+                if (!string.IsNullOrWhiteSpace(line)) alerts.Add(line);
+            }
             foreach (var h in handoffs) {
                 string line=FleetRouter.FormatForSpeech(h);
                 if (!string.IsNullOrWhiteSpace(line)) alerts.Add(line);
             }
-            var peerLines=agents.Select(peer=>{
-                string name=FleetDisplayName(peer.Name,peer.Id);
-                string status=FleetRouter.Clean(peer.Status,32).TrimEnd('.');
-                string task=FleetRouter.Clean(peer.Work!=null && !peer.Expired && !string.IsNullOrWhiteSpace(peer.Work.Task)
-                    ? peer.Work.Task : peer.Expired ? "" : peer.Detail,90);
-                return name+" · "+(status.Length>0 ? status : "online")+(task.Length>0 ? " · "+task : "");
-            }).ToArray();
-            SetFleetBadge(agents.Length,handoffs.Length,conflicts.Length);
+            var completions=new List<string>();
+            foreach (var ok in okReplies) {
+                string line=FleetRouter.FormatForSpeech(ok);
+                if (!string.IsNullOrWhiteSpace(line)) completions.Add(line);
+            }
+            foreach (var d in donePeers) {
+                string detail=FleetRouter.Clean(d.Work!=null && !d.Expired && !string.IsNullOrWhiteSpace(d.Work.Task)
+                    ? d.Work.Task : d.Detail,100);
+                completions.Add(FleetDisplayName(d.Name,d.Id)+" completed"+(detail.Length>0 ? ": "+detail : "."));
+            }
+            var peerLines=agents.Select(FormatPeerDashboardLine).ToArray();
+            int needsCount=handoffs.Length+blockedPeers.Length+errorReplies.Length;
+            string leadAlert=alerts.FirstOrDefault();
+            SetFleetBadge(agents.Length,needsCount,conflicts.Length,leadAlert);
             return new CheckIn.FleetSummary {
                 Room="Fleet",
+                ConnectionState="live",
                 OnlinePeers=agents.Length,
-                NeedsAttention=handoffs.Length,
+                NeedsAttention=needsCount,
                 Conflicts=conflicts.Length,
+                QueuedPending=current.QueuedCount,
                 Peers=peerLines,
                 Alerts=alerts.ToArray(),
+                Completions=completions.ToArray(),
                 Updated=DateTime.Now
             };
         }
@@ -336,7 +459,7 @@ namespace ArcaneDesktop
         }
 
         internal void StartFleetWatch(CancellationToken token,DuplexAudio duplex=null,
-            Action<string,string,string,CancellationToken> play=null)
+            Action<string,string,string,CancellationToken> play=null,int initialBackoffMs=500,int maxBackoffMs=15000,int livePollMs=2000)
         {
             StopFleetWatch();
             var bridge=EnsureFleetBridge();
@@ -349,7 +472,10 @@ namespace ArcaneDesktop
                 fleetWatchStop=watchStop;
                 fleetDuplex=duplex;
                 fleetPlay=play;
-                watcher=bridge.StartWatching(msg=>OnFleetMessage(bridge,msg,watchStop));
+                watcher=bridge.StartWatching(
+                    msg=>OnFleetMessage(bridge,msg,watchStop),
+                    health=>{ if (!watchStop.IsCancellationRequested) ApplyFleetHealth(health); },
+                    initialBackoffMs,maxBackoffMs,livePollMs);
                 fleetWatch=watcher;
             }
         }
@@ -407,6 +533,8 @@ namespace ArcaneDesktop
                     duplexRef=fleetDuplex;
                 }
                 AddFleetMessage(author,spoken,user:false);
+                if (message.Kind=="command_response" && message.Ok==true && fleetNeedsAttention==0 && fleetConflicts==0)
+                    ShowProactiveBanner(spoken);
                 bool canSpeak=CanPlayIncomingFleet(watchStop,playFn!=null);
                 if (!Busy && (replyAudio==null || replyAudio.IsCancellationRequested) && !voiceUserSpeaking && PanelOpen("VoiceOverlay"))
                     ShowVoiceText(spoken);

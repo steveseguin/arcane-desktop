@@ -402,6 +402,18 @@ internal static partial class Smoke
                 Click("CheckReturn");
                 Check(box.Text=="Draft task before selecting a project" && busyResume.Visibility==Visibility.Collapsed &&
                     !job.IsCancellationRequested,"returning from an in-flight /btw restores the pending task draft intact");
+                Click("CheckFleet");
+                Check(answer.Text.Contains("2 peers online") && box.Text=="Draft task before selecting a project" &&
+                    busyResume.Visibility==Visibility.Visible && !job.IsCancellationRequested,
+                    "Fleet view button shows live fleet summary while preserving unfinished task draft and active turn");
+                Click("CheckReturn");
+                chat.Prompt.Text="/btw fleet";
+                await chat.Send();
+                Check(!job.IsCancellationRequested && chat.History.Count==0 && box.Text=="Draft task before selecting a project" &&
+                    busyResume.Visibility==Visibility.Visible && answer.Text.Contains("2 peers online"),
+                    "submitting /btw from the main composer while busy opens Check in without cancelling the active task or losing drafts");
+                Click("CheckReturn");
+                chat.Prompt.Text="Keep this draft";
                 chat.SetFleetBadge(0,0,0);
                 chat.SetTargetLabel("");
                 box.Text="/btw Customer needs.";

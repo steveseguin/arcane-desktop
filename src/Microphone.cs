@@ -47,7 +47,7 @@ namespace ArcaneDesktop
             readonly bool streaming, dictate, cleaned;
             readonly int ms;
             int frames,voiced,quiet,consecutive,leading,recent,strong;
-            int attempted=-1,silentFrames;
+            int attempted=-1,silentFrames,nextDisplayVoiced=32;
             bool quickEnd;
             bool confirmed;
             internal Utterance(bool streaming=false,bool dictate=false,bool cleaned=false) {
@@ -85,7 +85,8 @@ namespace ArcaneDesktop
             {
                 bool trim=TrimPlayback(finished);
                 Onset=null;
-                Add(pcm,duplex?.Filter(pcm));
+                bool? filtered=duplex?.Filter(pcm);
+                Add(pcm,filtered,duplex?.Settled==true && duplex.ClearVoice);
                 // Once WebRTC has seen 350 ms of non-silent render, two
                 // consecutive speech frames suffice if at least one is loud.
                 bool clear=cleaned && streaming && consecutive>=2 && strong!=0 && duplex?.Settled==true;
@@ -99,7 +100,7 @@ namespace ArcaneDesktop
                 return trim;
             }
 
-            internal void Add(byte[] pcm,bool? speech=null)
+            internal void Add(byte[] pcm,bool? speech=null,bool clearVoice=false)
             {
                 long energy=0;
                 for (int i=0;i<pcm.Length;i+=2) {
@@ -109,8 +110,9 @@ namespace ArcaneDesktop
                 frames++;
                 Level=Math.Min(1,Math.Sqrt((double)energy/(pcm.Length/2))/4000);
                 bool active=speech ?? (energy>=350L*350*(pcm.Length/2));
+                long strongThreshold=clearVoice ? 420L*420 : 500L*500;
                 recent=((recent<<1)|(active ? 1 : 0))&15;
-                strong=((strong<<1)|(active && energy>=500L*500*(pcm.Length/2) ? 1 : 0))&3;
+                strong=((strong<<1)|(active && energy>=strongThreshold*(pcm.Length/2) ? 1 : 0))&3;
                 if (active) { voiced++; consecutive++; quiet=0; }
                 else { consecutive=0; quiet++; if (voiced==0) leading++; }
             }
@@ -143,23 +145,37 @@ namespace ArcaneDesktop
                 if (!silent) transcript.DiscardPreview();
                 if (Complete || !transcript.Available) return;
                 if (feedback) transcript.ShowPreview(LastWord);
-                if ((frames-leading)*ms>6000) return;
+                int spokenMs=(frames-leading)*ms;
                 // Allow a soft release in the first 80 ms captured in the
                 // snapshot. Require 240 ms of silence and a finished sentence
                 // before saving up to two buffers on a hands-free turn.
-                if (feedback && !dictate && voiced*ms>=1200 && QuietMs>=320 &&
+                if (spokenMs<=6000 && feedback && !dictate && voiced*ms>=1200 && QuietMs>=320 &&
                     silentFrames*ms>=240 && transcript.CompleteSentence(LastWord)) {
                     quickEnd=true;
                     return;
                 }
-                if (silent && QuietMs>=80 && QuietMs<=Pause-160 && attempted!=LastWord) {
+                if (spokenMs<=6000 && silent && QuietMs>=80 && QuietMs<=Pause-160 && attempted!=LastWord) {
                     attempted=LastWord;
                     transcript.Start(RecognitionWave(audio,Pause-QuietMs),LastWord);
-                } else if (feedback && quiet==0 && voiced%32==0) {
-                    // Bound repeated offline work and keep the single model
-                    // pipe available for the higher priority pause decode.
-                    transcript.Start(RecognitionWave(audio),LastWord,displayOnly:true);
+                } else if (feedback && quiet==0 && voiced>=nextDisplayVoiced) {
+                    // Bound repeated offline work and adapt spacing to observed
+                    // decode latency so the single model pipe stays available
+                    // for the higher priority pause decode.
+                    bool sliding=spokenMs>6000;
+                    nextDisplayVoiced=voiced+transcript.NextPreviewFrames(ms);
+                    transcript.Start(sliding ? RecognitionWindow(audio,6000) : RecognitionWave(audio),
+                        LastWord,displayOnly:true,sliding:sliding);
                 }
+            }
+
+            internal byte[] RecognitionWindow(MemoryStream audio,int windowMs)
+            {
+                int skip=streaming ? Math.Max(0,leading*ms-(Overlap ? 800 : 500))*Rate*2/1000 :
+                    Math.Max(0,leading-5)*Chunk;
+                int maxBytes=windowMs*Rate*2/1000;
+                int available=(int)audio.Length-skip;
+                if (available>maxBytes) skip=(int)audio.Length-maxBytes;
+                return Wave(audio.GetBuffer(),Rate,skip,(int)audio.Length-skip,0);
             }
 
             internal byte[] RecognitionWave(MemoryStream audio,int trailingMs=0)

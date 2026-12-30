@@ -508,13 +508,15 @@ namespace ArcaneDesktop
 
         async Task SendMessage(Turn retry,int retryLimit=0)
         {
-            if (Busy || (retry==null && string.IsNullOrWhiteSpace(Prompt.Text) && pending.Count == 0)) return;
+            // Read-only /btw checks work even while a generation is actively running,
+            // leaving the in-flight task and history untouched.
             if (retry==null && CheckIn.Command(Prompt.Text)) {
                 var question=Prompt.Text;
                 Prompt.Clear();
                 OpenCheckIn(question);
                 return;
             }
+            if (Busy || (retry==null && string.IsNullOrWhiteSpace(Prompt.Text) && pending.Count == 0)) return;
             if (retry==null && Repair(makeFormat) && (History.Count==0 || repairBase!=History[History.Count-1] ||
                 repairBase.Raw || Creations.Source(repairBase.Text,".html")==null)) {
                 Notice("The page changed. Choose Auto under Make or start a fix from the latest page.");
