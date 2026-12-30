@@ -34,6 +34,7 @@ $flags = @('/nologo','/langversion:7.3','/platform:x64','/optimize+','/utf8outpu
     '/resource:speech\worker.py,worker.py', '/resource:speech\install.py,install.py', '/resource:agents\work.cjs,work.cjs',
     '/resource:agents\connection-pack.txt,connection-pack.txt','/resource:agents\outbox-7a4c42d.js,outbox.js',
     '/resource:agents\worker.cjs,worker.cjs', '/resource:agents\host.cjs,host.cjs',
+    '/resource:agents\fleet.cjs,fleet.cjs',
     '/resource:web\index.html,index.html', '/resource:web\arcane.js,arcane.js', '/resource:web\demo.js,demo.js',
     '/resource:build\Arcane.ico,favicon.ico',
     '/resource:web\creations\game.html,game.html', '/resource:web\creations\calendar.html,calendar.html',
@@ -61,7 +62,7 @@ try {
     Write-Host "Built $exe"
     if ($Test) {
         $flags += "/r:$wpf\UIAutomationProvider.dll"
-        & $csc @flags /target:exe /out:build\Smoke.exe /win32manifest:src\app.manifest /main:Smoke src\*.cs tests\Smoke.cs tests\Parity.cs tests\Services.cs tests\TinyAsr.cs tests\Cohere.cs tests\StreamingAsr.cs tests\Echo.cs tests\ChatContext.cs tests\Creation*.cs tests\Apps.cs tests\Mcp.cs tests\Work.cs tests\Observation*.cs tests\Control*.cs
+        & $csc @flags /target:exe /out:build\Smoke.exe /win32manifest:src\app.manifest /main:Smoke src\*.cs tests\Smoke.cs tests\Parity.cs tests\Services.cs tests\TinyAsr.cs tests\Cohere.cs tests\StreamingAsr.cs tests\Echo.cs tests\ChatContext.cs tests\Creation*.cs tests\Apps.cs tests\Mcp.cs tests\Work.cs tests\Fleet.cs tests\Observation*.cs tests\Control*.cs
         if ($LASTEXITCODE) { throw 'Test build failed.' }
         & .\build\Smoke.exe @inputs
         if ($LASTEXITCODE) { throw 'Desktop tests failed.' }

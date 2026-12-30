@@ -646,6 +646,7 @@ internal static partial class Smoke
             Check(pack.Ready,"optional private Node, Ninja and WebRTC install");
             return;
         }
+        if (args.Length==1 && args[0]=="--fleet") { await FleetTests.Run(); return; }
         if (args.Length==5 && args[0]=="--work") { await WorkWindow(args[1],args[2],args[3],args[4]); return; }
         if (args.Length==3 && args[0]=="--worker-api") {
             var prefs=new Preferences(Path.GetFullPath(Path.Combine("build",Guid.NewGuid()+".txt")),@"Software\ArcaneNoInstallTest") {Engine=args[1]};
@@ -713,6 +714,7 @@ internal static partial class Smoke
         if (args.Length == 1 && args[0]=="--cohere") { await CheckCohere(true); return; }
         if (args.Length == 1 && args[0]=="--tinyasr") { await CheckTinyAsr(true); return; }
         if (args.Length == 3 && args[0]=="--tinyasr") { await CheckTinyAsr(true,args[1],args[2]); return; }
+        await FleetTests.Run();
         await ObservationSessionTests.Run();
         ControlRequestTests.Run();
         await ControlNavigatorModel.Run();
