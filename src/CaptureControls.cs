@@ -326,9 +326,25 @@ namespace ArcaneDesktop
         {
             var pack=services.CohereModel!=null ? speech.RecordingPack(services.CohereModel) : speech.Recognizer(english,services.TinyAsr);
             var language=pack.Cohere ? services.CohereLanguage : null;
-            var ready=warm && !pack.Loaded ? Task.Run(()=>pack.Run(Array.Empty<byte>(),_=>{},token,language),token) :
-                Task.CompletedTask;
+            string endpoint=english && !pack.Cohere && pack!=speech.TinyAsr ? services.Native : null;
+            bool canNative=!string.IsNullOrEmpty(endpoint);
+            Task ready=Task.CompletedTask;
+            if (warm) {
+                if (canNative) {
+                    ready=Task.Run(()=>{
+                        if (!speech.HasNativeStt(endpoint,token) && pack.Ready && !pack.Loaded)
+                            pack.Run(Array.Empty<byte>(),_=>{},token,language);
+                    },token);
+                } else if (!pack.Loaded) {
+                    ready=Task.Run(()=>pack.Run(Array.Empty<byte>(),_=>{},token,language),token);
+                }
+            }
             return data=>{
+                if (canNative && speech.HasNativeStt(endpoint,token)) {
+                    try { return speech.TranscribeFromServer(endpoint,data,token); }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                    catch (Exception) { } // Fall back silently to local Whisper on any server error.
+                }
                 ready.GetAwaiter().GetResult();
                 return speech.LiveWords(data,english,token,pack,language);
             };
@@ -572,6 +588,9 @@ namespace ArcaneDesktop
         {
             var pack=speech.VoicePack(voice);
             if (pack==null || !pack.Ready || pack.Loaded) return;
+            if (pack==speech.Kokoro && !string.IsNullOrEmpty(services.Native) &&
+                await Task.Run(()=>speech.HasNativeVoice(services.Native,Speech.KokoroVoices[voice],token),token))
+                return;
             var request=pack==speech.Kokoro ? System.Text.Encoding.UTF8.GetBytes(Speech.KokoroVoices[voice]+"\n") : Array.Empty<byte>();
             try { await Task.Run(()=>pack.Run(request,_=>{},token),token); }
             catch (Exception) { } // Playback handles pack errors and cancellation.

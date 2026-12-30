@@ -64,6 +64,10 @@ namespace ArcaneDesktop
         readonly HttpClient client = new HttpClient(new HttpClientHandler {
             UseProxy = false, UseCookies = false, AllowAutoRedirect = false
         }) { Timeout = TimeSpan.FromSeconds(60), MaxResponseContentBufferSize = 1024 * 1024 };
+        readonly object healthGate = new object();
+        string healthEndpoint;
+        object healthData;
+        DateTime healthUntil;
 
         internal IEnumerable<string> Voices(string endpoint)
         {
@@ -103,46 +107,139 @@ namespace ArcaneDesktop
                 (Json.Get(tts,"sample_format") == null || Json.Str(tts,"sample_format") == "s16le");
         }
 
-        bool HasNative(string endpoint, CancellationToken token)
+        internal static bool OffersVoice(object healthData, string voiceId)
         {
-            using (var limit = CancellationTokenSource.CreateLinkedTokenSource(token)) {
-                limit.CancelAfter(2000);
-                try {
-                    using (var response = client.GetAsync(endpoint + "/health", limit.Token).GetAwaiter().GetResult()) {
-                        if (!response.IsSuccessStatusCode) return false;
-                        var data = Json.Read(response.Content.ReadAsStringAsync().GetAwaiter().GetResult());
-                        return OffersPcm(data);
-                    }
-                } catch (Exception) { token.ThrowIfCancellationRequested(); return false; }
+            if (!OffersPcm(healthData)) return false;
+            if (string.IsNullOrEmpty(voiceId)) return true;
+            var tts = Json.Get(healthData,"tts") as IDictionary<string,object>;
+            var voices = (Json.Get(healthData,"voices") ?? Json.Get(tts,"voices")) as object[];
+            if (voices == null) return true;
+            return voices.OfType<string>().Any(v => string.Equals(v,voiceId,StringComparison.OrdinalIgnoreCase));
+        }
+
+        internal static bool OffersStt(object data)
+        {
+            if (data == null || Json.Flag(data,"desktop_gateway") || Json.Str(data,"status") == "error") return false;
+            if (Json.Flag(data,"stt_enabled")) return true;
+            var stt = Json.Get(data,"stt");
+            return stt is IDictionary<string,object> && Json.Flag(stt,"enabled");
+        }
+
+        void InvalidateHealth(string endpoint)
+        {
+            string key = (endpoint ?? "").TrimEnd('/');
+            lock (healthGate) {
+                if (string.Equals(healthEndpoint,key,StringComparison.OrdinalIgnoreCase)) {
+                    healthEndpoint = null;
+                    healthData = null;
+                    healthUntil = DateTime.MinValue;
+                }
             }
         }
 
+        object ProbeHealth(string endpoint, CancellationToken token)
+        {
+            if (string.IsNullOrWhiteSpace(endpoint)) return null;
+            string key = endpoint.TrimEnd('/');
+            var now = DateTime.UtcNow;
+            lock (healthGate) {
+                if (string.Equals(healthEndpoint,key,StringComparison.OrdinalIgnoreCase) && now < healthUntil)
+                    return healthData;
+            }
+            object data = null;
+            using (var limit = CancellationTokenSource.CreateLinkedTokenSource(token)) {
+                limit.CancelAfter(2000);
+                try {
+                    using (var response = client.GetAsync(key + "/health", limit.Token).GetAwaiter().GetResult()) {
+                        if (response.IsSuccessStatusCode)
+                            data = Json.Read(response.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+                    }
+                } catch (Exception) {
+                    token.ThrowIfCancellationRequested();
+                    data = null;
+                }
+            }
+            lock (healthGate) {
+                healthEndpoint = key;
+                healthData = data;
+                healthUntil = DateTime.UtcNow.AddSeconds(data != null ? 15 : 5);
+            }
+            return data;
+        }
+
+        bool HasNative(string endpoint, CancellationToken token) => OffersPcm(ProbeHealth(endpoint,token));
+
+        internal bool HasNativeVoice(string endpoint, string voiceId, CancellationToken token) =>
+            OffersVoice(ProbeHealth(endpoint,token),voiceId);
+
+        internal bool HasNativeStt(string endpoint, CancellationToken token) =>
+            OffersStt(ProbeHealth(endpoint,token));
+
         // Use the native server's binary PCM stream when it advertises speech.
         // Keep rate metadata with the bytes. Never forward chat history or user settings.
-        void FromServer(string endpoint, string text, Action<int,byte[]> output, CancellationToken token)
+        void FromServer(string endpoint, string text, Action<int,byte[]> output, CancellationToken token, string voiceId = null)
         {
-            var payload = Json.Write(new { model = "tts", input = text, stream = true, response_format = "pcm" });
-            using (var request = new HttpRequestMessage(HttpMethod.Post, endpoint + "/v1/audio/speech"))
-            using (request.Content = new StringContent(payload, Encoding.UTF8, "application/json"))
-            using (var response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).GetAwaiter().GetResult()) {
-                response.EnsureSuccessStatusCode();
-                string Header(string name) => response.Headers.TryGetValues(name,out var values) ? values.FirstOrDefault() : null;
-                var hz = Header("X-Arcane-Audio-Sample-Rate");
-                if (!int.TryParse(hz ?? Header("X-Audio-Sample-Rate"),out int rate) || rate < 8000 || rate > 96000 ||
-                    (hz != null && (Header("X-Arcane-Audio-Channels") != "1" || Header("X-Arcane-Audio-Sample-Format") != "s16le")) ||
-                    (Header("X-Audio-Format") ?? "s16le-mono") != "s16le-mono")
-                    throw new ServiceError(502,"Expected mono s16le audio and a valid sample rate from Arcane Server.","unsupported_audio_format");
-                using (var source = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
-                using (token.Register(source.Dispose)) {
-                    var buffer = new byte[8192];
-                    int n;
-                    while ((n = source.Read(buffer,0,buffer.Length)) > 0) {
-                        token.ThrowIfCancellationRequested();
-                        var block = new byte[n];
-                        Buffer.BlockCopy(buffer,0,block,0,n);
-                        output(rate,block);
+            var body = new Dictionary<string,object> {
+                { "model", "tts" }, { "input", text }, { "stream", true }, { "response_format", "pcm" }
+            };
+            if (!string.IsNullOrEmpty(voiceId)) body["voice"] = voiceId;
+            var payload = Json.Write(body);
+            string key = endpoint.TrimEnd('/');
+            try {
+                using (var request = new HttpRequestMessage(HttpMethod.Post, key + "/v1/audio/speech"))
+                using (request.Content = new StringContent(payload, Encoding.UTF8, "application/json"))
+                using (var response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).GetAwaiter().GetResult()) {
+                    response.EnsureSuccessStatusCode();
+                    string Header(string name) => response.Headers.TryGetValues(name,out var values) ? values.FirstOrDefault() : null;
+                    var hz = Header("X-Arcane-Audio-Sample-Rate");
+                    if (!int.TryParse(hz ?? Header("X-Audio-Sample-Rate"),out int rate) || rate < 8000 || rate > 96000 ||
+                        (hz != null && (Header("X-Arcane-Audio-Channels") != "1" || Header("X-Arcane-Audio-Sample-Format") != "s16le")) ||
+                        (Header("X-Audio-Format") ?? "s16le-mono") != "s16le-mono")
+                        throw new ServiceError(502,"Expected mono s16le audio and a valid sample rate from Arcane Server.","unsupported_audio_format");
+                    using (var source = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
+                    using (token.Register(source.Dispose)) {
+                        var buffer = new byte[8192];
+                        int n;
+                        while ((n = source.Read(buffer,0,buffer.Length)) > 0) {
+                            token.ThrowIfCancellationRequested();
+                            var block = new byte[n];
+                            Buffer.BlockCopy(buffer,0,block,0,n);
+                            output(rate,block);
+                        }
                     }
                 }
+            } catch (OperationCanceledException) when (token.IsCancellationRequested) {
+                throw;
+            } catch (Exception) {
+                InvalidateHealth(endpoint);
+                throw;
+            }
+        }
+
+        internal string TranscribeFromServer(string endpoint, byte[] wav, CancellationToken token)
+        {
+            if (string.IsNullOrWhiteSpace(endpoint)) throw new ServiceError(400,"Configure a native speech endpoint first.");
+            if (wav == null || wav.Length == 0) return "";
+            string key = endpoint.TrimEnd('/');
+            try {
+                using (var request = new HttpRequestMessage(HttpMethod.Post, key + "/v1/audio/transcriptions"))
+                using (var content = new ByteArrayContent(wav)) {
+                    content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
+                    request.Content = content;
+                    using (var response = client.SendAsync(request, token).GetAwaiter().GetResult()) {
+                        response.EnsureSuccessStatusCode();
+                        var body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                        var parsed = Json.Read(body);
+                        if (!(Json.Get(parsed,"text") is string text))
+                            throw new ServiceError(502,"Expected transcription text from Arcane Server.");
+                        return text.Trim();
+                    }
+                }
+            } catch (OperationCanceledException) when (token.IsCancellationRequested) {
+                throw;
+            } catch (Exception) {
+                InvalidateHealth(endpoint);
+                throw;
             }
         }
 
@@ -198,10 +295,27 @@ namespace ArcaneDesktop
             if (string.IsNullOrWhiteSpace(text) || text.Length > 8192)
                 throw new ServiceError(400,"Enter 1 to 8192 characters for speech.");
             if (string.IsNullOrEmpty(voice) || voice == "default") voice = Auto;
-            if (voice == Native || (voice == Auto && !string.IsNullOrEmpty(endpoint) && HasNative(endpoint,token))) {
+            if (voice == Native) {
                 if (string.IsNullOrEmpty(endpoint)) throw new ServiceError(400,"Configure a native speech endpoint first.");
                 FromServer(endpoint,text,output,token);
                 return;
+            }
+            if (voice == Auto && !string.IsNullOrEmpty(endpoint) && HasNative(endpoint,token)) {
+                bool wrote = false;
+                try {
+                    FromServer(endpoint,text,(rate,block) => { wrote = true; output(rate,block); },token);
+                    return;
+                } catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                catch (Exception) when (!wrote) { } // Fall back cleanly to local voice.
+            }
+            if (voice != null && KokoroVoices.TryGetValue(voice, out var kokoroId) &&
+                !string.IsNullOrEmpty(endpoint) && HasNativeVoice(endpoint,kokoroId,token)) {
+                bool wrote = false;
+                try {
+                    FromServer(endpoint,text,(rate,block) => { wrote = true; output(rate,block); },token,kokoroId);
+                    return;
+                } catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                catch (Exception) when (!wrote && Kokoro.Ready) { } // Fall back cleanly to local Kokoro pack.
             }
             var pack=VoicePack(voice);
             if (pack!=null) {

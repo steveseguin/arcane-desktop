@@ -187,6 +187,7 @@ internal static partial class Smoke
             new Version(0,4,0,0)) == "v0.4.0","stable release supersedes same-version previews");
         await CheckNativeRoute(chat.speech,false);
         await CheckNativeRoute(chat.speech,true);
+        await CheckNativeVoice(chat.speech);
         await CheckSaveDuringSpeech();
         Check(!Speech.OffersPcm(new { }) && !Speech.OffersPcm(Json.Read("{\"tts\":{\"enabled\":false}}")) &&
             !Speech.OffersPcm(Json.Read("{\"tts\":{\"enabled\":true,\"formats\":[\"wav\"]}}")) &&
@@ -352,6 +353,193 @@ internal static partial class Smoke
             }
             var wave = await call;
             Check(wave.Length==2444 && BitConverter.ToInt32(wave,24)==24000,"native adapter preserves PCM rate");
+        }
+    }
+
+    static async Task CheckNativeVoice(Speech speech)
+    {
+        const string healthJson = "{\"status\":\"ready\",\"backend\":\"arcane-voice\",\"model\":\"kokoro-82m\"," +
+            "\"sample_rate\":24000,\"channels\":1,\"sample_format\":\"s16le\",\"voices\":[\"af_heart\",\"am_michael\"]," +
+            "\"formats\":[\"wav\",\"pcm\"],\"streaming\":true,\"loaded\":true,\"stt_enabled\":true}";
+        var health = Json.Read(healthJson);
+        Check(Speech.OffersPcm(health) && Speech.OffersStt(health) &&
+            Speech.OffersVoice(health,"af_heart") && Speech.OffersVoice(health,"am_michael") &&
+            Speech.OffersVoice(health,null) && !Speech.OffersVoice(health,"bf_emma"),
+            "arcane-voice health advertises PCM, STT and supported Kokoro voices");
+        Check(Speech.OffersStt(Json.Read("{\"status\":\"ok\",\"stt\":{\"enabled\":true}}")) &&
+            !Speech.OffersStt(Json.Read("{\"status\":\"ok\",\"stt\":{\"enabled\":false}}")) &&
+            !Speech.OffersStt(Json.Read("{}")) && !Speech.OffersStt(null),
+            "OffersStt recognizes nested stt.enabled and rejects missing or disabled STT");
+        var gateway = Json.Read("{\"desktop_gateway\":true,\"backend\":\"arcane-voice\",\"streaming\":true,\"stt_enabled\":true,\"voices\":[\"af_heart\"]}");
+        var errored = Json.Read("{\"status\":\"error\",\"backend\":\"arcane-voice\",\"streaming\":true,\"stt_enabled\":true,\"voices\":[\"af_heart\"]}");
+        var wavOnly = Json.Read("{\"status\":\"ready\",\"backend\":\"arcane-voice\",\"formats\":[\"wav\"],\"streaming\":true,\"voices\":[\"af_heart\"]}");
+        var noVoices = Json.Read("{\"tts\":{\"enabled\":true,\"formats\":[\"pcm\"]}}");
+        Check(!Speech.OffersPcm(gateway) && !Speech.OffersStt(gateway) && !Speech.OffersVoice(gateway,"af_heart") &&
+            !Speech.OffersPcm(errored) && !Speech.OffersStt(errored) && !Speech.OffersVoice(errored,"af_heart") &&
+            !Speech.OffersVoice(wavOnly,"af_heart") && Speech.OffersVoice(noVoices,"af_heart"),
+            "native capability checks reject desktop_gateway, error status and WAV-only while allowing unlisted voices");
+
+        // Local loopback fake arcane-voice server: Kokoro voice forwarding + Whisper STT + cache.
+        var address = "http://127.0.0.1:" + FreePort();
+        int healthHits = 0;
+        string postedVoice = null, postedInput = null, postedFormat = null, sttContentType = null;
+        bool postedStream = false;
+        byte[] postedWav = null;
+        var samplePcm = new byte[4800];
+        for (int i = 0; i < samplePcm.Length; i += 2) {
+            short sample = (short)(Math.Sin(i * 0.05) * 8000);
+            samplePcm[i] = (byte)(sample & 0xff);
+            samplePcm[i + 1] = (byte)((sample >> 8) & 0xff);
+        }
+        using (var mock = new HttpListener())
+        using (var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15))) {
+            mock.Prefixes.Add(address + "/");
+            mock.Start();
+            var server = Task.Run(async () => {
+                while (!stop.IsCancellationRequested) {
+                    HttpListenerContext ctx;
+                    try { ctx = await mock.GetContextAsync(); }
+                    catch (Exception) { break; }
+                    using (var res = ctx.Response) {
+                        var path = ctx.Request.Url.AbsolutePath;
+                        if (path == "/health") {
+                            Interlocked.Increment(ref healthHits);
+                            res.ContentType = "application/json";
+                            res.Close(Encoding.UTF8.GetBytes(healthJson),false);
+                        } else if (path == "/v1/audio/speech") {
+                            using (var reader = new StreamReader(ctx.Request.InputStream,Encoding.UTF8)) {
+                                var body = Json.Read(reader.ReadToEnd());
+                                postedVoice = Json.Str(body,"voice");
+                                postedInput = Json.Str(body,"input");
+                                postedFormat = Json.Str(body,"response_format");
+                                postedStream = Json.Flag(body,"stream");
+                            }
+                            res.Headers["X-Arcane-Audio-Sample-Rate"] = "24000";
+                            res.Headers["X-Arcane-Audio-Channels"] = "1";
+                            res.Headers["X-Arcane-Audio-Sample-Format"] = "s16le";
+                            res.SendChunked = true;
+                            res.OutputStream.Write(samplePcm,0,samplePcm.Length / 2);
+                            res.OutputStream.Flush();
+                            res.OutputStream.Write(samplePcm,samplePcm.Length / 2,samplePcm.Length - samplePcm.Length / 2);
+                            res.Close();
+                        } else if (path == "/v1/audio/transcriptions") {
+                            sttContentType = ctx.Request.ContentType;
+                            using (var ms = new MemoryStream()) {
+                                ctx.Request.InputStream.CopyTo(ms);
+                                postedWav = ms.ToArray();
+                            }
+                            res.ContentType = "application/json";
+                            res.Close(Encoding.UTF8.GetBytes("{\"text\":\"  Check fleet status.  \"}"),false);
+                        } else {
+                            res.StatusCode = 404;
+                            res.Close();
+                        }
+                    }
+                }
+            });
+            try {
+                var wave = await Task.Run(() => speech.Wave("Check fleet status.","Kokoro · Heart (US)",address,stop.Token));
+                Check(postedVoice == "af_heart" && postedInput == "Check fleet status." && postedFormat == "pcm" && postedStream &&
+                    wave.Length == 44 + samplePcm.Length && Encoding.ASCII.GetString(wave,0,4) == "RIFF" &&
+                    BitConverter.ToInt32(wave,24) == 24000 && BitConverter.ToInt32(wave,40) == samplePcm.Length &&
+                    wave.Skip(44).SequenceEqual(samplePcm),
+                    "Kokoro · Heart (US) forwards voice=af_heart and streams 24 kHz s16le PCM");
+                Check(await Task.Run(() => speech.HasNativeStt(address,stop.Token)) && healthHits == 1,
+                    "HasNativeStt reuses cached health probe without extra round-trips");
+                var transcript = await Task.Run(() => speech.TranscribeFromServer(address,wave,stop.Token));
+                Check(transcript == "Check fleet status." &&
+                    (sttContentType ?? "").StartsWith("audio/wav",StringComparison.OrdinalIgnoreCase) &&
+                    postedWav != null && postedWav.SequenceEqual(wave),
+                    "TranscribeFromServer posts audio/wav to /v1/audio/transcriptions and trims text");
+
+                // Cohere selection must never divert to native STT; English Whisper uses native STT.
+                var prefs = new Preferences(Path.GetFullPath(Path.Combine("build","nv-" + Guid.NewGuid() + ".txt")),@"Software\ArcaneNoInstallTest");
+                var nativeOpt = new ServiceOptions { Port = FreePort(), Native = address, EnglishVoice = true };
+                nativeOpt.Save(prefs.ServicePath);
+                var voiceWin = new ChatWindow(prefs);
+                try {
+                    var enDecoder = voiceWin.MicrophoneDecoder(true,stop.Token);
+                    Check(await Task.Run(() => enDecoder(wave)) == "Check fleet status.",
+                        "MicrophoneDecoder routes Whisper English through native STT");
+                } finally { voiceWin.Window.Close(); }
+                var cohereOpt = new ServiceOptions { Port = FreePort(), Native = address, CohereModel = Speech.TranscribeNano };
+                cohereOpt.Save(prefs.ServicePath);
+                var cohereWin = new ChatWindow(prefs);
+                try {
+                    int beforeHits = healthHits;
+                    var cohereDecoder = cohereWin.MicrophoneDecoder(true,stop.Token);
+                    if (!cohereWin.speech.RecordingPack(Speech.TranscribeNano).Ready) {
+                        bool failedLocally = false;
+                        try { await Task.Run(() => cohereDecoder(wave)); }
+                        catch (ServiceError ex) when (ex.Status == 503 && ex.Code == "model_not_found") { failedLocally = true; }
+                        Check(failedLocally && healthHits == beforeHits,"Cohere selection stays on Cohere instead of native STT");
+                    } else {
+                        Check(healthHits == beforeHits,"Cohere selection does not probe native STT");
+                    }
+                } finally { cohereWin.Window.Close(); File.Delete(prefs.ServicePath); }
+            } finally {
+                stop.Cancel();
+                mock.Close();
+                try { await server; } catch (Exception) { }
+            }
+        }
+
+        // Graceful fallback when native server returns 503 or is unreachable.
+        var failingAddress = "http://127.0.0.1:" + FreePort();
+        int failingHealthHits = 0;
+        bool failHealth = false;
+        using (var failing = new HttpListener())
+        using (var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15))) {
+            failing.Prefixes.Add(failingAddress + "/");
+            failing.Start();
+            var server = Task.Run(async () => {
+                while (!stop.IsCancellationRequested) {
+                    HttpListenerContext ctx;
+                    try { ctx = await failing.GetContextAsync(); }
+                    catch (Exception) { break; }
+                    using (var res = ctx.Response) {
+                        if (ctx.Request.Url.AbsolutePath == "/health" && !failHealth) {
+                            Interlocked.Increment(ref failingHealthHits);
+                            res.ContentType = "application/json";
+                            res.Close(Encoding.UTF8.GetBytes(healthJson),false);
+                        } else {
+                            res.StatusCode = 503;
+                            res.Close();
+                        }
+                    }
+                }
+            });
+            try {
+                Check(await Task.Run(() => speech.HasNativeStt(failingAddress,stop.Token)),"healthy server initially advertises native STT");
+                bool sttFailed = false;
+                try { await Task.Run(() => speech.TranscribeFromServer(failingAddress,new byte[]{1,2,3,4},stop.Token)); }
+                catch (HttpRequestException) { sttFailed = true; }
+                Check(sttFailed,"TranscribeFromServer surfaces 503 for caller fallback");
+                failHealth = true;
+                Check(!await Task.Run(() => speech.HasNativeStt(failingAddress,stop.Token)) && failingHealthHits == 1,
+                    "503 invalidates cached health so re-probe observes degraded server");
+                if (speech.Voices("").Any(v => v != Speech.Auto)) {
+                    failHealth = false;
+                    var fallbackWave = await Task.Run(() => speech.Wave("Fallback works.",Speech.Auto,failingAddress,stop.Token));
+                    Check(fallbackWave.Length > 1000 && Encoding.ASCII.GetString(fallbackWave,0,4) == "RIFF",
+                        "Auto speech falls back cleanly to local voice when native server returns 503");
+                }
+            } finally {
+                stop.Cancel();
+                failing.Close();
+                try { await server; } catch (Exception) { }
+            }
+        }
+
+        // Unreachable endpoint fails fast and falls back cleanly.
+        var deadAddress = "http://127.0.0.1:" + FreePort();
+        Check(!await Task.Run(() => speech.HasNativeStt(deadAddress,CancellationToken.None)) &&
+            !await Task.Run(() => speech.HasNativeVoice(deadAddress,"af_heart",CancellationToken.None)),
+            "unreachable native endpoint reports unavailable cleanly");
+        if (speech.Voices("").Any(v => v != Speech.Auto)) {
+            var localWave = await Task.Run(() => speech.Wave("Unreachable fallback.",Speech.Auto,deadAddress,CancellationToken.None));
+            Check(localWave.Length > 1000 && Encoding.ASCII.GetString(localWave,0,4) == "RIFF",
+                "Auto speech falls back cleanly to local voice when native endpoint is unreachable");
         }
     }
 
