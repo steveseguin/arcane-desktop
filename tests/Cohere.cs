@@ -87,7 +87,7 @@ internal static partial class Smoke
                     vad.CaptureAudio(audio,frame,trim,input);
                 }
                 for (int i=0;i<25;i++) Feed(1600);
-                for (int i=0;i<3;i++) Feed(0);
+                for (int i=0;i<2;i++) Feed(0);
                 Check(!vad.Complete && await Task.Run(()=>started.Wait(3000)),"early local decode starts inside the pause for "+tail);
                 if (tail=="soft") Feed(120);
                 if (tail=="resumed") Feed(1600);
@@ -106,6 +106,8 @@ internal static partial class Smoke
                 }
             }
         }
+        await CohereFeedback();
+        await CohereEndpoints();
         Check(LiveTranscript.RepeatAfterOverlap("List of optimized projects.") &&
             !LiveTranscript.RepeatAfterOverlap("List projects.") &&
             !LiveTranscript.RepeatAfterOverlap("How do you organize projects?"),"hold ambiguous project lists during overlap");
@@ -117,6 +119,90 @@ internal static partial class Smoke
             SpeakerCheck.Describe(false,true,true,70,800,17).Contains("during playback") &&
             SpeakerCheck.Describe(false,false,true,70,800,17).Contains("17 dB"),
             "speaker check separates room noise, unclear routes, self-interruption and attenuation");
+    }
+
+    static async Task CohereEndpoints()
+    {
+        foreach (string mode in new[]{"sentence","release","fragment","control","soft","dictate","resume"}) {
+            using (var audio=new MemoryStream()) {
+                var vad=new Microphone.Utterance(true,mode=="dictate");
+                byte[] preview=null;
+                var input=new LiveTranscript(data=>{
+                    preview=data;
+                    return mode=="fragment" ? "I have another question about" :
+                        mode=="control" ? "Please switch to Orchard." : "Can you explain the result?";
+                },_=>{},CancellationToken.None) {AfterPause=true};
+                void Feed(byte value) {
+                    var data=Enumerable.Repeat(value,32*Microphone.LiveMs).ToArray();
+                    vad.CaptureAudio(audio,data,vad.ReadFrame(data,false,null),input,feedback:true);
+                }
+                void Soft() {
+                    var soft=new byte[32*Microphone.LiveMs];
+                    for (int i=0;i<soft.Length;i+=2) soft[i]=100;
+                    vad.CaptureAudio(audio,soft,vad.ReadFrame(soft,false,null),input,feedback:true);
+                }
+                for (int i=0;i<30;i++) Feed(8);
+                if (mode=="release") Soft(); else Feed(0);
+                Feed(0);
+                Check(await Task.Run(()=>SpinWait.SpinUntil(()=>input.Available,3000)) && preview!=null,
+                    "Cohere starts a pause decode at 80 ms for "+mode);
+                for (int i=0;i<5;i++) Feed(0);
+                Check(!vad.Complete,"Cohere tolerates a 280 ms hesitation for "+mode);
+                if (mode=="resume") {
+                    Feed(8);
+                    Check(!vad.Complete && vad.QuietMs==0,"speech during the grace period keeps the turn open");
+                    continue;
+                }
+                if (mode=="soft") Soft(); else Feed(0);
+                bool early=mode=="sentence" || mode=="release";
+                Check(early ? vad.Complete && vad.RecognitionWave(audio).SequenceEqual(preview) :
+                    !vad.Complete,"only a complete non-control sentence can finish at 320 ms for "+mode);
+                while (!vad.Complete) Feed(0);
+                Check(vad.QuietMs==(early ? 320 : mode=="dictate" ? 800 : 400),
+                    "Cohere endpoint preserves the required quiet period for "+mode);
+            }
+        }
+    }
+
+    static async Task CohereFeedback()
+    {
+        foreach (string mode in new[]{"speech","control","cancel","resumed","overlap"}) {
+            using (var audio=new MemoryStream())
+            using (var cancel=new CancellationTokenSource()) {
+                int calls=0,shown=0;
+                string partial=null;
+                var transcript=new LiveTranscript(wave=>{
+                    if (Interlocked.Increment(ref calls)>1) return "the whole sentence";
+                    return mode=="control" ? "Stop listening." : "the first few words";
+                },text=>{ partial=text; shown++; },cancel.Token) {AfterPause=true};
+                var vad=new Microphone.Utterance(true) { WaitForInterrupt=mode=="overlap" };
+                var sound=Enumerable.Repeat((byte)8,32*Microphone.LiveMs).ToArray();
+                var silence=new byte[sound.Length];
+                void Feed(byte[] frame) {
+                    bool trim=vad.ReadFrame(frame,false,()=>{});
+                    vad.CaptureAudio(audio,frame,trim,transcript,feedback:true);
+                }
+                if (mode=="resumed") {
+                    for (int i=0;i<20;i++) Feed(sound);
+                    Feed(silence);
+                    Feed(silence);
+                } else for (int i=0;i<32;i++) Feed(sound);
+                Check(await Task.Run(()=>SpinWait.SpinUntil(()=>transcript.Available,3000)),
+                    "bounded Cohere preview finishes for "+mode);
+                if (mode=="cancel") cancel.Cancel();
+                Feed(sound);
+                Feed(sound);
+                Check(mode=="speech" ? shown==1 && partial=="the first few words…" : shown==0,
+                    "only current non-control speech appears once as a draft for "+mode);
+                if (mode=="cancel" || mode=="overlap") {
+                    Check(calls==(mode=="cancel" ? 1 : 0),"no extra decode for "+mode);
+                    continue;
+                }
+                transcript.FinalWord=vad.LastWord;
+                Check(await transcript.Finish(vad.RecognitionWave(audio))=="the whole sentence" && calls==2,
+                    "a display snapshot never supplies the final for "+mode);
+            }
+        }
     }
 
     static async Task CheckCohere(bool real)
@@ -218,6 +304,7 @@ internal static partial class Smoke
         Check(input.AfterPause && !input.Streaming && cut && input.Overlap && input.FinalWave.Length<wave.Length+64000 &&
             words.ToLowerInvariant().Contains("blue train") &&
             pack.Loaded && !speech.Whisper.Loaded,key+" microphone utterance in "+clock.ElapsedMilliseconds+" ms");
+        await PacedCohere(chat,key,pcm);
         using (var api=new LocalApi(new ServiceOptions {Port=FreePort()},speech,(job,ct)=>{}))
         using (var client=Browser(api))
         using (var form=new MultipartFormDataContent()) {
@@ -254,5 +341,41 @@ internal static partial class Smoke
         });
         chat.ExpireIdle(DateTime.UtcNow.AddDays(2));
         Check(!pack.Loaded,key+" idle release");
+    }
+
+    // A warm hands-free turn at real capture cadence. Compare the endpoint
+    // with a separate offline decode of the same full recording.
+    static async Task PacedCohere(ChatWindow chat,string key,byte[] pcm)
+    {
+        var clock=new Stopwatch();
+        long first=-1,end=0,endpoint=0;
+        var input=chat.MicrophoneTranscript(false,CancellationToken.None,text=>{
+            if (first<0 && text.Length>0) first=clock.ElapsedMilliseconds;
+        });
+        var words=await input.Listen(()=>{
+            var vad=new Microphone.Utterance(true);
+            var frame=new byte[32*Microphone.LiveMs];
+            using (var audio=new MemoryStream()) {
+                clock.Start();
+                for (int pos=0;!vad.Complete && pos<pcm.Length+32000;pos+=frame.Length) {
+                    Array.Clear(frame,0,frame.Length);
+                    if (pos<pcm.Length) Buffer.BlockCopy(pcm,pos,frame,0,Math.Min(frame.Length,pcm.Length-pos));
+                    int due=(pos+frame.Length)/32;
+                    while (clock.ElapsedMilliseconds<due) Thread.Sleep(1);
+                    bool trim=vad.ReadFrame(frame,false,null);
+                    if (vad.QuietMs==0) end=due;
+                    vad.CaptureAudio(audio,frame,trim,input,feedback:true);
+                }
+                input.FinalWord=vad.LastWord;
+                input.FinalWave=vad.RecognitionWave(audio);
+                endpoint=clock.ElapsedMilliseconds;
+                return vad.Complete && vad.HasSpeech;
+            }
+        });
+        long finish=clock.ElapsedMilliseconds;
+        var expected=await Task.Run(()=>chat.speech.Transcribe(input.FinalWave,CancellationToken.None,key,"en"));
+        Console.WriteLine($"{key} partial_ms={first} end_ms={end} endpoint_ms={endpoint} last_voice_to_text_ms={finish-end} final={words}");
+        Check(words==expected && words.ToLowerInvariant().Contains("blue train") && first<endpoint,
+            key+" paced microphone agrees with full audio and has no late preview");
     }
 }

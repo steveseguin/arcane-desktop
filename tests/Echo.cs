@@ -25,6 +25,54 @@ internal static partial class Smoke
                 throw new Exception("Processed an incomplete PCM frame");
             } catch (InvalidDataException) { }
         }
+        CheckOnsetRecovery();
+    }
+
+    // Use an unseen echo delay and no recognizer. A stable echo path must
+    // preserve a soft onset. Unrelated or changing playback must fall back.
+    static void CheckOnsetRecovery()
+    {
+        const int count=16000,delay=1347;
+        var random=new Random(816);
+        var far=new short[count];
+        for (int i=0;i<count;i++) far[i]=(short)random.Next(-4500,4501);
+        foreach (string mode in new[]{"stable","late","changed","unrelated","alone"}) {
+            bool late=mode=="late";
+            short Near(int i) => i>=count-(late ? 6000 : 3200) ? (short)(1800*Math.Sin(i*.09)) : (short)0;
+            using (var audio=new DuplexAudio()) {
+                var data=GCHandle.Alloc(far,GCHandleType.Pinned);
+                try { audio.Append(audio,data.AddrOfPinnedObject(),count*2,count,0); }
+                finally { data.Free(); }
+                var frame=new byte[32*Microphone.LiveMs];
+                for (int offset=0;offset<count;offset+=frame.Length/2) {
+                    for (int n=0;n<frame.Length/2;n++) {
+                        int i=offset+n;
+                        int lag=mode=="changed" && i>=count-6000 ? delay+115 : delay;
+                        int echo=mode=="unrelated" ? random.Next(-2000,2001) : i>=lag ? far[i-lag]/2 : 0;
+                        short v=(short)(echo+(mode=="alone" ? 0 : Near(i)));
+                        frame[2*n]=(byte)v;
+                        frame[2*n+1]=(byte)(v>>8);
+                    }
+                    audio.Filter(frame);
+                }
+                var onset=audio.RecoverOnset();
+                if (mode!="stable" && !late) {
+                    Check(onset==null,"no onset replacement for "+mode+" playback");
+                    continue;
+                }
+                Check(onset!=null && onset.Length==(late ? 440 : 320)*32,"bounded onset for "+mode+" detection");
+                double dot=0,signal=0,output=0;
+                for (int i=count-(late ? 5600 : 2800);i<count-800;i++) {
+                    int x=Near(i-224),y=BitConverter.ToInt16(onset,onset.Length-2*(count-i));
+                    dot+=x*y;
+                    signal+=x*x;
+                    output+=y*y;
+                }
+                Check(dot>.95*Math.Sqrt(signal*output),"recovered onset stays aligned with the near voice");
+                audio.BeginCapture();
+                Check(audio.RecoverOnset()==null,"a new capture cannot reuse a previous onset");
+            }
+        }
     }
 
     // Synthetic room. Submit the *queued* playback four 80 ms buffers ahead
@@ -33,7 +81,7 @@ internal static partial class Smoke
     sealed class Room
     {
         internal readonly List<byte[]> Frames=new List<byte[]>();
-        internal byte[] CohereWave;
+        internal byte[] CohereWave,Onset;
         internal int Cut=-1,Start=-1,Interrupts;
         internal double Attenuation;
         internal bool Speech,Overlap;
@@ -104,6 +152,7 @@ internal static partial class Smoke
                             audio.Trim(this,n+step);
                         },audio);
                         Ticks+=Stopwatch.GetTimestamp()-ticks;
+                        if (vad.Onset!=null) Onset=vad.Onset;
                         if (!legacy && near!=null) vad.BufferAudio(audioBuffer,mix,trim,true);
                         Blocks++;
                         if (n>=begin+16000) for (int i=0;i<step;i++) after+=(long)Read(mix,i)*Read(mix,i);
@@ -206,7 +255,8 @@ internal static partial class Smoke
         foreach (string fragment in new[]{"Talking","I'm talking.","Stoff talking","OFF talking","Tough talking",
             "Stop the","Please stop the","Not that","Let's review stop talking","", "listening",
             "I use list project","Let's switch to Orchard","I switch to orchard","Heard open project Pine",
-            "Noise what needs my attention?","To which to orchard","Which to Project Alpha","I switched to Orchard"}) {
+            "Noise what needs my attention?","To which to orchard","Which to Project Alpha","I switched to Orchard",
+            "He switched to Orchard","They switched to Project Alpha"}) {
             var answer=new TaskCompletionSource<bool>();
             var next=Replay(fragment,true);
             bool cancelled=false;
@@ -413,7 +463,7 @@ internal static partial class Smoke
             int n=0;
             foreach (var frame in room.Frames) {
                 n+=40;
-                mic.Push(frame,n>=room.Cut,true);
+                mic.Push(frame,n>=room.Cut,true,n==room.Cut ? room.Onset : null);
             }
             return room.Speech;
         });

@@ -81,6 +81,17 @@ elif sys.argv[1] in ('cohere-transcribe-2.0', 'cohere-transcribe-2.0-nano'):
         # Keep the 35 s model limit independent of the upload size. Decode
         # locally in bounded blocks. Choose a quiet 100 ms cut at 24-30 s.
         rate = 16000
+        # Microphone snapshots already have the exact format the model
+        # consumes. Match the complete canonical header, including both
+        # lengths. Leave other recordings and long-clip splitting to PyAV.
+        size = len(data) - 44
+        if 0 < size < 30 * rate * 2 and size % 2 == 0 and data[:44] == struct.pack(
+                '<4sI8sIHHIIHH4sI', b'RIFF', size + 36, b'WAVEfmt ', 16,
+                1, 1, rate, rate * 2, 2, 16, b'data', size):
+            samples = np.frombuffer(data, dtype='<i2', offset=44).astype(np.float32)
+            samples *= 1.0 / 32768
+            yield samples
+            return
         buf = np.empty(30 * rate, dtype=np.float32)
         pos = total = 0
         resampler = av.AudioResampler(format='flt', layout='mono', rate=rate)
@@ -180,7 +191,10 @@ elif sys.argv[1] in ('xasr', 'nemotron', 'nemotron35'):
                 # the final "e" in "pause" can arrive after the usual flush.
                 tail = interruption_tail if data == b'I' and received <= 32000 else xasr_tail
             elif pack == 'nemotron35' and received < 32000:
-                tail = short_tail
+                # A short interruption includes a long echo-cancelled lead.
+                # Give the last subword time to finish ("please pau" can
+                # otherwise be the final result). No extra live mic wait.
+                tail = interruption_tail[:12800] if data == b'I' else short_tail
             stream.accept_waveform(16000, tail)
             stream.input_finished()
         else:

@@ -47,6 +47,8 @@ namespace ArcaneDesktop
             readonly bool streaming, dictate, cleaned;
             readonly int ms;
             int frames,voiced,quiet,consecutive,leading,recent,strong;
+            int attempted=-1,silentFrames;
+            bool quickEnd;
             bool confirmed;
             internal Utterance(bool streaming=false,bool dictate=false,bool cleaned=false) {
                 this.cleaned=cleaned;
@@ -64,11 +66,12 @@ namespace ArcaneDesktop
             internal bool Preview => HasSpeech && (quiet==2 || (quiet==0 && voiced%24==0));
             internal bool WaitForInterrupt;
             internal bool Overlap { get; private set; }
+            internal byte[] Onset { get; private set; }
             internal bool HasSpeech => !WaitForInterrupt && (confirmed || voiced*ms>=(streaming ? 120 : 200));
             internal bool CanOfferTip => voiced==0 && quiet*ms>=3500;
             internal double Level { get; private set; }
             int Pause => streaming ? (dictate ? 800 : voiced*ms>=800 ? 400 : 560) : (voiced>=12 ? 700 : 1100);
-            internal bool Complete => !WaitForInterrupt && (HasSpeech ? quiet*ms>=Pause || frames*ms>=45000 : frames*ms>=15000);
+            internal bool Complete => !WaitForInterrupt && (HasSpeech ? quickEnd || quiet*ms>=Pause || frames*ms>=45000 : frames*ms>=15000);
             // Waiting through a spoken answer must not consume the user's
             // listening time or feed a long silent prefix to recognition.
             internal bool TrimPlayback(bool finished) {
@@ -81,6 +84,7 @@ namespace ArcaneDesktop
             internal bool ReadFrame(byte[] pcm,bool finished,Action interrupt,DuplexAudio duplex=null)
             {
                 bool trim=TrimPlayback(finished);
+                Onset=null;
                 Add(pcm,duplex?.Filter(pcm));
                 // Once WebRTC has seen 350 ms of non-silent render, two
                 // consecutive speech frames suffice if at least one is loud.
@@ -90,6 +94,7 @@ namespace ArcaneDesktop
                     WaitForInterrupt=false;
                     confirmed=true;
                     interrupt();
+                    if (Overlap && streaming) Onset=duplex?.RecoverOnset();
                 }
                 return trim;
             }
@@ -119,29 +124,47 @@ namespace ArcaneDesktop
                     audio.SetLength(keep);
                 }
                 audio.Write(pcm,0,pcm.Length);
+                if (Onset!=null && audio.Length>=Onset.Length)
+                    Buffer.BlockCopy(Onset,0,audio.GetBuffer(),(int)audio.Length-Onset.Length,Onset.Length);
             }
 
-            internal void CaptureAudio(MemoryStream audio,byte[] pcm,bool trim,LiveTranscript transcript)
+            internal void CaptureAudio(MemoryStream audio,byte[] pcm,bool trim,LiveTranscript transcript,bool feedback=false)
             {
                 BufferAudio(audio,pcm,trim,transcript.AfterPause);
                 if (!transcript.AfterPause) {
                     if (Preview && transcript.Available) transcript.Start(RecognitionWave(audio),LastWord);
                     return;
                 }
-                // Hide the entire speculative result until the real endpoint. A
-                // later word or even soft audio below the speech threshold must
-                // discard it. Leave overlap commands and long utterances alone.
+                // Never speculate across playback. Even soft audio below the
+                // speech threshold invalidates a padded pause decode.
                 if (Overlap || !HasSpeech) return;
-                if (Level>48.0/4000 || quiet==0) {
-                    transcript.DiscardPreview();
+                bool silent=quiet>0 && Level<=48.0/4000;
+                silentFrames=silent ? silentFrames+1 : 0;
+                if (!silent) transcript.DiscardPreview();
+                if (Complete || !transcript.Available) return;
+                if (feedback) transcript.ShowPreview(LastWord);
+                if ((frames-leading)*ms>6000) return;
+                // Allow a soft release in the first 80 ms captured in the
+                // snapshot. Require 240 ms of silence and a finished sentence
+                // before saving up to two buffers on a hands-free turn.
+                if (feedback && !dictate && voiced*ms>=1200 && QuietMs>=320 &&
+                    silentFrames*ms>=240 && transcript.CompleteSentence(LastWord)) {
+                    quickEnd=true;
                     return;
                 }
-                if (QuietMs==120 && !Complete && audio.Length<=6*Rate*2 && transcript.Available)
+                if (silent && QuietMs>=80 && QuietMs<=Pause-160 && attempted!=LastWord) {
+                    attempted=LastWord;
                     transcript.Start(RecognitionWave(audio,Pause-QuietMs),LastWord);
+                } else if (feedback && quiet==0 && voiced%32==0) {
+                    // Bound repeated offline work and keep the single model
+                    // pipe available for the higher priority pause decode.
+                    transcript.Start(RecognitionWave(audio),LastWord,displayOnly:true);
+                }
             }
 
             internal byte[] RecognitionWave(MemoryStream audio,int trailingMs=0)
             {
+                if (quickEnd) trailingMs=Pause-QuietMs;
                 // Keep half a second of soft speech before the first loud frame.
                 // Only trim recognition input. The listening clock includes the wait.
                 int skip=streaming ? Math.Max(0,leading*ms-(Overlap ? 800 : 500))*Rate*2/1000 :
@@ -181,8 +204,8 @@ namespace ArcaneDesktop
                     bool trim=speech.ReadFrame(pcm,reply.IsCancellationRequested,interrupt,duplex);
                     if (speech.CanOfferTip && tipReady?.Invoke()==true) { tip=true; return false; }
                     level(speech.Level);
-                    if (transcript.Streaming) transcript.Push(pcm,speech.HasSpeech,duplex!=null && interrupt!=null);
-                    else speech.CaptureAudio(audio,pcm,trim,transcript);
+                    if (transcript.Streaming) transcript.Push(pcm,speech.HasSpeech,duplex!=null && interrupt!=null,speech.Onset);
+                    else speech.CaptureAudio(audio,pcm,trim,transcript,feedback:true);
                     if (!speech.Complete) return true;
                     if (speech.HasSpeech) transcript.Latency?.Endpoint(speech.QuietMs);
                     return false;

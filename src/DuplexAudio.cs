@@ -17,6 +17,11 @@ namespace ArcaneDesktop
         readonly object gate=new object();
         readonly short[] reference=new short[Rate*2];
         readonly short[] render=new short[Frame],capture=new short[Frame];
+        // 480 ms to fit the echo path, 80 ms to validate it independently,
+        // and up to 440 ms for an interruption detected late.
+        const int Train=48*Frame, Validate=8*Frame, Lead=44*Frame, History=Train+Validate+Lead;
+        readonly short[] microphone=new short[History],clean=new short[Lead];
+        int recorded;
         // A short 4 kHz history for the residual echo check below.
         const int Lookback=1600;
         readonly short[] played=new short[Lookback+400],heard=new short[400];
@@ -46,6 +51,7 @@ namespace ArcaneDesktop
         {
             lock (gate) {
                 cursor=Now;
+                recorded=0;
                 recentVoice=false;
                 Array.Clear(played,0,played.Length);
             }
@@ -128,8 +134,104 @@ namespace ArcaneDesktop
                 if (processor==IntPtr.Zero) throw new ObjectDisposedException(nameof(DuplexAudio));
                 if (pcm.Length==0 || pcm.Length>3200 || pcm.Length%(2*Frame)!=0)
                     throw new InvalidDataException("Incomplete microphone frame.");
-                return Process(pcm);
+                bool track=pcm.Length==2*Rate*Microphone.LiveMs/1000;
+                if (track) {
+                    Array.Copy(microphone,pcm.Length/2,microphone,0,History-pcm.Length/2);
+                    Buffer.BlockCopy(pcm,0,microphone,History*2-pcm.Length,pcm.Length);
+                    recorded=Math.Min(History,recorded+pcm.Length/2);
+                } else recorded=0;
+                bool voice=Process(pcm);
+                if (track) {
+                    Array.Copy(clean,pcm.Length/2,clean,0,Lead-pcm.Length/2);
+                    Buffer.BlockCopy(pcm,0,clean,Lead*2-pcm.Length,pcm.Length);
+                }
+                return voice;
             }
+        }
+
+        // Only after AEC3 has independently confirmed a barge-in. Learn the
+        // strongest echo paths from earlier playback, before the first word.
+        // AEC3's nonlinear suppressor can erase the entire initial consonant.
+        internal byte[] RecoverOnset() => RecoverOnset(32*Frame);
+
+        byte[] RecoverOnset(int lead)
+        {
+            const int search=40*Frame;
+            int skip=Lead-lead,history=History-skip;
+            if (recorded<history || !RecentPlayback) return null;
+            var speaker=new short[history+search];
+            lock (gate) {
+                long start=cursor-speaker.Length;
+                for (int i=0;i<speaker.Length;i++)
+                    if (start+i>=first && start+i<end) speaker[i]=reference[(start+i)%reference.Length];
+            }
+            var residual=new float[history];
+            for (int i=0;i<history;i++) residual[i]=microphone[skip+i];
+            // Matching pursuit. Use a decimated dot product to locate each
+            // reflection, then fit and subtract it at the full capture rate.
+            int min=0,max=search;
+            for (int path=0;path<8;path++) {
+                double best=0;
+                int at=0;
+                for (int start=min;start<=max;start++) {
+                    double cross=0,power=0;
+                    for (int i=0;i<Train;i+=8) {
+                        int s=speaker[start+i];
+                        cross+=residual[i]*s;
+                        power+=s*s;
+                    }
+                    double score=cross*cross/(power+1);
+                    if (score>best) { best=score; at=start; }
+                }
+                if (path==0) {
+                    min=Math.Max(0,at-10*Frame);
+                    max=Math.Min(search,at+2*Frame);
+                }
+                double dot=0,energy=0;
+                for (int i=0;i<Train;i++) {
+                    int s=speaker[at+i];
+                    dot+=residual[i]*s;
+                    energy+=s*s;
+                }
+                if (energy<Train*10000L) return null;
+                float gain=(float)(dot/energy);
+                for (int i=0;i<history;i++) residual[i]-=gain*speaker[at+i];
+            }
+            // A moving device, weak reference or nonlinear path must fall
+            // back to the normal AEC. Check unseen playback as well.
+            bool Stable(int start,int end) {
+                double raw=0,error=0;
+                for (int i=start;i<end;i++) {
+                    raw+=microphone[skip+i]*microphone[skip+i];
+                    error+=residual[i]*residual[i];
+                }
+                return raw>(end-start)*10000L && error<raw*.20;
+            }
+            if (!Stable(0,Train)) return null;
+            // A late cut can put the first syllable in the validation
+            // window. Try one earlier fit with the same acceptance checks.
+            if (!Stable(Train,Train+Validate)) return lead<Lead ? RecoverOnset(Lead) : null;
+            // The estimate must not still carry (or over-subtract) the echo.
+            double crossPower=0,near=0,far=0;
+            for (int i=history-lead;i<history;i++) {
+                double x=residual[i],y=microphone[skip+i]-x;
+                crossPower+=x*y;
+                near+=x*x;
+                far+=y*y;
+            }
+            if (near<lead*210L*210 || crossPower*crossPower>.16*near*far) return null;
+            // Account for the 14 ms processing delay of the embedded mono
+            // WebRTC pipeline and blend into its AGC output at both ends.
+            const int delay=14*Rate/1000;
+            var result=new short[lead];
+            for (int i=0;i<lead;i++) {
+                double weight=.9*Math.Min(1,Math.Min(i,lead-i)/(2.0*Frame));
+                double v=clean[skip+i]*(1-weight)+weight*1.4*residual[history-lead+i-delay];
+                result[i]=(short)Math.Max(short.MinValue,Math.Min(short.MaxValue,v));
+            }
+            var bytes=new byte[lead*2];
+            Buffer.BlockCopy(result,0,bytes,0,bytes.Length);
+            return bytes;
         }
 
         bool Process(byte[] pcm)
@@ -195,6 +297,8 @@ namespace ArcaneDesktop
                 Array.Clear(heard,0,heard.Length);
                 Array.Clear(render,0,Frame);
                 Array.Clear(capture,0,Frame);
+                Array.Clear(microphone,0,History);
+                Array.Clear(clean,0,Lead);
             }
         }
 

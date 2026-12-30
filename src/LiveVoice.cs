@@ -25,6 +25,8 @@ namespace ArcaneDesktop
         readonly CancellationToken token;
         Task<string> preview=Task.FromResult("");
         int last=-1;
+        int previewWord=-1;
+        string shown;
         internal int FinalWord;
         internal bool Available => preview.IsCompleted;
         internal byte[] FinalWave;
@@ -36,7 +38,7 @@ namespace ArcaneDesktop
         readonly Queue<byte[]> lead;
         Task<string> reader;
         internal bool Streaming => pack!=null;
-        // Keep short capture buffers for barge-in. Publish only after the endpoint.
+        // Offline Cohere packs can decode a snapshot during a short pause.
         internal bool AfterPause;
 
         internal LiveTranscript(SpeechPack pack,Action<string> display,CancellationToken token)
@@ -52,7 +54,7 @@ namespace ArcaneDesktop
         // Capture never waits on model loading, the decoder or the dispatcher.
         // Keep up to 400 ms of onset. While cancelling a speaker, preserve
         // 800 ms of cleaned audio for quiet initial words during double-talk.
-        internal void Push(byte[] pcm,bool confirmed,bool overlap=false)
+        internal void Push(byte[] pcm,bool confirmed,bool overlap=false,byte[] onset=null)
         {
             if (reader.IsCompleted) reader.GetAwaiter().GetResult();
             lead.Enqueue((byte[])pcm.Clone());
@@ -61,7 +63,10 @@ namespace ArcaneDesktop
                 return;
             }
             while (lead.Count!=0) {
-                if (!frames.TryAdd(lead.Dequeue()))
+                var frame=lead.Dequeue();
+                if (onset!=null && (lead.Count+1)*frame.Length<=onset.Length)
+                    Buffer.BlockCopy(onset,onset.Length-(lead.Count+1)*frame.Length,frame,0,frame.Length);
+                if (!frames.TryAdd(frame))
                     throw new IOException("Speech recognition fell behind. Try a smaller microphone model.");
             }
         }
@@ -165,7 +170,7 @@ namespace ArcaneDesktop
                 RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)) return true;
             // Overlap can change "switch" into "which" or "switched".
             // These short fragments are never permission to switch.
-            if (Regex.IsMatch(words,@"^(?:(?:to|please|i|we|let's) )?(?:which|switched) to \S+(?: \S+){0,3}$",
+            if (Regex.IsMatch(words,@"^(?:(?:to|please|i|we|you|he|she|it|they|let's) )?(?:which|switched) to \S+(?: \S+){0,3}$",
                 RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)) return true;
             // A clipped local request can acquire a modifier ("list of ... projects").
             // During overlap, ask again instead of passing it to the chat model.
@@ -195,12 +200,41 @@ namespace ArcaneDesktop
             this.token=token;
         }
 
-        internal void DiscardPreview() { last=-1; }
+        internal void DiscardPreview()
+        {
+            if (last>=0) previewWord=-1;
+            last=-1;
+        }
 
-        internal void Start(byte[] wave,int word)
+        // Poll from the capture loop, never from a late worker callback.
+        // In-flight speech snapshots may update the display but cannot be
+        // reused for a final, even if the next frame starts a pause.
+        internal void ShowPreview(int word)
+        {
+            if (previewWord<0 || preview.Status!=TaskStatus.RanToCompletion || token.IsCancellationRequested) return;
+            int age=(word-previewWord)*Microphone.LiveMs;
+            previewWord=-1;
+            string text=preview.Result;
+            if (age>800 || string.IsNullOrWhiteSpace(text) || text==shown) return;
+            shown=text;
+            display(text.TrimEnd('.','…',' ')+"…");
+        }
+
+        // Only a reusable pause decode may shorten the wait. Cohere adds
+        // punctuation even to some fragments, so retain the normal grace
+        // period on short answers and when a sentence sounds unfinished.
+        internal bool CompleteSentence(int word)
+        {
+            if (last!=word || preview.Status!=TaskStatus.RanToCompletion || token.IsCancellationRequested) return false;
+            string text=preview.Result;
+            return !string.IsNullOrEmpty(text) && Regex.IsMatch(text,@"(?:\S+\s+){3}\S+[.!?。！？]$");
+        }
+
+        internal void Start(byte[] wave,int word,bool displayOnly=false)
         {
             if (!Available || last==word) return;
-            last=word;
+            last=displayOnly ? -1 : word;
+            previewWord=word;
             preview=Task.Run(()=>{
                 try {
                     var text=decode(wave);
