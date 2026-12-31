@@ -22,6 +22,8 @@ namespace ArcaneDesktop
         readonly string temp=Path.Combine(Path.GetTempPath(),"Arcane-host-"+Guid.NewGuid().ToString("N"));
         internal readonly PeerLink Link;
         internal readonly BrowserModel Model;
+        internal readonly ArcaneServer Upstream;
+        internal bool IsRemoteBacked => Upstream!=null;
         internal object State { get; private set; }
         internal bool Stopped { get; private set; }
         internal event Action Changed;
@@ -30,12 +32,84 @@ namespace ArcaneDesktop
         CancellationTokenSource active;
         int turn;
 
-        internal ModelHost(ChatWindow chat,PeerLink parent,BrowserModel selected) {
+        internal ModelHost(ChatWindow chat,PeerLink parent,BrowserModel selected)
+            : this(chat,parent,selected,null) { }
+
+        internal ModelHost(ChatWindow chat,PeerLink parent,ArcaneServer upstream)
+            : this(chat,parent,BuildUpstreamModel(upstream),upstream) { }
+
+        ModelHost(ChatWindow chat,PeerLink parent,BrowserModel selected,ArcaneServer upstream) {
             this.chat=chat;
             this.parent=parent;
             Link=parent.ForSharing();
             Model=selected;
+            Upstream=upstream;
             monitor.Tick+=(_,e)=>{ if (!parent.Running || !Link.Running || worker.HasExited) Dispose(); };
+        }
+
+        internal static BrowserModel BuildUpstreamModel(ArcaneServer upstream) {
+            if (upstream==null) throw new ArgumentNullException(nameof(upstream));
+            if (string.IsNullOrWhiteSpace(upstream.Model))
+                throw new InvalidOperationException("Connect to an Arcane server with a loaded model before sharing.");
+            return new BrowserModel(upstream.Model,upstream.Arch ?? "arcane",upstream.Caps);
+        }
+
+        // Stable pairing identity key for remote 1x/6x B70 ArcaneServer shares (binds approvals to server+model).
+        internal static string RemoteShareKey(ArcaneServer upstream) {
+            if (upstream==null || string.IsNullOrWhiteSpace(upstream.Model))
+                throw new ArgumentException("Connected ArcaneServer with a loaded model is required.",nameof(upstream));
+            return "server:"+upstream.Address+"#"+upstream.Model.Trim();
+        }
+
+        internal static bool CanShareTarget(
+            BrowserModel selected,
+            BrowserModel activeLocal,
+            ArcaneServer activeServer,
+            ArcaneServer boundUpstream,
+            bool stopped,
+            bool closing) {
+            if (stopped || closing) return false;
+            if (boundUpstream!=null)
+                return ReferenceEquals(activeServer,boundUpstream) && !string.IsNullOrWhiteSpace(boundUpstream.Model);
+            return activeServer==null && selected!=null && ReferenceEquals(selected,activeLocal);
+        }
+
+        internal bool IsTargetActive(BrowserModel activeLocal,string activeModelPath,ArcaneServer activeServer,bool appsAllowed) {
+            if (!appsAllowed || Stopped) return false;
+            if (Upstream!=null)
+                return ReferenceEquals(activeServer,Upstream) && !string.IsNullOrWhiteSpace(Upstream.Model);
+            return activeServer==null && ReferenceEquals(Model,activeLocal) && activeModelPath!=null;
+        }
+
+        internal static async Task<string> AnswerViaUpstreamAsync(
+            ArcaneServer upstream,
+            string prompt,
+            IProgress<string> live,
+            CancellationToken token,
+            int maxTokens=512) {
+            if (upstream==null) throw new ArgumentNullException(nameof(upstream));
+            if (string.IsNullOrWhiteSpace(prompt)) throw new ArgumentException("Prompt is required.",nameof(prompt));
+            token.ThrowIfCancellationRequested();
+            var turns=new List<Turn> { new Turn("user",prompt) };
+            var reply=new Turn("assistant","");
+            var opt=new Generation();
+            string soFar="";
+            await upstream.Generate(turns,maxTokens,opt,reply,(chunk,thought)=>{
+                if (thought || string.IsNullOrEmpty(chunk)) return;
+                reply.Text+=chunk;
+                if (live!=null) {
+                    soFar+=chunk;
+                    live.Report(soFar);
+                }
+            },token).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(upstream.Status) && string.IsNullOrWhiteSpace(reply.Text))
+                return null;
+            return string.IsNullOrWhiteSpace(reply.Text) ? null : reply.Text.Trim();
+        }
+
+        internal Task StartRemote(IProgress<string> progress,CancellationToken cancel) {
+            if (Upstream==null) throw new InvalidOperationException("StartRemote requires an ArcaneServer-backed ModelHost.");
+            return Start(RemoteShareKey(Upstream),progress,cancel);
         }
 
         internal async Task Start(string path,IProgress<string> progress,CancellationToken cancel) {
@@ -65,7 +139,7 @@ namespace ArcaneDesktop
             worker.BeginErrorReadLine();
             pipe=new StreamWriter(worker.StandardInput.BaseStream,new UTF8Encoding(false)) {AutoFlush=true};
             // Only a display name crosses the pairing protocol. The protected
-            // local record above binds resumption to the selected file path.
+            // local record above binds resumption to the selected file path or remote server key.
             string name=Regex.Replace(Model.Name,@"[^a-zA-Z0-9._+-]","-").Trim('-','.','_','+');
             if (name.Length==0) name="Arcane";
             Send(new {home=Link.Home,model=name.Substring(0,Math.Min(128,name.Length))});
@@ -118,7 +192,7 @@ namespace ArcaneDesktop
                         if (turn==id && active==source && !Stopped && part.Length<=2000)
                             Send(new {type="part",id,value=part});
                     });
-                    value=await chat.AnswerPeer(Model,prompt,live ? partial : null,source.Token);
+                    value=await chat.AnswerPeer(Model,Upstream,prompt,live ? partial : null,source.Token);
                 } catch (Exception) { /* Never send diagnostics or a partial answer as a result. */ }
                 finally {
                     active=null;
@@ -155,10 +229,18 @@ namespace ArcaneDesktop
     internal sealed partial class ChatWindow
     {
         internal ModelHost Sharing;
-        internal async Task<string> AnswerPeer(BrowserModel selected,string prompt,IProgress<string> live,CancellationToken token) {
+
+        internal Task<string> AnswerPeer(BrowserModel selected,string prompt,IProgress<string> live,CancellationToken token) =>
+            AnswerPeer(selected,null,prompt,live,token);
+
+        internal async Task<string> AnswerPeer(BrowserModel selected,ArcaneServer upstream,string prompt,IProgress<string> live,CancellationToken token) {
             while (Busy || Editing) await Task.Delay(180,token);
-            if (Sharing?.Model!=selected || Sharing.Stopped || selected!=browserModel || server!=null || closing)
+            var host=Sharing;
+            var bound=upstream ?? host?.Upstream;
+            if (host==null || !ModelHost.CanShareTarget(selected,browserModel,server,bound,host.Stopped,closing))
                 throw new OperationCanceledException();
+            if (bound!=null)
+                return await ModelHost.AnswerViaUpstreamAsync(bound,prompt,live,token);
             var request=new ChatRequest(Json.Read(Json.Write(new {
                 messages=new[]{new {role="user",content=prompt}},max_tokens=256
             })),selected);

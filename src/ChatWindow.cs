@@ -308,7 +308,7 @@ namespace ArcaneDesktop
 
         void Refresh(string status = null)
         {
-            if (Sharing!=null && (server!=null || Sharing.Model!=browserModel || model==null || !AppsAllowed))
+            if (Sharing!=null && !Sharing.IsTargetActive(browserModel,model,server,AppsAllowed))
                 Sharing.Dispose();
             bool connected = server != null;
             bool ready = connected || (Engine != null && Engine.Alive);

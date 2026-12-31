@@ -159,6 +159,7 @@ internal static partial class Smoke
         await CheckV211HealthAndSessionAffinity();
         await CheckWaveFSThinkingControlAndStreamingAudit();
         await CheckWaveGZCodingAgentBridgeAndV211Release();
+        await CheckWaveHcRealtimeCatalogAndModelHost();
     }
 
     sealed class StudioMock : HttpMessageHandler
@@ -1623,5 +1624,479 @@ internal static partial class Smoke
                     "LocalApi upstream proxy preserves upstream HTTP 400 status and JSON error body verbatim");
             }
         }
+    }
+
+    sealed class LoopbackWsMockServer : IDisposable
+    {
+        readonly System.Net.Sockets.TcpListener listener;
+        readonly CancellationTokenSource cts = new CancellationTokenSource();
+        readonly System.Collections.Concurrent.ConcurrentQueue<string> received =
+            new System.Collections.Concurrent.ConcurrentQueue<string>();
+        readonly Task acceptTask;
+        System.Net.Sockets.NetworkStream activeStream;
+        readonly object writeLock = new object();
+
+        internal int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
+        internal Uri UriFor(string pathAndQuery) => new Uri("ws://127.0.0.1:" + Port + pathAndQuery);
+        internal string LastRequestPath { get; private set; }
+        internal string LastAuthorization { get; private set; }
+        internal Action<string, LoopbackWsMockServer> OnClientText { get; set; }
+
+        internal LoopbackWsMockServer()
+        {
+            listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            acceptTask = Task.Run(() => AcceptLoopAsync(cts.Token));
+        }
+
+        internal string[] ReceivedSnapshot() => received.ToArray();
+
+        internal void SendText(string text)
+        {
+            var payload = Encoding.UTF8.GetBytes(text);
+            SendFrame(0x81, payload);
+        }
+
+        internal void SendClose()
+        {
+            SendFrame(0x88, new byte[] { 0x03, 0xE8 }); // 1000 NormalClosure
+        }
+
+        void SendFrame(byte finOpcode, byte[] payload)
+        {
+            var stream = activeStream;
+            if (stream == null) return;
+            lock (writeLock) {
+                using (var ms = new MemoryStream()) {
+                    ms.WriteByte(finOpcode);
+                    if (payload.Length < 126) {
+                        ms.WriteByte((byte)payload.Length);
+                    } else if (payload.Length <= 65535) {
+                        ms.WriteByte(126);
+                        ms.WriteByte((byte)((payload.Length >> 8) & 0xFF));
+                        ms.WriteByte((byte)(payload.Length & 0xFF));
+                    } else {
+                        ms.WriteByte(127);
+                        long len = payload.Length;
+                        for (int i = 7; i >= 0; i--) ms.WriteByte((byte)((len >> (8 * i)) & 0xFF));
+                    }
+                    ms.Write(payload, 0, payload.Length);
+                    var frame = ms.ToArray();
+                    try {
+                        stream.Write(frame, 0, frame.Length);
+                        stream.Flush();
+                    } catch { }
+                }
+            }
+        }
+
+        async Task AcceptLoopAsync(CancellationToken token)
+        {
+            while (!token.IsCancellationRequested) {
+                System.Net.Sockets.TcpClient client = null;
+                try {
+                    var accept = listener.AcceptTcpClientAsync();
+                    if (await Task.WhenAny(accept, Task.Delay(Timeout.Infinite, token)).ConfigureAwait(false) != accept)
+                        return;
+                    client = await accept.ConfigureAwait(false);
+                } catch {
+                    return;
+                }
+                _ = Task.Run(() => HandleClientAsync(client, token));
+            }
+        }
+
+        static async Task<bool> ReadExactAsync(Stream stream, byte[] buf, int count, CancellationToken token)
+        {
+            int offset = 0;
+            while (offset < count) {
+                int n = await stream.ReadAsync(buf, offset, count - offset, token).ConfigureAwait(false);
+                if (n <= 0) return false;
+                offset += n;
+            }
+            return true;
+        }
+
+        async Task HandleClientAsync(System.Net.Sockets.TcpClient client, CancellationToken token)
+        {
+            using (client)
+            using (var stream = client.GetStream()) {
+                var headerBuf = new MemoryStream();
+                var one = new byte[1];
+                while (!token.IsCancellationRequested) {
+                    int n = await stream.ReadAsync(one, 0, 1, token).ConfigureAwait(false);
+                    if (n <= 0) return;
+                    headerBuf.WriteByte(one[0]);
+                    if (headerBuf.Length >= 4) {
+                        var arr = headerBuf.ToArray();
+                        int l = arr.Length;
+                        if (arr[l - 4] == '\r' && arr[l - 3] == '\n' && arr[l - 2] == '\r' && arr[l - 1] == '\n')
+                            break;
+                    }
+                }
+                string reqText = Encoding.ASCII.GetString(headerBuf.ToArray());
+                var lines = reqText.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries);
+                if (lines.Length == 0) return;
+                var parts = lines[0].Split(' ');
+                LastRequestPath = parts.Length >= 2 ? parts[1] : "";
+                string wsKey = null;
+                LastAuthorization = null;
+                foreach (var line in lines.Skip(1)) {
+                    int colon = line.IndexOf(':');
+                    if (colon <= 0) continue;
+                    string name = line.Substring(0, colon).Trim();
+                    string val = line.Substring(colon + 1).Trim();
+                    if (name.Equals("Sec-WebSocket-Key", StringComparison.OrdinalIgnoreCase)) wsKey = val;
+                    if (name.Equals("Authorization", StringComparison.OrdinalIgnoreCase)) LastAuthorization = val;
+                }
+                if (string.IsNullOrEmpty(wsKey)) return;
+                string acceptVal;
+                using (var sha1 = System.Security.Cryptography.SHA1.Create()) {
+                    acceptVal = Convert.ToBase64String(sha1.ComputeHash(
+                        Encoding.ASCII.GetBytes(wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+                }
+                string handshake = "HTTP/1.1 101 Switching Protocols\r\n" +
+                    "Upgrade: websocket\r\n" +
+                    "Connection: Upgrade\r\n" +
+                    "Sec-WebSocket-Accept: " + acceptVal + "\r\n\r\n";
+                var hsBytes = Encoding.ASCII.GetBytes(handshake);
+                await stream.WriteAsync(hsBytes, 0, hsBytes.Length, token).ConfigureAwait(false);
+                await stream.FlushAsync(token).ConfigureAwait(false);
+                activeStream = stream;
+
+                var hdr2 = new byte[2];
+                while (!token.IsCancellationRequested) {
+                    if (!await ReadExactAsync(stream, hdr2, 2, token).ConfigureAwait(false)) break;
+                    int opcode = hdr2[0] & 0x0F;
+                    bool masked = (hdr2[1] & 0x80) != 0;
+                    long len = hdr2[1] & 0x7F;
+                    if (len == 126) {
+                        var ext = new byte[2];
+                        if (!await ReadExactAsync(stream, ext, 2, token).ConfigureAwait(false)) break;
+                        len = (ext[0] << 8) | ext[1];
+                    } else if (len == 127) {
+                        var ext = new byte[8];
+                        if (!await ReadExactAsync(stream, ext, 8, token).ConfigureAwait(false)) break;
+                        len = 0;
+                        for (int i = 0; i < 8; i++) len = (len << 8) | ext[i];
+                    }
+                    var mask = new byte[4];
+                    if (masked && !await ReadExactAsync(stream, mask, 4, token).ConfigureAwait(false)) break;
+                    var payload = new byte[len];
+                    if (len > 0 && !await ReadExactAsync(stream, payload, (int)len, token).ConfigureAwait(false)) break;
+                    if (masked) {
+                        for (int i = 0; i < payload.Length; i++) payload[i] ^= mask[i % 4];
+                    }
+                    if (opcode == 0x8) {
+                        SendClose();
+                        break;
+                    }
+                    if (opcode == 0x9) {
+                        SendFrame(0x8A, payload);
+                        continue;
+                    }
+                    if (opcode == 0x1) {
+                        string msg = Encoding.UTF8.GetString(payload);
+                        received.Enqueue(msg);
+                        try { OnClientText?.Invoke(msg, this); } catch { }
+                    }
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            try { cts.Cancel(); } catch { }
+            try { listener.Stop(); } catch { }
+            try { acceptTask.Wait(500); } catch { }
+            cts.Dispose();
+        }
+    }
+
+    static async Task CheckWaveHcRealtimeCatalogAndModelHost()
+    {
+        // 1. /v1/realtime ClientWebSocket client (ArcaneRealtimeClient) over loopback WebSocket mock server
+        using (var wsMock = new LoopbackWsMockServer()) {
+            var processedEv = new TaskCompletionSource<RealtimeVideoProcessedEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var hdEv = new TaskCompletionSource<Tuple<string, bool>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var audioEv = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var transcriptEv = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var staleFlag = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var freshText = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var doneEv = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var staleLeaked = false;
+
+            wsMock.OnClientText = (raw, srv) => {
+                var obj = Json.Read(raw);
+                string kind = Json.Str(obj, "type");
+                if (kind == RealtimeVideoEvents.TypeAppend) {
+                    srv.SendText(Json.Write(new {
+                        type = RealtimeVideoEvents.TypeProcessed,
+                        frame_seq = 1,
+                        frame_id = "f1",
+                        policy = ArcaneVideoPolicy.ExactSliceCache,
+                        max_slice_nums = 9,
+                        is_fresh_full_detail = true,
+                        engine_slice_cache_supported = true,
+                        engine_slice_hits = 6,
+                        engine_slice_misses = 3,
+                        engine_slice_cache_ms = 0.42
+                    }));
+                } else if (kind == RealtimeVideoEvents.TypeRequestHd) {
+                    srv.SendText(Json.Write(new {
+                        type = RealtimeVideoEvents.TypeHdRequested,
+                        reason = Json.Str(obj, "reason"),
+                        pending_hd = true
+                    }));
+                } else if (kind == "response.cancel") {
+                    string cancelledId = Json.Str(obj, "prompt_id");
+                    // Race a stale delta for the cancelled prompt_id to prove suppression!
+                    srv.SendText(Json.Write(new {
+                        type = "response.text.delta",
+                        prompt_id = cancelledId,
+                        delta = "STALE_SHOULD_NOT_EMIT"
+                    }));
+                    srv.SendText(Json.Write(new {
+                        type = "response.audio.delta",
+                        prompt_id = cancelledId,
+                        delta = Convert.ToBase64String(new byte[] { 9, 9, 9, 9 })
+                    }));
+                } else if (kind == "response.create") {
+                    string pid = Json.Str(obj, "prompt_id");
+                    if (pid == "prompt_fresh_2") {
+                        srv.SendText(Json.Write(new {
+                            type = "response.audio.delta",
+                            prompt_id = pid,
+                            delta = Convert.ToBase64String(new byte[] { 1, 2, 3, 4 })
+                        }));
+                        srv.SendText(Json.Write(new {
+                            type = "response.audio_transcript.delta",
+                            prompt_id = pid,
+                            delta = "Seeing your screen."
+                        }));
+                        srv.SendText(Json.Write(new {
+                            type = "response.text.delta",
+                            prompt_id = pid,
+                            delta = "fresh omni reply"
+                        }));
+                        srv.SendText(Json.Write(new {
+                            type = "response.done",
+                            response_id = "resp_omni_2",
+                            prompt_id = pid
+                        }));
+                    }
+                }
+            };
+
+            var opts = new RealtimeVideoSessionOptions {
+                Policy = ArcaneVideoPolicy.ExactSliceCache,
+                KeyframeIntervalFrames = 8,
+                MaxPendingFrames = 4
+            };
+            Uri wsUri = opts.BuildRealtimeUri("http://127.0.0.1:" + wsMock.Port, "MiniCPM-o-5.5", "ga");
+            using (var rt = new ArcaneRealtimeClient()) {
+                rt.EventReceived += ev => {
+                    if (ev.IsStalePrompt && ev.TextDelta == "STALE_SHOULD_NOT_EMIT")
+                        staleFlag.TrySetResult(true);
+                };
+                rt.TextDelta += (pid, delta) => {
+                    if (delta == "STALE_SHOULD_NOT_EMIT") staleLeaked = true;
+                    if (pid == "prompt_fresh_2") freshText.TrySetResult(delta);
+                };
+                rt.AudioDelta += (pid, pcm) => {
+                    if (pid != "prompt_fresh_2") staleLeaked = true;
+                    else audioEv.TrySetResult(pcm);
+                };
+                rt.AudioTranscriptDelta += (_, delta) => transcriptEv.TrySetResult(delta);
+                rt.VideoProcessed += ev => processedEv.TrySetResult(ev);
+                rt.HdRequested += (reason, pending) => hdEv.TrySetResult(Tuple.Create(reason, pending));
+                rt.ResponseDone += (_, pid) => doneEv.TrySetResult(pid);
+
+                await rt.ConnectAsync(wsUri, "secret-token-hc", opts, CancellationToken.None);
+                Check(rt.IsConnected && rt.ActiveVideoPolicy == ArcaneVideoPolicy.ExactSliceCache &&
+                    wsMock.LastAuthorization == "Bearer secret-token-hc" &&
+                    wsMock.LastRequestPath.Contains("video_policy=exact_slice_cache") &&
+                    wsMock.LastRequestPath.Contains("model=MiniCPM-o-5.5"),
+                    "ArcaneRealtimeClient connects with bearer auth, query params, and opt-in exact_slice_cache");
+
+                await rt.UpdateSessionAsync(new RealtimeVideoSessionOptions { Policy = ArcaneVideoPolicy.AdaptiveOverview },
+                    instructions: "Be concise.", voice: "af_heart", modalities: new[] { "text", "audio" });
+                Check(rt.ActiveVideoPolicy == ArcaneVideoPolicy.AdaptiveOverview,
+                    "ArcaneRealtimeClient.UpdateSessionAsync updates active policy to adaptive_overview");
+
+                await rt.AppendAudioAsync(new byte[] { 10, 20, 30, 40 });
+                await rt.CommitAudioAsync();
+                await rt.AppendVideoFrameAsync(2, 2, new byte[12], 1234L);
+                await rt.RequestHdAsync("user_inspect");
+                await rt.SendUserTextAsync("What is on screen?");
+
+                string p1 = await rt.CreateResponseAsync("prompt_cancel_1");
+                Check(p1 == "prompt_cancel_1" && rt.ActivePromptId == "prompt_cancel_1",
+                    "ArcaneRealtimeClient tracks ActivePromptId on CreateResponseAsync");
+                await rt.CancelResponseAsync();
+                Check(rt.ActivePromptId == null, "CancelResponseAsync clears ActivePromptId");
+
+                string p2 = await rt.CreateResponseAsync("prompt_fresh_2");
+                Check(p2 == "prompt_fresh_2", "CreateResponseAsync starts replacement prompt_id");
+
+                var completed = await Task.WhenAll(
+                    Task.WhenAny(processedEv.Task, Task.Delay(4000)),
+                    Task.WhenAny(hdEv.Task, Task.Delay(4000)),
+                    Task.WhenAny(staleFlag.Task, Task.Delay(4000)),
+                    Task.WhenAny(audioEv.Task, Task.Delay(4000)),
+                    Task.WhenAny(transcriptEv.Task, Task.Delay(4000)),
+                    Task.WhenAny(freshText.Task, Task.Delay(4000)),
+                    Task.WhenAny(doneEv.Task, Task.Delay(4000)));
+                Check(processedEv.Task.IsCompleted && processedEv.Task.Result.EngineSliceHits == 6 &&
+                    processedEv.Task.Result.Policy == ArcaneVideoPolicy.ExactSliceCache,
+                    "ArcaneRealtimeClient decodes input_video_buffer.processed telemetry");
+                Check(hdEv.Task.IsCompleted && hdEv.Task.Result.Item1 == "user_inspect" && hdEv.Task.Result.Item2,
+                    "ArcaneRealtimeClient decodes input_video_buffer.hd_requested");
+                Check(staleFlag.Task.IsCompleted && !staleLeaked,
+                    "ArcaneRealtimeClient marks and suppresses stale text/audio deltas for cancelled prompt_id");
+                Check(audioEv.Task.IsCompleted && audioEv.Task.Result.SequenceEqual(new byte[] { 1, 2, 3, 4 }) &&
+                    transcriptEv.Task.IsCompleted && transcriptEv.Task.Result == "Seeing your screen." &&
+                    freshText.Task.IsCompleted && freshText.Task.Result == "fresh omni reply" &&
+                    doneEv.Task.IsCompleted && doneEv.Task.Result == "prompt_fresh_2" &&
+                    rt.LastCompletedPromptId == "prompt_fresh_2",
+                    "ArcaneRealtimeClient streams live duplex PCM audio, transcript, text, and response.done");
+
+                await rt.ResetSessionAsync();
+                await rt.CloseAsync();
+                var sentTypes = wsMock.ReceivedSnapshot()
+                    .Select(s => Json.Str(Json.Read(s), "type")).ToArray();
+                Check(sentTypes.Contains("session.update") &&
+                    sentTypes.Contains("input_audio_buffer.append") &&
+                    sentTypes.Contains("input_audio_buffer.commit") &&
+                    sentTypes.Contains("input_audio_buffer.clear") &&
+                    sentTypes.Contains(RealtimeVideoEvents.TypeAppend) &&
+                    sentTypes.Contains(RealtimeVideoEvents.TypeRequestHd) &&
+                    sentTypes.Contains(RealtimeVideoEvents.TypeReset) &&
+                    sentTypes.Contains("response.cancel"),
+                    "ArcaneRealtimeClient sends full /v1/realtime omni voice + video + reset frame sequence");
+
+                rt.Dispose();
+                rt.Dispose(); // idempotent
+                bool disposedRejected = false;
+                try { await rt.AppendAudioAsync(new byte[] { 1, 2 }); }
+                catch (ObjectDisposedException) { disposedRejected = true; }
+                Check(disposedRejected, "ArcaneRealtimeClient disposal is idempotent and rejects post-dispose sends");
+            }
+
+            // Pre-cancelled connect must throw OperationCanceledException cleanly without leaking.
+            using (var cancelled = new CancellationTokenSource())
+            using (var rt2 = new ArcaneRealtimeClient()) {
+                cancelled.Cancel();
+                bool threw = false;
+                try { await rt2.ConnectAsync(wsMock.UriFor("/v1/realtime"), null, null, cancelled.Token); }
+                catch (OperationCanceledException) { threw = true; }
+                Check(threw && !rt2.IsConnected, "ArcaneRealtimeClient honors pre-cancelled connect token");
+            }
+        }
+
+        // 2. Upgraded Catalog.cs Tier-1/Tier-2 hardware-verified flagships + guardrails
+        var requiredIds = new[] {
+            "qwen4-35b-a3b", "qwen3.8-27b", "inkling-2-mini", "muse-glimmer-1.5-30b",
+            "minicpm-o-5.5-omni", "gemma-4-26b-a4b", "gemma-4-12b",
+            "mistral-5-nano-nemochonk-95b", "deepseek-v4.1-flash-1214", "qwen3-0.6b-compact"
+        };
+        foreach (var id in requiredIds)
+            Check(Catalog.FindById(id) != null, "Catalog contains required entry " + id);
+        Check(Catalog.Flagships.Length == 9 &&
+            Catalog.Flagships.All(f => f.MinEngineRelease == ArcaneReleaseVersion.RecommendedEngineRelease),
+            "Catalog exposes 9 hardware-verified Tier-1/Tier-2 flagships targeting arcane-v2.11-universal");
+
+        var q38 = Catalog.FindById("qwen3.8-27b");
+        var q38Fit = q38.CheckHardwareFit(1, 32, 32, requestedHostCacheMiB: 1024);
+        Check(q38.RecommendedHostCacheMiB >= 4096 && q38Fit.Fits && q38Fit.EffectiveHostCacheMiB >= 4096 &&
+            q38Fit.Warning != null && q38Fit.Warning.Contains("4096"),
+            "Qwen 3.8 27B preset enforces B70_HOST_CACHE_MB>=4096 (TurinD8 3.08 GiB dense 24K KV)");
+
+        var omni = Catalog.FindById("minicpm-o-5.5-omni");
+        Check(omni.SupportsOmni && omni.SupportsVision && omni.RecommendedKv == "f16",
+            "MiniCPM-o 5.5 Live Omni preset enforces --kv f16 and omni/vision capabilities");
+
+        var nemo = Catalog.FindById("mistral-5-nano-nemochonk-95b");
+        var nemo1x48 = nemo.CheckHardwareFit(1, 32, 48);
+        var nemo1x32 = nemo.CheckHardwareFit(1, 32, 32);
+        var nemo2x32 = nemo.CheckHardwareFit(2, 64, 32);
+        Check(nemo.Name.Contains("Mistral 5 Nano (NemoChonk 95B)") &&
+            nemo1x48.Fits && nemo1x48.Mode == "hybrid_host_offload" &&
+            !nemo1x32.Fits &&
+            nemo2x32.Fits && nemo2x32.Mode == "vram",
+            "Mistral 5 Nano (NemoChonk 95B) branding and 1x B70+48GiB / 2x-4x B70 sizing guardrails");
+
+        var gemma26 = Catalog.FindById("gemma-4-26b-a4b");
+        Check(gemma26.CheckHardwareFit(1, 32, 32).RecommendedQuant.Contains("Q4_K_M") &&
+            gemma26.CheckHardwareFit(2, 64, 32).RecommendedQuant.Contains("UD-Q8_K_XL"),
+            "Gemma 4 26B-A4B selects Q4_K_M on 1x B70 and UD-Q8_K_XL TP2 on 2x B70");
+
+        var ds = Catalog.FindById("deepseek-v4.1-flash-1214");
+        Check(!ds.CheckHardwareFit(1, 32, 64).Fits &&
+            ds.CheckHardwareFit(1, 32, 200).Fits &&
+            ds.CheckHardwareFit(6, 192, 64).Mode == "vram",
+            "DeepSeek V4.1 Flash 1214 (748B) enforces 1-6x B70 VRAM+RAM sizing guardrails");
+
+        bool unpinnedRejected = false;
+        try { await Catalog.FindById("qwen4-35b-a3b").Fetch(Path.GetTempPath(), null, CancellationToken.None); }
+        catch (InvalidOperationException) { unpinnedRejected = true; }
+        Check(unpinnedRejected && Catalog.FindById("qwen3-0.6b-compact").HasVerifiedHash,
+            "Catalog.Fetch fails closed for unpinned flagships while compact starter retains verified SHA-256");
+
+        // 3. ModelHost.cs remote ArcaneServer P2P sharing (server != null lockout lifted!)
+        var remoteMock = new WaveGZUpstreamMock {
+            OnPost = (_, __) => new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent(
+                    "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"internal thought\"}}]}\n\n" +
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n" +
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"from 6x B70!\"}}]}\n\n" +
+                    "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":4}}\n\n" +
+                    "data: [DONE]\n\n",
+                    Encoding.UTF8, "text/event-stream")
+            }
+        };
+        using (var upstream = new ArcaneServer("http://127.0.0.1:8001", remoteMock))
+        using (var otherServer = new ArcaneServer("http://127.0.0.1:8002", remoteMock)) {
+            await upstream.Connect(CancellationToken.None);
+            var localModel = new BrowserModel("local-qwen", "qwen3", new Features());
+            var remoteModel = ModelHost.BuildUpstreamModel(upstream);
+            Check(remoteModel.Name == "Qwen4-35B-A3B-XeBit4" &&
+                ModelHost.RemoteShareKey(upstream) == "server:http://127.0.0.1:8001#Qwen4-35B-A3B-XeBit4",
+                "ModelHost derives remote flagship BrowserModel and stable RemoteShareKey from ArcaneServer");
+
+            // Local target checks (preserved)
+            Check(ModelHost.CanShareTarget(localModel, localModel, null, null, false, false) &&
+                !ModelHost.CanShareTarget(localModel, localModel, upstream, null, false, false),
+                "ModelHost preserves local-only guard when share is bound to local BrowserModel");
+            // Remote ArcaneServer target checks (server != null lockout lifted!)
+            Check(ModelHost.CanShareTarget(remoteModel, null, upstream, upstream, false, false) &&
+                !ModelHost.CanShareTarget(remoteModel, null, otherServer, upstream, false, false) &&
+                !ModelHost.CanShareTarget(remoteModel, null, null, upstream, false, false) &&
+                !ModelHost.CanShareTarget(remoteModel, null, upstream, upstream, true, false) &&
+                !ModelHost.CanShareTarget(remoteModel, null, upstream, upstream, false, true),
+                "ModelHost lifts server!=null lockout for ArcaneServer-backed shares while enforcing identity & lifecycle");
+
+            var liveParts = new System.Collections.Generic.List<string>();
+            var progress = new SyncProgress<string>(s => liveParts.Add(s));
+            string peerReply = await ModelHost.AnswerViaUpstreamAsync(upstream, "Ping 6x B70", progress, CancellationToken.None);
+            Check(peerReply == "Hello from 6x B70!" &&
+                liveParts.Count == 2 && liveParts[0] == "Hello " && liveParts[1] == "Hello from 6x B70!",
+                "ModelHost.AnswerViaUpstreamAsync streams clean non-thinking peer replies from remote ArcaneServer");
+
+            using (var cancelCts = new CancellationTokenSource()) {
+                cancelCts.Cancel();
+                bool cancelledOk = false;
+                try { await ModelHost.AnswerViaUpstreamAsync(upstream, "Cancel me", null, cancelCts.Token); }
+                catch (OperationCanceledException) { cancelledOk = true; }
+                Check(cancelledOk, "ModelHost.AnswerViaUpstreamAsync honors cancellation token");
+            }
+        }
+    }
+
+    sealed class SyncProgress<T> : IProgress<T>
+    {
+        readonly Action<T> cb;
+        internal SyncProgress(Action<T> cb) { this.cb = cb; }
+        public void Report(T value) => cb(value);
     }
 }
