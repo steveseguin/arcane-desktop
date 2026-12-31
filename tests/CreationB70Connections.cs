@@ -157,6 +157,7 @@ internal static partial class Smoke
         await CheckB70Bookmark();
         await CheckStudioVisionConnection();
         await CheckV211HealthAndSessionAffinity();
+        await CheckWaveFSThinkingControlAndStreamingAudit();
     }
 
     sealed class StudioMock : HttpMessageHandler
@@ -1116,6 +1117,201 @@ internal static partial class Smoke
                     "Speech.TranscribeFromServer surfaces structured 404 model_not_found ServiceError");
             }
             await serve;
+        }
+    }
+
+    sealed class HangingSseStream : Stream
+    {
+        readonly byte[] initial;
+        int offset;
+        readonly TaskCompletionSource<bool> release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal HangingSseStream(string initialText) { initial = Encoding.UTF8.GetBytes(initialText); }
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int off, int count) => ReadAsync(buffer, off, count, CancellationToken.None).GetAwaiter().GetResult();
+        public override async Task<int> ReadAsync(byte[] buffer, int off, int count, CancellationToken ct)
+        {
+            if (offset < initial.Length) {
+                int n = Math.Min(count, initial.Length - offset);
+                Buffer.BlockCopy(initial, offset, buffer, off, n);
+                offset += n;
+                return n;
+            }
+            // Deliberately ignore ct and Dispose to reproduce .NET Framework network streams that outlive cancellation.
+            await release.Task.ConfigureAwait(false);
+            return 0;
+        }
+        protected override void Dispose(bool disposing)
+        {
+            // Keep release uncompleted to prove ReadStreamLineAsync does not hang on stubborn streams.
+            base.Dispose(disposing);
+        }
+        public override long Seek(long o, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int off, int count) => throw new NotSupportedException();
+    }
+
+    sealed class WaveFSMock : HttpMessageHandler
+    {
+        internal object HealthBody;
+        internal Func<HttpRequestMessage, HttpResponseMessage> PostHandler;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (request.Method == HttpMethod.Get && request.RequestUri.AbsolutePath == "/health") {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content = new StringContent(Json.Write(HealthBody), Encoding.UTF8, "application/json")
+                });
+            }
+            if (request.Method == HttpMethod.Post && request.RequestUri.AbsolutePath == "/v1/chat/completions") {
+                return Task.FromResult(PostHandler(request));
+            }
+            throw new Exception("unexpected WaveFSMock path " + request.RequestUri.PathAndQuery);
+        }
+    }
+
+    static async Task CheckWaveFSThinkingControlAndStreamingAudit()
+    {
+        var token = CancellationToken.None;
+        // 1. ReadV211Health parses client_capabilities.thinking_control cleanly (true, false, legacy fallback for lfm2moe/deepseek41/muse-glimmer).
+        var mock = new WaveFSMock();
+        using (var host = new ArcaneServer("http://127.0.0.1:8001", mock)) {
+            mock.HealthBody = new {
+                status = "ready", model = "lfm2.5-24b-a2b", arch = "lfm2moe", max_context = 32768,
+                client_capabilities = new { chat = true, thinking_control = true, json_schema = true }
+            };
+            await host.Connect(token);
+            Check(host.ThinkingControl == true && host.Caps.Thinking,
+                "ReadV211Health parses client_capabilities.thinking_control=true for lfm2moe");
+
+            mock.HealthBody = new {
+                status = "ready", model = "llama-plain", arch = "llama", max_context = 8192,
+                client_capabilities = new { chat = true, thinking_control = false }
+            };
+            await host.Connect(token);
+            Check(host.ThinkingControl == false && !host.Caps.Thinking,
+                "ReadV211Health parses client_capabilities.thinking_control=false");
+
+            foreach (var arch in new[] { "lfm2moe", "deepseek41", "muse-glimmer" }) {
+                mock.HealthBody = new {
+                    status = "ready", model = "m-" + arch, arch, max_context = 8192,
+                    capabilities = new { chat = true }
+                };
+                await host.Connect(token);
+                Check(host.ThinkingControl == null && host.Caps.Thinking,
+                    "legacy /health fallback without client_capabilities recognizes thinking arch " + arch);
+            }
+
+            // 2. Request() emits strict JSON booleans + reasoning_effort="none" on Off/Structured (never string "false").
+            mock.HealthBody = new {
+                status = "ready", model = "lfm2.5-24b-a2b", arch = "lfm2moe", max_context = 32768,
+                client_capabilities = new { chat = true, thinking_control = true, json_schema = true }
+            };
+            await host.Connect(token);
+            var turns = new[] { new Turn("user", "hi") };
+            var reqOff = Json.Map(Json.Read(host.Request(turns, 64, new Generation { Thinking = "Off" })));
+            Check(reqOff["enable_thinking"] is bool bOff && !bOff && Equals(reqOff["reasoning_effort"], "none"),
+                "ArcaneServer.Request(Off) emits boolean enable_thinking=false and reasoning_effort=none");
+
+            var reqJson = Json.Map(Json.Read(host.Request(turns, 64, new Generation { Format = "JSON object" })));
+            Check(reqJson["enable_thinking"] is bool bJson && !bJson && Equals(reqJson["reasoning_effort"], "none"),
+                "ArcaneServer.Request(JSON) emits boolean enable_thinking=false and reasoning_effort=none");
+
+            var reqOn = Json.Map(Json.Read(host.Request(turns, 64, new Generation { Thinking = "On" })));
+            Check(reqOn["enable_thinking"] is bool bOn && bOn && !reqOn.ContainsKey("reasoning_effort"),
+                "ArcaneServer.Request(On) emits boolean enable_thinking=true without reasoning_effort override");
+
+            var reqAuto = Json.Map(Json.Read(host.Request(turns, 64, new Generation { Thinking = "Auto" })));
+            Check(!reqAuto.ContainsKey("enable_thinking") && !reqAuto.ContainsKey("reasoning_effort"),
+                "ArcaneServer.Request(Auto) omits thinking overrides");
+
+            // 3. LocalApi.ChatRequest honors reasoning_effort, reasoning.effort, thinking.type=disabled, and rejects string "false".
+            var thinkModel = new BrowserModel("lfm2.5-24b-a2b", "lfm2moe", new Features { Thinking = true, Sampling = true, Json = true });
+            var plainModel = new BrowserModel("llama", "llama", new Features { Thinking = false, Sampling = true });
+            var baseMsgs = new[] { new { role = "user", content = "hi" } };
+            foreach (var payload in new object[] {
+                new { messages = baseMsgs, reasoning_effort = "none" },
+                new { messages = baseMsgs, reasoning_effort = "off" },
+                new { messages = baseMsgs, chat_template_kwargs = new { reasoning_effort = "disabled" } },
+                new { messages = baseMsgs, reasoning = new { effort = "none" } },
+                new { messages = baseMsgs, thinking = new { type = "disabled" } },
+                new { messages = baseMsgs, thinking = false },
+                new { messages = baseMsgs, enable_thinking = false, reasoning_effort = "high" }
+            }) {
+                var parsed = new ChatRequest(Json.Read(Json.Write(payload)), thinkModel);
+                Check(parsed.Options.Thinking == "Off", "LocalApi ChatRequest maps off toggle to Thinking=Off");
+            }
+            var parsedHigh = new ChatRequest(Json.Read(Json.Write(new { messages = baseMsgs, reasoning_effort = "high" })), thinkModel);
+            Check(parsedHigh.Options.Thinking == "On", "LocalApi ChatRequest maps reasoning_effort=high to Thinking=On");
+            foreach (var badPayload in new object[] {
+                new { messages = baseMsgs, enable_thinking = "false" },
+                new { messages = baseMsgs, reasoning_effort = "turbo" },
+                new { messages = baseMsgs, thinking = new { type = "bogus" } }
+            }) {
+                bool rejected400 = false;
+                try { _ = new ChatRequest(Json.Read(Json.Write(badPayload)), thinkModel); }
+                catch (ServiceError ex) when (ex.Status == 400) { rejected400 = true; }
+                Check(rejected400, "LocalApi ChatRequest rejects malformed thinking/reasoning_effort with HTTP 400");
+            }
+            bool rejectedUnsupported = false;
+            try { _ = new ChatRequest(Json.Read(Json.Write(new { messages = baseMsgs, reasoning_effort = "high" })), plainModel); }
+            catch (ServiceError ex) when (ex.Status == 400 && ex.Code == "unsupported_input") { rejectedUnsupported = true; }
+            Check(rejectedUnsupported, "LocalApi ChatRequest rejects reasoning_effort=high on non-thinking model");
+
+            // 4. SSE & cancellation/timeout fixes in ArcaneServer.GenerateOnce():
+            // (a) Empty data: keepalive line skipped cleanly
+            mock.PostHandler = _ => new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent("data:\n\ndata:   \n\ndata: {\"choices\":[{\"delta\":{\"content\":\"kept\"}}]}\n\ndata: [DONE]\n\n")
+            };
+            string keptOut = "";
+            await host.Generate(turns, 16, new Generation(), new Turn("assistant", ""), (s, _) => keptOut += s, token);
+            Check(keptOut == "kept", "SSE parser ignores empty data: keepalive lines cleanly");
+
+            // (b) Malformed mid-stream JSON raises clean IOException (not raw ArgumentException)
+            mock.PostHandler = _ => new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent("data: {not-valid-json\n\n")
+            };
+            bool malformedIo = false;
+            try { await host.Generate(turns, 16, new Generation(), new Turn("assistant", ""), (_, __) => { }, token); }
+            catch (IOException ex) when (ex.Message.Contains("Malformed stream event")) { malformedIo = true; }
+            Check(malformedIo, "malformed mid-stream SSE JSON raises clean IOException");
+
+            // (c) Missing/null tool_calls[].index raises IOException instead of silently corrupting index 0
+            mock.HealthBody = new {
+                status = "ready", model = "lfm2.5-24b-a2b", arch = "lfm2moe", max_context = 32768, tool_dialect = "lfm3",
+                client_capabilities = new { chat = true, thinking_control = true }
+            };
+            await host.Connect(token);
+            mock.PostHandler = _ => new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"ping\",\"arguments\":\"{}\"}}]}}]}\n\ndata: [DONE]\n\n")
+            };
+            bool badToolIdx = false;
+            try {
+                await host.Generate(turns, 16, new Generation {
+                    ToolText = "[{\"type\":\"function\",\"function\":{\"name\":\"ping\",\"parameters\":{\"type\":\"object\"}}}]"
+                }, new Turn("assistant", ""), (_, __) => { }, token);
+            } catch (IOException ex) when (ex.Message.Contains("Invalid tool index")) { badToolIdx = true; }
+            Check(badToolIdx, "missing/null SSE tool_calls[].index fails closed with Invalid tool index");
+
+            // (d) Stubborn mid-stream SSE read cancels promptly with OperationCanceledException (not ObjectDisposedException or hang)
+            mock.PostHandler = _ => new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StreamContent(new HangingSseStream("data: {\"choices\":[{\"delta\":{\"content\":\"part\"}}]}\n\n"))
+            };
+            using (var cts = new CancellationTokenSource()) {
+                string partial = "";
+                cts.CancelAfter(60);
+                bool canceledCleanly = false;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                try {
+                    await host.Generate(turns, 16, new Generation(), new Turn("assistant", ""), (s, _) => partial += s, cts.Token);
+                } catch (OperationCanceledException) { canceledCleanly = true; }
+                sw.Stop();
+                Check(canceledCleanly && partial == "part" && sw.ElapsedMilliseconds < 2000,
+                    "cancelling mid-stream SSE on a stubborn stream raises OperationCanceledException promptly");
+            }
         }
     }
 }

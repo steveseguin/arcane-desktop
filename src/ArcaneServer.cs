@@ -33,6 +33,7 @@ namespace ArcaneDesktop
         internal int? Restored;
         internal string Session;
         internal bool NativeOmni, OmniVideoStreaming;
+        internal bool? ThinkingControl;
         internal int? VisionMaxSliceNumsDefault, StickyHits, StickyFallbacks;
         internal string NativeAudio, NativeTts, NativeToken2Wav;
         internal int? VisionRows;
@@ -89,10 +90,26 @@ namespace ArcaneDesktop
             return opts.BuildRealtimeUri(Address, routed ? Model : null, wireProtocol);
         }
 
+        static bool? ParseOptionalFlag(object obj, string key)
+        {
+            var raw = Json.Get(obj, key);
+            if (raw == null) return null;
+            if (raw is bool b) return b;
+            if (raw is string s) {
+                if (s == "1" || string.Equals(s, "true", StringComparison.OrdinalIgnoreCase)) return true;
+                if (s == "0" || string.Equals(s, "false", StringComparison.OrdinalIgnoreCase)) return false;
+            }
+            return null;
+        }
+
         void ReadV211Health(object health)
         {
             NativeOmni = Json.Flag(health, "native_omni");
             OmniVideoStreaming = Json.Flag(health, "omni_video_streaming");
+            ThinkingControl = ParseOptionalFlag(Json.Get(health, "client_capabilities"), "thinking_control")
+                ?? ParseOptionalFlag(Json.Get(health, "capabilities"), "thinking_control")
+                ?? ParseOptionalFlag(health, "thinking_control");
+            if (ThinkingControl.HasValue) Caps.Thinking = ThinkingControl.Value;
             var slices = NonNegInt(Json.Get(health, "vision_max_slice_nums_default"));
             VisionMaxSliceNumsDefault = slices > 0 ? slices : null;
             NativeAudio = Json.Str(health, "native_audio");
@@ -171,6 +188,7 @@ namespace ArcaneDesktop
             snapshot="";
             NativeOmni=false;
             OmniVideoStreaming=false;
+            ThinkingControl=null;
             VisionMaxSliceNumsDefault=null;
             NativeAudio=NativeTts=NativeToken2Wav=null;
             StickyHits=StickyFallbacks=null;
@@ -300,9 +318,9 @@ namespace ArcaneDesktop
                         && Equals(Json.Get(health,"slots"),1);
                     var dialect = Json.Str(health,"tool_dialect");
                     Caps.Tools = !string.IsNullOrEmpty(dialect) && dialect != "none";
-                    Caps.Thinking = effective != null ? Json.Flag(effective,"thinking_control") :
-                        new[] {"qwen4exp","qwen35","qwen35moe","lfm2","lfm3","minicpm5","inkling2","inkling2_loop"}
-                        .Contains(Arch) || Json.Flag(caps,"thinking");
+                    Caps.Thinking = ThinkingControl ?? (effective != null ? Json.Flag(effective,"thinking_control") :
+                        new[] {"qwen4exp","qwen35","qwen35moe","lfm2","lfm2moe","lfm3","minicpm5","inkling2","inkling2_loop","deepseek41","muse-glimmer"}
+                        .Contains(Arch) || Json.Flag(caps,"thinking"));
                 }
             }
         }
@@ -426,7 +444,11 @@ namespace ArcaneDesktop
                 request.Remove("messages");
                 request["prompt"] = history.Last().Text;
             }
-            if (!openAIChat && (opt.Thinking != "Auto" || opt.Structured)) request["enable_thinking"] = opt.Thinking == "On";
+            if (!openAIChat && (opt.Thinking != "Auto" || opt.Structured)) {
+                bool enableThinking = !opt.Structured && opt.Thinking == "On";
+                request["enable_thinking"] = enableThinking;
+                if (!opt.Raw && !enableThinking) request["reasoning_effort"] = "none";
+            }
             if (opt.Sampling) {
                 request["temperature"] = opt.Temperature;
                 request["top_p"] = opt.TopP;
@@ -692,6 +714,32 @@ namespace ArcaneDesktop
             }
         }
 
+        static async Task<string> ReadStreamLineAsync(StreamReader reader, CancellationToken timeoutToken, CancellationToken userToken)
+        {
+            timeoutToken.ThrowIfCancellationRequested();
+            Task<string> readTask;
+            try {
+                readTask = reader.ReadLineAsync();
+            } catch (Exception) when (timeoutToken.IsCancellationRequested) {
+                userToken.ThrowIfCancellationRequested();
+                throw new TimeoutException("Generation timed out.");
+            }
+            if (!readTask.IsCompleted) {
+                var cancelDelay = Task.Delay(Timeout.Infinite, timeoutToken);
+                if (await Task.WhenAny(readTask, cancelDelay).ConfigureAwait(false) != readTask) {
+                    _ = readTask.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+                    userToken.ThrowIfCancellationRequested();
+                    throw new TimeoutException("Generation timed out.");
+                }
+            }
+            try {
+                return await readTask.ConfigureAwait(false);
+            } catch (Exception) when (timeoutToken.IsCancellationRequested) {
+                userToken.ThrowIfCancellationRequested();
+                throw new TimeoutException("Generation timed out.");
+            }
+        }
+
         async Task<int> GenerateOnce(IList<Turn> history,int limit,Generation opt,Turn reply,
             Action<string,bool> append,CancellationToken token,bool resume)
         {
@@ -719,14 +767,18 @@ namespace ArcaneDesktop
                     using (var reader = new StreamReader(body, Encoding.UTF8)) {
                         int tokens = 0, size = 0;
                         while (true) {
-                            var line = await reader.ReadLineAsync();
-                            timeout.Token.ThrowIfCancellationRequested();
+                            var line = await ReadStreamLineAsync(reader, timeout.Token, token);
                             if (line == null) throw new IOException("The server closed the stream before completion.");
                             if ((size += line.Length) > 32 * 1024 * 1024) throw new IOException("Response too large.");
                             if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
                             string json = line.Substring(5).Trim();
+                            if (json.Length == 0) continue;
                             if (json == "[DONE]") break;
-                            object item = Json.Read(json);
+                            object item;
+                            try { item = Json.Read(json); }
+                            catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException || ex is FormatException) {
+                                throw new IOException("Malformed stream event from server.", ex);
+                            }
                             var error = Json.Get(item,"error");
                             if (error != null) {
                                 var advice=ServerAdvice.Failure(0,ErrorCode(item));
@@ -748,7 +800,10 @@ namespace ArcaneDesktop
                             if (Json.Get(delta,"tool_calls") is object[] chunks) {
                                 if (opt.Tools == null) throw new IOException("Unexpected tool request.");
                                 foreach (var chunk in chunks) {
-                                    int index = Convert.ToInt32(Json.Get(chunk,"index"));
+                                    var rawIdx = Json.Get(chunk,"index");
+                                    int index = rawIdx is int ii ? ii
+                                        : rawIdx is long ll && ll >= 0 && ll <= 64 ? (int)ll
+                                        : -1;
                                     if (index < 0 || index > reply.Calls.Count || index >= 64) throw new IOException("Invalid tool index.");
                                     if (index == reply.Calls.Count) reply.Calls.Add(new ToolCall());
                                     var call = reply.Calls[index];

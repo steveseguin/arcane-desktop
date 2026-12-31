@@ -102,11 +102,42 @@ namespace ArcaneDesktop
             }
             if (Options.Sampling && !model.Sampling)
                 throw Unsupported("This model uses greedy decoding. Omit sampling options.");
-            var thinking = Json.Get(Json.Get(body,"chat_template_kwargs"),"enable_thinking") ?? Json.Get(body,"enable_thinking");
-            if (thinking != null) {
-                if (!(thinking is bool enabled)) throw new ServiceError(400,"enable_thinking must be true or false.");
-                if (enabled && !model.Thinking) throw Unsupported("Thinking control is unavailable for this model.");
-                if (model.Thinking) Options.Thinking = enabled ? "On" : "Off";
+            var ctk = Json.Get(body,"chat_template_kwargs");
+            bool? resolvedThinking = null;
+            var rawEnable = Json.Get(ctk,"enable_thinking") ?? Json.Get(body,"enable_thinking");
+            if (rawEnable != null) {
+                if (!(rawEnable is bool enabled)) throw new ServiceError(400,"enable_thinking must be true or false.");
+                resolvedThinking = enabled;
+            }
+            if (!resolvedThinking.HasValue) {
+                var rawThinking = Json.Get(ctk,"thinking") ?? Json.Get(body,"thinking");
+                if (rawThinking != null) {
+                    if (rawThinking is bool tb) resolvedThinking = tb;
+                    else if (rawThinking is IDictionary<string,object>) {
+                        var ttype = Json.Str(rawThinking,"type")?.Trim().ToLowerInvariant();
+                        if (ttype == "disabled") resolvedThinking = false;
+                        else if (ttype == "enabled" || ttype == "adaptive") resolvedThinking = true;
+                        else throw new ServiceError(400,"thinking.type must be enabled, disabled or adaptive.");
+                    } else throw new ServiceError(400,"thinking must be a boolean or an object with type.");
+                }
+            }
+            if (!resolvedThinking.HasValue) {
+                var rawEffort = Json.Get(ctk,"reasoning_effort") ?? Json.Get(body,"reasoning_effort") ??
+                    Json.Get(Json.Get(body,"reasoning"),"effort");
+                if (rawEffort != null) {
+                    if (!(rawEffort is string effortStr))
+                        throw new ServiceError(400,"reasoning_effort must be a string.");
+                    var eff = effortStr.Trim().ToLowerInvariant();
+                    if (eff == "none" || eff == "off" || eff == "disabled") resolvedThinking = false;
+                    else if (eff == "minimal" || eff == "low" || eff == "medium" || eff == "high" || eff == "xhigh" || eff == "max")
+                        resolvedThinking = true;
+                    else if (eff.Length > 0)
+                        throw new ServiceError(400,"Unsupported reasoning_effort: " + effortStr);
+                }
+            }
+            if (resolvedThinking.HasValue) {
+                if (resolvedThinking.Value && !model.Thinking) throw Unsupported("Thinking control is unavailable for this model.");
+                if (model.Thinking) Options.Thinking = resolvedThinking.Value ? "On" : "Off";
             }
             var format = Json.Get(body,"response_format");
             if (format != null && Json.Str(format,"type") != "text") {
