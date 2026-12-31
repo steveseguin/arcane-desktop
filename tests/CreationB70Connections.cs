@@ -493,6 +493,9 @@ internal static partial class Smoke
 
         // 9. Wave ES: v2.11 /health prefill_stall_timeout_s + #804 host_cache_budget + long-context timeout scaling.
         await CheckV211LongContextTimeoutAndHostCacheBudget();
+
+        // 10. Wave FB: v2.11 Wave FA vision telemetry headers/payload, realtime video_policy + request_hd, and Wave EV/EW /health fields.
+        await CheckWaveFBV211VisionPolicyAndRealtimeProtocol();
     }
 
     sealed class LongCtxBudgetMock : HttpMessageHandler
@@ -599,6 +602,267 @@ internal static partial class Smoke
             await host.Connect(token);
             Check(host.GenerationTimeout()==TimeSpan.FromHours(4),
                 "excessive prefill_stall_timeout_s clamps safely to 4-hour maximum");
+        }
+    }
+
+    sealed class WaveFBProtocolMock : HttpMessageHandler
+    {
+        internal bool EmitWave7SliceHeaders;
+        internal bool EmitVisionMetaChunk;
+        internal bool EmitLegacyVisionHeadersOnly;
+        internal bool EmitExplicitOverrideBudget=true;
+        internal bool EmitMinimalLegacyHealth;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+        {
+            var path=request.RequestUri.PathAndQuery;
+            if (request.Method==HttpMethod.Get && path=="/health") {
+                if (EmitMinimalLegacyHealth) {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                        Content=new StringContent(Json.Write(new {
+                            status="ready",model="legacy-qwen",arch="qwen3",max_context=8192,
+                            capabilities=new {sampling=true},client_capabilities=new {chat=true}
+                        }),Encoding.UTF8,"application/json")
+                    });
+                }
+                var budget=new System.Collections.Generic.Dictionary<string,object> {
+                    ["budget_scope"]="startup_plan",
+                    ["evaluated_at_utc"]="2026-12-31T02:20:00Z",
+                    ["cap_source"]=EmitExplicitOverrideBudget ? "user_explicit" : "planner_auto",
+                    ["explicit_override"]=EmitExplicitOverrideBudget,
+                    ["per_replica_cap_mib"]=EmitExplicitOverrideBudget ? 448 : 419,
+                    ["aggregate_cap_mib"]=EmitExplicitOverrideBudget ? 2688 : 2514,
+                    ["mem_available_mib"]=3543,
+                    ["live_mem_available_mib"]=3210,
+                    ["headroom_after_cap_mib"]=EmitExplicitOverrideBudget ? -169 : 5,
+                    ["status"]=EmitExplicitOverrideBudget ? "unsafe" : "ok",
+                    ["warning"]=EmitExplicitOverrideBudget ? "Host KV cache budget exceeds available RAM" : null
+                };
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content=new StringContent(Json.Write(new {
+                        status="ready",model="minicpm-o-5.5",arch="qwen35moe",slots=1,max_context=131072,
+                        native_omni=true,omni_video_streaming=true,vision_max_slice_nums_default=9,
+                        prefill_stall_timeout_s=600.0,
+                        live_mem_available_mib=3180,
+                        host_cache_budget=budget,
+                        capabilities=new {sampling=true,vision=true},
+                        client_capabilities=new {chat=true,vision=true}
+                    }),Encoding.UTF8,"application/json")
+                });
+            }
+            if (request.Method==HttpMethod.Post && path=="/v1/chat/completions") {
+                var sb=new StringBuilder();
+                sb.Append("data: {\"choices\":[{\"delta\":{\"content\":\"vision reply\"}}]}\n\n");
+                if (EmitVisionMetaChunk) {
+                    var vm=new System.Collections.Generic.Dictionary<string,object> {
+                        ["image_count"]=1,
+                        ["vision_policy"]=EmitWave7SliceHeaders ? "exact_slice_cache" : "full",
+                        ["scope_label"]=EmitWave7SliceHeaders ? "exact_slice_cache_lossless" : "fresh_full_detail",
+                        ["effective_max_slice_nums"]=9,
+                        ["rows"]=578,
+                        ["cached"]=false,
+                        ["vision_encode_ms"]=12.5,
+                        ["vit_gpu_ms"]=8.25,
+                        ["slice_cache_hits"]=EmitWave7SliceHeaders ? (object)6 : null,
+                        ["slice_cache_misses"]=EmitWave7SliceHeaders ? (object)3 : null,
+                        ["slice_cache_ms"]=EmitWave7SliceHeaders ? (object)0.45 : null
+                    };
+                    sb.Append("data: ").Append(Json.Write(new {
+                        choices=new[]{new {delta=new {},finish_reason="stop"}},
+                        usage=new {prompt_tokens=612,completion_tokens=4},
+                        vision_meta=vm
+                    })).Append("\n\n");
+                }
+                sb.Append("data: [DONE]\n\n");
+                var resp=new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content=new StringContent(sb.ToString(),Encoding.UTF8,"text/event-stream")
+                };
+                if (EmitWave7SliceHeaders) {
+                    resp.Headers.Add("X-Arcane-Max-Slice-Nums","9");
+                    resp.Headers.Add("X-Arcane-Vision-Policy","exact_slice_cache");
+                    resp.Headers.Add("X-Arcane-Vision-Rows","578");
+                    resp.Headers.Add("X-Arcane-Vision-Cached","0");
+                    resp.Headers.Add("X-Arcane-Vision-Encode-Ms","12.5000");
+                    resp.Headers.Add("X-Arcane-Vision-Vit-Ms","8.2500");
+                    resp.Headers.Add("X-Arcane-Vision-Slice-Hits","6");
+                    resp.Headers.Add("X-Arcane-Vision-Slice-Misses","3");
+                } else if (EmitLegacyVisionHeadersOnly) {
+                    resp.Headers.Add("X-Arcane-Vision-Rows","578");
+                    resp.Headers.Add("X-Arcane-Vision-Cached","0");
+                }
+                return Task.FromResult(resp);
+            }
+            throw new Exception("unexpected Wave FB mock path "+path);
+        }
+    }
+
+    static async Task CheckWaveFBV211VisionPolicyAndRealtimeProtocol()
+    {
+        var token=CancellationToken.None;
+
+        // 1. ArcaneVideoPolicy defaults strictly to "full" and rejects invalid policy strings fail-closed.
+        Check(ArcaneVideoPolicy.Normalize(null)=="full" &&
+            ArcaneVideoPolicy.Normalize("")=="full" &&
+            ArcaneVideoPolicy.Normalize("  FULL ")=="full" &&
+            !ArcaneVideoPolicy.IsOptInNonDefault("full") &&
+            ArcaneVideoPolicy.Normalize("exact_slice_cache")=="exact_slice_cache" &&
+            ArcaneVideoPolicy.IsOptInNonDefault("exact_slice_cache") &&
+            ArcaneVideoPolicy.Normalize("adaptive_overview")=="adaptive_overview" &&
+            ArcaneVideoPolicy.IsOptInNonDefault("adaptive_overview") &&
+            ArcaneVideoPolicy.Normalize("adaptive")=="adaptive",
+            "ArcaneVideoPolicy normalizes canonical v2.11 policies and defaults strictly to full");
+
+        bool badPolicyRejected=false;
+        try { ArcaneVideoPolicy.Normalize("drop_everything"); }
+        catch (ArgumentException) { badPolicyRejected=true; }
+        Check(badPolicyRejected,"ArcaneVideoPolicy.Normalize rejects unknown video policies fail-closed");
+
+        // 2. RealtimeVideoSessionOptions: default=full omits video_policy query; opt-in policies append it; session.update serializes cleanly.
+        var defOpts=new RealtimeVideoSessionOptions();
+        Check(defOpts.Policy=="full","RealtimeVideoSessionOptions defaults strictly to full");
+        var defUri=defOpts.BuildRealtimeUri("http://127.0.0.1:8001","minicpm-o-5.5","ga");
+        Check(defUri.AbsoluteUri=="ws://127.0.0.1:8001/v1/realtime?model=minicpm-o-5.5&protocol=ga",
+            "default full realtime URI omits opt-in video_policy query for legacy compatibility");
+
+        var scOpts=new RealtimeVideoSessionOptions {Policy="exact_slice_cache"};
+        var scUri=scOpts.BuildRealtimeUri("https://127.0.0.1:8443","minicpm-o-5.5");
+        Check(scUri.AbsoluteUri=="wss://127.0.0.1:8443/v1/realtime?model=minicpm-o-5.5&video_policy=exact_slice_cache",
+            "opt-in exact_slice_cache appends video_policy query parameter over wss");
+
+        var adapOpts=new RealtimeVideoSessionOptions {
+            Policy="adaptive_overview",KeyframeIntervalFrames=4,KeyframeIntervalMs=2000,MaxPendingFrames=2
+        };
+        var adapUri=adapOpts.BuildRealtimeUri("http://127.0.0.1:8001");
+        Check(adapUri.AbsoluteUri=="ws://127.0.0.1:8001/v1/realtime?video_policy=adaptive_overview",
+            "opt-in adaptive_overview appends video_policy=adaptive_overview");
+        var updObj=Json.Read(adapOpts.SerializeSessionUpdate());
+        var updVideo=Json.Get(Json.Get(updObj,"session"),"video");
+        Check(Json.Str(updObj,"type")=="session.update" &&
+            Json.Str(updVideo,"policy")=="adaptive_overview" &&
+            Equals(Json.Get(updVideo,"keyframe_interval_frames"),4) &&
+            Equals(Json.Get(updVideo,"keyframe_interval_ms"),2000) &&
+            Equals(Json.Get(updVideo,"max_pending_frames"),2),
+            "RealtimeVideoSessionOptions.SerializeSessionUpdate emits exact session.video contract");
+
+        // 3. RealtimeVideoEvents: input_video_buffer.request_hd, append, clear, reset, and processed event parsing.
+        var hdObj=Json.Read(RealtimeVideoEvents.SerializeRequestHd("user_zoom"));
+        Check(Json.Str(hdObj,"type")=="input_video_buffer.request_hd" && Json.Str(hdObj,"reason")=="user_zoom",
+            "RealtimeVideoEvents.SerializeRequestHd emits input_video_buffer.request_hd with reason");
+        var hdDefault=Json.Read(RealtimeVideoEvents.SerializeRequestHd());
+        Check(Json.Str(hdDefault,"reason")=="on_demand","SerializeRequestHd defaults reason to on_demand");
+
+        bool ctrlReasonRejected=false;
+        try { RealtimeVideoEvents.SerializeRequestHd("bad\nreason"); }
+        catch (ArgumentException) { ctrlReasonRejected=true; }
+        Check(ctrlReasonRejected,"SerializeRequestHd rejects control characters in reason");
+
+        var appendObj=Json.Read(RealtimeVideoEvents.SerializeAppendFrame(2,2,new byte[12],150,requestHd:true,hdReason:"ocr_focus"));
+        Check(Json.Str(appendObj,"type")=="input_video_buffer.append" &&
+            Equals(Json.Get(appendObj,"width"),2) && Equals(Json.Get(appendObj,"height"),2) &&
+            Equals(Json.Get(appendObj,"timestamp_ms"),150) &&
+            Equals(Json.Get(appendObj,"request_hd"),true) && Json.Str(appendObj,"hd_reason")=="ocr_focus" &&
+            Convert.FromBase64String(Json.Str(appendObj,"rgb_base64")).Length==12,
+            "RealtimeVideoEvents.SerializeAppendFrame validates RGB24 byte length and encodes request_hd");
+
+        // Parse Wave 7 processed event WITH engine slice-cache counters AND pre-Wave-7 event WITHOUT counters.
+        string w7ProcJson=Json.Write(new {
+            type="input_video_buffer.processed",frame_seq=3,frame_id="f3",image_id="img3",timestamp_ms=300,
+            policy="exact_slice_cache",scope_label="exact_slice_cache_lossless",max_slice_nums=9,
+            is_fresh_full_detail=false,is_hd_frame=true,hd_reason="",cached_slices=6,total_slices=9,
+            engine_slice_cache_supported=true,engine_slice_hits=6,engine_slice_misses=3,engine_slice_cache_ms=0.45,
+            vit_batch_yields=1,prefill_chunk_yields=2
+        });
+        Check(RealtimeVideoEvents.TryParseProcessedEvent(w7ProcJson,out var w7Ev) &&
+            w7Ev.Policy=="exact_slice_cache" && w7Ev.ScopeLabel=="exact_slice_cache_lossless" &&
+            w7Ev.MaxSliceNums==9 && w7Ev.EngineSliceCacheSupported==true &&
+            w7Ev.EngineSliceHits==6 && w7Ev.EngineSliceMisses==3 && w7Ev.EngineSliceCacheMs==0.45 &&
+            w7Ev.CachedSlices==6 && w7Ev.TotalSlices==9 && w7Ev.VitBatchYields==1 && w7Ev.PrefillChunkYields==2,
+            "TryParseProcessedEvent surfaces exact Wave 7 slice-cache counters and yields");
+
+        string preW7ProcJson=Json.Write(new {
+            type="input_video_buffer.committed",frame_seq=1,timestamp_ms=100,max_slice_nums=9,
+            engine_slice_cache_supported=false
+        });
+        Check(RealtimeVideoEvents.TryParseProcessedEvent(preW7ProcJson,out var preEv) &&
+            preEv.Policy=="full" && preEv.EngineSliceCacheSupported==false &&
+            preEv.EngineSliceHits==null && preEv.EngineSliceMisses==null && preEv.EngineSliceCacheMs==null,
+            "TryParseProcessedEvent defaults policy to full and keeps absent slice-cache counters null");
+
+        Check(RealtimeVideoEvents.TryParseHdRequestedEvent(
+            Json.Write(new {type="input_video_buffer.hd_requested",reason="user_zoom",pending_hd=true}),
+            out string hdReasonParsed,out bool hdPending) && hdReasonParsed=="user_zoom" && hdPending,
+            "TryParseHdRequestedEvent parses input_video_buffer.hd_requested");
+
+        // 4. End-to-end ArcaneServer Wave EV/EW /health + Wave FA vision headers & SSE vision_meta parsing.
+        var mock=new WaveFBProtocolMock {EmitWave7SliceHeaders=true,EmitVisionMetaChunk=true,EmitExplicitOverrideBudget=true};
+        using (var host=new ArcaneServer("http://127.0.0.1:8001",mock)) {
+            await host.Connect(token);
+            Check(host.HostCacheBudget!=null &&
+                host.HostCacheCapSource=="user_explicit" &&
+                host.HostCacheExplicitOverride==true &&
+                host.HostCacheBudget.ExplicitOverride==true &&
+                host.HostCachePerReplicaCapMiB==448 &&
+                host.HostCacheAggregateCapMiB==2688 &&
+                host.HostCacheHeadroomAfterCapMiB==-169 &&
+                host.LiveMemAvailableMiB==3180 &&
+                host.HostCacheBudget.StartupMemAvailableMiB==3543 &&
+                host.HostCacheEvaluatedAtUtc=="2026-12-31T02:20:00Z" &&
+                host.PrefillStallTimeoutSeconds==600.0 &&
+                host.RealtimeUri().AbsoluteUri=="ws://127.0.0.1:8001/v1/realtime" &&
+                host.RealtimeUri(adapOpts,"ga").AbsoluteUri=="ws://127.0.0.1:8001/v1/realtime?protocol=ga&video_policy=adaptive_overview",
+                "ArcaneServer exposes Wave EV/EW /health host_cache_budget DTO including explicit_override, headroom, and caps");
+
+            string replyText="";
+            await host.Generate(new[]{new Turn("user","describe")},16,new Generation(),new Turn("assistant",""),(s,t)=>replyText+=s,token);
+            Check(replyText=="vision reply" &&
+                host.VisionPolicy=="exact_slice_cache" &&
+                host.VisionScopeLabel=="exact_slice_cache_lossless" &&
+                host.VisionEffectiveMaxSliceNums==9 &&
+                host.VisionSliceHits==6 &&
+                host.VisionSliceMisses==3 &&
+                host.VisionSliceCacheMs==0.45 &&
+                host.LastVisionTelemetry!=null &&
+                host.LastVisionTelemetry.VisionPolicy=="exact_slice_cache" &&
+                host.LastVisionTelemetry.SliceCacheMs==0.45,
+                "ArcaneServer parses Wave FA X-Arcane-Vision-* headers and SSE vision_meta slice-cache telemetry");
+
+            // Pre-Wave-7 full vision turn (no slice hits/misses/ms): defaults strictly to full, NEVER fabricates hits!
+            mock.EmitWave7SliceHeaders=false;
+            mock.EmitVisionMetaChunk=true;
+            await host.Generate(new[]{new Turn("user","describe again")},16,new Generation(),new Turn("assistant",""),(_,__)=>{},token);
+            Check(host.VisionPolicy=="full" &&
+                host.VisionScopeLabel=="fresh_full_detail" &&
+                host.VisionSliceHits==null &&
+                host.VisionSliceMisses==null &&
+                host.VisionSliceCacheMs==null,
+                "pre-Wave-7 vision_meta defaults strictly to full and never fabricates slice-cache hits");
+
+            // Legacy vision headers without X-Arcane-Vision-Policy default strictly to "full" with null slice counters.
+            mock.EmitVisionMetaChunk=false;
+            mock.EmitLegacyVisionHeadersOnly=true;
+            await host.Generate(new[]{new Turn("user","legacy vision")},16,new Generation(),new Turn("assistant",""),(_,__)=>{},token);
+            Check(host.VisionPolicy=="full" && host.VisionRows==578 &&
+                host.VisionSliceHits==null && host.VisionSliceMisses==null && host.VisionSliceCacheMs==null,
+                "legacy vision headers without policy default strictly to full with null slice-cache counters");
+
+            // Planner-auto clamped /health reports explicit_override=false, cap_source=planner_auto, headroom=+5.
+            mock.EmitExplicitOverrideBudget=false;
+            await host.Connect(token);
+            Check(host.HostCacheCapSource=="planner_auto" &&
+                host.HostCacheExplicitOverride==false &&
+                host.HostCachePerReplicaCapMiB==419 &&
+                host.HostCacheAggregateCapMiB==2514 &&
+                host.HostCacheHeadroomAfterCapMiB==5,
+                "planner_auto /health exposes explicit_override=false and positive clamped headroom");
+
+            // Backward compatibility: reconnecting to minimal legacy /health resets all v2.11 host-cache fields to null.
+            mock.EmitMinimalLegacyHealth=true;
+            await host.Connect(token);
+            Check(host.HostCacheBudget==null &&
+                host.HostCacheExplicitOverride==null &&
+                host.HostCacheCapSource==null &&
+                host.LiveMemAvailableMiB==null &&
+                host.PrefillStallTimeoutSeconds==null,
+                "reconnecting to a legacy server without v2.11 /health fields resets all budget DTO properties to null");
         }
     }
 

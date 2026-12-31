@@ -38,9 +38,15 @@ namespace ArcaneDesktop
         internal int? VisionRows;
         internal bool? VisionCached;
         internal double? VisionEncodeMs, VisionVitMs;
+        internal string VisionPolicy, VisionScopeLabel;
+        internal int? VisionEffectiveMaxSliceNums, VisionSliceHits, VisionSliceMisses;
+        internal double? VisionSliceCacheMs;
+        internal VisionTelemetry LastVisionTelemetry;
         internal double? PrefillStallTimeoutSeconds;
-        internal string HostCacheStatus, HostCacheWarning, HostCacheCapSource, HostCacheBudgetScope;
-        internal int? LiveMemAvailableMiB;
+        internal string HostCacheStatus, HostCacheWarning, HostCacheCapSource, HostCacheBudgetScope, HostCacheEvaluatedAtUtc;
+        internal bool? HostCacheExplicitOverride;
+        internal int? LiveMemAvailableMiB, HostCachePerReplicaCapMiB, HostCacheAggregateCapMiB, HostCacheHeadroomAfterCapMiB;
+        internal HostCacheBudgetSnapshot HostCacheBudget;
 
         static readonly Regex SessionIdPattern = new Regex(@"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
@@ -77,6 +83,12 @@ namespace ArcaneDesktop
             return TimeSpan.FromSeconds(seconds);
         }
 
+        internal Uri RealtimeUri(RealtimeVideoSessionOptions videoOptions = null, string wireProtocol = null)
+        {
+            var opts = videoOptions ?? new RealtimeVideoSessionOptions();
+            return opts.BuildRealtimeUri(Address, routed ? Model : null, wireProtocol);
+        }
+
         void ReadV211Health(object health)
         {
             NativeOmni = Json.Flag(health, "native_omni");
@@ -88,27 +100,47 @@ namespace ArcaneDesktop
             NativeToken2Wav = Json.Str(health, "native_token2wav");
             StickyHits = NonNegInt(Json.Get(health, "sticky_hits"));
             StickyFallbacks = NonNegInt(Json.Get(health, "sticky_fallbacks"));
-            PrefillStallTimeoutSeconds = PosDouble(Json.Get(health, "prefill_stall_timeout_s"));
-            var budget = Json.Get(health, "host_cache_budget");
-            HostCacheStatus = Json.Str(budget, "status");
-            HostCacheWarning = Json.Str(budget, "warning");
-            HostCacheCapSource = Json.Str(budget, "cap_source");
-            HostCacheBudgetScope = Json.Str(budget, "budget_scope");
-            LiveMemAvailableMiB = NonNegInt(Json.Get(health, "live_mem_available_mib") ?? Json.Get(budget, "live_mem_available_mib"));
+            HostCacheBudget = HostCacheBudgetSnapshot.FromHealth(health);
+            PrefillStallTimeoutSeconds = HostCacheBudget?.PrefillStallTimeoutSeconds;
+            HostCacheStatus = HostCacheBudget?.Status;
+            HostCacheWarning = HostCacheBudget?.Warning;
+            HostCacheCapSource = HostCacheBudget?.CapSource;
+            HostCacheBudgetScope = HostCacheBudget?.BudgetScope;
+            HostCacheExplicitOverride = HostCacheBudget?.ExplicitOverride;
+            HostCacheEvaluatedAtUtc = HostCacheBudget?.EvaluatedAtUtc;
+            HostCachePerReplicaCapMiB = HostCacheBudget?.PerReplicaCapMiB;
+            HostCacheAggregateCapMiB = HostCacheBudget?.AggregateCapMiB;
+            HostCacheHeadroomAfterCapMiB = HostCacheBudget?.HeadroomAfterCapMiB;
+            LiveMemAvailableMiB = HostCacheBudget?.LiveMemAvailableMiB;
+        }
+
+        void ApplyVisionTelemetry(VisionTelemetry telemetry)
+        {
+            LastVisionTelemetry = telemetry;
+            if (telemetry == null) return;
+            if (telemetry.VisionPolicy != null) VisionPolicy = telemetry.VisionPolicy;
+            if (telemetry.ScopeLabel != null) VisionScopeLabel = telemetry.ScopeLabel;
+            if (telemetry.EffectiveMaxSliceNums.HasValue) VisionEffectiveMaxSliceNums = telemetry.EffectiveMaxSliceNums;
+            if (telemetry.Rows.HasValue) VisionRows = telemetry.Rows;
+            if (telemetry.Cached.HasValue) VisionCached = telemetry.Cached;
+            if (telemetry.EncodeMs.HasValue) VisionEncodeMs = telemetry.EncodeMs;
+            if (telemetry.VitMs.HasValue) VisionVitMs = telemetry.VitMs;
+            if (telemetry.SliceHits.HasValue) VisionSliceHits = telemetry.SliceHits;
+            if (telemetry.SliceMisses.HasValue) VisionSliceMisses = telemetry.SliceMisses;
+            if (telemetry.SliceCacheMs.HasValue) VisionSliceCacheMs = telemetry.SliceCacheMs;
         }
 
         void ReadVisionHeaders(HttpResponseMessage response)
         {
-            string First(string name) => response.Headers.TryGetValues(name, out var v) ? v.FirstOrDefault() : null;
-            if (int.TryParse(First("X-Arcane-Vision-Rows"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int rows) && rows >= 0)
-                VisionRows = rows;
-            string cached = First("X-Arcane-Vision-Cached");
-            if (cached == "1" || string.Equals(cached, "true", StringComparison.OrdinalIgnoreCase)) VisionCached = true;
-            else if (cached == "0" || string.Equals(cached, "false", StringComparison.OrdinalIgnoreCase)) VisionCached = false;
-            if (double.TryParse(First("X-Arcane-Vision-Encode-Ms"), NumberStyles.Float, CultureInfo.InvariantCulture, out double enc) && enc >= 0 && !double.IsInfinity(enc))
-                VisionEncodeMs = enc;
-            if (double.TryParse(First("X-Arcane-Vision-Vit-Ms"), NumberStyles.Float, CultureInfo.InvariantCulture, out double vit) && vit >= 0 && !double.IsInfinity(vit))
-                VisionVitMs = vit;
+            var telemetry = VisionTelemetry.FromHeaders(response);
+            if (telemetry != null) ApplyVisionTelemetry(telemetry);
+        }
+
+        void ReadVisionMeta(object visionMeta)
+        {
+            if (visionMeta == null) return;
+            var telemetry = VisionTelemetry.FromPayload(visionMeta, LastVisionTelemetry);
+            if (telemetry != null) ApplyVisionTelemetry(telemetry);
         }
 
         internal ArcaneServer(string address, HttpMessageHandler handler = null,bool compatible=false,string key=null,bool images=false)
@@ -143,8 +175,10 @@ namespace ArcaneDesktop
             NativeAudio=NativeTts=NativeToken2Wav=null;
             StickyHits=StickyFallbacks=null;
             PrefillStallTimeoutSeconds=null;
-            HostCacheStatus=HostCacheWarning=HostCacheCapSource=HostCacheBudgetScope=null;
-            LiveMemAvailableMiB=null;
+            HostCacheStatus=HostCacheWarning=HostCacheCapSource=HostCacheBudgetScope=HostCacheEvaluatedAtUtc=null;
+            HostCacheExplicitOverride=null;
+            LiveMemAvailableMiB=HostCachePerReplicaCapMiB=HostCacheAggregateCapMiB=HostCacheHeadroomAfterCapMiB=null;
+            HostCacheBudget=null;
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 deadline.CancelAfter(12000);
                 if (Compatible) {
@@ -635,6 +669,13 @@ namespace ArcaneDesktop
             VisionCached = null;
             VisionEncodeMs = null;
             VisionVitMs = null;
+            VisionPolicy = null;
+            VisionScopeLabel = null;
+            VisionEffectiveMaxSliceNums = null;
+            VisionSliceHits = null;
+            VisionSliceMisses = null;
+            VisionSliceCacheMs = null;
+            LastVisionTelemetry = null;
             Caps.PromptTokens = 0;
             bool resume=CanResume && opt.Resume && !UsesKeeper && !opt.Raw && !opt.Structured && Session!=null &&
                 opt.Tools==null && history.All(t=>t.Files.Count==0 && t.Calls.Count==0);
@@ -695,6 +736,8 @@ namespace ArcaneDesktop
                             var usage = Json.Get(item,"usage");
                             if (Json.Get(usage,"completion_tokens") is int n) tokens = n;
                             if (Json.Get(usage,"prompt_tokens") is int prompt) Caps.PromptTokens = prompt;
+                            var visionMeta = Json.Get(item,"vision_meta");
+                            if (visionMeta != null) ReadVisionMeta(visionMeta);
                             var choices = Json.Get(item,"choices") as object[];
                             if (choices == null || choices.Length == 0) continue;
                             if (Json.Str(choices[0],"finish_reason") == "length") Status = "Reply limit reached";
