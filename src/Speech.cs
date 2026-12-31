@@ -228,6 +228,7 @@ namespace ArcaneDesktop
                 using (var request = new HttpRequestMessage(HttpMethod.Post, key + "/v1/audio/speech"))
                 using (request.Content = new StringContent(payload, Encoding.UTF8, "application/json"))
                 using (var response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).GetAwaiter().GetResult()) {
+                    if ((int)response.StatusCode == 501) CheckVoiceServerRequired(response);
                     response.EnsureSuccessStatusCode();
                     string Header(string name) => response.Headers.TryGetValues(name,out var values) ? values.FirstOrDefault() : null;
                     var hz = Header("X-Arcane-Audio-Sample-Rate");
@@ -269,6 +270,7 @@ namespace ArcaneDesktop
                     content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
                     request.Content = content;
                     using (var response = client.SendAsync(request, token).GetAwaiter().GetResult()) {
+                        if ((int)response.StatusCode == 501) CheckVoiceServerRequired(response);
                         response.EnsureSuccessStatusCode();
                         var body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
                         var parsed = Json.Read(body);
@@ -283,6 +285,18 @@ namespace ArcaneDesktop
                 InvalidateHealth(endpoint);
                 throw;
             }
+        }
+
+        static void CheckVoiceServerRequired(HttpResponseMessage response)
+        {
+            try {
+                var body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                var err = Json.Get(Json.Read(body), "error");
+                if (Json.Str(err, "code") == "voice_server_required")
+                    throw new ServiceError(501, "This Arcane server requires --voice-server for standalone speech or transcription.", "voice_server_required");
+            } catch (ServiceError) {
+                throw;
+            } catch (Exception) { }
         }
 
         static IEnumerable<string> Phrases(string text)

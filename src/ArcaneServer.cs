@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -34,6 +35,9 @@ namespace ArcaneDesktop
         internal bool NativeOmni, OmniVideoStreaming;
         internal int? VisionMaxSliceNumsDefault, StickyHits, StickyFallbacks;
         internal string NativeAudio, NativeTts, NativeToken2Wav;
+        internal int? VisionRows;
+        internal bool? VisionCached;
+        internal double? VisionEncodeMs, VisionVitMs;
 
         static readonly Regex SessionIdPattern = new Regex(@"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
@@ -42,17 +46,38 @@ namespace ArcaneDesktop
             !string.IsNullOrEmpty(value) && SessionIdPattern.IsMatch(value) &&
             !value.EndsWith(".lock", StringComparison.Ordinal);
 
+        static int? NonNegInt(object value)
+        {
+            if (value is int i && i >= 0) return i;
+            if (value is long l && l >= 0 && l <= int.MaxValue) return (int)l;
+            return null;
+        }
+
         void ReadV211Health(object health)
         {
             NativeOmni = Json.Flag(health, "native_omni");
             OmniVideoStreaming = Json.Flag(health, "omni_video_streaming");
-            VisionMaxSliceNumsDefault = Json.Get(health, "vision_max_slice_nums_default") is int slices && slices > 0
-                ? (int?)slices : null;
+            var slices = NonNegInt(Json.Get(health, "vision_max_slice_nums_default"));
+            VisionMaxSliceNumsDefault = slices > 0 ? slices : null;
             NativeAudio = Json.Str(health, "native_audio");
             NativeTts = Json.Str(health, "native_tts");
             NativeToken2Wav = Json.Str(health, "native_token2wav");
-            StickyHits = Json.Get(health, "sticky_hits") is int hits && hits >= 0 ? (int?)hits : null;
-            StickyFallbacks = Json.Get(health, "sticky_fallbacks") is int fb && fb >= 0 ? (int?)fb : null;
+            StickyHits = NonNegInt(Json.Get(health, "sticky_hits"));
+            StickyFallbacks = NonNegInt(Json.Get(health, "sticky_fallbacks"));
+        }
+
+        void ReadVisionHeaders(HttpResponseMessage response)
+        {
+            string First(string name) => response.Headers.TryGetValues(name, out var v) ? v.FirstOrDefault() : null;
+            if (int.TryParse(First("X-Arcane-Vision-Rows"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int rows) && rows >= 0)
+                VisionRows = rows;
+            string cached = First("X-Arcane-Vision-Cached");
+            if (cached == "1" || string.Equals(cached, "true", StringComparison.OrdinalIgnoreCase)) VisionCached = true;
+            else if (cached == "0" || string.Equals(cached, "false", StringComparison.OrdinalIgnoreCase)) VisionCached = false;
+            if (double.TryParse(First("X-Arcane-Vision-Encode-Ms"), NumberStyles.Float, CultureInfo.InvariantCulture, out double enc) && enc >= 0 && !double.IsInfinity(enc))
+                VisionEncodeMs = enc;
+            if (double.TryParse(First("X-Arcane-Vision-Vit-Ms"), NumberStyles.Float, CultureInfo.InvariantCulture, out double vit) && vit >= 0 && !double.IsInfinity(vit))
+                VisionVitMs = vit;
         }
 
         internal ArcaneServer(string address, HttpMessageHandler handler = null,bool compatible=false,string key=null,bool images=false)
@@ -142,7 +167,10 @@ namespace ArcaneDesktop
                         var entry=llmItems.First(m=>Json.Str(m,"id")==Model);
                         Arch="studio";
                         var studioCaps = Json.Get(health,"capabilities");
+                        var studioClientCaps = Json.Get(health,"client_capabilities");
                         ReadV211Health(health);
+                        var studioCtx = NonNegInt(Json.Get(entry,"context_length") ?? Json.Get(entry,"max_context") ?? Json.Get(health,"max_context"));
+                        if (studioCtx > 0) Caps.Context = studioCtx.Value;
                         bool entryOmni = Json.Flag(entry,"native_omni");
                         if (entryOmni) NativeOmni = true;
                         bool entryVision = Json.Flag(entry,"vision") ||
@@ -150,6 +178,9 @@ namespace ArcaneDesktop
                         Caps.Sampling = true;
                         Caps.Json = true;
                         Caps.Tools = true;
+                        Caps.Thinking = Json.Flag(entry,"thinking_control") || Json.Flag(entry,"thinking") ||
+                            Json.Flag(studioClientCaps,"thinking_control") || Json.Flag(studioCaps,"thinking_control") ||
+                            Json.Flag(studioCaps,"thinking");
                         Caps.Images = entryVision || NativeOmni || Json.Flag(studioCaps,"vision") || Json.Flag(health,"vision_helper");
                         Caps.Video = Caps.Images || Json.Flag(health,"native_video") || OmniVideoStreaming;
                         Caps.Audio = Json.Flag(health,"audio_helper") || Json.Flag(studioCaps,"stt_stream_ws");
@@ -564,6 +595,10 @@ namespace ArcaneDesktop
         {
             Status = null;
             Restored = null;
+            VisionRows = null;
+            VisionCached = null;
+            VisionEncodeMs = null;
+            VisionVitMs = null;
             Caps.PromptTokens = 0;
             bool resume=CanResume && opt.Resume && !UsesKeeper && !opt.Raw && !opt.Structured && Session!=null &&
                 opt.Tools==null && history.All(t=>t.Files.Count==0 && t.Calls.Count==0);
@@ -591,16 +626,17 @@ namespace ArcaneDesktop
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 timeout.CancelAfter(TimeSpan.FromMinutes(10));
                 request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+                bool sticky = !resume && !Compatible && !CanResume && !opt.Raw && IsValidSessionId(Session);
                 if (UsesKeeper && !opt.Raw && Session != null) request.Headers.Add("X-Ctx-Session",Session);
                 if (resume) request.Headers.Add("X-Arcane-Session",Session);
-                else if (!Compatible && !CanResume && !opt.Raw && IsValidSessionId(Session))
-                    request.Headers.Add("X-Arcane-Session-Id",Session);
+                else if (sticky) request.Headers.Add("X-Arcane-Session-Id",Session);
                 using (var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)) {
                     await Check(response,generating:true);
                     route?.Verify(response);
-                    if (resume && response.Headers.TryGetValues("X-Arcane-Session",out var ids) && ids.FirstOrDefault()==Session &&
+                    if ((resume || sticky) && response.Headers.TryGetValues("X-Arcane-Session",out var ids) && ids.FirstOrDefault()==Session &&
                         response.Headers.TryGetValues("X-Arcane-Prefix-Restored",out var counts) &&
                         int.TryParse(counts.FirstOrDefault(),out int restored) && restored>=0) Restored=restored;
+                    ReadVisionHeaders(response);
                     using (var body = await response.Content.ReadAsStreamAsync())
                     using (timeout.Token.Register(body.Dispose))
                     using (var reader = new StreamReader(body, Encoding.UTF8)) {

@@ -21,6 +21,8 @@ namespace ArcaneDesktop
         internal static ServerAdvice Failure(int status,string code,HttpResponseMessage response=null)
         {
             if (code=="slot_changed") return Changed();
+            if (code=="voice_server_required") return new ServerAdvice(
+                "This Arcane server requires --voice-server for standalone speech or transcription.");
             if (code=="model_not_found") return status==503 ? Idle() : new ServerAdvice(
                 "The selected model is no longer available. Reconnect to see the current models.",true);
             if (status==401 || status==403) return new ServerAdvice(

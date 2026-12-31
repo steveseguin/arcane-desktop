@@ -311,7 +311,8 @@ internal static partial class Smoke
                 return Task.FromResult(resp);
             }
             if (request.Method==HttpMethod.Post && path.EndsWith("/v1/chat/completions")) {
-                StickyHeaders.Add(request.Headers.TryGetValues("X-Arcane-Session-Id",out var sid) ? sid.Single() : null);
+                string sticky=request.Headers.TryGetValues("X-Arcane-Session-Id",out var sid) ? sid.Single() : null;
+                StickyHeaders.Add(sticky);
                 SessionHeaders.Add(request.Headers.TryGetValues("X-Arcane-Session",out var s) ? s.Single() : null);
                 bool stream=request.Content.ReadAsStringAsync().Result.Contains("\"stream\":true");
                 var resp=new HttpResponseMessage(HttpStatusCode.OK) {
@@ -322,11 +323,22 @@ internal static partial class Smoke
                 if (!CompatibleMode) {
                     resp.Headers.Add("X-B70-Slot","minicpm-o-5.5");
                     resp.Headers.Add("X-B70-Model","minicpm-o-5.5");
+                    if (sticky!=null) {
+                        resp.Headers.Add("X-Arcane-Session",sticky);
+                        resp.Headers.Add("X-Arcane-Prefix-Restored","8273");
+                    }
+                    if (EmitVisionHeaders) {
+                        resp.Headers.Add("X-Arcane-Vision-Rows","578");
+                        resp.Headers.Add("X-Arcane-Vision-Cached","1");
+                        resp.Headers.Add("X-Arcane-Vision-Encode-Ms","4.2500");
+                        resp.Headers.Add("X-Arcane-Vision-Vit-Ms","18.5000");
+                    }
                 }
                 return Task.FromResult(resp);
             }
             throw new Exception("unexpected v211 mock path "+path);
         }
+        internal bool EmitVisionHeaders;
     }
 
     static async Task CheckV211HealthAndSessionAffinity()
@@ -405,6 +417,106 @@ internal static partial class Smoke
             await remote.Generate(new[]{new Turn("user","hi")},16,new Generation(),new Turn("assistant",""),(s,t)=>outText+=s,token);
             Check(remoteMock.StickyHeaders.Count==1 && remoteMock.StickyHeaders[0]==null && remoteMock.SessionHeaders[0]==null,
                 "remote OpenAI-compatible endpoints never receive X-Arcane-Session-Id");
+        }
+
+        // 6. Wave EF: sticky X-Arcane-Session-Id captures echoed X-Arcane-Prefix-Restored & X-Arcane-Vision-* metadata.
+        var metaMock=new V211Mock {EmitVisionHeaders=true};
+        using (var host=new ArcaneServer("http://127.0.0.1:8001",metaMock)) {
+            await host.Connect(token,"minicpm-o-5.5");
+            host.Session="desktop-ec01";
+            string outText="";
+            await host.Generate(new[]{new Turn("user","hi")},16,new Generation(),new Turn("assistant",""),(s,t)=>outText+=s,token);
+            Check(host.Restored==8273 && host.VisionRows==578 && host.VisionCached==true &&
+                host.VisionEncodeMs==4.25 && host.VisionVitMs==18.5,
+                "sticky v2.11 session captures X-Arcane-Prefix-Restored and X-Arcane-Vision-* headers");
+            metaMock.EmitVisionHeaders=false;
+            await host.Generate(new[]{new Turn("user","hi again")},16,new Generation(),new Turn("assistant",""),(s,t)=>outText+=s,token);
+            Check(host.Restored==8273 && host.VisionRows==null && host.VisionCached==null &&
+                host.VisionEncodeMs==null && host.VisionVitMs==null,
+                "vision metadata headers reset cleanly on subsequent text-only generations");
+        }
+
+        // 7. Wave EF: Studio mode parses Caps.Context and Caps.Thinking; Speech rejects native_omni without --voice-server.
+        var studioHealthObj=Json.Read(Json.Write(new {
+            status="ok",native_omni=true,audio_helper=false,tts_helper=false,
+            tts=new {enabled=false},
+            client_capabilities=new {chat=true,vision=true,audio_input=false,audio_transcriptions=false,tts=false}
+        }));
+        Check(!Speech.OffersPcm(studioHealthObj) && !Speech.OffersStt(studioHealthObj),
+            "Speech.OffersPcm and OffersStt return false for v2.11 native_omni /health without --voice-server");
+
+        // Studio Connect reads context_length and thinking_control cleanly.
+        var studioServerMock=new StudioV211Mock();
+        using (var studioHost=new ArcaneServer("http://127.0.0.1:8001",studioServerMock)) {
+            await studioHost.Connect(token,"minicpm-o-5.5");
+            Check(studioHost.Arch=="studio" && studioHost.NativeOmni &&
+                studioHost.Caps.Context==32768 && studioHost.Caps.Thinking &&
+                studioHost.Caps.Images && studioHost.Caps.Video && !studioHost.Transcriptions,
+                "Studio Connect parses context_length, thinking_control, and native_omni cleanly");
+        }
+
+        // 8. Wave EF: Wave DY 501 voice_server_required maps cleanly to ServerAdvice and Speech ServiceError.
+        var advice501=ServerAdvice.Failure(501,"voice_server_required");
+        Check(advice501!=null && advice501.Message.Contains("--voice-server"),
+            "ServerAdvice.Failure maps Wave DY 501 voice_server_required to clear local guidance");
+
+        string vsUrl="http://127.0.0.1:"+FreePort();
+        using (var listener=new HttpListener()) {
+            listener.Prefixes.Add(vsUrl+"/");
+            listener.Start();
+            var serve=Task.Run(async ()=>{
+                for (int i=0;i<2;i++) {
+                    var ctx=await listener.GetContextAsync();
+                    using (var r=ctx.Response) {
+                        r.StatusCode=501;
+                        r.ContentType="application/json";
+                        var body=Encoding.UTF8.GetBytes(Json.Write(new {error=new {
+                            code="voice_server_required",
+                            message="Native omni loaded; start --voice-server for /v1/audio/*"
+                        }}));
+                        r.Close(body,false);
+                    }
+                }
+            });
+            using (var sp=new Speech()) {
+                ServiceError sttErr=null, ttsErr=null;
+                try { sp.TranscribeFromServer(vsUrl,new byte[]{1,2,3,4},token); }
+                catch (ServiceError ex) { sttErr=ex; }
+                try { sp.Speak("hello",Speech.Native,vsUrl,(hz,b)=>{},token); }
+                catch (ServiceError ex) { ttsErr=ex; }
+                Check(sttErr?.Status==501 && sttErr.Code=="voice_server_required" &&
+                    ttsErr?.Status==501 && ttsErr.Code=="voice_server_required",
+                    "Speech.TranscribeFromServer and Speak surface structured 501 voice_server_required");
+            }
+            await serve;
+        }
+    }
+
+    sealed class StudioV211Mock : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+        {
+            string path=request.RequestUri.AbsolutePath;
+            if (path.EndsWith("/health")) {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content=new StringContent(Json.Write(new {
+                        status="ok",studio=true,native_omni=true,omni_video_streaming=true,
+                        vision_max_slice_nums_default=9,audio_helper=false,tts_helper=false,
+                        tts=new {enabled=false},
+                        capabilities=new {sampling=true,json_schema=true},
+                        client_capabilities=new {chat=true,vision=true,audio_transcriptions=false,tts=false}
+                    }))
+                });
+            }
+            if (path.EndsWith("/v1/models")) {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content=new StringContent(Json.Write(new {data=new[]{new {
+                        id="minicpm-o-5.5",kind="llm",native_omni=true,vision=true,
+                        context_length=32768,thinking_control=true,input_modalities=new[]{"text","image"}
+                    }}}))
+                });
+            }
+            throw new Exception("unexpected studio mock path "+path);
         }
     }
 
