@@ -490,6 +490,116 @@ internal static partial class Smoke
             }
             await serve;
         }
+
+        // 9. Wave ES: v2.11 /health prefill_stall_timeout_s + #804 host_cache_budget + long-context timeout scaling.
+        await CheckV211LongContextTimeoutAndHostCacheBudget();
+    }
+
+    sealed class LongCtxBudgetMock : HttpMessageHandler
+    {
+        internal double? AdvertisedPrefillTimeoutSeconds;
+        internal string BudgetStatus="unsafe";
+        internal string BudgetWarning="Host KV cache budget exceeds available RAM: 6 replica(s) x 1024 MiB = 6144 MiB vs MemAvailable=4282 MiB";
+        internal string CapSource="user_explicit";
+        internal string BudgetScope="startup_plan";
+        internal int? LiveMemAvailableMiB=3936;
+        internal bool CancelDuringGenerate;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+        {
+            var path=request.RequestUri.PathAndQuery;
+            if (request.Method==HttpMethod.Get && path=="/health") {
+                var budget=new System.Collections.Generic.Dictionary<string,object> {
+                    ["budget_scope"]=BudgetScope,
+                    ["cap_source"]=CapSource,
+                    ["status"]=BudgetStatus,
+                    ["warning"]=BudgetWarning,
+                    ["live_mem_available_mib"]=LiveMemAvailableMiB
+                };
+                var payload=new System.Collections.Generic.Dictionary<string,object> {
+                    ["status"]="ready",
+                    ["model"]="deepseek-v4.1-flash",
+                    ["arch"]="deepseek41",
+                    ["slots"]=1,
+                    ["max_context"]=1048576,
+                    ["prefill_stall_timeout_s"]=AdvertisedPrefillTimeoutSeconds,
+                    ["live_mem_available_mib"]=LiveMemAvailableMiB,
+                    ["host_cache_budget"]=budget,
+                    ["capabilities"]=new {sampling=true,json_schema=true},
+                    ["client_capabilities"]=new {chat=true}
+                };
+                return new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content=new StringContent(Json.Write(payload),Encoding.UTF8,"application/json")
+                };
+            }
+            if (request.Method==HttpMethod.Post && path=="/v1/chat/completions") {
+                if (CancelDuringGenerate) {
+                    await Task.Delay(Timeout.Infinite,token);
+                }
+                return new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content=new StringContent("data: {\"choices\":[{\"delta\":{\"content\":\"longctx ok\"}}]}\n\ndata: [DONE]\n\n")
+                };
+            }
+            throw new Exception("unexpected longctx mock path "+path);
+        }
+    }
+
+    static async Task CheckV211LongContextTimeoutAndHostCacheBudget()
+    {
+        var token=CancellationToken.None;
+        // Standard 300s /health keeps 600s client floor; 600s -> 660s; 1200s -> 1260s; huge value clamped to 4h.
+        var mock=new LongCtxBudgetMock {AdvertisedPrefillTimeoutSeconds=1200.0};
+        using (var host=new ArcaneServer("http://127.0.0.1:8001",mock)) {
+            await host.Connect(token);
+            Check(host.PrefillStallTimeoutSeconds==1200.0 &&
+                host.GenerationTimeout()==TimeSpan.FromSeconds(1260) &&
+                host.HostCacheStatus=="unsafe" &&
+                host.HostCacheCapSource=="user_explicit" &&
+                host.HostCacheBudgetScope=="startup_plan" &&
+                host.LiveMemAvailableMiB==3936 &&
+                host.HostCacheWarning!=null && host.HostCacheWarning.Contains("6144 MiB") &&
+                host.RuntimeDetails.Contains("Host RAM warning: ") &&
+                host.RuntimeDetails.Contains("6144 MiB"),
+                "ReadV211Health and B70Route.Snapshot parse prefill_stall_timeout_s, host_cache_budget, live_mem_available_mib, and unsafe RAM warning");
+
+            // User cancellation token still cancels immediately even with extended 1260s generation timeout.
+            mock.CancelDuringGenerate=true;
+            using (var cts=new CancellationTokenSource()) {
+                cts.CancelAfter(40);
+                bool canceled=false;
+                try {
+                    await host.Generate(new[]{new Turn("user","1M prompt")},16,new Generation(),
+                        new Turn("assistant",""),(_,__)=>{},cts.Token);
+                } catch (OperationCanceledException) { canceled=true; }
+                Check(canceled,"user cancellation token cancels long-context generation immediately");
+            }
+            mock.CancelDuringGenerate=false;
+
+            // Advisory-only warning (status=ok, cap_source=default) surfaces as Host RAM note, and 600s scales to 660s.
+            mock.AdvertisedPrefillTimeoutSeconds=600.0;
+            mock.BudgetStatus="ok";
+            mock.CapSource="default";
+            mock.BudgetWarning="Advisory: 1M FP4 KV snapshot exceeds 1024 MiB default.\nSet B70_HOST_CACHE_MB=2048 explicitly.";
+            await host.Connect(token);
+            Check(host.PrefillStallTimeoutSeconds==600.0 &&
+                host.GenerationTimeout()==TimeSpan.FromSeconds(660) &&
+                host.HostCacheCapSource=="default" &&
+                host.RuntimeDetails.Contains("Host RAM note: Advisory:") &&
+                !host.RuntimeDetails.Contains("Host RAM warning:"),
+                "advisory host_cache_budget warning surfaces as Host RAM note and 600s scales GenerationTimeout to 660s");
+
+            // 300s keeps 600s floor; absurdly large value clamps safely to 4h; null warning adds no RAM warning line.
+            mock.AdvertisedPrefillTimeoutSeconds=300.0;
+            mock.BudgetWarning=null;
+            await host.Connect(token);
+            Check(host.GenerationTimeout()==TimeSpan.FromMinutes(10) &&
+                !host.RuntimeDetails.Contains("Host RAM"),
+                "300s prefill timeout preserves 10-minute floor and omits RAM line when warning is absent");
+
+            mock.AdvertisedPrefillTimeoutSeconds=999999.0;
+            await host.Connect(token);
+            Check(host.GenerationTimeout()==TimeSpan.FromHours(4),
+                "excessive prefill_stall_timeout_s clamps safely to 4-hour maximum");
+        }
     }
 
     sealed class StudioV211Mock : HttpMessageHandler

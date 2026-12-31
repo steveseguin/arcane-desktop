@@ -38,6 +38,9 @@ namespace ArcaneDesktop
         internal int? VisionRows;
         internal bool? VisionCached;
         internal double? VisionEncodeMs, VisionVitMs;
+        internal double? PrefillStallTimeoutSeconds;
+        internal string HostCacheStatus, HostCacheWarning, HostCacheCapSource, HostCacheBudgetScope;
+        internal int? LiveMemAvailableMiB;
 
         static readonly Regex SessionIdPattern = new Regex(@"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
@@ -53,6 +56,27 @@ namespace ArcaneDesktop
             return null;
         }
 
+        static double? PosDouble(object value)
+        {
+            double d;
+            if (value is int i) d = i;
+            else if (value is long l) d = l;
+            else if (value is double dbl) d = dbl;
+            else if (value is decimal dec) d = (double)dec;
+            else return null;
+            return d > 0 && !double.IsNaN(d) && !double.IsInfinity(d) ? (double?)d : null;
+        }
+
+        internal TimeSpan GenerationTimeout()
+        {
+            double seconds = 600.0;
+            if (PrefillStallTimeoutSeconds is double advertised && advertised > 0) {
+                double needed = Math.Min(4 * 3600.0, advertised + 60.0);
+                if (needed > seconds) seconds = needed;
+            }
+            return TimeSpan.FromSeconds(seconds);
+        }
+
         void ReadV211Health(object health)
         {
             NativeOmni = Json.Flag(health, "native_omni");
@@ -64,6 +88,13 @@ namespace ArcaneDesktop
             NativeToken2Wav = Json.Str(health, "native_token2wav");
             StickyHits = NonNegInt(Json.Get(health, "sticky_hits"));
             StickyFallbacks = NonNegInt(Json.Get(health, "sticky_fallbacks"));
+            PrefillStallTimeoutSeconds = PosDouble(Json.Get(health, "prefill_stall_timeout_s"));
+            var budget = Json.Get(health, "host_cache_budget");
+            HostCacheStatus = Json.Str(budget, "status");
+            HostCacheWarning = Json.Str(budget, "warning");
+            HostCacheCapSource = Json.Str(budget, "cap_source");
+            HostCacheBudgetScope = Json.Str(budget, "budget_scope");
+            LiveMemAvailableMiB = NonNegInt(Json.Get(health, "live_mem_available_mib") ?? Json.Get(budget, "live_mem_available_mib"));
         }
 
         void ReadVisionHeaders(HttpResponseMessage response)
@@ -97,7 +128,7 @@ namespace ArcaneDesktop
             }
             client = new HttpClient(handler ?? new HttpClientHandler {
                 AllowAutoRedirect = false, UseCookies = false, UseProxy = false
-            }) { BaseAddress = url, Timeout = TimeSpan.FromMinutes(10), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
+            }) { BaseAddress = url, Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = 4 * 1024 * 1024 };
             if (!string.IsNullOrEmpty(key)) client.DefaultRequestHeaders.Authorization=
                 new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",key);
         }
@@ -111,6 +142,9 @@ namespace ArcaneDesktop
             VisionMaxSliceNumsDefault=null;
             NativeAudio=NativeTts=NativeToken2Wav=null;
             StickyHits=StickyFallbacks=null;
+            PrefillStallTimeoutSeconds=null;
+            HostCacheStatus=HostCacheWarning=HostCacheCapSource=HostCacheBudgetScope=null;
+            LiveMemAvailableMiB=null;
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 deadline.CancelAfter(12000);
                 if (Compatible) {
@@ -580,9 +614,11 @@ namespace ArcaneDesktop
         internal async Task<string> Transcribe(Attachment audio, CancellationToken token)
         {
             if (!Transcriptions || audio.Kind != "audio") throw new ArgumentException("Choose an audio file with a speech helper active.");
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token))
             using (var form = new MultipartFormDataContent()) {
+                timeout.CancelAfter(TimeSpan.FromMinutes(10));
                 form.Add(new ByteArrayContent(audio.Data), "file", "recording." + audio.Format);
-                using (var response = await client.PostAsync("v1/audio/transcriptions", form, token)) {
+                using (var response = await client.PostAsync("v1/audio/transcriptions", form, timeout.Token)) {
                     await Check(response);
                     return Json.Str(Json.Read(await response.Content.ReadAsStringAsync()),"text") ??
                         throw new IOException("No transcript received.");
@@ -624,7 +660,7 @@ namespace ArcaneDesktop
             token.ThrowIfCancellationRequested();
             using (var request = new HttpRequestMessage(HttpMethod.Post, opt.Raw ? "v1/completions" : "v1/chat/completions"))
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token)) {
-                timeout.CancelAfter(TimeSpan.FromMinutes(10));
+                timeout.CancelAfter(GenerationTimeout());
                 request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
                 bool sticky = !resume && !Compatible && !CanResume && !opt.Raw && IsValidSessionId(Session);
                 if (UsesKeeper && !opt.Raw && Session != null) request.Headers.Add("X-Ctx-Session",Session);

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Text.RegularExpressions;
 
 namespace ArcaneDesktop
 {
@@ -107,6 +108,19 @@ namespace ArcaneDesktop
             if (Json.Get(health,"ready_replicas") is int ready && Json.Get(health,"replicas") is int total &&
                 ready>=0 && ready<total) lines.Add($"Workers ready: {ready} of {total}");
             if (Json.Flag(health,"native_omni")) lines.Add("Native omni active");
+            var budget=Json.Get(health,"host_cache_budget");
+            string cacheStatus=Json.Str(budget,"status");
+            string cacheWarn=Json.Str(budget,"warning");
+            if (!string.IsNullOrWhiteSpace(cacheWarn)) {
+                string cleanWarn=Regex.Replace(cacheWarn,"[\\p{Cc}\\s]+"," ").Trim();
+                if (cleanWarn.Length>280) cleanWarn=cleanWarn.Substring(0,277)+"...";
+                if (cleanWarn.Length>0) {
+                    string prefix=string.Equals(cacheStatus,"unsafe",StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(cacheStatus,"invalid_config",StringComparison.OrdinalIgnoreCase)
+                        ? "Host RAM warning: " : "Host RAM note: ";
+                    lines.Add(prefix+cleanWarn);
+                }
+            }
             return lines.Count==0 ? "" : "\nLast checked "+DateTime.Now.ToString("T")+"\n"+string.Join("\n",lines);
         }
     }
