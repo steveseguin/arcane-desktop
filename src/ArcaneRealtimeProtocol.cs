@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace ArcaneDesktop
@@ -450,9 +451,88 @@ namespace ArcaneDesktop
     // (guarantees arcane-v2.11.1 > arcane-v2.11 > arcane-v2.10 > arcane-v2.9 instead of lexicographic '9' > '1').
     internal static class ArcaneReleaseVersion
     {
+        internal const string RecommendedEngineRelease = "arcane-v2.11-universal";
+
         static readonly Regex VersionPattern = new Regex(
             @"(?:^|[^A-Za-z0-9])v?(\d+)\.(\d+)(?:\.(\d+))?(?=[^0-9]|$)",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        internal static bool IsAtLeast(string version, string minimum = RecommendedEngineRelease)
+        {
+            if (!TryParse(version, out _, out _, out _)) return false;
+            return Compare(version, minimum ?? RecommendedEngineRelease) >= 0;
+        }
+
+        internal static bool VerifyReleaseManifestFile(
+            string bundleRoot,
+            string manifestPath,
+            out string releaseTag,
+            out string error,
+            string minimumRelease = null)
+        {
+            releaseTag = null;
+            error = null;
+            if (string.IsNullOrWhiteSpace(manifestPath) || !File.Exists(manifestPath)) {
+                error = "Release manifest file not found.";
+                return false;
+            }
+            object manifest;
+            try {
+                manifest = Json.Read(File.ReadAllText(manifestPath, Encoding.UTF8));
+            } catch (Exception ex) {
+                error = "Invalid release manifest JSON: " + ex.Message;
+                return false;
+            }
+            if (!(manifest is IDictionary<string, object>)) {
+                error = "Release manifest must be a JSON object.";
+                return false;
+            }
+            releaseTag = Json.Str(manifest, "release")
+                ?? Json.Str(manifest, "version")
+                ?? Json.Str(manifest, "tag");
+            if (!TryParse(releaseTag, out _, out _, out _)) {
+                error = "Release manifest is missing a valid semver version/release tag.";
+                return false;
+            }
+            if (!string.IsNullOrWhiteSpace(minimumRelease) && Compare(releaseTag, minimumRelease) < 0) {
+                error = "Release '" + releaseTag + "' is older than required minimum '" + minimumRelease + "'.";
+                return false;
+            }
+            return VerifyManifestBinaries(bundleRoot, manifest, out error);
+        }
+
+        internal static string SelectNewestVerifiedBundle(
+            IEnumerable<string> bundleDirs,
+            out string selectedVersion,
+            out string error,
+            string minimumRelease = null)
+        {
+            selectedVersion = null;
+            error = null;
+            if (bundleDirs == null) {
+                error = "No release bundle directories supplied.";
+                return null;
+            }
+            var candidates = new List<Tuple<string, string>>();
+            foreach (var dir in bundleDirs) {
+                if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
+                string name = Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                candidates.Add(Tuple.Create(dir, name ?? dir));
+            }
+            candidates.Sort((x, y) => Compare(y.Item2, x.Item2));
+            string lastError = "No verified release bundle found.";
+            foreach (var pair in candidates) {
+                string manifestPath = Path.Combine(pair.Item1, "manifest.json");
+                if (VerifyReleaseManifestFile(pair.Item1, manifestPath, out string tag, out string verifyErr, minimumRelease)) {
+                    selectedVersion = tag;
+                    error = null;
+                    return pair.Item1;
+                }
+                lastError = verifyErr ?? lastError;
+            }
+            error = lastError;
+            return null;
+        }
 
         internal static bool TryParse(string text, out int major, out int minor, out int patch)
         {

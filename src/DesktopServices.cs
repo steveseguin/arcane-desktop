@@ -156,7 +156,10 @@ namespace ArcaneDesktop
         {
             Label("McpState").Text=mcp==null ? "Off · Enable and save to accept requests." : "On · For this Windows account";
             bool running = api != null;
-            if (running) api.Selected = server == null && model != null ? browserModel : null;
+            if (running) {
+                api.Selected = server == null && model != null ? browserModel : null;
+                api.Upstream = server;
+            }
             Label("ServicesLabel").Text = running || mcp!=null ? "Local services  ·  On" : "Local services";
             Button("ServerToggle").Content = running ? "Stop server" : "Start server";
             Button("OpenDemo").IsEnabled = running;

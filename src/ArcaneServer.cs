@@ -48,6 +48,21 @@ namespace ArcaneDesktop
         internal bool? HostCacheExplicitOverride;
         internal int? LiveMemAvailableMiB, HostCachePerReplicaCapMiB, HostCacheAggregateCapMiB, HostCacheHeadroomAfterCapMiB;
         internal HostCacheBudgetSnapshot HostCacheBudget;
+        internal string ServerVersion;
+        internal bool IsAtLeastV211 => ArcaneReleaseVersion.IsAtLeast(ServerVersion);
+        internal int HotSwapMaxRetries = 0;
+        internal int ProxyHotSwapMaxRetries = 3;
+        internal int HotSwapMaxSingleDelaySeconds = 10;
+        internal int HotSwapMaxTotalDelaySeconds = 25;
+        internal Func<int, CancellationToken, Task> RetryDelayAsync { get; set; }
+
+        static readonly HashSet<string> AllowedProxyPaths = new HashSet<string>(StringComparer.Ordinal) {
+            "v1/chat/completions", "v1/messages", "v1/responses"
+        };
+
+        static readonly HashSet<string> AllowedProxyRequestHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "anthropic-version", "anthropic-beta", "X-Arcane-Session", "X-Arcane-Session-Id"
+        };
 
         static readonly Regex SessionIdPattern = new Regex(@"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
@@ -104,6 +119,10 @@ namespace ArcaneDesktop
 
         void ReadV211Health(object health)
         {
+            ServerVersion = Json.Str(health, "arcane_version")
+                ?? Json.Str(health, "release_version")
+                ?? Json.Str(health, "engine_version")
+                ?? Json.Str(health, "version");
             NativeOmni = Json.Flag(health, "native_omni");
             OmniVideoStreaming = Json.Flag(health, "omni_video_streaming");
             ThinkingControl = ParseOptionalFlag(Json.Get(health, "client_capabilities"), "thinking_control")
@@ -197,6 +216,7 @@ namespace ArcaneDesktop
             HostCacheExplicitOverride=null;
             LiveMemAvailableMiB=HostCachePerReplicaCapMiB=HostCacheAggregateCapMiB=HostCacheHeadroomAfterCapMiB=null;
             HostCacheBudget=null;
+            ServerVersion=null;
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 deadline.CancelAfter(12000);
                 if (Compatible) {
@@ -740,6 +760,91 @@ namespace ArcaneDesktop
             }
         }
 
+        static async Task<int?> CheckRetryableHotSwap503Async(HttpResponseMessage response, int attempt)
+        {
+            if (response == null || (int)response.StatusCode != 503) return null;
+            if (response.Headers.TryGetValues("X-Arcane-Admission", out var flags) && flags.Contains("rejected"))
+                return null;
+            int? retryAfter = ServerAdvice.ParseRetryAfterSeconds(response);
+            string code = null, state = null;
+            try {
+                await response.Content.LoadIntoBufferAsync(65536).ConfigureAwait(false);
+                var obj = Json.Read(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
+                code = ErrorCode(obj);
+                state = Json.Str(obj, "status");
+            } catch (Exception) { }
+            if (state == "idle" || state == "error" || code == "model_not_found") return null;
+            if (ServerAdvice.IsModelSwapCode(code) || retryAfter.HasValue)
+                return retryAfter ?? (attempt + 1);
+            return null;
+        }
+
+        async Task<HttpResponseMessage> SendWithHotSwapRetryAsync(
+            Func<HttpRequestMessage> buildRequest,
+            CancellationToken token,
+            int maxRetries)
+        {
+            int attempts = maxRetries < 0 ? 0 : maxRetries;
+            int singleCap = HotSwapMaxSingleDelaySeconds > 0 ? HotSwapMaxSingleDelaySeconds : 10;
+            int totalCapMs = (HotSwapMaxTotalDelaySeconds > 0 ? HotSwapMaxTotalDelaySeconds : 25) * 1000;
+            int elapsedDelayMs = 0;
+            for (int attempt = 0; ; attempt++) {
+                token.ThrowIfCancellationRequested();
+                var request = buildRequest();
+                HttpResponseMessage response;
+                try {
+                    response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+                } finally {
+                    request.Dispose();
+                }
+                if (attempt >= attempts || (int)response.StatusCode != 503)
+                    return response;
+                int? delaySec = await CheckRetryableHotSwap503Async(response, attempt).ConfigureAwait(false);
+                if (!delaySec.HasValue)
+                    return response;
+                int clampedSec = Math.Max(1, Math.Min(delaySec.Value, singleCap));
+                int delayMs = clampedSec * 1000;
+                if (elapsedDelayMs + delayMs > totalCapMs)
+                    return response;
+                response.Dispose();
+                elapsedDelayMs += delayMs;
+                var delayFn = RetryDelayAsync;
+                if (delayFn != null) await delayFn(delayMs, token).ConfigureAwait(false);
+                else await Task.Delay(delayMs, token).ConfigureAwait(false);
+            }
+        }
+
+        internal async Task<HttpResponseMessage> ProxyPostAsync(
+            string relativePath,
+            byte[] body,
+            IDictionary<string, string> forwardHeaders,
+            CancellationToken token)
+        {
+            if (string.IsNullOrWhiteSpace(relativePath) || !AllowedProxyPaths.Contains(relativePath))
+                throw new ArgumentException("Unsupported upstream proxy route: " + relativePath, nameof(relativePath));
+            if (body == null) throw new ArgumentNullException(nameof(body));
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token)) {
+                timeout.CancelAfter(GenerationTimeout());
+                return await SendWithHotSwapRetryAsync(() => {
+                    var req = new HttpRequestMessage(HttpMethod.Post, relativePath) {
+                        Content = new ByteArrayContent(body)
+                    };
+                    req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json") {
+                        CharSet = "utf-8"
+                    };
+                    if (forwardHeaders != null) {
+                        foreach (var kv in forwardHeaders) {
+                            if (string.IsNullOrWhiteSpace(kv.Key) || string.IsNullOrWhiteSpace(kv.Value)) continue;
+                            if (!AllowedProxyRequestHeaders.Contains(kv.Key)) continue;
+                            if (kv.Value.Any(char.IsControl)) continue;
+                            req.Headers.TryAddWithoutValidation(kv.Key, kv.Value.Trim());
+                        }
+                    }
+                    return req;
+                }, timeout.Token, ProxyHotSwapMaxRetries).ConfigureAwait(false);
+            }
+        }
+
         async Task<int> GenerateOnce(IList<Turn> history,int limit,Generation opt,Turn reply,
             Action<string,bool> append,CancellationToken token,bool resume)
         {
@@ -747,15 +852,17 @@ namespace ArcaneDesktop
             if (route!=null) await Task.WhenAll(build,CheckRoute(token));
             var payload=await build;
             token.ThrowIfCancellationRequested();
-            using (var request = new HttpRequestMessage(HttpMethod.Post, opt.Raw ? "v1/completions" : "v1/chat/completions"))
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 timeout.CancelAfter(GenerationTimeout());
-                request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
                 bool sticky = !resume && !Compatible && !CanResume && !opt.Raw && IsValidSessionId(Session);
-                if (UsesKeeper && !opt.Raw && Session != null) request.Headers.Add("X-Ctx-Session",Session);
-                if (resume) request.Headers.Add("X-Arcane-Session",Session);
-                else if (sticky) request.Headers.Add("X-Arcane-Session-Id",Session);
-                using (var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)) {
+                using (var response = await SendWithHotSwapRetryAsync(() => {
+                    var request = new HttpRequestMessage(HttpMethod.Post, opt.Raw ? "v1/completions" : "v1/chat/completions");
+                    request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+                    if (UsesKeeper && !opt.Raw && Session != null) request.Headers.Add("X-Ctx-Session",Session);
+                    if (resume) request.Headers.Add("X-Arcane-Session",Session);
+                    else if (sticky) request.Headers.Add("X-Arcane-Session-Id",Session);
+                    return request;
+                }, timeout.Token, HotSwapMaxRetries)) {
                     await Check(response,generating:true);
                     route?.Verify(response);
                     if ((resume || sticky) && response.Headers.TryGetValues("X-Arcane-Session",out var ids) && ids.FirstOrDefault()==Session &&

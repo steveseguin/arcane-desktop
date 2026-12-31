@@ -158,6 +158,7 @@ internal static partial class Smoke
         await CheckStudioVisionConnection();
         await CheckV211HealthAndSessionAffinity();
         await CheckWaveFSThinkingControlAndStreamingAudit();
+        await CheckWaveGZCodingAgentBridgeAndV211Release();
     }
 
     sealed class StudioMock : HttpMessageHandler
@@ -1311,6 +1312,315 @@ internal static partial class Smoke
                 sw.Stop();
                 Check(canceledCleanly && partial == "part" && sw.ElapsedMilliseconds < 2000,
                     "cancelling mid-stream SSE on a stubborn stream raises OperationCanceledException promptly");
+            }
+        }
+    }
+
+    sealed class WaveGZUpstreamMock : HttpMessageHandler
+    {
+        internal int PostCount;
+        internal string LastPath;
+        internal string LastBody;
+        internal System.Collections.Generic.Dictionary<string, string> LastHeaders =
+            new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        internal object HealthPayload = new {
+            status = "ready",
+            arcane_version = "arcane-v2.11-universal",
+            model = "Qwen4-35B-A3B-XeBit4",
+            arch = "qwen4exp",
+            max_context = 131072,
+            tool_dialect = "qwen4",
+            client_capabilities = new {
+                chat = true, sampling = true, thinking_control = true, json_schema = true, vision = true
+            }
+        };
+        internal Func<HttpRequestMessage, int, HttpResponseMessage> OnPost;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            var path = request.RequestUri.PathAndQuery;
+            if (request.Method == HttpMethod.Get && path == "/health") {
+                return new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content = new StringContent(Json.Write(HealthPayload), Encoding.UTF8, "application/json")
+                };
+            }
+            if (request.Method == HttpMethod.Post) {
+                int call = Interlocked.Increment(ref PostCount);
+                LastPath = path;
+                LastBody = request.Content != null ? await request.Content.ReadAsStringAsync().ConfigureAwait(false) : "";
+                LastHeaders.Clear();
+                foreach (var h in request.Headers)
+                    LastHeaders[h.Key] = string.Join(", ", h.Value);
+                if (OnPost != null) return OnPost(request, call);
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+    }
+
+    static async Task CheckWaveGZCodingAgentBridgeAndV211Release()
+    {
+        var token = CancellationToken.None;
+        var mock = new WaveGZUpstreamMock();
+        var delays = new System.Collections.Generic.List<int>();
+
+        using (var upstream = new ArcaneServer("http://127.0.0.1:8011", mock)) {
+            upstream.RetryDelayAsync = (ms, ct) => {
+                ct.ThrowIfCancellationRequested();
+                delays.Add(ms);
+                return Task.CompletedTask;
+            };
+            await upstream.Connect(token);
+
+            // 1. ArcaneReleaseVersion wired into ArcaneServer /health version detection.
+            Check(upstream.ServerVersion == "arcane-v2.11-universal" && upstream.IsAtLeastV211,
+                "ArcaneServer reads arcane_version and verifies IsAtLeastV211");
+            Check(ArcaneReleaseVersion.IsAtLeast("arcane-v2.11.1-universal") &&
+                ArcaneReleaseVersion.IsAtLeast("arcane-v2.11-universal") &&
+                !ArcaneReleaseVersion.IsAtLeast("arcane-v2.10-universal") &&
+                !ArcaneReleaseVersion.IsAtLeast("arcane-v2.9-universal") &&
+                !ArcaneReleaseVersion.IsAtLeast(null),
+                "ArcaneReleaseVersion.IsAtLeast enforces numeric semver >= v2.11");
+
+            // 2. VerifyReleaseManifestFile & SelectNewestVerifiedBundle (numeric order + SHA-256 tamper rejection).
+            string tempRoot = Path.Combine(Path.GetTempPath(), "arcane-wavegz-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempRoot);
+            try {
+                Func<string, string, byte[], bool, string> writeBundle = (folderName, tag, payload, corruptSha) => {
+                    string dir = Path.Combine(tempRoot, folderName);
+                    Directory.CreateDirectory(Path.Combine(dir, "bin"));
+                    string binPath = Path.Combine(dir, "bin", "b70_engine");
+                    File.WriteAllBytes(binPath, payload);
+                    string sha;
+                    using (var hasher = System.Security.Cryptography.SHA256.Create())
+                        sha = BitConverter.ToString(hasher.ComputeHash(payload)).Replace("-", "").ToLowerInvariant();
+                    if (corruptSha) sha = new string('0', 64);
+                    File.WriteAllText(Path.Combine(dir, "manifest.json"), Json.Write(new {
+                        release = tag,
+                        binaries = new {
+                            engine = new { path = "bin/b70_engine", sha256 = sha }
+                        }
+                    }), Encoding.UTF8);
+                    return dir;
+                };
+
+                string b29 = writeBundle("arcane-v2.9-universal", "arcane-v2.9-universal", Encoding.UTF8.GetBytes("v29"), false);
+                string b210 = writeBundle("arcane-v2.10-universal", "arcane-v2.10-universal", Encoding.UTF8.GetBytes("v210"), false);
+                string b211 = writeBundle("arcane-v2.11-universal", "arcane-v2.11-universal", Encoding.UTF8.GetBytes("v211"), false);
+
+                Check(ArcaneReleaseVersion.VerifyReleaseManifestFile(b211, Path.Combine(b211, "manifest.json"),
+                    out string parsedTag, out string manifestErr, ArcaneReleaseVersion.RecommendedEngineRelease) &&
+                    parsedTag == "arcane-v2.11-universal" && manifestErr == null,
+                    "VerifyReleaseManifestFile passes valid v2.11 bundle with SHA-256 verification");
+                Check(!ArcaneReleaseVersion.VerifyReleaseManifestFile(b210, Path.Combine(b210, "manifest.json"),
+                    out _, out string minErr, ArcaneReleaseVersion.RecommendedEngineRelease) &&
+                    minErr != null && minErr.Contains("older than required minimum"),
+                    "VerifyReleaseManifestFile rejects bundle older than minimum v2.11");
+
+                string chosen = ArcaneReleaseVersion.SelectNewestVerifiedBundle(
+                    new[] { b29, b211, b210 }, out string chosenVer, out string selErr,
+                    ArcaneReleaseVersion.RecommendedEngineRelease);
+                Check(chosen == b211 && chosenVer == "arcane-v2.11-universal" && selErr == null,
+                    "SelectNewestVerifiedBundle chooses numeric v2.11 over v2.9/v2.10");
+
+                // Corrupt v2.11 SHA-256 -> falls back cleanly to verified v2.10 when minimum is v2.10, and fails when minimum is v2.11!
+                string b211Bad = writeBundle("arcane-v2.11-universal-bad", "arcane-v2.11-universal", Encoding.UTF8.GetBytes("tampered"), true);
+                string fallback = ArcaneReleaseVersion.SelectNewestVerifiedBundle(
+                    new[] { b29, b211Bad, b210 }, out string fbVer, out string fbErr, "arcane-v2.10-universal");
+                Check(fallback == b210 && fbVer == "arcane-v2.10-universal" && fbErr == null,
+                    "SelectNewestVerifiedBundle skips SHA-256 tampered v2.11 and falls back to verified v2.10");
+                string strictFail = ArcaneReleaseVersion.SelectNewestVerifiedBundle(
+                    new[] { b29, b211Bad, b210 }, out _, out string strictErr, ArcaneReleaseVersion.RecommendedEngineRelease);
+                Check(strictFail == null && strictErr != null,
+                    "SelectNewestVerifiedBundle fails closed when no verified >= v2.11 bundle exists");
+            } finally {
+                try { Directory.Delete(tempRoot, true); } catch { }
+            }
+
+            // 3. #810 503 Retry-After bounded backoff on ProxyPostAsync + non-retryable guards.
+            delays.Clear();
+            mock.PostCount = 0;
+            mock.OnPost = (_, call) => {
+                if (call == 1) return B70Mock.Reject(503, new { error = new { code = "model_loading", message = "loading" } }, "2");
+                if (call == 2) return B70Mock.Reject(503, new { error = new { code = "model_reloading", message = "reloading" } }, "1");
+                return new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content = new StringContent("{\"id\":\"ok-after-swap\"}", Encoding.UTF8, "application/json")
+                };
+            };
+            using (var resp = await upstream.ProxyPostAsync("v1/chat/completions", Encoding.UTF8.GetBytes("{\"messages\":[]}"), null, token)) {
+                string txt = await resp.Content.ReadAsStringAsync();
+                Check(resp.StatusCode == HttpStatusCode.OK && txt.Contains("ok-after-swap") &&
+                    mock.PostCount == 3 && delays.Count == 2 && delays[0] == 2000 && delays[1] == 1000,
+                    "#810 503 model_loading/model_reloading retries transparently with exact Retry-After delays");
+            }
+
+            // Clamped Retry-After + total delay budget exhaustion returns final 503 cleanly.
+            delays.Clear();
+            mock.PostCount = 0;
+            mock.OnPost = (_, __) => B70Mock.Reject(503, new { error = new { code = "model_loading", message = "still loading" } }, "999");
+            using (var resp = await upstream.ProxyPostAsync("v1/chat/completions", Encoding.UTF8.GetBytes("{}"), null, token)) {
+                Check((int)resp.StatusCode == 503 && delays.Count == 2 && delays[0] == 10000 && delays[1] == 10000 && mock.PostCount == 3,
+                    "#810 Retry-After: 999 clamps to 10s/step and stops at 25s total cap");
+            }
+
+            // Non-retryable 404, 429, 503 idle, 503 error, and 503 admission rejected MUST NOT retry!
+            foreach (var nr in new Func<HttpResponseMessage>[] {
+                () => B70Mock.Reject(404, new { error = new { code = "model_not_found" } }),
+                () => B70Mock.Reject(429, new { error = new { code = "rate_limited" } }, "1"),
+                () => B70Mock.Reject(503, new { status = "idle", error = "idle" }, "1"),
+                () => B70Mock.Reject(503, new { status = "error", error = "broken" }, "1"),
+                () => B70Mock.Reject(503, new { error = "full" }, "1", rejected: true)
+            }) {
+                delays.Clear();
+                mock.PostCount = 0;
+                mock.OnPost = (_, __) => nr();
+                using (var resp = await upstream.ProxyPostAsync("v1/messages", Encoding.UTF8.GetBytes("{}"), null, token)) {
+                    Check(mock.PostCount == 1 && delays.Count == 0,
+                        "non-retryable status " + (int)resp.StatusCode + " does not trigger hot-swap backoff");
+                }
+            }
+
+            // Cancellation during Retry-After backoff aborts immediately.
+            using (var cts = new CancellationTokenSource()) {
+                upstream.RetryDelayAsync = (ms, ct) => Task.Delay(ms, ct);
+                mock.PostCount = 0;
+                mock.OnPost = (_, __) => B70Mock.Reject(503, new { error = new { code = "model_loading" } }, "10");
+                cts.CancelAfter(40);
+                bool cancelled = false;
+                try {
+                    using (await upstream.ProxyPostAsync("v1/responses", Encoding.UTF8.GetBytes("{}"), null, cts.Token)) { }
+                } catch (OperationCanceledException) { cancelled = true; }
+                Check(cancelled && mock.PostCount == 1, "hot-swap backoff honors CancellationToken immediately");
+                upstream.RetryDelayAsync = (ms, ct) => { ct.ThrowIfCancellationRequested(); delays.Add(ms); return Task.CompletedTask; };
+            }
+
+            // 4. LocalApi coding-agent bridge (/v1/chat/completions tools+stop+image_url+large max_tokens,
+            //    /v1/messages Anthropic streaming+non-streaming, /v1/responses OpenAI streaming+non-streaming).
+            var speech = new Speech();
+            using (var api = new LocalApi(new ServiceOptions { Port = FreePort() }, speech, (job, ct) => { }))
+            using (var client = Browser(api)) {
+                // Without Upstream: /v1/messages and /v1/responses fail closed with 503 upstream_required,
+                // and local BrowserModel STILL rejects tools cleanly (conservative local guard preserved).
+                var localModel = new BrowserModel("tiny-0.5b", "qwen2", new Features { Context = 4096, Sampling = true });
+                api.Selected = localModel;
+                api.Upstream = null;
+
+                var noUpMsg = await client.PostAsync("v1/messages", Post(new { model = "local", messages = new[] { new { role = "user", content = "hi" } } }));
+                Check((int)noUpMsg.StatusCode == 503 && (await noUpMsg.Content.ReadAsStringAsync()).Contains("upstream_required"),
+                    "/v1/messages returns 503 upstream_required when no ArcaneServer is connected");
+                var noUpResp = await client.PostAsync("v1/responses", Post(new { model = "local", input = "hi" }));
+                Check((int)noUpResp.StatusCode == 503 && (await noUpResp.Content.ReadAsStringAsync()).Contains("upstream_required"),
+                    "/v1/responses returns 503 upstream_required when no ArcaneServer is connected");
+                var localTools = await client.PostAsync("v1/chat/completions", Post(new {
+                    model = "local",
+                    messages = new[] { new { role = "user", content = "hi" } },
+                    tools = new[] { new { type = "function", function = new { name = "f" } } }
+                }));
+                Check((int)localTools.StatusCode == 400, "local in-process BrowserModel preserves conservative tool guard");
+
+                // Connect Upstream (arcane-v2.11-universal): /health & /v1/models reflect upstream coding-agent bridge.
+                api.Upstream = upstream;
+                var h = Json.Read(await client.GetStringAsync("health"));
+                Check(Json.Flag(h, "upstream_connected") && Json.Flag(h, "coding_agent_proxy") &&
+                    Json.Flag(h, "v211_compatible") && Json.Str(h, "server_version") == "arcane-v2.11-universal" &&
+                    Json.Flag(Json.Get(h, "capabilities"), "tools") && Json.Flag(Json.Get(h, "capabilities"), "vision"),
+                    "LocalApi /health advertises upstream coding_agent_proxy, v211_compatible, tools, and vision");
+                var m = Json.Read(await client.GetStringAsync("v1/models"));
+                var mlist = (object[])Json.Get(m, "data");
+                Check(mlist.Length == 1 && Json.Str(mlist[0], "id") == "Qwen4-35B-A3B-XeBit4",
+                    "LocalApi /v1/models exposes connected upstream flagship model");
+
+                // (a) /v1/chat/completions with tools, tool_choice, stop, penalties, image_url, max_tokens=32768, 300 messages, model="local":
+                mock.OnPost = (_, __) => {
+                    var r = new HttpResponseMessage(HttpStatusCode.OK) {
+                        Content = new StringContent("{\"id\":\"cmpl-1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"tc1\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"a.cs\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}",
+                            Encoding.UTF8, "application/json")
+                    };
+                    r.Headers.TryAddWithoutValidation("X-Arcane-Prefix-Restored", "16384");
+                    return r;
+                };
+                var manyMsgs = Enumerable.Range(0, 299).Select(i => (object)new { role = (i % 2 == 0 ? "user" : "assistant"), content = "m" + i }).ToList();
+                manyMsgs.Add(new {
+                    role = "user",
+                    content = new object[] {
+                        new { type = "text", text = "inspect" },
+                        new { type = "image_url", image_url = new { url = "data:image/png;base64,AAAA" } }
+                    }
+                });
+                var chatResp = await client.PostAsync("v1/chat/completions", Post(new {
+                    model = "local",
+                    messages = manyMsgs,
+                    max_tokens = 32768,
+                    stop = new[] { "</tool>" },
+                    presence_penalty = 0.2,
+                    frequency_penalty = 0.1,
+                    tool_choice = "auto",
+                    tools = new[] { new { type = "function", function = new { name = "read_file", parameters = new { type = "object" } } } }
+                }));
+                string chatTxt = await chatResp.Content.ReadAsStringAsync();
+                var sentObj = Json.Read(mock.LastBody);
+                var sentMsgs = Json.Get(sentObj, "messages") as object[];
+                var sentStops = Json.Get(sentObj, "stop") as object[];
+                var sentTools = Json.Get(sentObj, "tools") as object[];
+                var sentLastParts = sentMsgs != null && sentMsgs.Length == 300
+                    ? Json.Get(sentMsgs[299], "content") as object[] : null;
+                Check(chatResp.StatusCode == HttpStatusCode.OK && mock.LastPath == "/v1/chat/completions" &&
+                    Json.Str(sentObj, "model") == "Qwen4-35B-A3B-XeBit4" &&
+                    Equals(Json.Get(sentObj, "max_tokens"), 32768) &&
+                    Json.Str(sentObj, "tool_choice") == "auto" &&
+                    sentStops != null && sentStops.Length == 1 && Equals(sentStops[0], "</tool>") &&
+                    sentTools != null && sentTools.Length == 1 && Json.Str(Json.Get(sentTools[0], "function"), "name") == "read_file" &&
+                    sentLastParts != null && sentLastParts.Length == 2 && Json.Str(sentLastParts[1], "type") == "image_url" &&
+                    chatTxt.Contains("tool_calls") &&
+                    chatResp.Headers.GetValues("X-Arcane-Prefix-Restored").Single() == "16384",
+                    "LocalApi /v1/chat/completions forwards tools, stop, penalties, image_url, 32768 max_tokens, 300 msgs, and X-Arcane headers");
+
+                // (b) /v1/messages (Anthropic Claude Code) streaming SSE + header forwarding + error status preservation:
+                mock.OnPost = (_, __) => {
+                    var r = new HttpResponseMessage(HttpStatusCode.OK) {
+                        Content = new StringContent("event: message_start\ndata: {\"type\":\"message_start\"}\n\nevent: content_block_delta\ndata: {\"delta\":{\"text\":\"hello claude\"}}\n\n",
+                            Encoding.UTF8, "text/event-stream")
+                    };
+                    r.Headers.TryAddWithoutValidation("request-id", "req_anth_1");
+                    return r;
+                };
+                using (var anthReq = new HttpRequestMessage(HttpMethod.Post, "v1/messages") {
+                    Content = Post(new { model = "local", max_tokens = 4096, stream = true, messages = new[] { new { role = "user", content = "hi" } } })
+                }) {
+                    anthReq.Headers.TryAddWithoutValidation("anthropic-version", "2023-06-01");
+                    anthReq.Headers.TryAddWithoutValidation("anthropic-beta", "prompt-caching-2024-07-31");
+                    anthReq.Headers.TryAddWithoutValidation("X-Arcane-Session-Id", "claude-sess-1");
+                    using (var anthResp = await client.SendAsync(anthReq)) {
+                        string sse = await anthResp.Content.ReadAsStringAsync();
+                        Check(anthResp.StatusCode == HttpStatusCode.OK && mock.LastPath == "/v1/messages" &&
+                            mock.LastHeaders["anthropic-version"] == "2023-06-01" &&
+                            mock.LastHeaders["anthropic-beta"] == "prompt-caching-2024-07-31" &&
+                            mock.LastHeaders["X-Arcane-Session-Id"] == "claude-sess-1" &&
+                            anthResp.Content.Headers.ContentType.MediaType == "text/event-stream" &&
+                            anthResp.Headers.GetValues("request-id").Single() == "req_anth_1" &&
+                            sse.Contains("hello claude"),
+                            "LocalApi /v1/messages proxies Anthropic SSE stream and headers cleanly for Claude Code");
+                    }
+                }
+
+                // (c) /v1/responses (OpenAI Codex) non-streaming + upstream 400 error body preservation:
+                mock.OnPost = (_, __) => new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content = new StringContent("{\"id\":\"resp_1\",\"output_text\":\"codex ok\"}", Encoding.UTF8, "application/json")
+                };
+                var respOk = await client.PostAsync("v1/responses", Post(new { model = "local", input = "fix bug" }));
+                string respTxt = await respOk.Content.ReadAsStringAsync();
+                Check(respOk.StatusCode == HttpStatusCode.OK && mock.LastPath == "/v1/responses" &&
+                    mock.LastBody.Contains("\"Qwen4-35B-A3B-XeBit4\"") && respTxt.Contains("codex ok"),
+                    "LocalApi /v1/responses proxies OpenAI Responses JSON cleanly for Codex");
+
+                mock.OnPost = (_, __) => new HttpResponseMessage(HttpStatusCode.BadRequest) {
+                    Content = new StringContent("{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"bad tool schema\"}}",
+                        Encoding.UTF8, "application/json")
+                };
+                var resp400 = await client.PostAsync("v1/responses", Post(new { input = "bad" }));
+                string errTxt = await resp400.Content.ReadAsStringAsync();
+                Check((int)resp400.StatusCode == 400 && errTxt.Contains("bad tool schema"),
+                    "LocalApi upstream proxy preserves upstream HTTP 400 status and JSON error body verbatim");
             }
         }
     }

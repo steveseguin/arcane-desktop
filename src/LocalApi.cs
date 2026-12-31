@@ -166,6 +166,13 @@ namespace ArcaneDesktop
         readonly Action<ChatRequest,CancellationToken> generate;
         readonly ServiceOptions options;
         internal volatile BrowserModel Selected;
+        internal volatile ArcaneServer Upstream;
+        const int MaxLocalJsonBytes = 256 * 1024;
+        const int MaxUpstreamJsonBytes = 16 * 1024 * 1024;
+        const int MaxUpstreamResponseBytes = 32 * 1024 * 1024;
+        static readonly string[] UpstreamForwardHeaders = {
+            "anthropic-version", "anthropic-beta", "X-Arcane-Session", "X-Arcane-Session-Id"
+        };
         internal string Address => options.Address;
         internal bool Uses(ServiceOptions next) =>
             options.Port==next.Port && options.LoopbackApps==next.LoopbackApps && options.Origins==next.Origins &&
@@ -310,7 +317,8 @@ namespace ArcaneDesktop
             void Event(string data) => Stream(Encoding.UTF8.GetBytes("data: " + data + "\n\n"),"text/event-stream; charset=utf-8");
 
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token)) {
-                deadline.CancelAfter(TimeSpan.FromMinutes(5));
+                var up = Upstream;
+                deadline.CancelAfter(up != null ? up.GenerationTimeout() : TimeSpan.FromMinutes(5));
                 var token = deadline.Token;
                 using (token.Register(() => { try { response.Abort(); } catch { } }))
                 try {
@@ -324,14 +332,17 @@ namespace ArcaneDesktop
                     if (origin != null) {
                         response.Headers["Access-Control-Allow-Origin"] = origin;
                         response.Headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS";
-                        response.Headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization";
+                        response.Headers["Access-Control-Allow-Headers"] =
+                            "Content-Type, Authorization, x-api-key, anthropic-version, anthropic-beta, X-Arcane-Session, X-Arcane-Session-Id";
                         response.Headers["Access-Control-Expose-Headers"] = "X-Audio-Sample-Rate, X-Audio-Format, " +
-                            "X-Arcane-Audio-Sample-Rate, X-Arcane-Audio-Channels, X-Arcane-Audio-Sample-Format";
+                            "X-Arcane-Audio-Sample-Rate, X-Arcane-Audio-Channels, X-Arcane-Audio-Sample-Format, " +
+                            "X-Arcane-Session, X-Arcane-Prefix-Restored, X-Arcane-Vision-Policy, Retry-After";
                     }
                     if (request.HttpMethod == "OPTIONS") { response.StatusCode = 204; return; }
                     string path = request.Url.AbsolutePath;
                     var selected = Selected;
-                    string model = selected?.Name;
+                    var upstream = Upstream;
+                    string model = upstream?.Model ?? selected?.Name;
                     if (request.HttpMethod == "GET") {
                         switch (path) {
                             case "/favicon.ico":
@@ -348,19 +359,61 @@ namespace ArcaneDesktop
                             case "/health":
                                 var voices = speech.Voices(options.Native).ToArray();
                                 var tts = voices.Any(v => v != Speech.Auto);
-                                var caps = new { chat=selected != null, text_parts=selected != null,
-                                    sampling=selected?.Sampling ?? false, thinking_control=selected?.Thinking ?? false,
-                                    json_schema=selected?.JsonSchema ?? false, vision=false, audio_input=false,
-                                    tts, audio_transcriptions=speech.Whisper.Ready };
-                                Respond(new { status="ok",desktop_gateway=true, model,arch=selected?.Arch,max_context=selected?.Context ?? 0,
-                                    max_concurrent_generations=selected == null ? 0 : 1, capabilities=caps, client_capabilities=caps,
-                                    transcription_models=speech.TranscriptionModels,cohere_languages=Speech.Languages,
-                                    voices,voice=options.Voice,formats=tts ? new[]{"wav","pcm"} : new string[0],
-                                    tts,streaming=tts,channels=1,sample_format="s16le" });
+                                bool hasChat = upstream != null || selected != null;
+                                var caps = new {
+                                    chat = hasChat,
+                                    text_parts = hasChat,
+                                    sampling = upstream != null ? upstream.Caps.Sampling : (selected?.Sampling ?? false),
+                                    thinking_control = upstream != null ? upstream.Caps.Thinking : (selected?.Thinking ?? false),
+                                    json_schema = upstream != null ? upstream.Caps.Json : (selected?.JsonSchema ?? false),
+                                    tools = upstream != null && upstream.Caps.Tools,
+                                    vision = upstream != null && upstream.Caps.Images,
+                                    audio_input = upstream != null && upstream.Caps.Audio,
+                                    tts,
+                                    audio_transcriptions = speech.Whisper.Ready
+                                };
+                                Respond(new {
+                                    status = "ok",
+                                    desktop_gateway = true,
+                                    upstream_connected = upstream != null,
+                                    coding_agent_proxy = upstream != null,
+                                    endpoints = upstream != null
+                                        ? new[] { "/v1/chat/completions", "/v1/messages", "/v1/responses" }
+                                        : new[] { "/v1/chat/completions" },
+                                    server_version = upstream?.ServerVersion,
+                                    v211_compatible = upstream != null && upstream.IsAtLeastV211,
+                                    model,
+                                    arch = upstream?.Arch ?? selected?.Arch,
+                                    max_context = upstream != null ? upstream.Caps.Context : (selected?.Context ?? 0),
+                                    max_concurrent_generations = hasChat ? 1 : 0,
+                                    capabilities = caps,
+                                    client_capabilities = caps,
+                                    transcription_models = speech.TranscriptionModels,
+                                    cohere_languages = Speech.Languages,
+                                    voices,
+                                    voice = options.Voice,
+                                    formats = tts ? new[] { "wav", "pcm" } : new string[0],
+                                    tts,
+                                    streaming = tts,
+                                    channels = 1,
+                                    sample_format = "s16le"
+                                });
                                 return;
                             case "/v1/models":
-                                Respond(new { @object="list",data=model == null ? new object[0] :
-                                    new object[]{new { id=model,@object="model",owned_by="local" }} });
+                                if (upstream != null) {
+                                    var ids = upstream.Models != null && upstream.Models.Length > 0
+                                        ? upstream.Models
+                                        : (string.IsNullOrEmpty(upstream.Model) ? Array.Empty<string>() : new[] { upstream.Model });
+                                    Respond(new {
+                                        @object = "list",
+                                        data = ids.Select(mid => (object)new { id = mid, @object = "model", owned_by = "arcane" }).ToArray()
+                                    });
+                                } else {
+                                    Respond(new {
+                                        @object = "list",
+                                        data = model == null ? new object[0] : new object[] { new { id = model, @object = "model", owned_by = "local" } }
+                                    });
+                                }
                                 return;
                         }
                     }
@@ -370,14 +423,31 @@ namespace ArcaneDesktop
                         Respond(new { text=speech.Transcribe(recording,token,recognizer,language) });
                         return;
                     }
-                    if (path != "/v1/chat/completions" && path != "/v1/audio/speech") throw new ServiceError(404,"Unknown route.");
+                    bool isCodingRoute = path == "/v1/messages" || path == "/v1/responses";
+                    if (path != "/v1/chat/completions" && path != "/v1/audio/speech" && !isCodingRoute)
+                        throw new ServiceError(404,"Unknown route.");
                     if (!MediaTypeHeaderValue.TryParse(request.ContentType,out var content) ||
                         !string.Equals(content.MediaType,"application/json",StringComparison.OrdinalIgnoreCase))
                         throw new ServiceError(415,"Expected application/json.");
-                    var bytes = Receive(request,256 * 1024);
+                    if (isCodingRoute && upstream == null)
+                        throw new ServiceError(503,"Connect an Arcane server (v2.11+) in Desktop to use " + path + ".","upstream_required");
+                    bool useUpstreamProxy = upstream != null && (path == "/v1/chat/completions" || isCodingRoute);
+                    var bytes = Receive(request, useUpstreamProxy ? MaxUpstreamJsonBytes : MaxLocalJsonBytes);
                     object body;
                     try { body = Json.Map(Json.Read(new UTF8Encoding(false,true).GetString(bytes))); }
                     catch (Exception) { throw new ServiceError(400,"Invalid JSON object."); }
+                    if (useUpstreamProxy) {
+                        var map = (IDictionary<string, object>)body;
+                        byte[] outBytes = bytes;
+                        string reqModel = Json.Str(map, "model");
+                        if (!string.IsNullOrEmpty(upstream.Model) &&
+                            (string.IsNullOrEmpty(reqModel) || string.Equals(reqModel, "local", StringComparison.Ordinal))) {
+                            map["model"] = upstream.Model;
+                            outBytes = Encoding.UTF8.GetBytes(Json.Write(map));
+                        }
+                        RelayUpstreamPost(upstream, path.TrimStart('/'), outBytes, request, response, ref sent, token);
+                        return;
+                    }
                     bool stream = Json.Flag(body,"stream");
                     if (path == "/v1/audio/speech") {
                         string text = Json.Str(body,"input"), voice = Json.Str(body,"voice");
@@ -450,6 +520,77 @@ namespace ArcaneDesktop
                     Respond(new {error=new { code=error?.Code ?? "server_error",
                         message=error?.Message ?? "Local processing failed. Check the selected model or speech pack in Desktop." }});
                 } finally { response.Close(); }
+            }
+        }
+
+        static void RelayUpstreamPost(
+            ArcaneServer upstream,
+            string relativePath,
+            byte[] bodyBytes,
+            HttpListenerRequest request,
+            HttpListenerResponse response,
+            ref bool sent,
+            CancellationToken token)
+        {
+            var fwd = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in UpstreamForwardHeaders) {
+                string val = request.Headers[name];
+                if (!string.IsNullOrWhiteSpace(val)) fwd[name] = val;
+            }
+            System.Net.Http.HttpResponseMessage upResp;
+            try {
+                upResp = upstream.ProxyPostAsync(relativePath, bodyBytes, fwd, token).GetAwaiter().GetResult();
+            } catch (System.Net.Http.HttpRequestException) {
+                throw new ServiceError(502, "Could not reach the connected Arcane server.", "upstream_unreachable");
+            }
+            using (upResp) {
+                response.StatusCode = (int)upResp.StatusCode;
+                string mediaType = upResp.Content?.Headers?.ContentType?.MediaType;
+                string fullContentType = upResp.Content?.Headers?.ContentType?.ToString()
+                    ?? "application/json; charset=utf-8";
+                foreach (var hdr in upResp.Headers) {
+                    if (string.Equals(hdr.Key, "Retry-After", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(hdr.Key, "request-id", StringComparison.OrdinalIgnoreCase) ||
+                        hdr.Key.StartsWith("X-Arcane-", StringComparison.OrdinalIgnoreCase) ||
+                        hdr.Key.StartsWith("X-B70-", StringComparison.OrdinalIgnoreCase) ||
+                        hdr.Key.StartsWith("anthropic-", StringComparison.OrdinalIgnoreCase)) {
+                        string v = string.Join(", ", hdr.Value);
+                        if (!string.IsNullOrEmpty(v) && !v.Any(char.IsControl))
+                            response.Headers[hdr.Key] = v;
+                    }
+                }
+                bool isSse = string.Equals(mediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase);
+                using (var upStream = upResp.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
+                using (token.Register(() => { try { upStream.Dispose(); } catch { } })) {
+                    if (isSse) {
+                        response.SendChunked = true;
+                        response.ContentType = fullContentType;
+                        sent = true;
+                        var buffer = new byte[8192];
+                        int read;
+                        while ((read = upStream.Read(buffer, 0, buffer.Length)) > 0) {
+                            token.ThrowIfCancellationRequested();
+                            response.OutputStream.Write(buffer, 0, read);
+                            response.OutputStream.Flush();
+                        }
+                    } else {
+                        using (var ms = new MemoryStream()) {
+                            var buffer = new byte[16384];
+                            int read;
+                            while ((read = upStream.Read(buffer, 0, buffer.Length)) > 0) {
+                                token.ThrowIfCancellationRequested();
+                                if (ms.Length + read > MaxUpstreamResponseBytes)
+                                    throw new ServiceError(502, "Upstream response exceeded size limit.");
+                                ms.Write(buffer, 0, read);
+                            }
+                            var data = ms.ToArray();
+                            response.ContentType = fullContentType;
+                            response.ContentLength64 = data.Length;
+                            sent = true;
+                            if (data.Length > 0) response.OutputStream.Write(data, 0, data.Length);
+                        }
+                    }
+                }
             }
         }
 
