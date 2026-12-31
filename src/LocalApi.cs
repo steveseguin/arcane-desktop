@@ -167,6 +167,7 @@ namespace ArcaneDesktop
         readonly ServiceOptions options;
         internal volatile BrowserModel Selected;
         internal volatile ArcaneServer Upstream;
+        internal Func<SystemReadinessSnapshot> ReadinessProvider { get; set; }
         const int MaxLocalJsonBytes = 256 * 1024;
         const int MaxUpstreamJsonBytes = 16 * 1024 * 1024;
         const int MaxUpstreamResponseBytes = 32 * 1024 * 1024;
@@ -398,6 +399,17 @@ namespace ArcaneDesktop
                                     channels = 1,
                                     sample_format = "s16le"
                                 });
+                                return;
+                            case "/v1/arcane/readiness":
+                                var provider = ReadinessProvider;
+                                var snapshot = provider != null
+                                    ? provider()
+                                    : ArcaneOnboardingService.ProbeSystem(
+                                        installRoot: null,
+                                        modelDirs: null,
+                                        localPort: options.Port,
+                                        activeModelId: model);
+                                Respond(snapshot.ToPublicJsonObject());
                                 return;
                             case "/v1/models":
                                 if (upstream != null) {
