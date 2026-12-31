@@ -496,6 +496,9 @@ internal static partial class Smoke
 
         // 10. Wave FB: v2.11 Wave FA vision telemetry headers/payload, realtime video_policy + request_hd, and Wave EV/EW /health fields.
         await CheckWaveFBV211VisionPolicyAndRealtimeProtocol();
+
+        // 11. Wave FK: #810 hot-swap 503/404 structured error classification, Retry-After bounds, and v2.11 numeric semver + SHA-256 verification.
+        await CheckWaveFKV211SemverAnd810HotSwapErrors();
     }
 
     sealed class LongCtxBudgetMock : HttpMessageHandler
@@ -938,6 +941,181 @@ internal static partial class Smoke
         } finally {
             chat.Window.Close();
             Directory.Delete(dir,true);
+        }
+    }
+
+    static async Task CheckWaveFKV211SemverAnd810HotSwapErrors()
+    {
+        var token = CancellationToken.None;
+
+        // 1. Numeric semver ordering: v2.11.1 > v2.11 > v2.10 > v2.9 (NEVER lexicographic '9' > '1')!
+        var unsorted = new[] {
+            "arcane-v2.9-universal-bmg_g31-ubuntu2404-x86_64",
+            "arcane-v2.11-universal-bmg_g31-ubuntu2404-x86_64",
+            "unversioned-bundle",
+            "arcane-v2.10-universal-bmg_g31-ubuntu2404-x86_64",
+            "arcane-v2.11.1-universal-bmg_g31-ubuntu2404-x86_64"
+        };
+        var ordered = ArcaneReleaseVersion.OrderNewestFirst(unsorted);
+        Check(ordered.SequenceEqual(new[] {
+            "arcane-v2.11.1-universal-bmg_g31-ubuntu2404-x86_64",
+            "arcane-v2.11-universal-bmg_g31-ubuntu2404-x86_64",
+            "arcane-v2.10-universal-bmg_g31-ubuntu2404-x86_64",
+            "arcane-v2.9-universal-bmg_g31-ubuntu2404-x86_64",
+            "unversioned-bundle"
+        }), "ArcaneReleaseVersion.OrderNewestFirst ranks v2.11.1 > v2.11 > v2.10 > v2.9 > unversioned");
+        Check(ArcaneReleaseVersion.TryParse("arcane-v2.11-universal", out int maj, out int min, out int pat) &&
+            maj == 2 && min == 11 && pat == 0 &&
+            ArcaneReleaseVersion.Compare("v2.11", "v2.9") > 0 &&
+            ArcaneReleaseVersion.Compare("v2.10", "v2.9") > 0,
+            "ArcaneReleaseVersion.TryParse normalizes 2-part versions and compares numerically");
+
+        // 2. Manifest binary SHA-256 verification (valid, mismatch, missing, path traversal fail-closed).
+        string tmpBundle = Path.Combine(Path.GetTempPath(), "arcane-fk-bundle-" + Guid.NewGuid().ToString("N"));
+        try {
+            string binDir = Path.Combine(tmpBundle, "bin");
+            Directory.CreateDirectory(binDir);
+            byte[] payload = Encoding.UTF8.GetBytes("arcane-v2.11-binary");
+            string binPath = Path.Combine(binDir, "arcane.exe");
+            File.WriteAllBytes(binPath, payload);
+            string goodHash;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                goodHash = BitConverter.ToString(sha.ComputeHash(payload)).Replace("-", "").ToLowerInvariant();
+
+            var validManifest = Json.Read(Json.Write(new {
+                binaries = new { engine = new { path = "bin/arcane.exe", sha256 = goodHash } }
+            }));
+            Check(ArcaneReleaseVersion.VerifyManifestBinaries(tmpBundle, validManifest, out string okErr) && okErr == null,
+                "ArcaneReleaseVersion.VerifyManifestBinaries accepts valid SHA-256 binary");
+
+            var badHashManifest = Json.Read(Json.Write(new {
+                binaries = new { engine = new { path = "bin/arcane.exe", sha256 = new string('0', 64) } }
+            }));
+            Check(!ArcaneReleaseVersion.VerifyManifestBinaries(tmpBundle, badHashManifest, out string badHashErr) &&
+                badHashErr != null && badHashErr.Contains("SHA-256 mismatch"),
+                "ArcaneReleaseVersion.VerifyManifestBinaries rejects tampered binary checksum");
+
+            var missingManifest = Json.Read(Json.Write(new {
+                binaries = new { engine = new { path = "bin/missing.exe", sha256 = goodHash } }
+            }));
+            Check(!ArcaneReleaseVersion.VerifyManifestBinaries(tmpBundle, missingManifest, out string missErr) &&
+                missErr != null && missErr.Contains("Missing binary"),
+                "ArcaneReleaseVersion.VerifyManifestBinaries rejects missing binary");
+
+            var travManifest = Json.Read(Json.Write(new {
+                binaries = new { engine = new { path = "../outside.exe", sha256 = goodHash } }
+            }));
+            Check(!ArcaneReleaseVersion.VerifyManifestBinaries(tmpBundle, travManifest, out string travErr) &&
+                travErr != null && travErr.Contains("escapes bundle root"),
+                "ArcaneReleaseVersion.VerifyManifestBinaries rejects path traversal outside bundle root");
+        } finally {
+            if (Directory.Exists(tmpBundle)) Directory.Delete(tmpBundle, true);
+        }
+
+        // 3. Retry-After parsing bounds (integer, missing, invalid, <=0, clamped ceiling, HTTP-date).
+        var fixedNow = new DateTimeOffset(2026, 12, 31, 3, 30, 0, TimeSpan.Zero);
+        Check(ServerAdvice.ParseRetryAfterHeaderValue("2", fixedNow) == 2 &&
+            ServerAdvice.ParseRetryAfterHeaderValue(" 1 ", fixedNow) == 1 &&
+            ServerAdvice.ParseRetryAfterHeaderValue("999999", fixedNow) == ServerAdvice.MaxRetryAfterSeconds &&
+            ServerAdvice.ParseRetryAfterHeaderValue("0", fixedNow) == null &&
+            ServerAdvice.ParseRetryAfterHeaderValue("-5", fixedNow) == null &&
+            ServerAdvice.ParseRetryAfterHeaderValue("bad hint", fixedNow) == null &&
+            ServerAdvice.ParseRetryAfterHeaderValue(null, fixedNow) == null &&
+            ServerAdvice.ParseRetryAfterHeaderValue(fixedNow.AddSeconds(45).ToString("R"), fixedNow) == 45 &&
+            ServerAdvice.ParseRetryAfterHeaderValue(fixedNow.AddSeconds(-10).ToString("R"), fixedNow) == null &&
+            ServerAdvice.ParseRetryAfterHeaderValue(fixedNow.AddDays(5).ToString("R"), fixedNow) == ServerAdvice.MaxRetryAfterSeconds,
+            "ServerAdvice.ParseRetryAfterHeaderValue handles integer, HTTP-date, invalid, <=0, and ceiling clamping");
+
+        // 4. Wave FD/FG #810 hot-swap error classification end-to-end through ArcaneServer.Generate!
+        var mock = new B70Mock();
+        using (var host = new ArcaneServer("http://127.0.0.1:8001", mock) { Model = "muse" }) {
+            async Task<ServerAdvice> ExpectAdvice(Func<HttpResponseMessage> resp) {
+                mock.Problem = resp;
+                try {
+                    await host.Generate(new[] { new Turn("user", "Hello") }, 16, new Generation(),
+                        new Turn("assistant", ""), (_, t) => { }, token);
+                    throw new Exception("Expected ServerAdvice");
+                } catch (ServerAdvice ex) {
+                    Check(!ex.Message.Contains("private"), "ServerAdvice must never leak untrusted server error body");
+                    return ex;
+                }
+            }
+
+            var loading = await ExpectAdvice(() => B70Mock.Reject(503,
+                new { error = new { code = "model_loading", message = "private loading" } }, "2"));
+            Check(loading.StatusCode == 503 && loading.ErrorCode == "model_loading" &&
+                loading.IsTransient && loading.IsModelSwap && !loading.RefreshModels &&
+                loading.RetryAfterSeconds == 2 && loading.Message.Contains("loading") && loading.Message.Contains("2 seconds."),
+                "503 model_loading + Retry-After: 2 classifies as transient model swap");
+
+            var reloading = await ExpectAdvice(() => B70Mock.Reject(503,
+                new { error = new { code = "model_reloading", message = "private reloading" } }, "2"));
+            Check(reloading.StatusCode == 503 && reloading.ErrorCode == "model_reloading" &&
+                reloading.IsTransient && reloading.IsModelSwap && !reloading.RefreshModels &&
+                reloading.RetryAfterSeconds == 2 && reloading.Message.Contains("reloading") && reloading.Message.Contains("2 seconds."),
+                "503 model_reloading + Retry-After: 2 classifies as transient model swap");
+
+            var reloadingNoRetry = await ExpectAdvice(() => B70Mock.Reject(503,
+                new { error = new { code = "model_reloading", message = "private no retry" } }, null));
+            Check(reloadingNoRetry.StatusCode == 503 && reloadingNoRetry.ErrorCode == "model_reloading" &&
+                reloadingNoRetry.IsTransient && reloadingNoRetry.IsModelSwap &&
+                reloadingNoRetry.RetryAfterSeconds == null && reloadingNoRetry.Message.Contains("shortly"),
+                "503 model_reloading without Retry-After still classifies as transient swap (not fatal IOException)");
+
+            var unloading = await ExpectAdvice(() => B70Mock.Reject(503,
+                new { error = new { code = "model_unloading", message = "private unloading" } }, "1"));
+            Check(unloading.StatusCode == 503 && unloading.ErrorCode == "model_unloading" &&
+                unloading.IsTransient && unloading.IsModelSwap && unloading.RefreshModels &&
+                unloading.RetryAfterSeconds == 1 && unloading.Message.Contains("unloading") && unloading.Message.Contains("1 second."),
+                "503 model_unloading + Retry-After: 1 classifies as transient swap with model refresh");
+
+            var notFound = await ExpectAdvice(() => B70Mock.Reject(404,
+                new { error = new { code = "model_not_found", message = "private not found" } }, null));
+            Check(notFound.StatusCode == 404 && notFound.ErrorCode == "model_not_found" &&
+                !notFound.IsTransient && !notFound.IsModelSwap && notFound.RefreshModels &&
+                notFound.RetryAfterSeconds == null && notFound.Message.Contains("no longer available"),
+                "404 model_not_found classifies cleanly as non-transient missing model requiring refresh");
+        }
+
+        // 5. Speech.TranscribeFromServer surfaces structured ServiceError for 503 model_reloading + 404 model_not_found.
+        string spUrl = "http://127.0.0.1:" + FreePort();
+        using (var listener = new HttpListener()) {
+            listener.Prefixes.Add(spUrl + "/");
+            listener.Start();
+            var serve = Task.Run(async () => {
+                var responses = new (int status, string retry, string code)[] {
+                    (503, "2", "model_reloading"),
+                    (404, null, "model_not_found")
+                };
+                foreach (var item in responses) {
+                    var ctx = await listener.GetContextAsync();
+                    using (var r = ctx.Response) {
+                        r.StatusCode = item.status;
+                        r.ContentType = "application/json";
+                        if (item.retry != null) r.AddHeader("Retry-After", item.retry);
+                        var body = Encoding.UTF8.GetBytes(Json.Write(new {
+                            error = new { code = item.code, message = "private speech body" }
+                        }));
+                        r.Close(body, false);
+                    }
+                }
+            });
+            using (var sp = new Speech()) {
+                ServiceError e503 = null, e404 = null;
+                try { sp.TranscribeFromServer(spUrl, new byte[] { 1, 2, 3, 4 }, token); }
+                catch (ServiceError ex) { e503 = ex; }
+                try { sp.TranscribeFromServer(spUrl, new byte[] { 1, 2, 3, 4 }, token); }
+                catch (ServiceError ex) { e404 = ex; }
+                Check(e503 != null && e503.Status == 503 && e503.Code == "model_reloading" &&
+                    e503.IsTransient && e503.IsModelSwap && e503.RetryAfterSeconds == 2 &&
+                    !e503.Message.Contains("private"),
+                    "Speech.TranscribeFromServer surfaces structured transient 503 model_reloading ServiceError");
+                Check(e404 != null && e404.Status == 404 && e404.Code == "model_not_found" &&
+                    !e404.IsTransient && !e404.IsModelSwap && e404.RetryAfterSeconds == null &&
+                    !e404.Message.Contains("private"),
+                    "Speech.TranscribeFromServer surfaces structured 404 model_not_found ServiceError");
+            }
+            await serve;
         }
     }
 }

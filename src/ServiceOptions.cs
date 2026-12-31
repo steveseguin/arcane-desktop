@@ -96,10 +96,21 @@ namespace ArcaneDesktop
     {
         internal readonly int Status;
         internal readonly string Code;
-        internal ServiceError(int status, string message, string code = "invalid_request_error") : base(message)
+        internal readonly int? RetryAfterSeconds;
+        internal readonly bool IsTransient;
+        internal bool IsModelSwap => ServerAdvice.IsModelSwapCode(Code);
+
+        internal ServiceError(
+            int status,
+            string message,
+            string code = "invalid_request_error",
+            int? retryAfterSeconds = null,
+            bool isTransient = false) : base(message)
         {
             Status = status;
             Code = code;
+            RetryAfterSeconds = retryAfterSeconds;
+            IsTransient = isTransient;
         }
     }
 }

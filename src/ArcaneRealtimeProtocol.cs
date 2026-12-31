@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 
 namespace ArcaneDesktop
 {
@@ -439,6 +442,99 @@ namespace ArcaneDesktop
             if (Json.Str(obj, "type") != TypeHdRequested) return false;
             reason = Json.Str(obj, "reason");
             pendingHd = Json.Flag(obj, "pending_hd");
+            return true;
+        }
+    }
+
+    // Pure non-UI numeric semver comparator and manifest SHA-256 verifier for Arcane release bundles
+    // (guarantees arcane-v2.11.1 > arcane-v2.11 > arcane-v2.10 > arcane-v2.9 instead of lexicographic '9' > '1').
+    internal static class ArcaneReleaseVersion
+    {
+        static readonly Regex VersionPattern = new Regex(
+            @"(?:^|[^A-Za-z0-9])v?(\d+)\.(\d+)(?:\.(\d+))?(?=[^0-9]|$)",
+            RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        internal static bool TryParse(string text, out int major, out int minor, out int patch)
+        {
+            major = minor = patch = 0;
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            var match = VersionPattern.Match(text);
+            if (!match.Success) return false;
+            if (!int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out major)) return false;
+            if (!int.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out minor)) return false;
+            if (match.Groups[3].Success &&
+                !int.TryParse(match.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out patch)) return false;
+            return true;
+        }
+
+        internal static int Compare(string a, string b)
+        {
+            bool ha = TryParse(a, out int aMaj, out int aMin, out int aPat);
+            bool hb = TryParse(b, out int bMaj, out int bMin, out int bPat);
+            if (ha != hb) return ha ? 1 : -1;
+            if (ha) {
+                int c = aMaj.CompareTo(bMaj);
+                if (c != 0) return c;
+                c = aMin.CompareTo(bMin);
+                if (c != 0) return c;
+                c = aPat.CompareTo(bPat);
+                if (c != 0) return c;
+            }
+            return StringComparer.Ordinal.Compare(a ?? "", b ?? "");
+        }
+
+        internal static string[] OrderNewestFirst(IEnumerable<string> names)
+        {
+            if (names == null) return Array.Empty<string>();
+            var list = names.Where(n => n != null).ToList();
+            list.Sort((x, y) => Compare(y, x));
+            return list.ToArray();
+        }
+
+        internal static bool VerifyManifestBinaries(string bundleRoot, object manifest, out string error)
+        {
+            error = null;
+            if (string.IsNullOrWhiteSpace(bundleRoot) || !Directory.Exists(bundleRoot)) {
+                error = "Release bundle directory not found.";
+                return false;
+            }
+            var binaries = Json.Get(manifest, "binaries") as IDictionary<string, object>;
+            if (binaries == null || binaries.Count == 0) {
+                error = "Release manifest is missing a binaries map.";
+                return false;
+            }
+            string rootFull = Path.GetFullPath(bundleRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            foreach (var kv in binaries) {
+                string rel = Json.Str(kv.Value, "path");
+                string expected = Json.Str(kv.Value, "sha256");
+                if (string.IsNullOrWhiteSpace(rel) || Path.IsPathRooted(rel)) {
+                    error = "Invalid binary path in manifest for '" + kv.Key + "'.";
+                    return false;
+                }
+                string candidate = Path.GetFullPath(Path.Combine(bundleRoot, rel.Replace('/', Path.DirectorySeparatorChar)));
+                if (!candidate.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase)) {
+                    error = "Manifest binary path escapes bundle root: '" + rel + "'.";
+                    return false;
+                }
+                if (!File.Exists(candidate)) {
+                    error = "Missing binary '" + rel + "' in release bundle.";
+                    return false;
+                }
+                if (string.IsNullOrWhiteSpace(expected) || expected.Length != 64) {
+                    error = "Missing or invalid SHA-256 digest in manifest for '" + rel + "'.";
+                    return false;
+                }
+                string actual;
+                using (var sha = SHA256.Create())
+                using (var stream = File.OpenRead(candidate)) {
+                    actual = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+                }
+                if (!string.Equals(actual, expected.Trim().ToLowerInvariant(), StringComparison.Ordinal)) {
+                    error = "SHA-256 mismatch for '" + rel + "' (expected " + expected + ", got " + actual + ").";
+                    return false;
+                }
+            }
             return true;
         }
     }

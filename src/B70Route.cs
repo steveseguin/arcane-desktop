@@ -11,36 +11,130 @@ namespace ArcaneDesktop
     // planner as well as chat, without copying an untrusted error body.
     internal sealed class ServerAdvice : IOException
     {
+        internal const int MaxRetryAfterSeconds = 3600;
+
         internal readonly bool RefreshModels;
-        internal ServerAdvice(string text,bool refresh=false) : base(text) { RefreshModels=refresh; }
+        internal readonly int StatusCode;
+        internal readonly string ErrorCode;
+        internal readonly bool IsTransient;
+        internal readonly bool IsModelSwap;
+        internal readonly int? RetryAfterSeconds;
+
+        internal ServerAdvice(
+            string text,
+            bool refresh = false,
+            int statusCode = 0,
+            string errorCode = null,
+            bool isTransient = false,
+            bool isModelSwap = false,
+            int? retryAfterSeconds = null) : base(text)
+        {
+            RefreshModels = refresh;
+            StatusCode = statusCode;
+            ErrorCode = errorCode;
+            IsTransient = isTransient;
+            IsModelSwap = isModelSwap;
+            RetryAfterSeconds = retryAfterSeconds;
+        }
 
         internal static ServerAdvice Changed() => new ServerAdvice(
-            "The server switched models or slots. Reconnect and check the model before continuing.",true);
+            "The server switched models or slots. Reconnect and check the model before continuing.",
+            refresh: true, statusCode: 409, errorCode: "slot_changed");
         internal static ServerAdvice Idle() => new ServerAdvice(
-            "The server is idle. Load a chat model on the server, then reconnect.",true);
+            "The server is idle. Load a chat model on the server, then reconnect.",
+            refresh: true, statusCode: 503, errorCode: "model_not_found");
+
+        internal static int? ParseRetryAfterHeaderValue(string raw, DateTimeOffset? nowUtc = null)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            string trimmed = raw.Trim();
+            if (long.TryParse(trimmed, System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out long delta)) {
+                if (delta <= 0) return null;
+                return delta > MaxRetryAfterSeconds ? MaxRetryAfterSeconds : (int)delta;
+            }
+            if (DateTimeOffset.TryParse(trimmed, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
+                out var date)) {
+                var span = date - (nowUtc ?? DateTimeOffset.UtcNow);
+                if (span <= TimeSpan.Zero) return null;
+                double secs = Math.Ceiling(span.TotalSeconds);
+                if (double.IsNaN(secs) || double.IsInfinity(secs) || secs <= 0) return null;
+                return secs > MaxRetryAfterSeconds ? MaxRetryAfterSeconds : (int)secs;
+            }
+            return null;
+        }
+
+        internal static int? ParseRetryAfterSeconds(HttpResponseMessage response, DateTimeOffset? nowUtc = null)
+        {
+            if (response == null) return null;
+            var header = response.Headers.RetryAfter;
+            if (header != null) {
+                var delay = header.Delta ?? (header.Date - (nowUtc ?? DateTimeOffset.UtcNow));
+                if (!delay.HasValue || delay.Value <= TimeSpan.Zero) return null;
+                double secs = Math.Ceiling(delay.Value.TotalSeconds);
+                if (double.IsNaN(secs) || double.IsInfinity(secs) || secs <= 0) return null;
+                return secs > MaxRetryAfterSeconds ? MaxRetryAfterSeconds : (int)secs;
+            }
+            if (response.Headers.TryGetValues("Retry-After", out var values)) {
+                foreach (var v in values) {
+                    var parsed = ParseRetryAfterHeaderValue(v, nowUtc);
+                    if (parsed.HasValue) return parsed;
+                }
+            }
+            return null;
+        }
+
+        internal static bool IsModelSwapCode(string code) =>
+            code == "model_loading" || code == "model_reloading" || code == "model_unloading";
 
         internal static ServerAdvice Failure(int status,string code,HttpResponseMessage response=null)
         {
             if (code=="slot_changed") return Changed();
             if (code=="voice_server_required") return new ServerAdvice(
-                "This Arcane server requires --voice-server for standalone speech or transcription.");
+                "This Arcane server requires --voice-server for standalone speech or transcription.",
+                refresh: false, statusCode: status != 0 ? status : 501, errorCode: "voice_server_required");
+            if (IsModelSwapCode(code)) {
+                int? retry = ParseRetryAfterSeconds(response);
+                string phase = code == "model_loading" ? "loading"
+                    : code == "model_reloading" ? "reloading"
+                    : "unloading";
+                string suffix = retry.HasValue
+                    ? " Try again in " + retry.Value + (retry.Value == 1 ? " second." : " seconds.")
+                    : " Try again shortly.";
+                return new ServerAdvice(
+                    "The requested model is currently " + phase + "." + suffix,
+                    refresh: code == "model_unloading",
+                    statusCode: status != 0 ? status : 503,
+                    errorCode: code,
+                    isTransient: true,
+                    isModelSwap: true,
+                    retryAfterSeconds: retry);
+            }
             if (code=="model_not_found") return status==503 ? Idle() : new ServerAdvice(
-                "The selected model is no longer available. Reconnect to see the current models.",true);
+                "The selected model is no longer available. Reconnect to see the current models.",
+                refresh: true, statusCode: status != 0 ? status : 404, errorCode: "model_not_found");
             if (status==401 || status==403) return new ServerAdvice(
-                "Server access denied. Check the address, API key and model permissions.");
+                "Server access denied. Check the address, API key and model permissions.",
+                refresh: false, statusCode: status, errorCode: code ?? "access_denied");
             bool rejected=status==503 && response!=null &&
                 response.Headers.TryGetValues("X-Arcane-Admission",out var flags) && flags.Contains("rejected");
             if (status==429 || rejected || code=="server_busy" || code=="worker_busy" || code=="overloaded_error") {
                 string why=rejected ? "The server is full. This request was not queued." :
                     code=="worker_busy" ? "The server is busy and cannot switch models." :
                     status==429 ? "The server is limiting requests." : "The server is busy.";
-                var header=response?.Headers.RetryAfter;
-                var delay=header?.Delta ?? (header?.Date-DateTimeOffset.UtcNow);
-                if (delay.HasValue && delay.Value>TimeSpan.Zero) {
-                    double seconds=Math.Ceiling(delay.Value.TotalSeconds);
-                    return new ServerAdvice(why+" Try again in "+seconds+(seconds==1 ? " second." : " seconds."));
+                int? retry = ParseRetryAfterSeconds(response);
+                string resolvedCode = rejected ? "admission_rejected" : (code ?? (status == 429 ? "rate_limited" : "server_busy"));
+                if (retry.HasValue) {
+                    return new ServerAdvice(
+                        why+" Try again in "+retry.Value+(retry.Value==1 ? " second." : " seconds."),
+                        refresh: false, statusCode: status, errorCode: resolvedCode,
+                        isTransient: true, isModelSwap: false, retryAfterSeconds: retry);
                 }
-                return new ServerAdvice(why+" Wait for capacity, then try again.");
+                return new ServerAdvice(
+                    why+" Wait for capacity, then try again.",
+                    refresh: false, statusCode: status, errorCode: resolvedCode,
+                    isTransient: true, isModelSwap: false, retryAfterSeconds: null);
             }
             return null;
         }
