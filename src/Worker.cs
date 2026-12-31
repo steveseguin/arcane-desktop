@@ -12,6 +12,7 @@ namespace ArcaneDesktop
     // One caller owns the pipe for the entire load or reply. Only Abort can interrupt a read.
     internal sealed partial class Worker : IDisposable
     {
+        readonly string exePath;
         readonly Process child;
         readonly StreamReader output;
         readonly StreamWriter input;
@@ -70,6 +71,7 @@ namespace ArcaneDesktop
         {
             this.allowRaw = allowRaw;
             if (!File.Exists(exe)) throw new FileNotFoundException("Select arcane.exe in Engine settings.");
+            exePath = Path.GetFullPath(exe);
             if (!File.Exists(model)) throw new FileNotFoundException("Choose a local GGUF file.");
             ModelFile=Path.GetFileName(model);
             ModelBytes=new FileInfo(model).Length;
@@ -118,8 +120,13 @@ namespace ArcaneDesktop
                 if (child.WaitForExit(500)) child.WaitForExit();
                 string last;
                 lock (log) last = log.LastOrDefault();
-                if (!Alive && child.ExitCode == unchecked((int)0xc0000135))
-                    last = "An engine DLL is missing. Reinstall Arcane or build with -StageRuntime.";
+                if (!Alive && child.ExitCode == unchecked((int)0xc0000135)) {
+                    var check = WindowsEngineRuntime.ValidateEngineDirectory(Path.GetDirectoryName(exePath));
+                    last = check.MissingDlls.Length > 0
+                        ? "Missing engine runtime DLL(s): " + string.Join(", ", check.MissingDlls) +
+                          ". Reinstall Arcane or rebuild with -StageRuntime."
+                        : "An engine DLL is missing. Reinstall Arcane or build with -StageRuntime.";
+                }
                 throw new IOException(last ?? "Arcane closed unexpectedly. Check your engine, driver and model.");
             }
             if (line == "@@ERR failed F: launch_embed_lookup unsupported type: 6")

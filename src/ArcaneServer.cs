@@ -50,6 +50,7 @@ namespace ArcaneDesktop
         internal HostCacheBudgetSnapshot HostCacheBudget;
         internal string ServerVersion;
         internal bool IsAtLeastV211 => ArcaneReleaseVersion.IsAtLeast(ServerVersion);
+        internal bool SupportsResponsesApi => !Compatible && (IsAtLeastV211 || !string.IsNullOrEmpty(Arch));
         internal int HotSwapMaxRetries = 0;
         internal int ProxyHotSwapMaxRetries = 3;
         internal int HotSwapMaxSingleDelaySeconds = 10;
@@ -813,6 +814,12 @@ namespace ArcaneDesktop
                 else await Task.Delay(delayMs, token).ConfigureAwait(false);
             }
         }
+
+        internal Task<HttpResponseMessage> PostResponsesAsync(
+            byte[] body,
+            IDictionary<string, string> forwardHeaders,
+            CancellationToken token) =>
+            ProxyPostAsync("v1/responses", body, forwardHeaders, token);
 
         internal async Task<HttpResponseMessage> ProxyPostAsync(
             string relativePath,

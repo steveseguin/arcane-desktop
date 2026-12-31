@@ -15,6 +15,7 @@ namespace ArcaneDesktop
         internal bool Fits { get; set; }
         internal string Mode { get; set; } // "vram" | "hybrid_host_offload" | "insufficient"
         internal int EffectiveHostCacheMiB { get; set; }
+        internal int EffectiveInkSnapMaxMiB { get; set; }
         internal string Warning { get; set; }
         internal string RecommendedQuant { get; set; }
     }
@@ -32,7 +33,7 @@ namespace ArcaneDesktop
         internal readonly long Size;
         internal readonly string Tier, Arch, Quant, RecommendedKv, MinEngineRelease, HardwareNote;
         internal readonly int MinB70Cards, RecommendedB70Cards, MaxB70Cards;
-        internal readonly int MinVramGiB, FullVramGiB, MinHostRamGiB, RecommendedHostCacheMiB, RecommendedContext;
+        internal readonly int MinVramGiB, FullVramGiB, MinHostRamGiB, RecommendedHostCacheMiB, RecommendedInkSnapMaxMiB, RecommendedContext;
         internal readonly bool SupportsDFlash, SupportsOmni, SupportsVision, SupportsTools, SupportsThinking;
 
         internal bool HasVerifiedHash => !string.IsNullOrEmpty(Hash) && Hash.Length == 64;
@@ -94,7 +95,8 @@ namespace ArcaneDesktop
             bool supportsTools,
             bool supportsThinking,
             string minEngineRelease,
-            string hardwareNote)
+            string hardwareNote,
+            int recommendedInkSnapMaxMiB = 0)
         {
             Id = id;
             Name = name;
@@ -112,6 +114,7 @@ namespace ArcaneDesktop
             FullVramGiB = fullVramGiB;
             MinHostRamGiB = minHostRamGiB;
             RecommendedHostCacheMiB = recommendedHostCacheMiB;
+            RecommendedInkSnapMaxMiB = recommendedInkSnapMaxMiB;
             RecommendedKv = recommendedKv;
             RecommendedContext = recommendedContext;
             SupportsDFlash = supportsDFlash;
@@ -205,7 +208,8 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "1x-6x B70 reasoning & tool flagship with DFlash-2 speculative decoding and same-slot prefix reuse."),
+                hardwareNote: "1x-6x B70 reasoning & tool flagship with DFlash-2 speculative decoding; requires INK_SNAP_MAX_MB>=1536 (24K snapshot ~981-1,000 MiB) and B70_HOST_CACHE_MB>=1024.",
+                recommendedInkSnapMaxMiB: 1536),
 
             new Catalog(
                 id: "muse-glimmer-1.5-30b",
@@ -223,7 +227,7 @@ namespace ArcaneDesktop
                 minVramGiB: 18,
                 fullVramGiB: 18,
                 minHostRamGiB: 16,
-                recommendedHostCacheMiB: 1024,
+                recommendedHostCacheMiB: 2048,
                 recommendedKv: "q8_0",
                 recommendedContext: 32768,
                 supportsDFlash: true,
@@ -232,7 +236,7 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "1x B70 ATEM tool-calling and reasoning flagship with DFlash-2 drafting."),
+                hardwareNote: "1x B70 ATEM tool-calling and reasoning flagship with DFlash-2 drafting; set B70_HOST_CACHE_MB>=1024 (2048 recommended for 32K multi-turn)."),
 
             new Catalog(
                 id: "minicpm-o-5.5-omni",
@@ -286,7 +290,7 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "Q4_K_M fits 1x B70; UD-Q8_K_XL requires 2x B70 TP2 (31.6 GiB checkpoint exceeds single-card 32 GiB VRAM budget at long context)."),
+                hardwareNote: "Q4_K_M fits 1x B70; UD-Q8_K_XL runs on 2x B70 TP2 (15.25 GiB/card, 29.21x warm 26K cache; B70_HOST_CACHE_MB>=1024, 2048 recommended for 32K multi-turn)."),
 
             new Catalog(
                 id: "gemma-4-12b",
@@ -405,24 +409,46 @@ namespace ArcaneDesktop
 
         internal static Catalog[] Flagships => Choices.Where(c => c.IsFlagship).ToArray();
 
+        internal Dictionary<string, string> RecommendedServerEnv(
+            int? requestedHostCacheMiB = null,
+            int? requestedInkSnapMaxMiB = null)
+        {
+            var env = new Dictionary<string, string>(StringComparer.Ordinal);
+            int hostCache = Math.Max(RecommendedHostCacheMiB, requestedHostCacheMiB ?? RecommendedHostCacheMiB);
+            if (hostCache > 0)
+                env["B70_HOST_CACHE_MB"] = hostCache.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            int inkSnap = Math.Max(RecommendedInkSnapMaxMiB, requestedInkSnapMaxMiB ?? RecommendedInkSnapMaxMiB);
+            if (inkSnap > 0)
+                env["INK_SNAP_MAX_MB"] = inkSnap.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return env;
+        }
+
         internal CatalogHardwareFit CheckHardwareFit(
             int b70Cards,
             double totalVramGiB,
             double hostRamGiB,
-            int? requestedHostCacheMiB = null)
+            int? requestedHostCacheMiB = null,
+            int? requestedInkSnapMaxMiB = null)
         {
             int effectiveCache = Math.Max(RecommendedHostCacheMiB, requestedHostCacheMiB ?? RecommendedHostCacheMiB);
-            string cacheWarn = null;
+            int effectiveInkSnap = Math.Max(RecommendedInkSnapMaxMiB, requestedInkSnapMaxMiB ?? RecommendedInkSnapMaxMiB);
+            var warns = new List<string>();
             if (requestedHostCacheMiB.HasValue && requestedHostCacheMiB.Value < RecommendedHostCacheMiB) {
-                cacheWarn = Name + " requires B70_HOST_CACHE_MB>=" + RecommendedHostCacheMiB +
-                    " (requested " + requestedHostCacheMiB.Value + " MiB); raising to " + effectiveCache + " MiB.";
+                warns.Add(Name + " requires B70_HOST_CACHE_MB>=" + RecommendedHostCacheMiB +
+                    " (requested " + requestedHostCacheMiB.Value + " MiB); raising to " + effectiveCache + " MiB.");
             }
+            if (RecommendedInkSnapMaxMiB > 0 && requestedInkSnapMaxMiB.HasValue && requestedInkSnapMaxMiB.Value < RecommendedInkSnapMaxMiB) {
+                warns.Add(Name + " requires INK_SNAP_MAX_MB>=" + RecommendedInkSnapMaxMiB +
+                    " (requested " + requestedInkSnapMaxMiB.Value + " MiB); raising to " + effectiveInkSnap + " MiB.");
+            }
+            string cacheWarn = warns.Count > 0 ? string.Join(" ", warns) : null;
 
             if (totalVramGiB < MinVramGiB) {
                 return new CatalogHardwareFit {
                     Fits = false,
                     Mode = "insufficient",
                     EffectiveHostCacheMiB = effectiveCache,
+                    EffectiveInkSnapMaxMiB = effectiveInkSnap,
                     RecommendedQuant = Quant,
                     Warning = Name + " requires at least " + MinVramGiB + " GiB VRAM (found " +
                         totalVramGiB.ToString("0.0") + " GiB)."
@@ -435,6 +461,7 @@ namespace ArcaneDesktop
                         Fits = true,
                         Mode = "vram",
                         EffectiveHostCacheMiB = effectiveCache,
+                        EffectiveInkSnapMaxMiB = effectiveInkSnap,
                         RecommendedQuant = "UD-Q4_K_XL",
                         Warning = cacheWarn
                     };
@@ -444,6 +471,7 @@ namespace ArcaneDesktop
                         Fits = true,
                         Mode = "hybrid_host_offload",
                         EffectiveHostCacheMiB = effectiveCache,
+                        EffectiveInkSnapMaxMiB = effectiveInkSnap,
                         RecommendedQuant = "UD-Q4_K_XL",
                         Warning = cacheWarn ?? "Running Mistral 5 Nano (NemoChonk 95B) in 1x B70 + >=48 GiB host-RAM hybrid offload mode."
                     };
@@ -452,6 +480,7 @@ namespace ArcaneDesktop
                     Fits = false,
                     Mode = "insufficient",
                     EffectiveHostCacheMiB = effectiveCache,
+                    EffectiveInkSnapMaxMiB = effectiveInkSnap,
                     RecommendedQuant = "UD-Q4_K_XL",
                     Warning = "Mistral 5 Nano (NemoChonk 95B) requires either >=60 GiB VRAM (2x-4x B70) or 1x B70 + >=48 GiB host RAM."
                 };
@@ -464,6 +493,7 @@ namespace ArcaneDesktop
                         Fits = false,
                         Mode = "insufficient",
                         EffectiveHostCacheMiB = effectiveCache,
+                        EffectiveInkSnapMaxMiB = effectiveInkSnap,
                         RecommendedQuant = Quant,
                         Warning = "DeepSeek V4.1 Flash 1214 (748B) requires >=220 GiB combined VRAM + host RAM across 1-6x B70."
                     };
@@ -473,6 +503,7 @@ namespace ArcaneDesktop
                     Fits = true,
                     Mode = fullVram ? "vram" : "hybrid_host_offload",
                     EffectiveHostCacheMiB = effectiveCache,
+                    EffectiveInkSnapMaxMiB = effectiveInkSnap,
                     RecommendedQuant = fullVram ? "UD-IQ2_XXS (6x B70)" : "UD-IQ2_XXS (host offload)",
                     Warning = cacheWarn
                 };
@@ -484,6 +515,7 @@ namespace ArcaneDesktop
                     Fits = true,
                     Mode = "vram",
                     EffectiveHostCacheMiB = effectiveCache,
+                    EffectiveInkSnapMaxMiB = effectiveInkSnap,
                     RecommendedQuant = tp2 ? "UD-Q8_K_XL (2x TP2)" : "Q4_K_M (1x B70)",
                     Warning = cacheWarn
                 };
@@ -494,6 +526,7 @@ namespace ArcaneDesktop
                     Fits = false,
                     Mode = "insufficient",
                     EffectiveHostCacheMiB = effectiveCache,
+                    EffectiveInkSnapMaxMiB = effectiveInkSnap,
                     RecommendedQuant = Quant,
                     Warning = Name + " requires at least " + MinHostRamGiB + " GiB host RAM."
                 };
@@ -503,6 +536,7 @@ namespace ArcaneDesktop
                 Fits = true,
                 Mode = "vram",
                 EffectiveHostCacheMiB = effectiveCache,
+                EffectiveInkSnapMaxMiB = effectiveInkSnap,
                 RecommendedQuant = Quant,
                 Warning = cacheWarn
             };

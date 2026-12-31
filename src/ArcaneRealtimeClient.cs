@@ -22,6 +22,7 @@ namespace ArcaneDesktop
         internal RealtimeVideoProcessedEvent VideoProcessed { get; set; }
         internal string HdRequestedReason { get; set; }
         internal bool HdPending { get; set; }
+        internal string SessionVideoPolicy { get; set; }
         internal string ErrorCode { get; set; }
         internal string ErrorMessage { get; set; }
         internal bool IsStalePrompt { get; set; }
@@ -54,6 +55,7 @@ namespace ArcaneDesktop
         }
 
         internal Uri ConnectedUri { get; private set; }
+        internal string RequestedVideoPolicy { get; private set; } = ArcaneVideoPolicy.Full;
         internal string ActiveVideoPolicy { get; private set; } = ArcaneVideoPolicy.Full;
         internal string ActivePromptId { get; private set; }
         internal string LastCompletedPromptId { get; private set; }
@@ -64,6 +66,7 @@ namespace ArcaneDesktop
         internal event Action<string, string> AudioTranscriptDelta;
         internal event Action<RealtimeVideoProcessedEvent> VideoProcessed;
         internal event Action<string, bool> HdRequested;
+        internal event Action<string> VideoPolicyUpdated;
         internal event Action<string, string> ResponseDone;
         internal event Action<string, string> ErrorReceived;
         internal event Action<Exception> Disconnected;
@@ -129,6 +132,7 @@ namespace ArcaneDesktop
                     socket = ws;
                     lifetimeCts = cts;
                     ConnectedUri = uri;
+                    RequestedVideoPolicy = opts.Policy;
                     ActiveVideoPolicy = opts.Policy;
                     receiveTask = Task.Run(() => ReceiveLoopAsync(ws, cts.Token));
                 }
@@ -188,6 +192,7 @@ namespace ArcaneDesktop
             });
             await SendJsonAsync(payload, token).ConfigureAwait(false);
             lock (stateLock) {
+                RequestedVideoPolicy = opts.Policy;
                 ActiveVideoPolicy = opts.Policy;
             }
         }
@@ -448,6 +453,24 @@ namespace ArcaneDesktop
                 PromptId = promptId,
                 IsStalePrompt = stale
             };
+
+            if (kind == "session.created" || kind == "session.updated") {
+                var sess = Json.Get(obj, "session");
+                string rawPolicy = Json.Str(Json.Get(sess, "video"), "policy")
+                    ?? Json.Str(Json.Get(obj, "video"), "policy")
+                    ?? Json.Str(sess, "video_policy");
+                string normPolicy = ArcaneVideoPolicy.NormalizeTelemetry(rawPolicy);
+                if (normPolicy != null) {
+                    ev.SessionVideoPolicy = normPolicy;
+                    lock (stateLock) {
+                        // Accept server-normalized policies (e.g. requested "adaptive_overview" -> reported "adaptive").
+                        ActiveVideoPolicy = normPolicy;
+                    }
+                    SafeInvoke(() => EventReceived?.Invoke(ev));
+                    SafeInvoke(() => VideoPolicyUpdated?.Invoke(normPolicy));
+                    return;
+                }
+            }
 
             if (RealtimeVideoEvents.TryParseProcessedEvent(obj, out var processed)) {
                 ev.VideoProcessed = processed;

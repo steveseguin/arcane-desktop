@@ -50,6 +50,21 @@ namespace ArcaneDesktop
             return ValidTelemetryPolicies.Contains(normalized) ? normalized : null;
         }
 
+        // universal_server.py normalizes "adaptive_overview" -> "adaptive" in session.updated (173db7d8).
+        internal static string CanonicalServerPolicy(string raw)
+        {
+            string norm = NormalizeTelemetry(raw);
+            if (norm == null) return null;
+            return string.Equals(norm, AdaptiveOverview, StringComparison.Ordinal) ? Adaptive : norm;
+        }
+
+        internal static bool AreEquivalent(string requested, string serverReported)
+        {
+            string a = CanonicalServerPolicy(requested);
+            string b = CanonicalServerPolicy(serverReported);
+            return a != null && b != null && string.Equals(a, b, StringComparison.Ordinal);
+        }
+
         internal static bool IsOptInNonDefault(string policy) =>
             !string.Equals(Normalize(policy), Full, StringComparison.Ordinal);
     }

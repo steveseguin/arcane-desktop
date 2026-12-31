@@ -1848,6 +1848,15 @@ internal static partial class Smoke
                         reason = Json.Str(obj, "reason"),
                         pending_hd = true
                     }));
+                } else if (kind == "session.update") {
+                    string reqPol = Json.Str(Json.Get(Json.Get(obj, "session"), "video"), "policy");
+                    if (reqPol == ArcaneVideoPolicy.AdaptiveOverview) {
+                        // Mirror real universal_server.py (173db7d8): adaptive_overview normalizes to adaptive.
+                        srv.SendText(Json.Write(new {
+                            type = "session.updated",
+                            session = new { video = new { policy = ArcaneVideoPolicy.Adaptive } }
+                        }));
+                    }
                 } else if (kind == "response.cancel") {
                     string cancelledId = Json.Str(obj, "prompt_id");
                     // Race a stale delta for the cancelled prompt_id to prove suppression!
@@ -1919,10 +1928,17 @@ internal static partial class Smoke
                     wsMock.LastRequestPath.Contains("model=MiniCPM-o-5.5"),
                     "ArcaneRealtimeClient connects with bearer auth, query params, and opt-in exact_slice_cache");
 
+                var policyUpdatedEv = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                rt.VideoPolicyUpdated += p => policyUpdatedEv.TrySetResult(p);
+
                 await rt.UpdateSessionAsync(new RealtimeVideoSessionOptions { Policy = ArcaneVideoPolicy.AdaptiveOverview },
                     instructions: "Be concise.", voice: "af_heart", modalities: new[] { "text", "audio" });
-                Check(rt.ActiveVideoPolicy == ArcaneVideoPolicy.AdaptiveOverview,
-                    "ArcaneRealtimeClient.UpdateSessionAsync updates active policy to adaptive_overview");
+                await Task.WhenAny(policyUpdatedEv.Task, Task.Delay(4000));
+                Check(policyUpdatedEv.Task.IsCompleted &&
+                    rt.RequestedVideoPolicy == ArcaneVideoPolicy.AdaptiveOverview &&
+                    rt.ActiveVideoPolicy == ArcaneVideoPolicy.Adaptive &&
+                    ArcaneVideoPolicy.AreEquivalent(rt.RequestedVideoPolicy, rt.ActiveVideoPolicy),
+                    "ArcaneRealtimeClient cleanly accepts server-normalized policy='adaptive' when requesting 'adaptive_overview'");
 
                 await rt.AppendAudioAsync(new byte[] { 10, 20, 30, 40 });
                 await rt.CommitAudioAsync();
@@ -2037,6 +2053,109 @@ internal static partial class Smoke
             ds.CheckHardwareFit(6, 192, 64).Mode == "vram",
             "DeepSeek V4.1 Flash 1214 (748B) enforces 1-6x B70 VRAM+RAM sizing guardrails");
 
+        // Wave HG live-silicon preset sync: Inkling-2-Mini INK_SNAP_MAX_MB=1536, Muse & Gemma 4 26B B70_HOST_CACHE_MB>=2048
+        var ink = Catalog.FindById("inkling-2-mini");
+        var inkEnv = ink.RecommendedServerEnv();
+        var inkFitLow = ink.CheckHardwareFit(1, 32, 32, requestedHostCacheMiB: 1024, requestedInkSnapMaxMiB: 512);
+        Check(ink.RecommendedInkSnapMaxMiB == 1536 &&
+            inkEnv["INK_SNAP_MAX_MB"] == "1536" &&
+            inkEnv["B70_HOST_CACHE_MB"] == "1024" &&
+            inkFitLow.Fits && inkFitLow.EffectiveInkSnapMaxMiB == 1536 &&
+            inkFitLow.Warning != null && inkFitLow.Warning.Contains("INK_SNAP_MAX_MB>=1536"),
+            "Inkling-2-Mini preset enforces INK_SNAP_MAX_MB=1536 default and raises under-budget requests");
+
+        var muse = Catalog.FindById("muse-glimmer-1.5-30b");
+        var museEnv = muse.RecommendedServerEnv();
+        var museFitLow = muse.CheckHardwareFit(1, 32, 32, requestedHostCacheMiB: 1024);
+        Check(muse.RecommendedHostCacheMiB >= 2048 &&
+            museEnv["B70_HOST_CACHE_MB"] == "2048" &&
+            museFitLow.Fits && museFitLow.EffectiveHostCacheMiB >= 2048,
+            "Muse Glimmer 1.5 preset defaults B70_HOST_CACHE_MB=2048 for 32K multi-turn");
+
+        var gemmaEnv = gemma26.RecommendedServerEnv();
+        Check(gemma26.RecommendedHostCacheMiB >= 2048 &&
+            gemmaEnv["B70_HOST_CACHE_MB"] == "2048" &&
+            gemma26.CheckHardwareFit(2, 64, 32, requestedHostCacheMiB: 512).EffectiveHostCacheMiB >= 2048,
+            "Gemma 4 26B-A4B TP2 preset defaults B70_HOST_CACHE_MB=2048 for 32K multi-turn");
+
+        // Wave HG: Windows 11 oneAPI 2026.3.0 & <=2026.2 engine runtime validation + universal_server.py launcher
+        string rtRoot = Path.Combine(Path.GetTempPath(), "arcane-hg-winrt-" + Guid.NewGuid().ToString("N"));
+        try {
+            string dir20263 = Path.Combine(rtRoot, "oneapi-2026-3");
+            string dirLegacy = Path.Combine(rtRoot, "oneapi-2026-2");
+            string dirMixed = Path.Combine(rtRoot, "oneapi-mixed");
+            string dirBroken = Path.Combine(rtRoot, "oneapi-broken");
+            Directory.CreateDirectory(dir20263);
+            Directory.CreateDirectory(dirLegacy);
+            Directory.CreateDirectory(dirMixed);
+            Directory.CreateDirectory(dirBroken);
+
+            Action<string, string[]> seedFiles = (dir, names) => {
+                foreach (var n in names)
+                    File.WriteAllBytes(Path.Combine(dir, n), new byte[] { 0x4D, 0x5A, 0x90, 0x00 });
+            };
+
+            seedFiles(dir20263, new[] {
+                "arcane.exe", "arcane_tokenizer.exe", "libmmd.dll", "sycl9.dll",
+                "ur_win_proxy_loader.dll", "ur_loader_shared.dll", "umf.dll", "libhwloc-15.dll"
+            });
+            File.WriteAllText(Path.Combine(dir20263, "arcane-build-provenance.json"),
+                "{\"aot_target\":\"intel_gpu_bmg_g31\",\"xe_lpg\":false}");
+            var v20263 = WindowsEngineRuntime.ValidateEngineDirectory(dir20263, requireTokenizer: true);
+            Check(v20263.Valid && v20263.OneApiLayout == "2026.3+" &&
+                v20263.AotTarget == "intel_gpu_bmg_g31" &&
+                v20263.StagedDlls.Length == 6 && v20263.MissingDlls.Length == 0 && v20263.Warnings.Length == 0,
+                "WindowsEngineRuntime validates oneAPI 2026.3.0 staged layout (ur_loader_shared.dll + 5 core DLLs)");
+
+            seedFiles(dirLegacy, new[] {
+                "arcane.exe", "libmmd.dll", "sycl9.dll", "ur_win_proxy_loader.dll",
+                "ur_adapter_level_zero.dll", "ur_adapter_level_zero_v2.dll", "umf.dll", "libhwloc-15.dll"
+            });
+            var vLegacy = WindowsEngineRuntime.ValidateEngineDirectory(dirLegacy);
+            Check(vLegacy.Valid && vLegacy.OneApiLayout == "2026.0-2026.2" && vLegacy.StagedDlls.Length == 7,
+                "WindowsEngineRuntime preserves backward compatibility with oneAPI <=2026.2 split UR adapters");
+
+            seedFiles(dirMixed, new[] {
+                "arcane.exe", "libmmd.dll", "sycl9.dll", "ur_win_proxy_loader.dll",
+                "ur_loader_shared.dll", "ur_adapter_level_zero.dll", "umf.dll", "libhwloc-15.dll"
+            });
+            var vMixed = WindowsEngineRuntime.ValidateEngineDirectory(dirMixed);
+            Check(vMixed.Valid && vMixed.OneApiLayout == "2026.3+" && vMixed.Warnings.Length == 1,
+                "WindowsEngineRuntime warns when stale legacy UR adapter DLL coexists with ur_loader_shared.dll");
+
+            seedFiles(dirBroken, new[] { "arcane.exe", "libmmd.dll", "sycl9.dll" });
+            File.WriteAllBytes(Path.Combine(dirBroken, "umf.dll"), Array.Empty<byte>()); // 0-byte broken symlink
+            var vBroken = WindowsEngineRuntime.ValidateEngineDirectory(dirBroken);
+            Check(!vBroken.Valid && vBroken.MissingDlls.Contains("umf.dll") && vBroken.MissingDlls.Contains("libhwloc-15.dll"),
+                "WindowsEngineRuntime rejects missing or zero-byte runtime DLLs with explicit names");
+
+            // universal_server.py launcher: python -B default AND -I -B isolated mode + Inkling preset env
+            string fakeSrv = Path.Combine(rtRoot, "universal_server.py");
+            string fakeGguf = Path.Combine(rtRoot, "Inkling-2-Mini.gguf");
+            File.WriteAllText(fakeSrv, "# stub\n");
+            File.WriteAllBytes(fakeGguf, new byte[] { 0x47, 0x47, 0x55, 0x46 });
+            var psiB = WindowsEngineRuntime.BuildUniversalServerLaunch(
+                "python", fakeSrv, Path.Combine(dir20263, "arcane.exe"), fakeGguf,
+                port: 8011, contextLength: 32768, card: 0, preset: ink, isolatedMode: false);
+            var psiI = WindowsEngineRuntime.BuildUniversalServerLaunch(
+                "python", fakeSrv, Path.Combine(dir20263, "arcane.exe"), fakeGguf,
+                port: 8012, contextLength: 32768, card: 0, preset: muse, isolatedMode: true);
+            Check(psiB.Arguments.StartsWith("-B ") &&
+                psiB.Arguments.Contains("--engine") &&
+                psiB.EnvironmentVariables["INK_SNAP_MAX_MB"] == "1536" &&
+                psiB.EnvironmentVariables["B70_HOST_CACHE_MB"] == "1024",
+                "WindowsEngineRuntime.BuildUniversalServerLaunch emits python -B with Inkling INK_SNAP_MAX_MB=1536");
+            Check(psiI.Arguments.StartsWith("-I -B ") &&
+                psiI.EnvironmentVariables["B70_HOST_CACHE_MB"] == "2048",
+                "WindowsEngineRuntime.BuildUniversalServerLaunch supports isolated python -I -B with Muse host cache");
+
+            var discovered = WindowsEngineRuntime.DiscoverCandidateEngineDirs(Path.Combine(dir20263, "arcane.exe"));
+            Check(discovered.Contains(Path.GetFullPath(dir20263), StringComparer.OrdinalIgnoreCase),
+                "WindowsEngineRuntime.DiscoverCandidateEngineDirs finds installed native Windows engine directory");
+        } finally {
+            try { Directory.Delete(rtRoot, true); } catch { }
+        }
+
         bool unpinnedRejected = false;
         try { await Catalog.FindById("qwen4-35b-a3b").Fetch(Path.GetTempPath(), null, CancellationToken.None); }
         catch (InvalidOperationException) { unpinnedRejected = true; }
@@ -2058,6 +2177,20 @@ internal static partial class Smoke
         using (var upstream = new ArcaneServer("http://127.0.0.1:8001", remoteMock))
         using (var otherServer = new ArcaneServer("http://127.0.0.1:8002", remoteMock)) {
             await upstream.Connect(CancellationToken.None);
+            Check(upstream.SupportsResponsesApi, "ArcaneServer exposes SupportsResponsesApi on v2.11+ upstream");
+            var respMock = new WaveGZUpstreamMock {
+                OnPost = (req, _) => req.RequestUri.AbsolutePath == "/v1/responses"
+                    ? new HttpResponseMessage(HttpStatusCode.OK) {
+                        Content = new StringContent("{\"id\":\"resp_hg_1\",\"status\":\"completed\",\"output\":[]}", Encoding.UTF8, "application/json")
+                    }
+                    : new HttpResponseMessage(HttpStatusCode.NotFound)
+            };
+            using (var respSrv = new ArcaneServer("http://127.0.0.1:8003", respMock))
+            using (var respMsg = await respSrv.PostResponsesAsync(Encoding.UTF8.GetBytes("{\"model\":\"qwen4\",\"input\":\"hi\"}"), null, CancellationToken.None)) {
+                string respBody = await respMsg.Content.ReadAsStringAsync();
+                Check(respMsg.StatusCode == HttpStatusCode.OK && respBody.Contains("resp_hg_1"),
+                    "ArcaneServer.PostResponsesAsync routes directly to /v1/responses");
+            }
             var localModel = new BrowserModel("local-qwen", "qwen3", new Features());
             var remoteModel = ModelHost.BuildUpstreamModel(upstream);
             Check(remoteModel.Name == "Qwen4-35B-A3B-XeBit4" &&

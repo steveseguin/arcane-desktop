@@ -3,6 +3,7 @@ param(
     [switch]$Setup,
     [switch]$NoEcho,
     [string]$EngineInstallers,
+    [string]$StageEngineDir,
     [switch]$Test,
     [string]$Engine,
     [string]$Model,
@@ -60,6 +61,43 @@ try {
     $exe = Get-Item -LiteralPath "$out\ArcaneDesktop.exe"
     $version = ([version]$exe.VersionInfo.FileVersion).ToString(3)
     Write-Host "Built $exe"
+    if ($StageEngineDir) {
+        $srcEngine = (Resolve-Path -LiteralPath $StageEngineDir).Path
+        $engineBin = Join-Path $srcEngine 'arcane.exe'
+        if (!(Test-Path -LiteralPath $engineBin) -or !(Get-Item -LiteralPath $engineBin).Length) {
+            throw "StageEngineDir missing non-empty arcane.exe: $srcEngine"
+        }
+        $syclDlls = @(Get-ChildItem -LiteralPath $srcEngine -File -Filter 'sycl*.dll' |
+            Where-Object { $_.Name -match '^sycl[0-9]+\.dll$' -and $_.Length -gt 0 })
+        if ($syclDlls.Count -ne 1) {
+            throw "Expected exactly one non-empty release sycl[0-9]+.dll in $srcEngine"
+        }
+        $requiredDlls = @('libmmd.dll', $syclDlls[0].Name, 'ur_win_proxy_loader.dll', 'umf.dll', 'libhwloc-15.dll')
+        if (Test-Path -LiteralPath (Join-Path $srcEngine 'ur_loader_shared.dll')) {
+            # oneAPI 2026.3.0+ consolidated UR adapter layout
+            $requiredDlls += 'ur_loader_shared.dll'
+            $urLayout = 'oneAPI 2026.3+'
+        } else {
+            # oneAPI <=2026.2 split Level Zero UR adapter layout
+            $requiredDlls += 'ur_adapter_level_zero.dll', 'ur_adapter_level_zero_v2.dll'
+            $urLayout = 'oneAPI <=2026.2'
+        }
+        foreach ($dll in $requiredDlls) {
+            $p = Join-Path $srcEngine $dll
+            if (!(Test-Path -LiteralPath $p) -or !(Get-Item -LiteralPath $p).Length) {
+                throw "StageEngineDir missing required $urLayout runtime DLL '$dll' in $srcEngine"
+            }
+        }
+        $stageDst = (New-Item -ItemType Directory -Path (Join-Path $out 'engine') -Force).FullName
+        $toStage = @('arcane.exe', 'arcane_tokenizer.exe', 'arcane-build-provenance.json') + $requiredDlls
+        foreach ($name in $toStage) {
+            $srcFile = Join-Path $srcEngine $name
+            if (Test-Path -LiteralPath $srcFile) {
+                Copy-Item -Force -LiteralPath $srcFile -Destination (Join-Path $stageDst $name)
+            }
+        }
+        Write-Host "Staged native Windows engine ($urLayout, $($requiredDlls.Count) runtime DLLs) into $stageDst"
+    }
     if ($Test) {
         $flags += "/r:$wpf\UIAutomationProvider.dll"
         & $csc @flags /target:exe /out:build\Smoke.exe /win32manifest:src\app.manifest /main:Smoke src\*.cs tests\Smoke.cs tests\Parity.cs tests\Services.cs tests\TinyAsr.cs tests\Cohere.cs tests\StreamingAsr.cs tests\Echo.cs tests\ChatContext.cs tests\Creation*.cs tests\Apps.cs tests\Mcp.cs tests\Work.cs tests\Fleet.cs tests\Observation*.cs tests\Control*.cs
