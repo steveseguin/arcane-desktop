@@ -2224,6 +2224,8 @@ internal static partial class Smoke
                 Check(cancelledOk, "ModelHost.AnswerViaUpstreamAsync honors cancellation token");
             }
         }
+
+        await CheckWaveHJWin11InstallerAndAgents();
     }
 
     sealed class SyncProgress<T> : IProgress<T>
