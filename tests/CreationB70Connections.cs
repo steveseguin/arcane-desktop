@@ -2226,6 +2226,7 @@ internal static partial class Smoke
         }
 
         await CheckWaveHJWin11InstallerAndAgents();
+        await CheckWaveHLModelBundleAndLocalImport();
     }
 
     sealed class SyncProgress<T> : IProgress<T>

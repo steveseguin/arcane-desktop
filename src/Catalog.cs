@@ -10,6 +10,63 @@ using System.Threading.Tasks;
 
 namespace ArcaneDesktop
 {
+    internal sealed class CatalogArtifact
+    {
+        internal readonly string FileName;
+        internal readonly string HfRepo;
+        internal readonly string Revision;
+        internal readonly string HfSubdir;
+        internal readonly string LocalSubdir;
+        internal readonly long SizeBytes;
+        internal readonly string Sha256;
+        internal readonly string Role; // "main" | "shard" | "engram" | "drafter" | "dflash" | "vision" | "audio" | "tts" | "token2wav" | "metadata"
+        internal readonly bool Required;
+        internal readonly string[] LocalAliases;
+
+        internal bool HasPinnedSha256 => !string.IsNullOrEmpty(Sha256) && Sha256.Length == 64;
+
+        internal CatalogArtifact(
+            string fileName,
+            string hfRepo,
+            string revision = "main",
+            string hfSubdir = "",
+            string localSubdir = "",
+            long sizeBytes = 0,
+            string sha256 = "",
+            string role = "main",
+            bool required = true,
+            string[] localAliases = null)
+        {
+            FileName = fileName ?? "";
+            HfRepo = hfRepo ?? "";
+            Revision = string.IsNullOrWhiteSpace(revision) ? "main" : revision.Trim();
+            HfSubdir = (hfSubdir ?? "").Trim('/');
+            LocalSubdir = (localSubdir ?? "").Trim('/', '\\');
+            SizeBytes = sizeBytes < 0 ? 0 : sizeBytes;
+            Sha256 = (sha256 ?? "").Trim().ToLowerInvariant();
+            Role = string.IsNullOrWhiteSpace(role) ? "main" : role.Trim().ToLowerInvariant();
+            Required = required;
+            LocalAliases = localAliases ?? Array.Empty<string>();
+        }
+
+        internal string RelativeLocalPath =>
+            string.IsNullOrEmpty(LocalSubdir)
+                ? FileName
+                : Path.Combine(LocalSubdir.Replace('/', Path.DirectorySeparatorChar), FileName);
+
+        internal string ResolveDownloadUrl(string baseOrigin = "https://huggingface.co")
+        {
+            string origin = string.IsNullOrWhiteSpace(baseOrigin)
+                ? "https://huggingface.co"
+                : baseOrigin.Trim().TrimEnd('/');
+            string repo = HfRepo.Trim('/');
+            string relPath = string.IsNullOrEmpty(HfSubdir) ? FileName : HfSubdir + "/" + FileName;
+            if (repo.IndexOf("/resolve/", StringComparison.OrdinalIgnoreCase) >= 0)
+                return origin + "/" + repo + "/" + relPath;
+            return origin + "/" + repo + "/resolve/" + Revision + "/" + relPath;
+        }
+    }
+
     internal sealed class CatalogHardwareFit
     {
         internal bool Fits { get; set; }
@@ -35,9 +92,12 @@ namespace ArcaneDesktop
         internal readonly int MinB70Cards, RecommendedB70Cards, MaxB70Cards;
         internal readonly int MinVramGiB, FullVramGiB, MinHostRamGiB, RecommendedHostCacheMiB, RecommendedInkSnapMaxMiB, RecommendedContext;
         internal readonly bool SupportsDFlash, SupportsOmni, SupportsVision, SupportsTools, SupportsThinking;
+        internal readonly CatalogArtifact[] BundleFiles;
 
         internal bool HasVerifiedHash => !string.IsNullOrEmpty(Hash) && Hash.Length == 64;
         internal bool IsFlagship => Tier == Tier1 || Tier == Tier2;
+        internal bool HasBundleMetadata => BundleFiles != null && BundleFiles.Length > 0;
+        internal long RequiredBundleBytes => BundleFiles == null ? Size : BundleFiles.Where(f => f.Required).Sum(f => f.SizeBytes);
 
         // Backward-compatible 5-arg constructor used by Smoke.cs download verification tests.
         internal Catalog(string name, string file, string source, long size, string hash)
@@ -96,7 +156,8 @@ namespace ArcaneDesktop
             bool supportsThinking,
             string minEngineRelease,
             string hardwareNote,
-            int recommendedInkSnapMaxMiB = 0)
+            int recommendedInkSnapMaxMiB = 0,
+            CatalogArtifact[] bundleFiles = null)
         {
             Id = id;
             Name = name;
@@ -124,6 +185,17 @@ namespace ArcaneDesktop
             SupportsThinking = supportsThinking;
             MinEngineRelease = minEngineRelease ?? ArcaneReleaseVersion.RecommendedEngineRelease;
             HardwareNote = hardwareNote ?? "";
+            BundleFiles = (bundleFiles != null && bundleFiles.Length > 0)
+                ? bundleFiles
+                : new[] {
+                    new CatalogArtifact(
+                        fileName: file,
+                        hfRepo: source,
+                        sizeBytes: size,
+                        sha256: hash ?? "",
+                        role: "main",
+                        required: true)
+                };
         }
 
         // Hardware-verified Tier-1 & Tier-2 flagships for arcane-v2.11-universal (1x-6x Arc Pro B70),
@@ -154,13 +226,59 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "1x B70 flagship coding agent: 472.5 t/s decode with DBlaze-V4 DFlash-2 and 8.97x warm 24K prefix cache (B70_HOST_CACHE_MB=1024)."),
+                hardwareNote: "1x B70 flagship coding agent: 472.5 t/s decode with DBlaze-V4 DFlash-2 and 8.97x warm 24K prefix cache (B70_HOST_CACHE_MB=1024).",
+                bundleFiles: new[] {
+                    new CatalogArtifact(
+                        "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+                        "unsloth/Qwen4-35B-A3B-GGUF",
+                        revision: "85a51187d937d87d799be9a10fa30732ee31432c",
+                        hfSubdir: "UD-Q4_K_XL",
+                        sizeBytes: 24719106144L,
+                        sha256: "c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8",
+                        role: "main",
+                        required: true,
+                        localAliases: new[] { "Qwen4-35B-A3B-XeBit4.gguf" }),
+                    new CatalogArtifact(
+                        "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",
+                        "unsloth/Qwen4-35B-A3B-GGUF",
+                        revision: "85a51187d937d87d799be9a10fa30732ee31432c",
+                        hfSubdir: "UD-Q4_K_XL",
+                        sizeBytes: 11520258240L,
+                        sha256: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+                        role: "shard",
+                        required: true),
+                    new CatalogArtifact(
+                        "config.json",
+                        "nxtlvltech/Qwen4-35B-A3B-B-Line-DBlaze-V4",
+                        revision: "99772ed0c7b45cf7c1a4cced3c1a8891c884301b",
+                        localSubdir: "DBlaze-V4-Qwen4-35B-A3B",
+                        sizeBytes: 2098L,
+                        sha256: "732f6d6f74fe7f54111ba252cff614e247fb1ce1728944e28e5f0129578337ba",
+                        role: "dflash",
+                        required: false),
+                    new CatalogArtifact(
+                        "model.safetensors",
+                        "nxtlvltech/Qwen4-35B-A3B-B-Line-DBlaze-V4",
+                        revision: "99772ed0c7b45cf7c1a4cced3c1a8891c884301b",
+                        localSubdir: "DBlaze-V4-Qwen4-35B-A3B",
+                        sizeBytes: 790326352L,
+                        sha256: "9cc406cf084482652d47f2f8a0792ca88e41f44a1c88fd7e1af98bbd2965240c",
+                        role: "dflash",
+                        required: false),
+                    new CatalogArtifact(
+                        "mmproj-BF16.gguf",
+                        "unsloth/Qwen4-35B-A3B-GGUF",
+                        revision: "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+                        sizeBytes: 902822144L,
+                        role: "vision",
+                        required: false)
+                }),
 
             new Catalog(
                 id: "qwen3.8-27b",
                 name: "Qwen 3.8 27B · Q4_K_M",
                 file: "Qwen3.8-27B-Q4_K_M.gguf",
-                source: "Qwen/Qwen3.8-27B-GGUF",
+                source: "unsloth/Qwen3.8-27B-GGUF",
                 size: 19327352832L,
                 hash: "",
                 tier: Tier1,
@@ -181,7 +299,32 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "Dense 64-layer 27B on 1x B70; 24K q8_0 KV is 3,151.1 MiB so B70_HOST_CACHE_MB>=4096 is required for warm prefix cache."),
+                hardwareNote: "Dense 64-layer 27B on 1x B70; 24K q8_0 KV is 3,151.1 MiB so B70_HOST_CACHE_MB>=4096 is required for warm prefix cache.",
+                bundleFiles: new[] {
+                    new CatalogArtifact(
+                        "Qwen3.8-27B-UD-Q4_K_M.gguf",
+                        "unsloth/Qwen3.8-27B-GGUF",
+                        revision: "4af51b3542f775b0a8e4b310bfb3f17e01c306c9",
+                        sizeBytes: 19327352832L,
+                        role: "main",
+                        required: true,
+                        localAliases: new[] { "Qwen3.8-27B-Q4_K_M.gguf" }),
+                    new CatalogArtifact(
+                        "mtp-Qwen3.8-27B-Q4_0.gguf",
+                        "unsloth/Qwen3.8-27B-GGUF",
+                        revision: "4af51b3542f775b0a8e4b310bfb3f17e01c306c9",
+                        hfSubdir: "MTP",
+                        sizeBytes: 1369590656L,
+                        role: "drafter",
+                        required: false),
+                    new CatalogArtifact(
+                        "mmproj-BF16.gguf",
+                        "unsloth/Qwen3.8-27B-GGUF",
+                        revision: "4af51b3542f775b0a8e4b310bfb3f17e01c306c9",
+                        sizeBytes: 931146432L,
+                        role: "vision",
+                        required: false)
+                }),
 
             new Catalog(
                 id: "inkling-2-mini",
@@ -209,13 +352,38 @@ namespace ArcaneDesktop
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
                 hardwareNote: "1x-6x B70 reasoning & tool flagship with DFlash-2 speculative decoding; requires INK_SNAP_MAX_MB>=1536 (24K snapshot ~981-1,000 MiB) and B70_HOST_CACHE_MB>=1024.",
-                recommendedInkSnapMaxMiB: 1536),
+                recommendedInkSnapMaxMiB: 1536,
+                bundleFiles: new[] {
+                    new CatalogArtifact(
+                        "Inkling-2-Mini-UD-IQ4_XS.gguf",
+                        "unsloth/Inkling-2-Mini-GGUF",
+                        revision: "45fd08764f2b0bf16b03a5483a80e5c7aaec8772",
+                        sizeBytes: 15733755232L,
+                        sha256: "a861d21e7c6d7bc69d8cdcdfb9eb195fd37ef1cd2ab31499db61cd7d30d9b3a1",
+                        role: "main",
+                        required: true),
+                    new CatalogArtifact(
+                        "dflash2-Inkling-2-Mini-Q8_0.gguf",
+                        "unsloth/Inkling-2-Mini-GGUF",
+                        revision: "main",
+                        role: "drafter",
+                        required: false,
+                        localAliases: new[] { "dspark-Inkling-2-Mini-Q8_0.gguf" }),
+                    new CatalogArtifact(
+                        "mmproj-BF16.gguf",
+                        "unsloth/Inkling-2-Mini-GGUF",
+                        revision: "45fd08764f2b0bf16b03a5483a80e5c7aaec8772",
+                        sizeBytes: 641805760L,
+                        sha256: "2c165c78790e78a3f45a2d1e9e931083e52ee69d45ff2a0dc9c281fdf1a666e7",
+                        role: "vision",
+                        required: false)
+                }),
 
             new Catalog(
                 id: "muse-glimmer-1.5-30b",
                 name: "Muse Glimmer 1.5 30B · INT4 / UD-Q4_K_XL + DFlash-2",
                 file: "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf",
-                source: "steveseguin/arcane-v2.11-flagships",
+                source: "meta-models/Muse-Glimmer-1.5-30B-GGUF",
                 size: 18253611008L,
                 hash: "",
                 tier: Tier1,
@@ -236,14 +404,41 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "1x B70 ATEM tool-calling and reasoning flagship with DFlash-2 drafting; set B70_HOST_CACHE_MB>=1024 (2048 recommended for 32K multi-turn)."),
+                hardwareNote: "1x B70 ATEM tool-calling and reasoning flagship with DFlash-2 drafting; set B70_HOST_CACHE_MB>=1024 (2048 recommended for 32K multi-turn).",
+                bundleFiles: new[] {
+                    new CatalogArtifact(
+                        "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+                        "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+                        revision: "916bf4e6737f6e99751310a7d4c569f21da516aa",
+                        sizeBytes: 15686273440L,
+                        sha256: "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
+                        role: "main",
+                        required: true,
+                        localAliases: new[] { "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf" }),
+                    new CatalogArtifact(
+                        "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+                        "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+                        revision: "916bf4e6737f6e99751310a7d4c569f21da516aa",
+                        sizeBytes: 1883980192L,
+                        sha256: "f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2",
+                        role: "drafter",
+                        required: false),
+                    new CatalogArtifact(
+                        "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf",
+                        "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+                        revision: "916bf4e6737f6e99751310a7d4c569f21da516aa",
+                        sizeBytes: 1664293760L,
+                        sha256: "7b7ccaf0d05732d42c6c41add16616086cffdf426c7c55b9460db82429da2827",
+                        role: "vision",
+                        required: false)
+                }),
 
             new Catalog(
                 id: "minicpm-o-5.5-omni",
                 name: "MiniCPM-o 5.5 Live Omni · Q4_K_M + mmproj + voice",
-                file: "MiniCPM-o-5.5-Q4_K_M.gguf",
-                source: "openbmb/MiniCPM-o-5.5-gguf",
-                size: 7516192768L,
+                file: "MiniCPM-o-5_5-Q4_K_M.gguf",
+                source: "openbmb/MiniCPM-o-5_5-gguf",
+                size: 21166323776L,
                 hash: "",
                 tier: Tier1,
                 arch: "minicpm5",
@@ -263,13 +458,114 @@ namespace ArcaneDesktop
                 supportsTools: false,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "Native --omni live duplex voice + camera/screen streaming over /v1/realtime; requires --kv f16."),
+                hardwareNote: "Native --omni live duplex voice + camera/screen streaming over /v1/realtime; requires --kv f16.",
+                bundleFiles: new[] {
+                    new CatalogArtifact(
+                        "MiniCPM-o-5_5-Q4_K_M.gguf",
+                        "openbmb/MiniCPM-o-5_5-gguf",
+                        revision: "002d2dcc2976b2a8619b6ee9d8fd6e9898a9557b",
+                        sizeBytes: 21166323776L,
+                        sha256: "20988ab7be8e2236c7d6fd3eed3647bb2ff240d09a8c02a3c0e94f63d194389b",
+                        role: "main",
+                        required: true,
+                        localAliases: new[] { "MiniCPM-o-5.5-Q4_K_M.gguf" }),
+                    new CatalogArtifact(
+                        "MiniCPM-o-5_5-vision-F16.gguf",
+                        "openbmb/MiniCPM-o-5_5-gguf",
+                        revision: "002d2dcc2976b2a8619b6ee9d8fd6e9898a9557b",
+                        hfSubdir: "vision",
+                        localSubdir: "vision",
+                        sizeBytes: 1106898496L,
+                        sha256: "f7db92342114362372ad502159ff1ed2f457c04d2de0145a48ad57bfed8c7d6b",
+                        role: "vision",
+                        required: true),
+                    new CatalogArtifact(
+                        "MiniCPM-o-5_5-audio-F16.gguf",
+                        "openbmb/MiniCPM-o-5_5-gguf",
+                        revision: "002d2dcc2976b2a8619b6ee9d8fd6e9898a9557b",
+                        hfSubdir: "audio",
+                        localSubdir: "audio",
+                        sizeBytes: 630791392L,
+                        sha256: "b7e0f0c105a0acfd4da33c858c50e69a2bb57f68f81d8fdf89f26cd386f45cef",
+                        role: "audio",
+                        required: true),
+                    new CatalogArtifact(
+                        "MiniCPM-o-5_5-tts-F16.gguf",
+                        "openbmb/MiniCPM-o-5_5-gguf",
+                        revision: "002d2dcc2976b2a8619b6ee9d8fd6e9898a9557b",
+                        hfSubdir: "tts",
+                        localSubdir: "tts",
+                        sizeBytes: 837197888L,
+                        sha256: "124ecc2d496e5cd44a694bb47db9fbc2247d73be987e77ce979591f9be03f521",
+                        role: "tts",
+                        required: true),
+                    new CatalogArtifact(
+                        "MiniCPM-o-5_5-projector-F16.gguf",
+                        "openbmb/MiniCPM-o-5_5-gguf",
+                        revision: "002d2dcc2976b2a8619b6ee9d8fd6e9898a9557b",
+                        hfSubdir: "tts",
+                        localSubdir: "tts",
+                        sizeBytes: 4331808L,
+                        sha256: "3e60e7ecb957016c24c502f23358af95127116e6010445439ef063176f7353fd",
+                        role: "tts",
+                        required: true),
+                    new CatalogArtifact(
+                        "encoder.gguf",
+                        "openbmb/MiniCPM-o-5_5-gguf",
+                        revision: "002d2dcc2976b2a8619b6ee9d8fd6e9898a9557b",
+                        hfSubdir: "token2wav-gguf",
+                        localSubdir: "token2wav-gguf",
+                        sizeBytes: 151338848L,
+                        sha256: "b8184d7a78d5bc40ae88aee946fdec898f4dd07f10fc966258dc951dc5db93b8",
+                        role: "token2wav",
+                        required: true),
+                    new CatalogArtifact(
+                        "flow_matching.gguf",
+                        "openbmb/MiniCPM-o-5_5-gguf",
+                        revision: "002d2dcc2976b2a8619b6ee9d8fd6e9898a9557b",
+                        hfSubdir: "token2wav-gguf",
+                        localSubdir: "token2wav-gguf",
+                        sizeBytes: 458250144L,
+                        sha256: "f8d710a1bd986f2a4e8e826df42580f10b7f700150a653c4f6534d0bb8b00ad7",
+                        role: "token2wav",
+                        required: true),
+                    new CatalogArtifact(
+                        "flow_extra.gguf",
+                        "openbmb/MiniCPM-o-5_5-gguf",
+                        revision: "002d2dcc2976b2a8619b6ee9d8fd6e9898a9557b",
+                        hfSubdir: "token2wav-gguf",
+                        localSubdir: "token2wav-gguf",
+                        sizeBytes: 13663232L,
+                        sha256: "df73ff4e43f7b1f96b8ffcf546c5d0fc49fa177c3d9f6d5c4b9acfe9e61c4905",
+                        role: "token2wav",
+                        required: true),
+                    new CatalogArtifact(
+                        "causal_hift.gguf",
+                        "openbmb/MiniCPM-o-5_5-gguf",
+                        revision: "002d2dcc2976b2a8619b6ee9d8fd6e9898a9557b",
+                        hfSubdir: "token2wav-gguf",
+                        localSubdir: "token2wav-gguf",
+                        sizeBytes: 83079104L,
+                        sha256: "9bbba4ea8d102c6c31d20d889c054c3845eb99c5180959acd8b5f234a8415a73",
+                        role: "token2wav",
+                        required: true),
+                    new CatalogArtifact(
+                        "prompt_cache.gguf",
+                        "openbmb/MiniCPM-o-5_5-gguf",
+                        revision: "002d2dcc2976b2a8619b6ee9d8fd6e9898a9557b",
+                        hfSubdir: "token2wav-gguf",
+                        localSubdir: "token2wav-gguf",
+                        sizeBytes: 211612928L,
+                        sha256: "419aeed1da6d65e37453b93e3f71637176ac3fc04900f59151b8dd0aa6ed3486",
+                        role: "token2wav",
+                        required: true)
+                }),
 
             new Catalog(
                 id: "gemma-4-26b-a4b",
                 name: "Gemma 4 26B-A4B · Q4_K_M (1x) / UD-Q8_K_XL (2x TP2)",
                 file: "gemma-4-26b-a4b-Q4_K_M.gguf",
-                source: "unsloth/gemma-4-26b-a4b-GGUF",
+                source: "unsloth/gemma-4-26B-A4B-it-GGUF",
                 size: 17179869184L,
                 hash: "",
                 tier: Tier1,
@@ -290,7 +586,21 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "Q4_K_M fits 1x B70; UD-Q8_K_XL runs on 2x B70 TP2 (15.25 GiB/card, 29.21x warm 26K cache; B70_HOST_CACHE_MB>=1024, 2048 recommended for 32K multi-turn)."),
+                hardwareNote: "Q4_K_M fits 1x B70; UD-Q8_K_XL runs on 2x B70 TP2 (15.25 GiB/card, 29.21x warm 26K cache; B70_HOST_CACHE_MB>=1024, 2048 recommended for 32K multi-turn).",
+                bundleFiles: new[] {
+                    new CatalogArtifact(
+                        "gemma-4-26B-A4B-it-UD-Q8_K_XL.gguf",
+                        "unsloth/gemma-4-26B-A4B-it-GGUF",
+                        sizeBytes: 17179869184L,
+                        role: "main",
+                        required: true,
+                        localAliases: new[] { "gemma-4-26b-a4b-Q4_K_M.gguf", "gemma-4-26B-A4B-it-Q4_K_M.gguf" }),
+                    new CatalogArtifact(
+                        "mmproj-BF16.gguf",
+                        "unsloth/gemma-4-26B-A4B-it-GGUF",
+                        role: "vision",
+                        required: false)
+                }),
 
             new Catalog(
                 id: "gemma-4-12b",
@@ -317,7 +627,21 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "Compact multimodal Gemma 4 12B for 1x B70 or high-VRAM single-GPU workstations."),
+                hardwareNote: "Compact multimodal Gemma 4 12B for 1x B70 or high-VRAM single-GPU workstations.",
+                bundleFiles: new[] {
+                    new CatalogArtifact(
+                        "gemma-4-12b-Q4_K_M.gguf",
+                        "unsloth/gemma-4-12b-GGUF",
+                        sizeBytes: 7516192768L,
+                        role: "main",
+                        required: true,
+                        localAliases: new[] { "gemma-4-12b-it-Q4_K_M.gguf" }),
+                    new CatalogArtifact(
+                        "mmproj-BF16.gguf",
+                        "unsloth/gemma-4-12b-GGUF",
+                        role: "vision",
+                        required: false)
+                }),
 
             new Catalog(
                 id: "mistral-5-nano-nemochonk-95b",
@@ -344,7 +668,24 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "Mistral 5 Nano (NemoChonk 95B): runs on 1x B70 + >=48 GiB host RAM (hybrid offload) or fully in VRAM on 2x-4x B70."),
+                hardwareNote: "Mistral 5 Nano (NemoChonk 95B): runs on 1x B70 + >=48 GiB host RAM (hybrid offload) or fully in VRAM on 2x-4x B70.",
+                bundleFiles: new[] {
+                    new CatalogArtifact(
+                        "Mistral-5-Nano-NemoChonk-95B-UD-Q4_K_XL-00001-of-00002.gguf",
+                        "unsloth/Mistral-5-Nano-NemoChonk-95B-GGUF",
+                        hfSubdir: "UD-Q4_K_XL",
+                        sizeBytes: 30064771072L,
+                        role: "main",
+                        required: true,
+                        localAliases: new[] { "Mistral-5-Nano-NemoChonk-95B-UD-Q4_K_XL.gguf" }),
+                    new CatalogArtifact(
+                        "Mistral-5-Nano-NemoChonk-95B-UD-Q4_K_XL-00002-of-00002.gguf",
+                        "unsloth/Mistral-5-Nano-NemoChonk-95B-GGUF",
+                        hfSubdir: "UD-Q4_K_XL",
+                        sizeBytes: 25769803776L,
+                        role: "shard",
+                        required: true)
+                }),
 
             new Catalog(
                 id: "deepseek-v4.1-flash-1214",
@@ -371,7 +712,61 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "748B MLA+MoE flagship scaling across 1x-6x Arc Pro B70 (requires >=220 GiB combined VRAM + host RAM)."),
+                hardwareNote: "748B MLA+MoE flagship scaling across 1x-6x Arc Pro B70 (requires >=220 GiB combined VRAM + host RAM).",
+                bundleFiles: new[] {
+                    new CatalogArtifact(
+                        "DeepSeek-V4.1-Flash-1214-UD-IQ2_XXS-00001-of-00006.gguf",
+                        "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+                        revision: "d84dcdef7b153330554f89c54070152486b12b8f",
+                        hfSubdir: "UD-IQ2_XXS",
+                        sizeBytes: 5782086L,
+                        role: "main",
+                        required: true,
+                        localAliases: new[] { "DeepSeek-V4.1-Flash-1214-UD-IQ2_XXS.gguf" }),
+                    new CatalogArtifact(
+                        "DeepSeek-V4.1-Flash-1214-UD-IQ2_XXS-00002-of-00006.gguf",
+                        "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+                        revision: "d84dcdef7b153330554f89c54070152486b12b8f",
+                        hfSubdir: "UD-IQ2_XXS",
+                        role: "shard",
+                        required: true),
+                    new CatalogArtifact(
+                        "DeepSeek-V4.1-Flash-1214-UD-IQ2_XXS-00003-of-00006.gguf",
+                        "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+                        revision: "d84dcdef7b153330554f89c54070152486b12b8f",
+                        hfSubdir: "UD-IQ2_XXS",
+                        role: "shard",
+                        required: true),
+                    new CatalogArtifact(
+                        "DeepSeek-V4.1-Flash-1214-UD-IQ2_XXS-00004-of-00006.gguf",
+                        "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+                        revision: "d84dcdef7b153330554f89c54070152486b12b8f",
+                        hfSubdir: "UD-IQ2_XXS",
+                        role: "shard",
+                        required: true),
+                    new CatalogArtifact(
+                        "DeepSeek-V4.1-Flash-1214-UD-IQ2_XXS-00005-of-00006.gguf",
+                        "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+                        revision: "d84dcdef7b153330554f89c54070152486b12b8f",
+                        hfSubdir: "UD-IQ2_XXS",
+                        role: "shard",
+                        required: true),
+                    new CatalogArtifact(
+                        "DeepSeek-V4.1-Flash-1214-UD-IQ2_XXS-00006-of-00006.gguf",
+                        "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+                        revision: "d84dcdef7b153330554f89c54070152486b12b8f",
+                        hfSubdir: "UD-IQ2_XXS",
+                        role: "engram",
+                        required: true),
+                    new CatalogArtifact(
+                        "dspark-DeepSeek-V4.1-Flash-1214-Q8_0.gguf",
+                        "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+                        revision: "d84dcdef7b153330554f89c54070152486b12b8f",
+                        sizeBytes: 7976914912L,
+                        sha256: "adb95a4eaf057dfbf5b7431e6479e56eaa83ca83af2587675de6d2f0d974c887",
+                        role: "drafter",
+                        required: false)
+                }),
 
             new Catalog(
                 id: "qwen3-0.6b-compact",

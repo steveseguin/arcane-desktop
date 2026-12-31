@@ -1,0 +1,965 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ArcaneDesktop
+{
+    internal sealed class ModelArtifactDownloadResult
+    {
+        internal string FileName { get; set; }
+        internal string Role { get; set; }
+        internal string LocalPath { get; set; }
+        internal long Bytes { get; set; }
+        internal string VerifiedSha256 { get; set; }
+        internal string VerificationSource { get; set; } // "pinned" | "hf_lfs_etag" | "existing_verified"
+        internal bool ResumedFromPart { get; set; }
+        internal bool SkippedExisting { get; set; }
+    }
+
+    internal sealed class ModelBundleReadiness
+    {
+        internal string PresetId { get; set; }
+        internal string Directory { get; set; }
+        internal string PrimaryModelPath { get; set; }
+        internal string[] ShardPaths { get; set; } = Array.Empty<string>();
+        internal string DrafterPath { get; set; }
+        internal string VisionPath { get; set; }
+        internal string AudioPath { get; set; }
+        internal string[] TtsPaths { get; set; } = Array.Empty<string>();
+        internal string Token2WavDirectory { get; set; }
+        internal bool IsPrimaryReady { get; set; }
+        internal bool HasDrafter { get; set; }
+        internal bool HasVision { get; set; }
+        internal bool HasAudio { get; set; }
+        internal bool HasTts { get; set; }
+        internal bool HasToken2Wav { get; set; }
+        internal bool IsOmni4TowerReady => IsPrimaryReady && HasVision && HasAudio && HasTts && HasToken2Wav;
+        internal string[] MissingRequiredFiles { get; set; } = Array.Empty<string>();
+        internal string[] MissingOptionalFiles { get; set; } = Array.Empty<string>();
+    }
+
+    internal sealed class ModelBundleFetchResult
+    {
+        internal bool Success { get; set; }
+        internal string PresetId { get; set; }
+        internal string TargetDirectory { get; set; }
+        internal ModelArtifactDownloadResult[] Artifacts { get; set; } = Array.Empty<ModelArtifactDownloadResult>();
+        internal ModelBundleReadiness Readiness { get; set; }
+        internal string Error { get; set; }
+    }
+
+    internal sealed class ModelBundleFetchOptions
+    {
+        internal string BaseOrigin { get; set; } = "https://huggingface.co";
+        internal bool IncludeOptional { get; set; } = true;
+        internal long MinFreeDiskMarginBytes { get; set; } = ModelBundleFetcher.DefaultFreeDiskMarginBytes;
+        internal long? AvailableFreeBytesOverride { get; set; }
+        internal HttpMessageHandler HttpHandler { get; set; }
+    }
+
+    internal sealed class LocalImportedModel
+    {
+        internal string PrimaryPath { get; set; }
+        internal string FileName { get; set; }
+        internal string Directory { get; set; }
+        internal string Architecture { get; set; }
+        internal long TotalBytes { get; set; }
+        internal string MatchedPresetId { get; set; }
+        internal string MatchedPresetName { get; set; }
+        internal string[] ShardPaths { get; set; } = Array.Empty<string>();
+        internal int ExpectedShardCount { get; set; } = 1;
+        internal bool ShardsComplete => ShardPaths.Length >= ExpectedShardCount;
+        internal string DrafterPath { get; set; }
+        internal string VisionPath { get; set; }
+        internal string AudioPath { get; set; }
+        internal string[] TtsPaths { get; set; } = Array.Empty<string>();
+        internal string Token2WavDirectory { get; set; }
+        internal bool HasDrafter => !string.IsNullOrEmpty(DrafterPath);
+        internal bool HasVision => !string.IsNullOrEmpty(VisionPath);
+        internal bool IsOmni4TowerReady =>
+            ShardsComplete &&
+            !string.IsNullOrEmpty(VisionPath) &&
+            !string.IsNullOrEmpty(AudioPath) &&
+            TtsPaths.Length >= 2 &&
+            !string.IsNullOrEmpty(Token2WavDirectory);
+    }
+
+    internal sealed class LocalModelScanResult
+    {
+        internal string RootDirectory { get; set; }
+        internal LocalImportedModel[] Models { get; set; } = Array.Empty<LocalImportedModel>();
+        internal int ScannedFiles { get; set; }
+        internal string[] Warnings { get; set; } = Array.Empty<string>();
+    }
+
+    // Fail-closed, resumable multi-artifact Hugging Face model bundle fetcher.
+    // Supports HTTP Range resume on .part files, streaming SHA-256 verification against
+    // pinned digests OR strict 64-hex HF LFS ETags (X-Linked-ETag / strong ETag),
+    // pre-download >=2 GiB free-disk margin enforcement, and bundle completeness checks.
+    internal static class ModelBundleFetcher
+    {
+        internal const long DefaultFreeDiskMarginBytes = 2L * 1024L * 1024L * 1024L; // 2 GiB safety margin
+
+        static readonly Regex Hex64Pattern = new Regex(
+            @"^[0-9a-fA-F]{64}$",
+            RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        static readonly Regex ContentRangePattern = new Regex(
+            @"^bytes\s+(\d+)-(\d+)/(\d+|\*)$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        static bool IsNonEmptyFile(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
+            try { return new FileInfo(path).Length > 0; }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        internal static bool IsAllowedOrigin(string origin, out Uri uri, out string error)
+        {
+            uri = null;
+            error = null;
+            if (string.IsNullOrWhiteSpace(origin) || !Uri.TryCreate(origin.Trim(), UriKind.Absolute, out uri)) {
+                error = "Model download origin must be an absolute URI.";
+                return false;
+            }
+            if (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && uri.IsLoopback)
+                return true;
+            error = "Refusing insecure non-HTTPS model download origin (only https:// or loopback http:// is allowed).";
+            return false;
+        }
+
+        // Extracts a strict 64-hex SHA-256 from Hugging Face X-Linked-ETag or strong ETag headers.
+        // Rejects weak ETags (W/...) and non-64-hex values (fail-closed).
+        internal static bool TryExtractVerifiedLfsSha256(HttpResponseMessage response, out string sha256)
+        {
+            sha256 = null;
+            if (response == null) return false;
+
+            if (response.Headers.TryGetValues("X-Linked-ETag", out IEnumerable<string> linked)) {
+                foreach (string raw in linked) {
+                    if (TryParseStrongSha256Tag(raw, out sha256))
+                        return true;
+                }
+            }
+
+            if (response.Headers.ETag != null && !response.Headers.ETag.IsWeak) {
+                if (TryParseStrongSha256Tag(response.Headers.ETag.Tag, out sha256))
+                    return true;
+            }
+
+            if (response.Headers.TryGetValues("ETag", out IEnumerable<string> etags)) {
+                foreach (string raw in etags) {
+                    if (TryParseStrongSha256Tag(raw, out sha256))
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
+        internal static bool TryParseStrongSha256Tag(string raw, out string sha256)
+        {
+            sha256 = null;
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+            string s = raw.Trim();
+            if (s.StartsWith("W/", StringComparison.OrdinalIgnoreCase))
+                return false; // Weak ETags are never accepted as cryptographic file digests.
+            if (s.Length >= 2 && s[0] == '"' && s[s.Length - 1] == '"')
+                s = s.Substring(1, s.Length - 2).Trim();
+            if (!Hex64Pattern.IsMatch(s)) return false;
+            sha256 = s.ToLowerInvariant();
+            return true;
+        }
+
+        internal static string ComputeFileSha256(string path)
+        {
+            using (var sha = SHA256.Create())
+            using (var fs = File.OpenRead(path)) {
+                return BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
+            }
+        }
+
+        static string SafeArtifactDestPath(string targetRoot, CatalogArtifact artifact)
+        {
+            if (artifact == null || string.IsNullOrWhiteSpace(artifact.FileName))
+                throw new InvalidDataException("Artifact filename is missing.");
+            string rel = artifact.RelativeLocalPath;
+            if (Path.IsPathRooted(rel) || rel.Contains(".."))
+                throw new InvalidDataException("Unsafe relative path in artifact metadata: " + rel);
+            string fullRoot = Path.GetFullPath(targetRoot);
+            string prefix = fullRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            string fullDest = Path.GetFullPath(Path.Combine(fullRoot, rel));
+            if (!fullDest.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Artifact destination escapes target directory: " + rel);
+            return fullDest;
+        }
+
+        static string ResolveExistingLocalArtifact(string targetRoot, CatalogArtifact artifact)
+        {
+            string primary = SafeArtifactDestPath(targetRoot, artifact);
+            if (IsNonEmptyFile(primary)) return primary;
+            // Also check flat targetRoot if artifact has a LocalSubdir (e.g., user placed files flat).
+            if (!string.IsNullOrEmpty(artifact.LocalSubdir)) {
+                string flat = Path.Combine(targetRoot, artifact.FileName);
+                if (IsNonEmptyFile(flat)) return flat;
+            }
+            if (artifact.LocalAliases != null) {
+                foreach (string alias in artifact.LocalAliases) {
+                    if (string.IsNullOrWhiteSpace(alias) || alias.Contains("..") || Path.IsPathRooted(alias)) continue;
+                    string cand = Path.Combine(targetRoot, alias);
+                    if (IsNonEmptyFile(cand)) return cand;
+                }
+            }
+            return null;
+        }
+
+        internal static ModelBundleReadiness InspectBundleReadiness(Catalog preset, string directory)
+        {
+            var r = new ModelBundleReadiness {
+                PresetId = preset?.Id ?? "",
+                Directory = string.IsNullOrWhiteSpace(directory) ? "" : Path.GetFullPath(directory)
+            };
+            if (preset == null || string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+                return r;
+
+            var shards = new List<string>();
+            var tts = new List<string>();
+            var missingReq = new List<string>();
+            var missingOpt = new List<string>();
+            var dflashExpected = 0;
+            var dflashFound = 0;
+            string dflashDir = null;
+            var token2WavExpected = 0;
+            var token2WavFound = 0;
+            string token2WavDir = null;
+
+            foreach (var art in preset.BundleFiles ?? Array.Empty<CatalogArtifact>()) {
+                if (art.Role == "dflash") dflashExpected++;
+                if (art.Role == "token2wav") token2WavExpected++;
+
+                string found = ResolveExistingLocalArtifact(r.Directory, art);
+                if (found == null) {
+                    if (art.Required) missingReq.Add(art.RelativeLocalPath);
+                    else missingOpt.Add(art.RelativeLocalPath);
+                    continue;
+                }
+
+                switch (art.Role) {
+                    case "main":
+                        r.PrimaryModelPath = found;
+                        shards.Insert(0, found);
+                        break;
+                    case "shard":
+                    case "engram":
+                        shards.Add(found);
+                        break;
+                    case "drafter":
+                        r.DrafterPath = found;
+                        r.HasDrafter = true;
+                        break;
+                    case "dflash":
+                        dflashFound++;
+                        dflashDir = Path.GetDirectoryName(found);
+                        break;
+                    case "vision":
+                        r.VisionPath = found;
+                        r.HasVision = true;
+                        break;
+                    case "audio":
+                        r.AudioPath = found;
+                        r.HasAudio = true;
+                        break;
+                    case "tts":
+                        tts.Add(found);
+                        break;
+                    case "token2wav":
+                        token2WavFound++;
+                        token2WavDir = Path.GetDirectoryName(found);
+                        break;
+                }
+            }
+
+            if (dflashExpected > 0 && dflashFound >= dflashExpected && !string.IsNullOrEmpty(dflashDir)) {
+                r.DrafterPath = dflashDir;
+                r.HasDrafter = true;
+            }
+            int ttsExpected = (preset.BundleFiles ?? Array.Empty<CatalogArtifact>()).Count(a => a.Role == "tts");
+            if (ttsExpected > 0 && tts.Count >= ttsExpected)
+                r.HasTts = true;
+            if (token2WavExpected > 0 && token2WavFound >= token2WavExpected && !string.IsNullOrEmpty(token2WavDir)) {
+                r.Token2WavDirectory = token2WavDir;
+                r.HasToken2Wav = true;
+            }
+
+            bool allPrimaryPartsPresent = (preset.BundleFiles ?? Array.Empty<CatalogArtifact>())
+                .Where(a => a.Role == "main" || a.Role == "shard" || a.Role == "engram")
+                .All(a => ResolveExistingLocalArtifact(r.Directory, a) != null);
+
+            r.IsPrimaryReady = !string.IsNullOrEmpty(r.PrimaryModelPath) && allPrimaryPartsPresent;
+            r.ShardPaths = shards.ToArray();
+            r.TtsPaths = tts.ToArray();
+            r.MissingRequiredFiles = missingReq.ToArray();
+            r.MissingOptionalFiles = missingOpt.ToArray();
+            return r;
+        }
+
+        internal static async Task<ModelBundleFetchResult> FetchBundleAsync(
+            Catalog preset,
+            string targetDirectory,
+            ModelBundleFetchOptions options = null,
+            IProgress<double> progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            var opts = options ?? new ModelBundleFetchOptions();
+            var result = new ModelBundleFetchResult {
+                PresetId = preset?.Id ?? "",
+                TargetDirectory = string.IsNullOrWhiteSpace(targetDirectory) ? "" : Path.GetFullPath(targetDirectory)
+            };
+
+            if (preset == null || !preset.HasBundleMetadata) {
+                result.Error = "Catalog preset has no bundle artifact metadata.";
+                return result;
+            }
+            if (string.IsNullOrWhiteSpace(targetDirectory)) {
+                result.Error = "Target directory is required.";
+                return result;
+            }
+            if (!IsAllowedOrigin(opts.BaseOrigin, out _, out string originErr)) {
+                result.Error = originErr;
+                return result;
+            }
+
+            Directory.CreateDirectory(result.TargetDirectory);
+            var selected = preset.BundleFiles
+                .Where(a => a.Required || opts.IncludeOptional)
+                .ToArray();
+
+            // 1. Pre-download free-disk check (remaining bytes + >=2 GiB safety margin).
+            long remainingBytes = 0;
+            foreach (var art in selected) {
+                string dest = SafeArtifactDestPath(result.TargetDirectory, art);
+                if (IsNonEmptyFile(dest)) continue;
+                long existingPart = 0;
+                string part = dest + ".part";
+                if (File.Exists(part)) {
+                    try { existingPart = new FileInfo(part).Length; } catch { }
+                }
+                if (art.SizeBytes > existingPart)
+                    remainingBytes += (art.SizeBytes - existingPart);
+            }
+
+            long margin = Math.Max(0L, opts.MinFreeDiskMarginBytes);
+            long freeBytes = opts.AvailableFreeBytesOverride ??
+                new DriveInfo(Path.GetPathRoot(result.TargetDirectory)).AvailableFreeSpace;
+            if (freeBytes < remainingBytes + margin) {
+                result.Error = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Insufficient free disk space: need {0:0.00} GiB (including {1:0.00} GiB safety margin), only {2:0.00} GiB available.",
+                    (remainingBytes + margin) / (1024.0 * 1024.0 * 1024.0),
+                    margin / (1024.0 * 1024.0 * 1024.0),
+                    freeBytes / (1024.0 * 1024.0 * 1024.0));
+                result.Readiness = InspectBundleReadiness(preset, result.TargetDirectory);
+                return result;
+            }
+
+            bool disposeClient = opts.HttpHandler == null;
+            var client = opts.HttpHandler != null
+                ? new HttpClient(opts.HttpHandler, disposeHandler: false)
+                : new HttpClient();
+
+            var downloaded = new List<ModelArtifactDownloadResult>();
+            try {
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                client.Timeout = TimeSpan.FromMinutes(60);
+
+                for (int idx = 0; idx < selected.Length; idx++) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var art = selected[idx];
+                    var artRes = await FetchSingleArtifactAsync(
+                        client, art, result.TargetDirectory, opts.BaseOrigin, cancellationToken).ConfigureAwait(false);
+                    downloaded.Add(artRes);
+                    progress?.Report((double)(idx + 1) / selected.Length);
+                }
+
+                result.Artifacts = downloaded.ToArray();
+                result.Readiness = InspectBundleReadiness(preset, result.TargetDirectory);
+                result.Success = result.Readiness.MissingRequiredFiles.Length == 0;
+                if (!result.Success) {
+                    result.Error = "Bundle incomplete after download; missing: " +
+                        string.Join(", ", result.Readiness.MissingRequiredFiles);
+                }
+                return result;
+            } catch (OperationCanceledException) {
+                throw;
+            } catch (Exception ex) {
+                result.Artifacts = downloaded.ToArray();
+                result.Readiness = InspectBundleReadiness(preset, result.TargetDirectory);
+                result.Error = ex.Message;
+                return result;
+            } finally {
+                if (disposeClient) client.Dispose();
+            }
+        }
+
+        static async Task<ModelArtifactDownloadResult> FetchSingleArtifactAsync(
+            HttpClient client,
+            CatalogArtifact artifact,
+            string targetRoot,
+            string baseOrigin,
+            CancellationToken ct)
+        {
+            string destPath = SafeArtifactDestPath(targetRoot, artifact);
+            string parentDir = Path.GetDirectoryName(destPath);
+            if (!string.IsNullOrEmpty(parentDir))
+                Directory.CreateDirectory(parentDir);
+
+            // Reuse existing verified file without re-downloading.
+            if (IsNonEmptyFile(destPath)) {
+                long existingLen = new FileInfo(destPath).Length;
+                if (artifact.HasPinnedSha256) {
+                    string existingSha = ComputeFileSha256(destPath);
+                    if (!string.Equals(existingSha, artifact.Sha256, StringComparison.OrdinalIgnoreCase)) {
+                        throw new InvalidDataException(
+                            "Existing file '" + artifact.RelativeLocalPath + "' failed pinned SHA-256 check.");
+                    }
+                    return new ModelArtifactDownloadResult {
+                        FileName = artifact.FileName,
+                        Role = artifact.Role,
+                        LocalPath = destPath,
+                        Bytes = existingLen,
+                        VerifiedSha256 = existingSha,
+                        VerificationSource = "existing_verified",
+                        SkippedExisting = true
+                    };
+                }
+                if (artifact.SizeBytes <= 0 || existingLen == artifact.SizeBytes) {
+                    return new ModelArtifactDownloadResult {
+                        FileName = artifact.FileName,
+                        Role = artifact.Role,
+                        LocalPath = destPath,
+                        Bytes = existingLen,
+                        VerifiedSha256 = "",
+                        VerificationSource = "existing_verified",
+                        SkippedExisting = true
+                    };
+                }
+            }
+
+            string partPath = destPath + ".part";
+            long existingOffset = 0;
+            if (File.Exists(partPath)) {
+                existingOffset = new FileInfo(partPath).Length;
+                if (artifact.SizeBytes > 0 && existingOffset > artifact.SizeBytes) {
+                    // Corrupt oversized .part: discard before requesting.
+                    File.Delete(partPath);
+                    existingOffset = 0;
+                }
+            }
+
+            string url = artifact.ResolveDownloadUrl(baseOrigin);
+            if (!IsAllowedOrigin(url, out Uri requestUri, out string urlErr))
+                throw new InvalidOperationException(urlErr);
+
+            using (var req = new HttpRequestMessage(HttpMethod.Get, requestUri)) {
+                if (existingOffset > 0)
+                    req.Headers.Range = new RangeHeaderValue(existingOffset, null);
+
+                using (var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false)) {
+                    // Reject redirects to non-HTTPS non-loopback endpoints.
+                    if (resp.RequestMessage != null && resp.RequestMessage.RequestUri != null) {
+                        var finalUri = resp.RequestMessage.RequestUri;
+                        if (!string.Equals(finalUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+                            !(string.Equals(finalUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && finalUri.IsLoopback)) {
+                            throw new IOException("Model server redirected to an insecure non-HTTPS URL.");
+                        }
+                    }
+
+                    bool resumed = false;
+                    long? expectedTotal = artifact.SizeBytes > 0 ? (long?)artifact.SizeBytes : null;
+
+                    if (resp.StatusCode == HttpStatusCode.PartialContent) {
+                        if (existingOffset <= 0)
+                            throw new InvalidDataException("Server returned unexpected HTTP 206 without a Range request.");
+                        if (!TryParseContentRange(resp, out long rangeStart, out long rangeEnd, out long? rangeTotal))
+                            throw new InvalidDataException("Server returned HTTP 206 without a valid Content-Range header.");
+                        if (rangeStart != existingOffset)
+                            throw new InvalidDataException("Server Content-Range start " + rangeStart + " did not match requested offset " + existingOffset + ".");
+                        if (rangeTotal.HasValue) {
+                            if (expectedTotal.HasValue && expectedTotal.Value != rangeTotal.Value)
+                                throw new InvalidDataException("Content-Range total " + rangeTotal.Value + " does not match expected size " + expectedTotal.Value + ".");
+                            expectedTotal = rangeTotal.Value;
+                        }
+                        resumed = true;
+                    } else if (resp.StatusCode == HttpStatusCode.OK) {
+                        existingOffset = 0;
+                        if (resp.Content.Headers.ContentLength.HasValue) {
+                            long cl = resp.Content.Headers.ContentLength.Value;
+                            if (expectedTotal.HasValue && expectedTotal.Value != cl)
+                                throw new InvalidDataException("Content-Length " + cl + " does not match expected size " + expectedTotal.Value + ".");
+                            expectedTotal = cl;
+                        }
+                    } else {
+                        throw new HttpRequestException(
+                            "Download failed for '" + artifact.RelativeLocalPath + "' with HTTP " +
+                            (int)resp.StatusCode + " " + resp.ReasonPhrase + ".");
+                    }
+
+                    // Fail-closed cryptographic verification requirement:
+                    // Must have EITHER a pinned 64-hex SHA-256 OR a verified 64-hex HF LFS ETag!
+                    bool hasLfsEtag = TryExtractVerifiedLfsSha256(resp, out string lfsSha256);
+                    string requiredSha256;
+                    string verificationSource;
+
+                    if (artifact.HasPinnedSha256) {
+                        if (hasLfsEtag && !string.Equals(lfsSha256, artifact.Sha256, StringComparison.OrdinalIgnoreCase)) {
+                            TryDeleteFile(partPath);
+                            throw new InvalidDataException(
+                                "HF LFS ETag (" + lfsSha256 + ") conflicts with pinned SHA-256 (" + artifact.Sha256 + ") for '" +
+                                artifact.RelativeLocalPath + "'.");
+                        }
+                        requiredSha256 = artifact.Sha256;
+                        verificationSource = "pinned";
+                    } else if (hasLfsEtag) {
+                        requiredSha256 = lfsSha256;
+                        verificationSource = "hf_lfs_etag";
+                    } else {
+                        throw new InvalidDataException(
+                            "Refusing unverified download for '" + artifact.RelativeLocalPath +
+                            "': neither a pinned SHA-256 nor a valid 64-hex HF LFS ETag (X-Linked-ETag / ETag) was provided.");
+                    }
+
+                    FileMode mode = resumed ? FileMode.Append : FileMode.Create;
+                    long totalWritten = existingOffset;
+                    using (var src = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                    using (var dst = new FileStream(partPath, mode, FileAccess.Write, FileShare.None, 131072, useAsync: true)) {
+                        var buf = new byte[131072];
+                        int n;
+                        while ((n = await src.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0) {
+                            totalWritten += n;
+                            if (expectedTotal.HasValue && totalWritten > expectedTotal.Value) {
+                                dst.Close();
+                                TryDeleteFile(partPath);
+                                throw new InvalidDataException(
+                                    "Download for '" + artifact.RelativeLocalPath + "' exceeded expected byte length.");
+                            }
+                            await dst.WriteAsync(buf, 0, n, ct).ConfigureAwait(false);
+                        }
+                    }
+
+                    if (expectedTotal.HasValue && totalWritten != expectedTotal.Value) {
+                        // Keep partial file on unexpected truncation ONLY if caller may resume, OR discard?
+                        // Fail-closed: never promote truncated .part to final path!
+                        throw new InvalidDataException(
+                            "Truncated download for '" + artifact.RelativeLocalPath + "' (got " + totalWritten +
+                            " bytes, expected " + expectedTotal.Value + " bytes).");
+                    }
+                    if (totalWritten <= 0) {
+                        TryDeleteFile(partPath);
+                        throw new InvalidDataException("Downloaded 0 bytes for '" + artifact.RelativeLocalPath + "'.");
+                    }
+
+                    // Full end-to-end SHA-256 verification of the completed .part file before atomic promotion.
+                    string actualSha256 = ComputeFileSha256(partPath);
+                    if (!string.Equals(actualSha256, requiredSha256, StringComparison.OrdinalIgnoreCase)) {
+                        TryDeleteFile(partPath);
+                        throw new InvalidDataException(
+                            "SHA-256 verification failed for '" + artifact.RelativeLocalPath + "' (expected " +
+                            requiredSha256 + ", got " + actualSha256 + "). Corrupt download discarded.");
+                    }
+
+                    ct.ThrowIfCancellationRequested();
+                    if (File.Exists(destPath))
+                        File.Delete(destPath);
+                    File.Move(partPath, destPath);
+
+                    return new ModelArtifactDownloadResult {
+                        FileName = artifact.FileName,
+                        Role = artifact.Role,
+                        LocalPath = destPath,
+                        Bytes = totalWritten,
+                        VerifiedSha256 = actualSha256,
+                        VerificationSource = verificationSource,
+                        ResumedFromPart = resumed,
+                        SkippedExisting = false
+                    };
+                }
+            }
+        }
+
+        static bool TryParseContentRange(HttpResponseMessage resp, out long start, out long end, out long? total)
+        {
+            start = end = 0;
+            total = null;
+            if (resp.Content.Headers.ContentRange != null &&
+                resp.Content.Headers.ContentRange.HasRange &&
+                string.Equals(resp.Content.Headers.ContentRange.Unit, "bytes", StringComparison.OrdinalIgnoreCase)) {
+                start = resp.Content.Headers.ContentRange.From ?? 0;
+                end = resp.Content.Headers.ContentRange.To ?? 0;
+                total = resp.Content.Headers.ContentRange.Length;
+                return end >= start;
+            }
+            if (resp.Content.Headers.TryGetValues("Content-Range", out IEnumerable<string> values)) {
+                foreach (string v in values) {
+                    var m = ContentRangePattern.Match(v.Trim());
+                    if (m.Success &&
+                        long.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out start) &&
+                        long.TryParse(m.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out end) &&
+                        end >= start) {
+                        if (m.Groups[3].Value != "*" &&
+                            long.TryParse(m.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out long tot))
+                            total = tot;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        static void TryDeleteFile(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            try { if (File.Exists(path)) File.Delete(path); } catch { }
+        }
+    }
+
+    // Zero-copy, strictly read-only local model directory scanner/importer.
+    // Discovers GGUF models, multi-shard splits, drafters (DFlash/DSpark/MTP/DBlaze),
+    // vision projectors, and MiniCPM-o 5.5 4-tower omni bundles without copying or re-downloading.
+    internal static class LocalModelScanner
+    {
+        static readonly Regex SplitShardPattern = new Regex(
+            @"^(?<stem>.+)-(?<index>\d{5})-of-(?<total>\d{5})\.gguf$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        static readonly string[] Token2WavRequiredFiles = {
+            "encoder.gguf",
+            "flow_matching.gguf",
+            "flow_extra.gguf",
+            "causal_hift.gguf",
+            "prompt_cache.gguf"
+        };
+
+        static readonly int[] GgufScalarWidths = { 1, 1, 2, 2, 4, 4, 4, 1, 0, 0, 8, 8, 8 };
+
+        internal static bool TryReadGgufArchitecture(string path, out string arch)
+        {
+            arch = null;
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
+            try {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
+                    if (fs.Length < 24) return false;
+                    using (var br = new BinaryReader(fs, Encoding.UTF8, leaveOpen: true)) {
+                        uint magic = br.ReadUInt32();
+                        if (magic != 0x46554747u) return false; // "GGUF"
+                        uint version = br.ReadUInt32();
+                        if (version != 2u && version != 3u) return false;
+                        ulong tensorCount = br.ReadUInt64();
+                        ulong kvCount = br.ReadUInt64();
+                        if (tensorCount > 200000UL || kvCount > 65536UL) return false;
+
+                        for (ulong i = 0; i < kvCount; i++) {
+                            if (!TryReadGgufString(br, fs.Length, 1024, out string key)) return false;
+                            if (fs.Position + 4 > fs.Length) return false;
+                            uint vtype = br.ReadUInt32();
+                            if (vtype == 8u && key == "general.architecture") {
+                                if (!TryReadGgufString(br, fs.Length, 256, out string val)) return false;
+                                arch = val;
+                                return !string.IsNullOrWhiteSpace(arch);
+                            }
+                            if (!TrySkipGgufValue(br, fs, vtype)) return false;
+                        }
+                    }
+                }
+            } catch {
+                return false;
+            }
+            return false;
+        }
+
+        static bool TryReadGgufString(BinaryReader br, long fileLen, int maxLen, out string value)
+        {
+            value = null;
+            if (br.BaseStream.Position + 8 > fileLen) return false;
+            ulong len = br.ReadUInt64();
+            if (len > (ulong)maxLen || br.BaseStream.Position + (long)len > fileLen) return false;
+            byte[] bytes = br.ReadBytes((int)len);
+            if (bytes.Length != (int)len) return false;
+            value = Encoding.UTF8.GetString(bytes);
+            return true;
+        }
+
+        static bool TrySkipGgufValue(BinaryReader br, FileStream fs, uint vtype)
+        {
+            if (vtype == 8u) {
+                if (fs.Position + 8 > fs.Length) return false;
+                ulong slen = br.ReadUInt64();
+                if (slen > 64UL * 1024UL * 1024UL || fs.Position + (long)slen > fs.Length) return false;
+                fs.Seek((long)slen, SeekOrigin.Current);
+                return true;
+            }
+            if (vtype == 9u) {
+                if (fs.Position + 12 > fs.Length) return false;
+                uint elemType = br.ReadUInt32();
+                ulong count = br.ReadUInt64();
+                if (count > 2000000UL) return false;
+                if (elemType == 8u) {
+                    for (ulong i = 0; i < count; i++) {
+                        if (!TrySkipGgufValue(br, fs, 8u)) return false;
+                    }
+                    return true;
+                }
+                if (elemType >= GgufScalarWidths.Length || GgufScalarWidths[elemType] == 0) return false;
+                long skip = (long)GgufScalarWidths[elemType] * (long)count;
+                if (skip < 0 || fs.Position + skip > fs.Length) return false;
+                fs.Seek(skip, SeekOrigin.Current);
+                return true;
+            }
+            if (vtype >= GgufScalarWidths.Length || GgufScalarWidths[vtype] == 0) return false;
+            int w = GgufScalarWidths[vtype];
+            if (fs.Position + w > fs.Length) return false;
+            fs.Seek(w, SeekOrigin.Current);
+            return true;
+        }
+
+        static bool IsAuxiliaryGgufName(string fileName)
+        {
+            string lower = (fileName ?? "").ToLowerInvariant();
+            if (lower.StartsWith("mmproj") ||
+                lower.StartsWith("dflash") ||
+                lower.StartsWith("dspark") ||
+                lower.StartsWith("mtp-") ||
+                lower.StartsWith("ggml-vocab"))
+                return true;
+            if (Token2WavRequiredFiles.Contains(lower))
+                return true;
+            if (lower.Contains("-vision-") || lower.Contains("-audio-") ||
+                lower.Contains("-tts-") || lower.Contains("-projector-"))
+                return true;
+            return false;
+        }
+
+        internal static LocalModelScanResult ScanLocalModelDirectory(string rootDirectory, int maxDepth = 4)
+        {
+            var result = new LocalModelScanResult {
+                RootDirectory = string.IsNullOrWhiteSpace(rootDirectory) ? "" : Path.GetFullPath(rootDirectory)
+            };
+            var warnings = new List<string>();
+            if (string.IsNullOrWhiteSpace(rootDirectory) || !Directory.Exists(rootDirectory)) {
+                warnings.Add("Local model directory does not exist.");
+                result.Warnings = warnings.ToArray();
+                return result;
+            }
+
+            var allGgufs = new List<FileInfo>();
+            var visitedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var queue = new Queue<Tuple<string, int>>();
+            queue.Enqueue(Tuple.Create(result.RootDirectory, Math.Max(0, maxDepth)));
+
+            while (queue.Count > 0 && visitedDirs.Count < 400 && allGgufs.Count < 500) {
+                var item = queue.Dequeue();
+                if (!visitedDirs.Add(item.Item1)) continue;
+                try {
+                    var di = new DirectoryInfo(item.Item1);
+                    if (!di.Exists || (di.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    foreach (var entry in di.EnumerateFileSystemInfos()) {
+                        if ((entry.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0) continue;
+                        if (entry is DirectoryInfo subDir) {
+                            if (item.Item2 > 0) queue.Enqueue(Tuple.Create(subDir.FullName, item.Item2 - 1));
+                        } else if (entry is FileInfo fi &&
+                                   fi.Extension.Equals(".gguf", StringComparison.OrdinalIgnoreCase) &&
+                                   fi.Length >= 24) {
+                            allGgufs.Add(fi);
+                        }
+                    }
+                } catch (IOException ex) {
+                    warnings.Add("Skipped unreadable directory '" + item.Item1 + "': " + ex.Message);
+                } catch (UnauthorizedAccessException ex) {
+                    warnings.Add("Skipped restricted directory '" + item.Item1 + "': " + ex.Message);
+                }
+            }
+
+            result.ScannedFiles = allGgufs.Count;
+
+            // Group multi-shard sets by (directory, stem, total) so shards 2..N attach to shard 1.
+            var shardGroups = new Dictionary<string, List<FileInfo>>(StringComparer.OrdinalIgnoreCase);
+            var primaryCandidates = new List<Tuple<FileInfo, string, int>>();
+
+            foreach (var fi in allGgufs.OrderBy(f => f.FullName, StringComparer.OrdinalIgnoreCase)) {
+                if (IsAuxiliaryGgufName(fi.Name)) continue;
+                var sm = SplitShardPattern.Match(fi.Name);
+                if (sm.Success) {
+                    int idx = int.Parse(sm.Groups["index"].Value, CultureInfo.InvariantCulture);
+                    int tot = int.Parse(sm.Groups["total"].Value, CultureInfo.InvariantCulture);
+                    string key = fi.DirectoryName + "|" + sm.Groups["stem"].Value + "|" + tot;
+                    if (!shardGroups.TryGetValue(key, out var list)) {
+                        list = new List<FileInfo>();
+                        shardGroups[key] = list;
+                    }
+                    list.Add(fi);
+                    if (idx == 1)
+                        primaryCandidates.Add(Tuple.Create(fi, key, tot));
+                } else {
+                    primaryCandidates.Add(Tuple.Create(fi, (string)null, 1));
+                }
+            }
+
+            var models = new List<LocalImportedModel>();
+            foreach (var cand in primaryCandidates) {
+                FileInfo primary = cand.Item1;
+                string shardKey = cand.Item2;
+                int expectedShards = cand.Item3;
+                string dir = primary.DirectoryName;
+
+                List<FileInfo> shards = shardKey != null && shardGroups.TryGetValue(shardKey, out var grp)
+                    ? grp.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToList()
+                    : new List<FileInfo> { primary };
+
+                TryReadGgufArchitecture(primary.FullName, out string arch);
+                Catalog matched = MatchCatalogPreset(primary.Name, arch);
+
+                var model = new LocalImportedModel {
+                    PrimaryPath = primary.FullName,
+                    FileName = primary.Name,
+                    Directory = dir,
+                    Architecture = arch ?? matched?.Arch ?? "unknown",
+                    TotalBytes = shards.Sum(s => s.Length),
+                    MatchedPresetId = matched?.Id,
+                    MatchedPresetName = matched?.Name,
+                    ShardPaths = shards.Select(s => s.FullName).ToArray(),
+                    ExpectedShardCount = expectedShards
+                };
+
+                DiscoverCompanions(model, matched, dir);
+                models.Add(model);
+            }
+
+            result.Models = models.ToArray();
+            result.Warnings = warnings.ToArray();
+            return result;
+        }
+
+        static Catalog MatchCatalogPreset(string fileName, string arch)
+        {
+            // 1. Exact match against Catalog.FileName or any CatalogArtifact.FileName / LocalAliases.
+            foreach (var preset in Catalog.Choices) {
+                if (string.Equals(preset.FileName, fileName, StringComparison.OrdinalIgnoreCase))
+                    return preset;
+                foreach (var art in preset.BundleFiles ?? Array.Empty<CatalogArtifact>()) {
+                    if (art.Role != "main") continue;
+                    if (string.Equals(art.FileName, fileName, StringComparison.OrdinalIgnoreCase))
+                        return preset;
+                    if (art.LocalAliases != null &&
+                        art.LocalAliases.Any(a => string.Equals(a, fileName, StringComparison.OrdinalIgnoreCase)))
+                        return preset;
+                }
+            }
+
+            // 2. Clean family/prefix fallback for renamed flagship quants (e.g. Qwen4-35B-A3B-*, MiniCPM-o-5_5-*).
+            string lower = (fileName ?? "").ToLowerInvariant();
+            if (lower.Contains("qwen4-35b")) return Catalog.FindById("qwen4-35b-a3b");
+            if (lower.Contains("qwen3.8-27b")) return Catalog.FindById("qwen3.8-27b");
+            if (lower.Contains("inkling-2-mini")) return Catalog.FindById("inkling-2-mini");
+            if (lower.Contains("muse-glimmer-1.5")) return Catalog.FindById("muse-glimmer-1.5-30b");
+            if (lower.Contains("minicpm-o-5_5") || lower.Contains("minicpm-o-5.5")) return Catalog.FindById("minicpm-o-5.5-omni");
+            if (lower.Contains("gemma-4-26b")) return Catalog.FindById("gemma-4-26b-a4b");
+            if (lower.Contains("gemma-4-12b")) return Catalog.FindById("gemma-4-12b");
+            if (lower.Contains("nemochonk") || lower.Contains("mistral-5-nano")) return Catalog.FindById("mistral-5-nano-nemochonk-95b");
+            if (lower.Contains("deepseek-v4.1-flash")) return Catalog.FindById("deepseek-v4.1-flash-1214");
+            if (lower.Contains("qwen3-0.6b")) return Catalog.FindById("qwen3-0.6b-compact");
+            return null;
+        }
+
+        static void DiscoverCompanions(LocalImportedModel model, Catalog preset, string dir)
+        {
+            if (preset != null) {
+                var ready = ModelBundleFetcher.InspectBundleReadiness(preset, dir);
+                if (!string.IsNullOrEmpty(ready.DrafterPath)) model.DrafterPath = ready.DrafterPath;
+                if (!string.IsNullOrEmpty(ready.VisionPath)) model.VisionPath = ready.VisionPath;
+                if (!string.IsNullOrEmpty(ready.AudioPath)) model.AudioPath = ready.AudioPath;
+                if (ready.TtsPaths != null && ready.TtsPaths.Length > 0) model.TtsPaths = ready.TtsPaths;
+                if (!string.IsNullOrEmpty(ready.Token2WavDirectory)) model.Token2WavDirectory = ready.Token2WavDirectory;
+            }
+
+            // Generic sibling companion discovery (for custom / non-catalog local model folders too).
+            try {
+                var di = new DirectoryInfo(dir);
+                if (!di.Exists) return;
+
+                if (string.IsNullOrEmpty(model.DrafterPath)) {
+                    var draftGguf = di.EnumerateFiles("*.gguf")
+                        .FirstOrDefault(f => f.Length >= 24 && (
+                            f.Name.StartsWith("dflash", StringComparison.OrdinalIgnoreCase) ||
+                            f.Name.StartsWith("dspark", StringComparison.OrdinalIgnoreCase) ||
+                            f.Name.StartsWith("mtp-", StringComparison.OrdinalIgnoreCase)));
+                    if (draftGguf != null) {
+                        model.DrafterPath = draftGguf.FullName;
+                    } else {
+                        var dflashDir = di.EnumerateDirectories()
+                            .FirstOrDefault(sub =>
+                                (sub.Name.IndexOf("dblaze", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 sub.Name.IndexOf("dflash", StringComparison.OrdinalIgnoreCase) >= 0) &&
+                                File.Exists(Path.Combine(sub.FullName, "config.json")) &&
+                                File.Exists(Path.Combine(sub.FullName, "model.safetensors")));
+                        if (dflashDir != null) model.DrafterPath = dflashDir.FullName;
+                    }
+                }
+
+                if (string.IsNullOrEmpty(model.VisionPath)) {
+                    var mmproj = di.EnumerateFiles("mmproj*.gguf")
+                        .FirstOrDefault(f => f.Length >= 24);
+                    if (mmproj != null) model.VisionPath = mmproj.FullName;
+                }
+
+                // Generic 4-tower omni subdir fallback (vision/, audio/, tts/, token2wav-gguf/).
+                if (string.IsNullOrEmpty(model.VisionPath)) {
+                    string vDir = Path.Combine(dir, "vision");
+                    if (Directory.Exists(vDir)) {
+                        var vf = new DirectoryInfo(vDir).EnumerateFiles("*.gguf").FirstOrDefault(f => f.Length >= 24);
+                        if (vf != null) model.VisionPath = vf.FullName;
+                    }
+                }
+                if (string.IsNullOrEmpty(model.AudioPath)) {
+                    string aDir = Path.Combine(dir, "audio");
+                    if (Directory.Exists(aDir)) {
+                        var af = new DirectoryInfo(aDir).EnumerateFiles("*.gguf").FirstOrDefault(f => f.Length >= 24);
+                        if (af != null) model.AudioPath = af.FullName;
+                    }
+                }
+                if (model.TtsPaths.Length == 0) {
+                    string tDir = Path.Combine(dir, "tts");
+                    if (Directory.Exists(tDir)) {
+                        var tfs = new DirectoryInfo(tDir).EnumerateFiles("*.gguf")
+                            .Where(f => f.Length >= 24)
+                            .Select(f => f.FullName)
+                            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                            .ToArray();
+                        if (tfs.Length > 0) model.TtsPaths = tfs;
+                    }
+                }
+                if (string.IsNullOrEmpty(model.Token2WavDirectory)) {
+                    string wDir = Path.Combine(dir, "token2wav-gguf");
+                    if (Directory.Exists(wDir) &&
+                        Token2WavRequiredFiles.All(req => File.Exists(Path.Combine(wDir, req)) && new FileInfo(Path.Combine(wDir, req)).Length >= 24)) {
+                        model.Token2WavDirectory = wDir;
+                    }
+                }
+            } catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+}
