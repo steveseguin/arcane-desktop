@@ -57,8 +57,17 @@ namespace ArcaneDesktop
             var values=Parse(text);
             if (id==null) {
                 values.TryGetValue("NINJA_ID",out id);
-                if (values.TryGetValue("NINJA_STATE_DIR",out var folder) && Path.IsPathRooted(folder))
-                    return new FleetConfig(values,ValidId(id) ? id : Path.GetFileName(folder.TrimEnd('\\','/')),Path.GetFullPath(folder));
+                if (values.TryGetValue("NINJA_STATE_DIR",out var folder) && !string.IsNullOrWhiteSpace(folder) &&
+                    folder.IndexOfAny(Path.GetInvalidPathChars())<0) {
+                    try {
+                        if (Path.IsPathRooted(folder)) {
+                            string full=Path.GetFullPath(folder);
+                            string resolvedId=ValidId(id) ? id : Path.GetFileName(full.TrimEnd('\\','/'));
+                            if (ValidId(resolvedId)) return new FleetConfig(values,resolvedId,full);
+                        }
+                    } catch (ArgumentException) {}
+                    catch (NotSupportedException) {}
+                }
             }
             if (string.IsNullOrEmpty(id)) {
                 var ids=AgentInbox.LocalIds(root);
@@ -87,8 +96,12 @@ namespace ArcaneDesktop
         internal double? UpdatedAt, TtlSec;
         internal bool Expired(long now) => TtlSec>0 && UpdatedAt.HasValue && now>UpdatedAt+TtlSec*1000;
 
-        internal static double? Number(object value) =>
-            value is int || value is long || value is decimal || value is double ? Convert.ToDouble(value) : (double?)null;
+        internal static double? Number(object value)
+        {
+            if (!(value is int || value is long || value is decimal || value is double)) return null;
+            double n=Convert.ToDouble(value);
+            return double.IsNaN(n) || double.IsInfinity(n) ? (double?)null : n;
+        }
 
         // Null for anything isValidAgentWorkState in ninja-p2p would refuse.
         internal static FleetWork Parse(object data)
@@ -240,6 +253,7 @@ namespace ArcaneDesktop
         static long lastQueued;
         readonly object watchLock=new object();
         readonly List<Watcher> watchers=new List<Watcher>();
+        bool disposed;
         internal readonly string Folder;
 
         internal FleetBridge(string folder) { Folder=Path.GetFullPath(folder); }
@@ -487,16 +501,30 @@ namespace ArcaneDesktop
         internal IDisposable StartWatching(Action<FleetMessage> onMessage,Action<FleetHealth> onHealth,
             int initialBackoffMs=500,int maxBackoffMs=15000,int livePollMs=2000)
         {
+            lock (watchLock) if (disposed) throw new ObjectDisposedException(nameof(FleetBridge));
             var watcher=new Watcher(this,onMessage,onHealth,initialBackoffMs,maxBackoffMs,livePollMs);
-            lock (watchLock) watchers.Add(watcher);
+            lock (watchLock) {
+                if (disposed) {
+                    watcher.Dispose();
+                    throw new ObjectDisposedException(nameof(FleetBridge));
+                }
+                watchers.Add(watcher);
+            }
             return watcher;
+        }
+        void Unregister(Watcher watcher)
+        {
+            lock (watchLock) watchers.Remove(watcher);
         }
         public void Dispose()
         {
+            Watcher[] active;
             lock (watchLock) {
-                foreach (var watcher in watchers) watcher.Dispose();
+                disposed=true;
+                active=watchers.ToArray();
                 watchers.Clear();
             }
+            foreach (var watcher in active) watcher.Dispose();
         }
 
         sealed class Watcher : IDisposable
@@ -510,6 +538,7 @@ namespace ArcaneDesktop
             readonly Dictionary<string,FileSystemWatcher> folders=new Dictionary<string,FileSystemWatcher>();
             readonly Timer timer;
             readonly object stateLock=new object();
+            readonly object healthLock=new object();
             int signals;
             int backoffMs, reconnectAttempts, lastPid;
             bool everLive;
@@ -531,7 +560,8 @@ namespace ArcaneDesktop
                 Attach();
                 // Single-shot timer rescheduled after each check so exponential backoff
                 // during sidecar drops/restarts is deterministic and non-overlapping.
-                timer=new Timer(_=>OnTick(),null,0,Timeout.Infinite);
+                timer=new Timer(_=>OnTick(),null,Timeout.Infinite,Timeout.Infinite);
+                if (!stopped) timer.Change(0,Timeout.Infinite);
             }
 
             void OnTick()
@@ -561,59 +591,64 @@ namespace ArcaneDesktop
                 return state+"|"+r.State+"|"+(r.Connected?"1":"0")+"|"+r.Pid+"|"+r.QueuedCount+"|"+attempts+"|"+peerSig+"|"+conflictSig;
             }
 
-            int CheckHealth()
+            int CheckHealth(bool advanceBackoff=true)
             {
-                FleetRoster current;
-                try { current=bridge.GetRoster(); }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) {
-                    current=new FleetRoster {State="stopped",Peers=Array.Empty<FleetPeer>(),Conflicts=Array.Empty<FleetConflict>()};
-                }
-                FleetHealth update=null;
-                int nextDelay;
-                bool reattach=false;
-                lock (stateLock) {
-                    bool live=current.Live;
-                    bool restarted=false;
-                    FleetHealthState nextState;
-                    if (live) {
-                        restarted=everLive && ((lastPid>0 && current.Pid>0 && current.Pid!=lastPid) || lastState==FleetHealthState.Reconnecting || lastState==FleetHealthState.Stopped);
-                        if (restarted) reattach=true;
-                        everLive=true;
-                        lastPid=current.Pid;
-                        backoffMs=initialBackoffMs;
-                        reconnectAttempts=0;
-                        nextState=FleetHealthState.Live;
-                        nextDelay=livePollMs;
-                    } else {
-                        nextState=everLive ? FleetHealthState.Reconnecting : FleetHealthState.Stopped;
-                        reconnectAttempts++;
-                        nextDelay=backoffMs;
-                        backoffMs=Math.Min(maxBackoffMs,backoffMs*2);
+                lock (healthLock) {
+                    if (stopped) return livePollMs;
+                    FleetRoster current;
+                    try { current=bridge.GetRoster(); }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) {
+                        current=new FleetRoster {State="stopped",Peers=Array.Empty<FleetPeer>(),Conflicts=Array.Empty<FleetConflict>()};
                     }
-                    string sig=RosterSignature(current,nextState,reconnectAttempts);
-                    if (restarted || nextState!=lastState || !string.Equals(sig,lastHealthSignature,StringComparison.Ordinal)) {
-                        lastState=nextState;
-                        lastHealthSignature=sig;
-                        if (healthCallback!=null) {
-                            update=new FleetHealth {
-                                State=nextState,
-                                Roster=current,
-                                Restarted=restarted,
-                                ReconnectAttempts=reconnectAttempts,
-                                NextRetryMs=nextDelay,
-                                QueuedPending=current.QueuedCount
-                            };
+                    FleetHealth update=null;
+                    int nextDelay;
+                    bool reattach=false;
+                    lock (stateLock) {
+                        bool live=current.Live;
+                        bool restarted=false;
+                        FleetHealthState nextState;
+                        if (live) {
+                            restarted=everLive && ((lastPid>0 && current.Pid>0 && current.Pid!=lastPid) || lastState==FleetHealthState.Reconnecting || lastState==FleetHealthState.Stopped);
+                            if (restarted) reattach=true;
+                            everLive=true;
+                            lastPid=current.Pid;
+                            backoffMs=initialBackoffMs;
+                            reconnectAttempts=0;
+                            nextState=FleetHealthState.Live;
+                            nextDelay=livePollMs;
+                        } else {
+                            nextState=everLive ? FleetHealthState.Reconnecting : FleetHealthState.Stopped;
+                            if (advanceBackoff || reconnectAttempts==0) {
+                                reconnectAttempts++;
+                                nextDelay=backoffMs;
+                                backoffMs=Math.Min(maxBackoffMs,backoffMs*2);
+                            } else nextDelay=backoffMs;
+                        }
+                        string sig=RosterSignature(current,nextState,reconnectAttempts);
+                        if (restarted || nextState!=lastState || !string.Equals(sig,lastHealthSignature,StringComparison.Ordinal)) {
+                            lastState=nextState;
+                            lastHealthSignature=sig;
+                            if (healthCallback!=null) {
+                                update=new FleetHealth {
+                                    State=nextState,
+                                    Roster=current,
+                                    Restarted=restarted,
+                                    ReconnectAttempts=reconnectAttempts,
+                                    NextRetryMs=nextDelay,
+                                    QueuedPending=current.QueuedCount
+                                };
+                            }
                         }
                     }
+                    if (reattach) {
+                        // Sidecar restarted or recovered: drop stale watcher handles and re-attach cleanly.
+                        ResetWatchers();
+                        Attach();
+                        Signal();
+                    }
+                    if (update!=null && !stopped) healthCallback(update);
+                    return nextDelay;
                 }
-                if (reattach) {
-                    // Sidecar restarted or recovered: drop stale watcher handles and re-attach cleanly.
-                    ResetWatchers();
-                    Attach();
-                    Signal();
-                }
-                if (update!=null && !stopped) healthCallback(update);
-                return nextDelay;
             }
 
             void ResetWatchers()
@@ -643,7 +678,7 @@ namespace ArcaneDesktop
                                         string.Equals(e.Name,"session.json",StringComparison.OrdinalIgnoreCase) ||
                                         string.Equals(e.Name,"peers.json",StringComparison.OrdinalIgnoreCase) ||
                                         string.Equals(e.Name,"presence.json",StringComparison.OrdinalIgnoreCase))) {
-                                        ThreadPool.QueueUserWorkItem(_=>{ if (!stopped) CheckHealth(); });
+                                        ThreadPool.QueueUserWorkItem(_=>{ if (!stopped) CheckHealth(advanceBackoff:false); });
                                     }
                                     return;
                                 }
@@ -654,7 +689,12 @@ namespace ArcaneDesktop
                             if (name==".") watcher.Changed+=Arrived;
                             watcher.Renamed+=(sender,e)=>Arrived(sender,e);
                             watcher.Error+=(sender,e)=>{
-                                lock (folders) if (folders.Remove(name)) ((IDisposable)sender).Dispose();
+                                lock (folders) {
+                                    if (folders.TryGetValue(name,out var current) && ReferenceEquals(current,sender)) {
+                                        folders.Remove(name);
+                                        current.Dispose();
+                                    }
+                                }
                                 Signal();
                             };
                             watcher.EnableRaisingEvents=true;
@@ -704,6 +744,7 @@ namespace ArcaneDesktop
             public void Dispose()
             {
                 stopped=true;
+                bridge.Unregister(this);
                 timer.Dispose();
                 lock (folders) {
                     foreach (var watcher in folders.Values) watcher.Dispose();

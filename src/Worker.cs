@@ -167,7 +167,7 @@ namespace ArcaneDesktop
                     Caps.Json = Field(line, "json_schema") == "1";
                 }
             } while (!line.StartsWith("@@READY "));
-            arch = Field(line, "arch");
+            arch = Field(line, "arch") ?? "";
             Baseline = Field(line,"kv")=="f16" && Field(line,"spec")=="none" && Field(line,"mode")=="lossless" &&
                 Field(line,"tp")=="1" && Field(line,"slots")=="1" && Field(line,"mtp")=="0";
             native = !string.IsNullOrEmpty(Field(line, "native_text_chat"));
@@ -227,7 +227,11 @@ namespace ArcaneDesktop
             if (opt.Raw) {
                 var prompt = history.Last().Text;
                 stops = eos >= 0 ? eos.ToString() : "";
-                if (opt.Input == "Raw prompt") return Encode(prompt,true);
+                if (opt.Input == "Raw prompt") {
+                    string encoded = Encode(prompt,true);
+                    if (string.IsNullOrWhiteSpace(encoded)) throw new ArgumentException("Prompt produced no tokens.");
+                    return encoded;
+                }
                 var ids = prompt.Split(new[] {',',' ','\t','\n','\r'},StringSplitOptions.RemoveEmptyEntries);
                 if (ids.Length == 0 || ids.Any(x => !int.TryParse(x, NumberStyles.None, CultureInfo.InvariantCulture,
                     out int id) || id < 0 || id >= pieces.Length))
@@ -271,7 +275,10 @@ namespace ArcaneDesktop
                     var opening = Encode("<think>", true);
                     startsThinking = opening.Length > 0 && ids.EndsWith(" " + opening, StringComparison.Ordinal);
                     if (startsThinking && (opt.Thinking == "Off" || opt.Structured)) {
-                        ids += " " + Encode("</think>", true) + " " + Encode("\n", false);
+                        var close = Encode("</think>", true);
+                        var nl = Encode("\n", false);
+                        if (close.Length > 0) ids += " " + close;
+                        if (nl.Length > 0) ids += " " + nl;
                         startsThinking = false;
                     }
                 }
@@ -396,7 +403,10 @@ namespace ArcaneDesktop
             int count=0;
             int Measure(IList<Turn> view) {
                 ids=Format(view,out stops,opt);
-                count=ids.Count(c=>c==' ')+1;
+                var parts=ids.Split(new[]{' '},StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length==0) throw new ArgumentException("Prompt produced no tokens.");
+                ids=string.Join(" ",parts);
+                count=parts.Length;
                 return count;
             }
             if (compact==null) Measure(history);
@@ -422,6 +432,8 @@ namespace ArcaneDesktop
             while (true) {
                 string line = Read();
                 if (line.StartsWith("@@DONE ")) {
+                    int tail = decoder.GetChars(Array.Empty<byte>(), 0, 0, chars, 0, true);
+                    if (tail > 0) append(new string(chars, 0, tail));
                     DecodeRate=DecodeSpeed(line,tokenCount,stopped);
                     if (Field(line, "reason") == "context" || (room <= limit && tokenCount == budget))
                         LimitReason = "Context full";

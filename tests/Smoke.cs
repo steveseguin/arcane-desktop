@@ -708,6 +708,7 @@ internal static partial class Smoke
         if (args.Length==5 && args[0]=="--ssapp") { await SocialApp(args[1],args[2],args[3],args[4]); return; }
         if (args.Length == 2 && args[0] == "--server") { await ServerCheck(args[1]); return; }
         if (args.Length == 2 && args[0] == "--server-creation") { await LiveCreation(args[1]); return; }
+        if (args.Length == 1 && args[0]=="--core-reliability") { await CheckCoreReliability(reportAllFailures: true); return; }
         if (args.Length == 1 && args[0]=="--voice-check") { await VoiceCheck(); return; }
         if (args.Length == 1 && args[0]=="--voice-packs") { await CheckVoicePacks(); return; }
         if (args.Length>1 && args[0]=="--cohere-echo") { await CohereEcho(args.Skip(1).ToArray()); return; }
@@ -743,6 +744,7 @@ internal static partial class Smoke
         await WorkspaceTests();
         await PairedWorkTests();
         CheckLongHistory();
+        await CheckCoreReliability();
         await CheckChatContext();
         string file = Path.GetFullPath("build/test-" + Guid.NewGuid() + ".txt");
         await CheckDownloads();

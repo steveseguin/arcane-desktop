@@ -248,7 +248,27 @@ namespace ArcaneDesktop
                     data.Append(buffer,0,count);
                     continue;
                 }
-                if (count==0) throw new IOException("The app closed before answering.");
+                if (count==0) {
+                    if (line.Length>0) {
+                        string trailing=line.ToString();
+                        line.Clear();
+                        if (type=="text/event-stream") {
+                            if (trailing.StartsWith("data:",StringComparison.Ordinal)) data.AppendLine(trailing.Substring(5));
+                        } else if (!string.IsNullOrWhiteSpace(trailing)) {
+                            var answer=Result(trailing,id);
+                            if (answer!=null) return answer;
+                        }
+                    }
+                    if (type=="text/event-stream" && data.Length>0) {
+                        string pendingEvent=data.ToString();
+                        data.Clear();
+                        if (!string.IsNullOrWhiteSpace(pendingEvent)) {
+                            var answer=Result(pendingEvent,id);
+                            if (answer!=null) return answer;
+                        }
+                    }
+                    throw new IOException("The app closed before answering.");
+                }
                 for (int i=0;i<count;i++) {
                     if (buffer[i]!='\n') { if (buffer[i]!='\r') line.Append(buffer[i]); continue; }
                     string value=line.ToString();

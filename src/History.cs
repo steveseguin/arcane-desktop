@@ -85,7 +85,7 @@ namespace ArcaneDesktop
             return copy ?? chat;
         }
 
-        static byte Pending(Turn t) => t.Role!="assistant" || t.Creation!=null ? (byte)0 :
+        static byte Pending(Turn t,int index) => index<3 || t.Role!="assistant" || t.Creation!=null ? (byte)0 :
             t.RepairMode==ChatWindow.FixPage ? (byte)1 : t.RepairMode==ChatWindow.EditLines ? (byte)2 : (byte)0;
 
         static IOException Full(string limit) => new IOException("Exceeded "+limit+". No changes saved. "+
@@ -101,7 +101,7 @@ namespace ArcaneDesktop
                 bool longer = snapshot.Any(chat=>chat.Count > LegacyTurns);
                 // V4 adds one byte per answer only while an unsaved proposal
                 // needs its review controls restored after a restart.
-                bool pending=snapshot.Any(chat=>chat.Any(t=>Pending(t)!=0));
+                bool pending=snapshot.Any(chat=>chat.Where((t,i)=>Pending(t,i)!=0).Any());
                 bool links = pending || longer || snapshot.Any(chat=>chat.Any(turn=>turn.Creation != null));
                 writer.Write(pending ? 4 : longer ? 3 : links ? 2 : 1);
                 foreach (var chat in snapshot) {
@@ -111,12 +111,13 @@ namespace ArcaneDesktop
                     if (stream.Length + chat.Sum(t => (long)Encoding.UTF8.GetByteCount(t.Text) +
                         Encoding.UTF8.GetByteCount(t.Creation ?? "")) > MaxBytes) throw Full("2 MiB");
                     writer.Write(chat.Count);
-                    foreach (var turn in chat) {
+                    for (int i = 0; i < chat.Count; i++) {
+                        var turn = chat[i];
                         writer.Write(turn.Text);
                         if (!links) continue;
                         writer.Write(turn.Creation != null);
                         if (turn.Creation != null) writer.Write(turn.Creation);
-                        if (pending && turn.Role=="assistant") writer.Write(Pending(turn));
+                        if (pending && turn.Role=="assistant") writer.Write(Pending(turn,i));
                     }
                     if (stream.Length > MaxBytes) throw Full("2 MiB");
                 }

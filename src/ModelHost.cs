@@ -77,9 +77,10 @@ namespace ArcaneDesktop
         }
 
         internal void Send(object message) {
-            if (Stopped) return;
-            try { pipe.WriteLine(Json.Write(message)); }
-            catch (IOException) { Dispose(); }
+            var writer=pipe;
+            if (Stopped || writer==null) return;
+            try { writer.WriteLine(Json.Write(message)); }
+            catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException) { Dispose(); }
         }
 
         async Task Read() {
@@ -140,6 +141,8 @@ namespace ArcaneDesktop
             } catch (InvalidOperationException) {}
             catch (System.ComponentModel.Win32Exception) {}
             finally {
+                pipe?.Dispose();
+                pipe=null;
                 worker?.Dispose();
                 foreach (var file in files) file.Dispose();
                 try { Directory.Delete(temp); } catch (IOException) {} catch (UnauthorizedAccessException) {}

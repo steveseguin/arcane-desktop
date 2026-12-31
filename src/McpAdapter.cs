@@ -50,14 +50,19 @@ namespace ArcaneDesktop
                 while ((n=reader.Read(buffer,0,buffer.Length))>0) {
                     for (int i=0;i<n;i++) {
                         if (buffer[i]=='\n') {
+                            if (line.Length>0 && line[line.Length-1]=='\r') line.Length--;
                             if (line.Length>0) Message(line.ToString());
                             line.Clear();
                         } else if (line.Length>=McpTools.MaxFrame) { Error(null,-32600,"Message too large."); return; }
                         else line.Append(buffer[i]);
                     }
                 }
+                if (line.Length>0 && line[line.Length-1]=='\r') line.Length--;
+                if (line.Length>0) Message(line.ToString());
             } finally {
-                foreach (var current in calls.Values) current.Cancel();
+                foreach (var current in calls.Values) {
+                    try { current.Cancel(); } catch (ObjectDisposedException) {}
+                }
             }
         }
 
@@ -75,7 +80,9 @@ namespace ArcaneDesktop
             }
             if (id==null) {
                 if (method=="notifications/cancelled" && Json.Get(parameters,"requestId") is object target &&
-                    calls.TryGetValue(target,out var current)) current.Cancel();
+                    calls.TryGetValue(target,out var current)) {
+                    try { current.Cancel(); } catch (ObjectDisposedException) {}
+                }
                 return;
             }
             if (method=="ping") { Reply(id,new {}); return; }
@@ -99,7 +106,7 @@ namespace ArcaneDesktop
             try { McpTools.Validate(name,args); }
             catch (Exception ex) { Error(id,-32602,ex.Message); return; }
             var cancel=new CancellationTokenSource();
-            if (calls.Count>=6 || !calls.TryAdd(id,cancel)) { Error(id,-32600,"Busy or duplicate request ID."); return; }
+            if (calls.Count>=6 || !calls.TryAdd(id,cancel)) { cancel.Dispose(); Error(id,-32600,"Busy or duplicate request ID."); return; }
             _=Task.Run(async ()=>{
                 try {
                     object response;
@@ -110,7 +117,10 @@ namespace ArcaneDesktop
                     }
                     if (!cancel.IsCancellationRequested) Reply(id,response);
                 } catch (Exception) { /* The client may have closed stdout. */ }
-                finally { calls.TryRemove(id,out _); }
+                finally {
+                    calls.TryRemove(id,out _);
+                    cancel.Dispose();
+                }
             });
         }
     }

@@ -116,7 +116,7 @@ namespace ArcaneDesktop
         internal static Tool Validate(string name,object args)
         {
             if (name==null || !Catalog.TryGetValue(name,out var tool)) throw new ArgumentException("Unknown Arcane tool.");
-            var values=Json.Map(args);
+            if (!(args is IDictionary<string,object> values)) throw new ArgumentException("Expected an arguments object.");
             if (tool.Required.Any(key=>!values.ContainsKey(key))) throw new ArgumentException("Missing required argument.");
             foreach (var pair in values) {
                 if (!tool.Fields.TryGetValue(pair.Key,out var spec)) throw new ArgumentException("Unexpected argument.");

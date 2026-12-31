@@ -200,12 +200,20 @@ namespace ArcaneDesktop
         // symbolic link itself, never files at the other end of the link.
         static void RemoveTree(DirectoryInfo folder)
         {
-            if ((File.GetAttributes(folder.FullName)&FileAttributes.ReparsePoint)==0) {
+            var dirAttrs=File.GetAttributes(folder.FullName);
+            if ((dirAttrs&FileAttributes.ReparsePoint)==0) {
+                if ((dirAttrs&FileAttributes.ReadOnly)!=0)
+                    File.SetAttributes(folder.FullName,dirAttrs&~FileAttributes.ReadOnly);
                 foreach (var item in folder.EnumerateFileSystemInfos()) {
                     if (Path.GetFullPath(item.FullName)!=item.FullName || Path.GetDirectoryName(item.FullName)!=folder.FullName)
                         throw new IOException("Unexpected browser file location.");
                     if (item is DirectoryInfo nested) RemoveTree(nested);
-                    else item.Delete();
+                    else {
+                        var attrs=File.GetAttributes(item.FullName);
+                        if ((attrs&FileAttributes.ReparsePoint)==0 && (attrs&FileAttributes.ReadOnly)!=0)
+                            File.SetAttributes(item.FullName,attrs&~FileAttributes.ReadOnly);
+                        item.Delete();
+                    }
                 }
             }
             folder.Delete();

@@ -76,7 +76,7 @@ namespace ArcaneDesktop
                 switch (x.LocalName) {
                     case "del": case "moveFrom": case "drawing": case "object": skip=x.Depth; break;
                     case "r": hidden=false; break;
-                    case "vanish": hidden=true; break;
+                    case "vanish": hidden=!Off(x.GetAttribute("val",x.NamespaceURI) ?? x.GetAttribute("val")); break;
                     case "tr": Append("\n"); firstCell=true; break;
                     case "tc":
                         if (!firstCell) Append("\t");
@@ -90,24 +90,31 @@ namespace ArcaneDesktop
                         firstParagraph=false;
                         break;
                     case "t": if (!hidden) Append(x.ReadString()); break;
-                    case "tab": Append("\t"); break;
-                    case "br": case "cr": Append("\n"); break;
+                    case "tab": if (!hidden) Append("\t"); break;
+                    case "br": case "cr": if (!hidden) Append("\n"); break;
                 }
             });
         }
 
         // Map r:id through package relationships. External references and
         // noncanonical part paths never become filesystem or network reads.
-        Dictionary<string,string> Links(string root,string part,string folder)
+        Dictionary<string,string> Links(string root,string part,params string[] folders)
         {
             var links=new Dictionary<string,string>();
             Read(root+"/_rels/"+part+".xml.rels",x=>{
-                if (x.LocalName!="Relationship" || x.GetAttribute("TargetMode")=="External") return;
+                if (x.LocalName!="Relationship" ||
+                    string.Equals(x.GetAttribute("TargetMode"),"External",StringComparison.OrdinalIgnoreCase)) return;
                 string target=x.GetAttribute("Target") ?? "", key=x.GetAttribute("Id");
                 string path=target.StartsWith("/") ? target.Substring(1) : root+"/"+target;
-                if (key!=null && path.StartsWith(root+"/"+folder+"/",StringComparison.Ordinal) &&
+                bool matched=false;
+                foreach (var folder in folders)
+                    if (path.StartsWith(root+"/"+folder+"/",StringComparison.Ordinal)) { matched=true; break; }
+                if (key!=null && matched &&
                     path.EndsWith(".xml",StringComparison.Ordinal) && path.Length<256 &&
-                    !path.Contains("..") && !path.Contains("\\") && !path.Contains(":")) links.Add(key,path);
+                    !path.Contains("..") && !path.Contains("\\") && !path.Contains(":")) {
+                    if (links.ContainsKey(key)) throw new InvalidDataException();
+                    links.Add(key,path);
+                }
             });
             return links;
         }
@@ -138,11 +145,15 @@ namespace ArcaneDesktop
 
         void Workbook()
         {
-            var links=Links("xl","workbook","worksheets");
+            var links=Links("xl","workbook","worksheets","chartsheets","dialogsheets","macrosheets");
             var shared=new List<string>();
             if (archive.GetEntry("xl/sharedStrings.xml")!=null) {
                 var text=new StringBuilder();
+                int skip=-1;
                 Read("xl/sharedStrings.xml",x=>{
+                    if (skip>=0 && x.Depth<=skip) skip=-1;
+                    if (skip>=0) return;
+                    if (x.LocalName=="rPh") { if (!x.IsEmptyElement) skip=x.Depth; return; }
                     if (x.LocalName=="si") {
                         if (shared.Count>=65536) throw new InvalidDataException();
                         if (shared.Count>0) shared[shared.Count-1]=text.ToString();
@@ -159,6 +170,7 @@ namespace ArcaneDesktop
                 string state=x.GetAttribute("state");
                 if (state!=null && state!="visible") return;
                 if (!links.TryGetValue(Reference(x),out string name) || ++count>128) throw new InvalidDataException();
+                if (!name.StartsWith("xl/worksheets/",StringComparison.Ordinal)) return;
                 Append("\nSheet "+x.GetAttribute("name")+"\n");
                 Worksheet(name,shared);
             });
@@ -167,7 +179,7 @@ namespace ArcaneDesktop
         void Worksheet(string name,List<string> shared)
         {
             var hidden=new bool[16385];
-            int lastHidden=0;
+            int lastHidden=0, cellDepth=-1, skipDepth=-1;
             bool hiddenRow=false,hiddenCell=false;
             string type=null,address=null;
             var value=new StringBuilder();
@@ -184,10 +196,17 @@ namespace ArcaneDesktop
                 Append(address+"="+text+"\t");
             }
             Read(name,x=>{
+                if (skipDepth>=0 && x.Depth<=skipDepth) skipDepth=-1;
+                if (cellDepth>=0 && x.Depth<=cellDepth) { Finish(); address=null; cellDepth=-1; }
+                if (skipDepth>=0) return;
                 switch (x.LocalName) {
+                    case "rPh":
+                        if (!x.IsEmptyElement) skipDepth=x.Depth;
+                        break;
                     case "col":
                         if (!On(x.GetAttribute("hidden"))) break;
-                        int first=int.Parse(x.GetAttribute("min")), last=int.Parse(x.GetAttribute("max"));
+                        if (!int.TryParse(x.GetAttribute("min"),out int first) || !int.TryParse(x.GetAttribute("max"),out int last))
+                            throw new InvalidDataException();
                         if (first<1 || last<first || last>=hidden.Length || first<=lastHidden) throw new InvalidDataException();
                         for (int i=first;i<=last;i++) hidden[i]=true;
                         lastHidden=last;
@@ -195,6 +214,7 @@ namespace ArcaneDesktop
                     case "row":
                         Finish();
                         address=null;
+                        cellDepth=-1;
                         hiddenRow=On(x.GetAttribute("hidden"));
                         if (!hiddenRow) Append("\n");
                         break;
@@ -212,9 +232,11 @@ namespace ArcaneDesktop
                         if (column==0 || address.Length>12) throw new InvalidDataException();
                         hiddenCell=hidden[column];
                         type=x.GetAttribute("t");
+                        if (x.IsEmptyElement) { address=null; cellDepth=-1; }
+                        else cellDepth=x.Depth;
                         break;
-                    case "t": case "v": value.Append(x.ReadString()); break;
-                    case "f": formula=true; break;
+                    case "t": case "v": if (cellDepth>=0) value.Append(x.ReadString()); break;
+                    case "f": if (cellDepth>=0) formula=true; break;
                 }
             });
             Finish();

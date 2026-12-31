@@ -22,13 +22,26 @@ namespace ArcaneDesktop
         internal static void Write(string path,object value)
         {
             var data=Encoding.UTF8.GetBytes(Json.Write(value));
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
-            string temp=path+"."+Guid.NewGuid().ToString("N");
-            try {
-                File.WriteAllBytes(temp,ProtectedData.Protect(data,null,DataProtectionScope.CurrentUser));
-                if (File.Exists(path)) File.Replace(temp,path,null);
-                else File.Move(temp,path);
-            } finally { File.Delete(temp); }
+            var full=Path.GetFullPath(path);
+            Directory.CreateDirectory(Path.GetDirectoryName(full));
+            string lockPath=full+".wlock";
+            FileStream guard=null;
+            for (int attempt=0;;attempt++) {
+                try {
+                    guard=new FileStream(lockPath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None,1,FileOptions.DeleteOnClose);
+                    break;
+                } catch (Exception ex) when (attempt<50 && (ex is IOException || ex is UnauthorizedAccessException)) {
+                    System.Threading.Thread.Sleep(5);
+                }
+            }
+            using (guard) {
+                string temp=full+"."+Guid.NewGuid().ToString("N");
+                try {
+                    File.WriteAllBytes(temp,ProtectedData.Protect(data,null,DataProtectionScope.CurrentUser));
+                    if (File.Exists(full)) File.Replace(temp,full,null);
+                    else File.Move(temp,full);
+                } finally { File.Delete(temp); }
+            }
         }
     }
 
@@ -75,7 +88,7 @@ namespace ArcaneDesktop
             var updated=new Dictionary<string,string>(notes,StringComparer.OrdinalIgnoreCase);
             if (string.IsNullOrWhiteSpace(value)) updated.Remove(key);
             else updated[key]=value.Trim();
-            if (updated.Count==0) File.Delete(MemoryPath);
+            if (updated.Count==0) { if (File.Exists(MemoryPath)) File.Delete(MemoryPath); }
             else PrivateFile.Write(MemoryPath,updated);
             notes.Clear();
             foreach (var pair in updated) notes.Add(pair.Key,pair.Value);

@@ -173,7 +173,8 @@ internal static partial class Smoke
     {
         bool textOnly=!args.Contains("--vision");
         bool planning=textOnly && args[1].EndsWith(".planning-fixture.gguf",StringComparison.Ordinal);
-        if (textOnly && !planning && args[1]!=typeof(Smoke).Assembly.Location) return 2;
+        bool partialUtf8=textOnly && args[1].EndsWith(".partial-utf8-fixture.gguf",StringComparison.Ordinal);
+        if (textOnly && !planning && !partialUtf8 && args[1]!=typeof(Smoke).Assembly.Location) return 2;
         Console.WriteLine("@@CAP g2=1 vision=1");
         Console.WriteLine("@@READY arch=qwen35 tok=1 ctx=512 vocab=12 eos=11");
         string file = null;
@@ -184,6 +185,7 @@ internal static partial class Smoke
             switch (f[0]) {
                 case "Q": return 0;
                 case "E":
+                    if (f.Length < 2 || f[1].Length == 0) { Console.WriteLine("@@IDS"); break; }
                     var controls = new[] {"<|im_start|>","<|im_end|>","<|vision_start|>","<|vision_end|>","<|endoftext|>"};
                     int id = Array.FindIndex(controls,x=>BitConverter.ToString(Encoding.UTF8.GetBytes(x)).Replace("-","")==f[1]);
                     Console.WriteLine("@@IDS " + (id < 0 ? 6 : id));
@@ -192,7 +194,7 @@ internal static partial class Smoke
                 case "V":
                     Console.WriteLine("@@VOCAB 12");
                     // The local planning fixture emits "2 on" for a synthetic checkbox.
-                    for (int i=0; i<12; i++) Console.WriteLine(planning && i==8 ? "32206F6E" : "41");
+                    for (int i=0; i<12; i++) Console.WriteLine(planning && i==8 ? "32206F6E" : partialUtf8 && i==8 ? "F09F98" : "41");
                     break;
                 case "R": Console.WriteLine("@@OK"); break;
                 case "I":
@@ -202,8 +204,9 @@ internal static partial class Smoke
                     Console.WriteLine("@@IMG " + f[1] + " 3 100 0.1");
                     break;
                 case "F":
-                    if (textOnly ? f.Length>513 : file == null || File.Exists(file) || !command.Contains(" 2 100 101 102 3 ")) return 5;
-                    Console.WriteLine("@@FED " + (f.Length-1));
+                    var fedTokens = command.Split(new[]{' '}, StringSplitOptions.RemoveEmptyEntries);
+                    if (textOnly ? fedTokens.Length>513 : file == null || File.Exists(file) || !command.Contains(" 2 100 101 102 3 ")) return 5;
+                    Console.WriteLine("@@FED " + (fedTokens.Length-1));
                     break;
                 case "G2":
                     Console.WriteLine("@@TOK 8");

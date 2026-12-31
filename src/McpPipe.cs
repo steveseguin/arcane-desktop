@@ -47,14 +47,24 @@ namespace ArcaneDesktop
             try {
                 while (!token.IsCancellationRequested) {
                     await slots.WaitAsync(token);
-                    using (token.Register(pending.Dispose)) await pending.WaitForConnectionAsync(token);
-                    token.ThrowIfCancellationRequested();
-                    var connected=pending;
-                    pending=Listen();
-                    _=Handle(connected);
+                    bool handedOff=false;
+                    try {
+                        if (pending==null) pending=Listen();
+                        using (token.Register(pending.Dispose)) await pending.WaitForConnectionAsync(token);
+                        token.ThrowIfCancellationRequested();
+                        var connected=pending;
+                        pending=null;
+                        handedOff=true;
+                        _=Handle(connected);
+                    } catch (Exception) when (!token.IsCancellationRequested) {
+                        pending?.Dispose();
+                        pending=null;
+                    } finally {
+                        if (!handedOff) slots.Release();
+                    }
                 }
             } catch (Exception) when (token.IsCancellationRequested) {}
-            finally { pending.Dispose(); }
+            finally { pending?.Dispose(); }
         }
 
         async Task Handle(NamedPipeServerStream stream)
@@ -77,6 +87,7 @@ namespace ArcaneDesktop
                     }
                     // The adapter closes its end when the client cancels.
                     var disconnected=stream.ReadAsync(new byte[1],0,1,stop.Token);
+                    _=disconnected.ContinueWith(t=>{ _=t.Exception; },TaskContinuationOptions.OnlyOnFaulted);
                     var task=dispatch(tool.Name,Json.Get(request,"arguments"),stop.Token);
                     if (await Task.WhenAny(disconnected,task)==disconnected) stop.Cancel();
                     var response=await task;

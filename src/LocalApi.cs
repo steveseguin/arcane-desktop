@@ -157,8 +157,10 @@ namespace ArcaneDesktop
                 while (!shutdown.IsCancellationRequested) {
                     var context = await listener.GetContextAsync().ConfigureAwait(false);
                     if (!slots.Wait(0)) {
-                        context.Response.StatusCode = 503;
-                        context.Response.Close();
+                        try {
+                            context.Response.StatusCode = 503;
+                            context.Response.Close();
+                        } catch (Exception) { try { context.Response.Abort(); } catch { } }
                         continue;
                     }
                     _ = Task.Run(() => {
@@ -186,14 +188,31 @@ namespace ArcaneDesktop
             }
         }
 
+        static string MultipartFieldName(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return null;
+            if (ContentDispositionHeaderValue.TryParse(value,out var disposition))
+                return string.Equals(disposition.DispositionType,"form-data",StringComparison.OrdinalIgnoreCase)
+                    ? disposition.Name?.Trim('"') : null;
+            // Browsers send raw UTF-8 bytes in filename="café.wav" which fail .NET's strict ASCII parser.
+            // Recording() only needs the ASCII form-data name parameter.
+            int semi = value.IndexOf(';');
+            string kind = (semi < 0 ? value : value.Substring(0,semi)).Trim();
+            if (!string.Equals(kind,"form-data",StringComparison.OrdinalIgnoreCase) || semi < 0) return null;
+            var match = System.Text.RegularExpressions.Regex.Match(value.Substring(semi + 1),
+                @"(?:^|;)\s*name\s*=\s*(?:""([^""\r\n\\]*)""|([^;\s\r\n""]+))",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            return match.Success ? (match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value) : null;
+        }
+
         static byte[] Recording(HttpListenerRequest request,out string model,out string language)
         {
             model=request.QueryString["model"];
             language=request.QueryString["language"];
             if (!MediaTypeHeaderValue.TryParse(request.ContentType,out var type)) throw new ServiceError(415,"Expected audio.");
             var data = Receive(request,16 * 1024 * 1024);
-            if (type.MediaType == "multipart/form-data") {
-                var boundary = type.Parameters.FirstOrDefault(x => x.Name == "boundary")?.Value.Trim('"');
+            if (string.Equals(type.MediaType,"multipart/form-data",StringComparison.OrdinalIgnoreCase)) {
+                var boundary = type.Parameters.FirstOrDefault(x => string.Equals(x.Name,"boundary",StringComparison.OrdinalIgnoreCase))?.Value.Trim('"');
                 if (string.IsNullOrEmpty(boundary) || boundary.Length > 100) throw new ServiceError(400,"Invalid multipart boundary.");
                 // Latin-1 gives a byte-for-character view, including arbitrary binary payloads.
                 var text = Encoding.GetEncoding(28591).GetString(data);
@@ -206,8 +225,8 @@ namespace ArcaneDesktop
                     if (next < 0) break;
                     var header = text.Substring(pos,end-pos).Split(new[]{"\r\n"},StringSplitOptions.None)
                         .FirstOrDefault(h=>h.StartsWith("Content-Disposition:",StringComparison.OrdinalIgnoreCase));
-                    if (header!=null && ContentDispositionHeaderValue.TryParse(header.Substring(header.IndexOf(':')+1).Trim(),out var disposition)) {
-                        string field=disposition.Name?.Trim('"');
+                    string field = header == null ? null : MultipartFieldName(header.Substring(header.IndexOf(':')+1).Trim());
+                    if (field!=null) {
                         if (field=="file") {
                             if (start>=0) throw new ServiceError(400,"Provide only one recording.");
                             start=end+4;
@@ -321,7 +340,8 @@ namespace ArcaneDesktop
                         return;
                     }
                     if (path != "/v1/chat/completions" && path != "/v1/audio/speech") throw new ServiceError(404,"Unknown route.");
-                    if (!MediaTypeHeaderValue.TryParse(request.ContentType,out var content) || content.MediaType != "application/json")
+                    if (!MediaTypeHeaderValue.TryParse(request.ContentType,out var content) ||
+                        !string.Equals(content.MediaType,"application/json",StringComparison.OrdinalIgnoreCase))
                         throw new ServiceError(415,"Expected application/json.");
                     var bytes = Receive(request,256 * 1024);
                     object body;

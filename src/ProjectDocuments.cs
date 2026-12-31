@@ -141,7 +141,7 @@ namespace ArcaneDesktop
                     if (!Formats.Contains(ext) && !Extensionless.Contains(leaf)) { Warn(name,"Unsupported file type."); return; }
                     bool office=ext=="docx" || ext=="pptx" || ext=="xlsx", pdf=ext=="pdf";
                     byte[] data;
-                    using (var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read)) {
+                    using (var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) {
                         long length=stream.Length;
                         if (length==0) { Warn(name,"Empty file."); return; }
                         if (length>(office || pdf ? MaxBytes : MaxChars*4L+4) || bytes+length>TotalBytes) {
@@ -191,6 +191,8 @@ namespace ArcaneDesktop
         {
             if (data.Length>=4 && data[0]==0xff && data[1]==0xfe && data[2]==0 && data[3]==0)
                 return new UTF32Encoding(false,true,true).GetString(data,4,data.Length-4);
+            if (data.Length>=4 && data[0]==0 && data[1]==0 && data[2]==0xfe && data[3]==0xff)
+                return new UTF32Encoding(true,true,true).GetString(data,4,data.Length-4);
             if (data.Length>=2 && (data[0]==0xff && data[1]==0xfe || data[0]==0xfe && data[1]==0xff))
                 return new UnicodeEncoding(data[0]==0xfe,true,true).GetString(data,2,data.Length-2);
             int offset=data.Length>=3 && data[0]==0xef && data[1]==0xbb && data[2]==0xbf ? 3 : 0;

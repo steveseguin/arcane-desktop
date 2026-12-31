@@ -43,6 +43,12 @@ internal static class ObservationPipeTests
                     case "\"extra\"": Write("{}\n{}\n"); break;
                     case "\"truncated\"": Write("{}"); return 0;
                     case "\"pid\"": Write(Process.GetCurrentProcess().Id+"\n"); break;
+                    case "\"readonly\"":
+                        var ro=Path.Combine(Environment.GetEnvironmentVariable("TEMP"),"locked.txt");
+                        File.WriteAllText(ro,"x");
+                        File.SetAttributes(ro,FileAttributes.ReadOnly);
+                        Write(Environment.GetEnvironmentVariable("TEMP")+"\n");
+                        break;
                     case "\"startup\"":
                     case "\"stall\"":
                         // Publish process IDs independently of stdout so the

@@ -123,6 +123,8 @@ namespace ArcaneDesktop
             speech.PiperJoe.Expire(cutoff);
             speech.Kokoro.Expire(cutoff);
             speech.Whisper.Expire(cutoff);
+            speech.Base.Expire(cutoff);
+            speech.BaseEn.Expire(cutoff);
             speech.Tiny.Expire(cutoff);
             speech.TinyAsr.Expire(cutoff);
             foreach (var pack in speech.Streaming.Values) pack.Expire(cutoff);

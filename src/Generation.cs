@@ -118,20 +118,27 @@ namespace ArcaneDesktop
             if (!(MinP>=0 && MinP<1)) throw new InvalidSampling(nameof(MinP),"Min P must be at least 0 and less than 1.");
             if (!(Penalty>0) || double.IsInfinity(Penalty)) throw new InvalidSampling(nameof(Penalty),"Repeat penalty must be greater than 0.");
             if (Seed<0 || Seed>9007199254740991) throw new InvalidSampling(nameof(Seed),"Enter a seed from 0 to 9007199254740991 or leave it blank.");
+            object schema=null;
+            object[] tools=null;
             if (Format == "JSON schema") {
-                try { Schema = Json.Read(SchemaText); }
+                try { schema = Json.Read(SchemaText); }
                 catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException || ex is FormatException) {
                     throw new ArgumentException("Enter a valid JSON schema. Check the quotes, commas and braces.");
                 }
-                if (Json.Str(Schema, "type") != "object") throw new ArgumentException("The schema must describe an object.");
+                if (Json.Str(schema, "type") != "object") throw new ArgumentException("The schema must describe an object.");
             }
             if (ToolText.Length > 0) {
                 if (!caps.Tools || Structured) throw new ArgumentException("Tools require a compatible Arcane server and Text output.");
-                Tools = Json.Read(ToolText) as object[];
-                if (Tools == null || Tools.Length == 0 || Tools.Any(t => Json.Str(t,"type") != "function" ||
+                try { tools = Json.Read(ToolText) as object[]; }
+                catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException || ex is FormatException) {
+                    throw new ArgumentException("Provide a JSON array of function tool definitions.");
+                }
+                if (tools == null || tools.Length == 0 || tools.Any(t => Json.Str(t,"type") != "function" ||
                     string.IsNullOrWhiteSpace(Json.Str(Json.Get(t,"function"),"name"))))
                     throw new ArgumentException("Provide a JSON array of function tool definitions.");
             }
+            Schema = schema;
+            Tools = tools;
         }
         internal string SamplingCommand => string.Format(CultureInfo.InvariantCulture,
             "S temp={0:R} top_p={1:R} top_k={2} min_p={3:R} rep={4:R}{5}", Temperature, TopP, TopK,
