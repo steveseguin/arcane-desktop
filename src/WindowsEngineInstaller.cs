@@ -26,6 +26,14 @@ namespace ArcaneDesktop
         internal string SkuLabel { get; set; }
         internal bool Supported { get; set; }
         internal bool IsExperimental { get; set; }
+        internal string PnpStatus { get; set; }
+        internal int ConfigManagerErrorCode { get; set; }
+        internal bool IsBasicDisplayAdapter { get; set; }
+        internal bool DriverNeedsInstall =>
+            Supported && (IsBasicDisplayAdapter ||
+                          ConfigManagerErrorCode != 0 ||
+                          string.Equals(PnpStatus, "Error", StringComparison.OrdinalIgnoreCase));
+        internal string DriverRemediation { get; set; }
         internal string Reason { get; set; }
     }
 
@@ -162,17 +170,24 @@ namespace ArcaneDesktop
         internal static ArcGpuClassification Classify(
             string pnpOrPciId,
             string adapterName = null,
-            string driverVersion = null)
+            string driverVersion = null,
+            string pnpStatus = null,
+            int configManagerErrorCode = 0)
         {
+            string cleanName = string.IsNullOrWhiteSpace(adapterName) ? "" : adapterName.Trim();
+            bool isBasic = cleanName.IndexOf("Microsoft Basic Display", StringComparison.OrdinalIgnoreCase) >= 0;
             var res = new ArcGpuClassification {
                 RawInput = pnpOrPciId ?? "",
-                AdapterName = string.IsNullOrWhiteSpace(adapterName) ? "" : adapterName.Trim(),
+                AdapterName = cleanName,
                 DriverVersion = string.IsNullOrWhiteSpace(driverVersion) ? "unknown" : driverVersion.Trim(),
                 Arch = "unsupported",
                 SyclTarget = null,
                 SkuLabel = "Unsupported / Unknown GPU",
                 Supported = false,
-                IsExperimental = false
+                IsExperimental = false,
+                PnpStatus = string.IsNullOrWhiteSpace(pnpStatus) ? "OK" : pnpStatus.Trim(),
+                ConfigManagerErrorCode = configManagerErrorCode,
+                IsBasicDisplayAdapter = isBasic
             };
 
             if (!TryParsePciIds(pnpOrPciId, out string vendor, out string device)) {
@@ -199,9 +214,24 @@ namespace ArcaneDesktop
                 res.SkuLabel = spec.SkuLabel;
                 res.Supported = spec.Supported;
                 res.IsExperimental = spec.IsExperimental;
-                res.Reason = spec.IsExperimental
-                    ? "Matched experimental integrated Intel Xe target (" + spec.Arch + " -> " + spec.SyclTarget + ")."
-                    : "Matched supported Intel Arc target (" + spec.Arch + " -> " + spec.SyclTarget + ").";
+                if (res.DriverNeedsInstall) {
+                    string binding = isBasic
+                        ? "bound to Microsoft Basic Display Adapter"
+                        : "in PnP error state (" + res.PnpStatus + ")";
+                    string codeSuffix = configManagerErrorCode != 0
+                        ? " (ConfigManagerErrorCode=" + configManagerErrorCode.ToString(CultureInfo.InvariantCulture) + ")"
+                        : "";
+                    string driverHint = (spec.Arch == "bmg_g31" || spec.Arch == "bmg_g21" || spec.Arch == "xe1")
+                        ? "Install the discrete Intel Arc Pro Graphics Driver for Windows (iigd_dch_d.inf) so Level Zero / SYCL exposes this GPU."
+                        : "Install the Intel Graphics Driver for Windows so Level Zero / SYCL exposes this GPU.";
+                    res.DriverRemediation = spec.SkuLabel + " (PCI " + vendor + ":" + device + ") is physically detected but currently " +
+                        binding + codeSuffix + ". " + driverHint;
+                    res.Reason = res.DriverRemediation;
+                } else {
+                    res.Reason = spec.IsExperimental
+                        ? "Matched experimental integrated Intel Xe target (" + spec.Arch + " -> " + spec.SyclTarget + ")."
+                        : "Matched supported Intel Arc target (" + spec.Arch + " -> " + spec.SyclTarget + ").";
+                }
                 return res;
             }
 
@@ -243,14 +273,22 @@ namespace ArcaneDesktop
             var list = new List<ArcGpuClassification>();
             string diagnostic = null;
             try {
-                using (var query = new ManagementObjectSearcher("SELECT Name, DriverVersion, PNPDeviceID FROM Win32_VideoController"))
+                using (var query = new ManagementObjectSearcher(
+                    "SELECT Name, DriverVersion, PNPDeviceID, Status, ConfigManagerErrorCode FROM Win32_VideoController"))
                 using (var results = query.Get()) {
                     foreach (ManagementObject row in results) using (row) {
                         string pnp = row["PNPDeviceID"] as string ?? "";
                         string name = row["Name"] as string ?? "";
                         string driver = row["DriverVersion"] as string ?? "";
+                        string status = row["Status"] as string ?? "";
+                        int errCode = 0;
+                        object rawCode = row["ConfigManagerErrorCode"];
+                        if (rawCode != null && rawCode != DBNull.Value) {
+                            try { errCode = Convert.ToInt32(rawCode, CultureInfo.InvariantCulture); }
+                            catch { errCode = 0; }
+                        }
                         if (!string.IsNullOrWhiteSpace(pnp))
-                            list.Add(Classify(pnp, name, driver));
+                            list.Add(Classify(pnp, name, driver, status, errCode));
                     }
                 }
             } catch (Exception ex) {
@@ -260,6 +298,8 @@ namespace ArcaneDesktop
             var recommended = SelectBestTarget(list);
             if (diagnostic == null && list.Count == 0)
                 diagnostic = "No PCI video controllers reported by Win32_VideoController.";
+            else if (diagnostic == null && recommended != null && recommended.DriverNeedsInstall)
+                diagnostic = recommended.DriverRemediation;
             else if (diagnostic == null && (recommended == null || !recommended.Supported))
                 diagnostic = "No supported Intel Arc GPU detected on this host.";
 

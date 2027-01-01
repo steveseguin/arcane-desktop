@@ -62,7 +62,7 @@ namespace ArcaneDesktop
 
         internal string Schema { get; set; } = SchemaVersion;
         internal string EvaluatedAtUtc { get; set; }
-        internal string ExecutionMode { get; set; } // "local_bmg_gpu" | "local_xe1_gpu" | "experimental_igpu" | "remote_fleet_fallback"
+        internal string ExecutionMode { get; set; } // "local_bmg_gpu" | "local_xe1_gpu" | "experimental_igpu" | "driver_missing_or_error" | "remote_fleet_fallback"
         internal ArcGpuClassification RecommendedGpu { get; set; }
         internal ArcGpuClassification[] Adapters { get; set; } = Array.Empty<ArcGpuClassification>();
         internal string GpuDiagnostic { get; set; }
@@ -97,6 +97,11 @@ namespace ArcaneDesktop
                         sku_label = RecommendedGpu.SkuLabel,
                         supported = RecommendedGpu.Supported,
                         experimental = RecommendedGpu.IsExperimental,
+                        pnp_status = RecommendedGpu.PnpStatus,
+                        config_manager_error_code = RecommendedGpu.ConfigManagerErrorCode,
+                        is_basic_display_adapter = RecommendedGpu.IsBasicDisplayAdapter,
+                        driver_needs_install = RecommendedGpu.DriverNeedsInstall,
+                        driver_remediation = RecommendedGpu.DriverRemediation,
                         reason = RecommendedGpu.Reason
                     },
                     adapter_count = Adapters.Length,
@@ -245,7 +250,7 @@ namespace ArcaneDesktop
             totalVramGiB = 0.0;
             if (adapters == null) return;
             foreach (var a in adapters) {
-                if (a == null) continue;
+                if (a == null || a.DriverNeedsInstall) continue;
                 switch (a.Arch) {
                     case "bmg_g31":
                         b70Cards++;
@@ -270,6 +275,7 @@ namespace ArcaneDesktop
         static string ClassifyExecutionMode(ArcGpuClassification rec)
         {
             if (rec == null || !rec.Supported) return "remote_fleet_fallback";
+            if (rec.DriverNeedsInstall) return "driver_missing_or_error";
             switch (rec.Arch) {
                 case "bmg_g31":
                 case "bmg_g21":
@@ -485,7 +491,9 @@ namespace ArcaneDesktop
             var agentConfigs = CodingAgentConfigGenerator.GenerateAll(safePort, effectiveModel);
 
             var nextActions = new List<string>();
-            if (execMode == "remote_fleet_fallback") {
+            if (execMode == "driver_missing_or_error" && recGpu != null) {
+                nextActions.Add(recGpu.DriverRemediation ?? ("Install the Intel Arc Pro Graphics Driver for Windows for PCI " + recGpu.VendorId + ":" + recGpu.DeviceId + "."));
+            } else if (execMode == "remote_fleet_fallback") {
                 nextActions.Add("No local Intel Arc GPU detected; connect Arcane Desktop to a remote 1x-6x B70 peer via ninja-p2p or Arcane Server URL.");
             } else if (preferredEngine == null) {
                 nextActions.Add("Install the verified Windows 11 portable Arcane Engine ZIP for " + (recGpu?.Arch ?? "bmg_g31") + " via WindowsEngineInstaller.");
@@ -544,6 +552,12 @@ namespace ArcaneDesktop
                 localPort: port,
                 activeModelId: preset.Id,
                 gpuProbeOverride: gpuProbeOverride);
+
+            if (snapshot.ExecutionMode == "driver_missing_or_error" && snapshot.RecommendedGpu != null) {
+                plan.Error = snapshot.RecommendedGpu.DriverRemediation ??
+                    "Intel Arc GPU driver is missing or in an error state; install Intel Arc Pro Graphics Driver for Windows.";
+                return plan;
+            }
 
             var engine = snapshot.PreferredEngine;
             if (engine == null || !engine.Valid) {

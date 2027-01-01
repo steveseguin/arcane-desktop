@@ -193,6 +193,71 @@ internal static partial class Smoke
                     }
                 }
             }
+
+            // 7. Wave HO: B70 physically installed (PCI\VEN_8086&DEV_E223) but bound to Microsoft Basic Display Adapter / ConfigManagerErrorCode=10
+            var b70BasicDisp = IntelArcGpuClassifier.Classify(
+                @"PCI\VEN_8086&DEV_E223&SUBSYS_17018086&REV_00\6&94C280&0&00080030",
+                "Microsoft Basic Display Adapter",
+                "10.0.26100.1",
+                "Error",
+                10);
+            var arlIgpu = IntelArcGpuClassifier.Classify(
+                @"PCI\VEN_8086&DEV_7D67&SUBSYS_D0001458&REV_06\3&11583659&0&10",
+                "Intel(R) Graphics",
+                "32.0.101.9261",
+                "OK",
+                0);
+            var b70DriverErrProbe = new ArcGpuProbeResult {
+                Adapters = new[] { arlIgpu, b70BasicDisp },
+                Recommended = IntelArcGpuClassifier.SelectBestTarget(new[] { arlIgpu, b70BasicDisp }),
+                Diagnostic = b70BasicDisp.DriverRemediation
+            };
+            Check(b70BasicDisp.Arch == "bmg_g31" &&
+                b70BasicDisp.Supported &&
+                b70BasicDisp.IsBasicDisplayAdapter &&
+                b70BasicDisp.ConfigManagerErrorCode == 10 &&
+                b70BasicDisp.DriverNeedsInstall &&
+                b70BasicDisp.DriverRemediation.Contains("8086:E223") &&
+                b70BasicDisp.DriverRemediation.Contains("Intel Arc Pro Graphics Driver for Windows"),
+                "IntelArcGpuClassifier flags physical B70 (8086:E223) on Microsoft Basic Display Adapter (Code 10) with actionable driver remediation");
+
+            var driverErrSnap = ArcaneOnboardingService.ProbeSystem(
+                installRoot: installRoot,
+                modelDirs: new[] { modelsRoot },
+                localPort: apiPort,
+                activeModelId: "qwen4-35b-a3b",
+                gpuProbeOverride: b70DriverErrProbe);
+            var driverErrJson = Json.Read(Json.Write(driverErrSnap.ToPublicJsonObject()));
+            var recObj = Json.Get(Json.Get(driverErrJson, "gpu"), "recommended");
+            Check(driverErrSnap.ExecutionMode == "driver_missing_or_error" &&
+                driverErrSnap.EstimatedB70Cards == 0 &&
+                driverErrSnap.NextActions.Any(a => a.Contains("8086:E223") && a.Contains("Intel Arc Pro Graphics Driver")) &&
+                Json.Str(driverErrJson, "execution_mode") == "driver_missing_or_error" &&
+                Equals(Json.Get(recObj, "driver_needs_install"), true) &&
+                Equals(Json.Get(recObj, "is_basic_display_adapter"), true) &&
+                Equals(Json.Get(recObj, "config_manager_error_code"), 10),
+                "ArcaneOnboardingService reports driver_missing_or_error with exact PCI ID and remediation in both snapshot and public readiness JSON");
+
+            var blockedPlan = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
+                "qwen4-35b-a3b", installRoot, new[] { modelsRoot }, gpuProbeOverride: b70DriverErrProbe);
+            Check(!blockedPlan.Success &&
+                blockedPlan.Error.Contains("8086:E223") &&
+                blockedPlan.Error.Contains("Intel Arc Pro Graphics Driver"),
+                "BuildVerifiedLaunchPlan fails closed with driver remediation when B70 is stuck on Microsoft Basic Display Adapter");
+
+            // 8. Live read-only WMI ProbeLocalGpus() check (validates real DEV_E223 on AI-5090 when present; safe on CI runners without B70).
+            var liveProbe = IntelArcGpuClassifier.ProbeLocalGpus();
+            var liveB70 = liveProbe.Adapters.FirstOrDefault(a => string.Equals(a.DeviceId, "E223", StringComparison.OrdinalIgnoreCase));
+            if (liveB70 != null) {
+                bool expectedNeedsDriver = liveB70.IsBasicDisplayAdapter || liveB70.ConfigManagerErrorCode != 0 ||
+                    string.Equals(liveB70.PnpStatus, "Error", StringComparison.OrdinalIgnoreCase);
+                Check(liveB70.Arch == "bmg_g31" &&
+                    liveB70.SyclTarget == "intel_gpu_bmg_g31" &&
+                    liveProbe.Recommended != null &&
+                    liveProbe.Recommended.DeviceId == "E223" &&
+                    liveB70.DriverNeedsInstall == expectedNeedsDriver,
+                    "Live WMI ProbeLocalGpus detects physical Arc Pro B70 (8086:E223) as bmg_g31 and accurately reports driver status");
+            }
         } finally {
             try { Directory.Delete(tmpRoot, true); } catch { }
         }
