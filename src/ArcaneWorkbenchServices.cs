@@ -329,6 +329,8 @@ namespace ArcaneDesktop
         readonly M1WatchlistCatalogOracleService watchlistOracle;
         readonly H7TwoLaneP2pService h7P2pService;
         readonly U9ArcaneEnvRenameService u9EnvRenameService;
+        readonly M8M9M10NextGenArchService nextGenArchService;
+        readonly IkcIq3sHadamardOracleService iq3sHadamardOracle;
         readonly U6PauseWhenBusyGovernor pauseGovernor = new U6PauseWhenBusyGovernor();
         readonly M11Registry m11Registry = M11AudioOmniCompatService.BuildDefaultRegistry();
         readonly bool ownsPeerListService;
@@ -357,6 +359,8 @@ namespace ArcaneDesktop
         internal M1WatchlistCatalogOracleService WatchlistOracle => watchlistOracle;
         internal H7TwoLaneP2pService H7P2pService => h7P2pService;
         internal U9ArcaneEnvRenameService U9EnvRenameService => u9EnvRenameService;
+        internal M8M9M10NextGenArchService NextGenArchService => nextGenArchService;
+        internal IkcIq3sHadamardOracleService Iq3sHadamardOracle => iq3sHadamardOracle;
 
         internal WorkbenchPreflightSnapshot LastPreflight
         {
@@ -389,7 +393,9 @@ namespace ArcaneDesktop
             K3WddmBatchAndCacheOracleService wddmOracle = null,
             M1WatchlistCatalogOracleService watchlistOracle = null,
             H7TwoLaneP2pService h7P2pService = null,
-            U9ArcaneEnvRenameService u9EnvRenameService = null)
+            U9ArcaneEnvRenameService u9EnvRenameService = null,
+            M8M9M10NextGenArchService nextGenArchService = null,
+            IkcIq3sHadamardOracleService iq3sHadamardOracle = null)
         {
             if (string.IsNullOrWhiteSpace(workspaceRoot))
                 throw new ArgumentException("workspaceRoot must not be empty.", nameof(workspaceRoot));
@@ -438,6 +444,8 @@ namespace ArcaneDesktop
             this.watchlistOracle = watchlistOracle ?? new M1WatchlistCatalogOracleService();
             this.h7P2pService = h7P2pService ?? new H7TwoLaneP2pService();
             this.u9EnvRenameService = u9EnvRenameService ?? new U9ArcaneEnvRenameService();
+            this.nextGenArchService = nextGenArchService ?? new M8M9M10NextGenArchService();
+            this.iq3sHadamardOracle = iq3sHadamardOracle ?? new IkcIq3sHadamardOracleService();
             this.turnCoordinator = turnCoordinator ?? new WorkbenchAgentTurnCoordinator(this);
         }
 
@@ -462,7 +470,9 @@ namespace ArcaneDesktop
             K3WddmBatchAndCacheOracleService wddmOracle = null,
             M1WatchlistCatalogOracleService watchlistOracle = null,
             H7TwoLaneP2pService h7P2pService = null,
-            U9ArcaneEnvRenameService u9EnvRenameService = null)
+            U9ArcaneEnvRenameService u9EnvRenameService = null,
+            M8M9M10NextGenArchService nextGenArchService = null,
+            IkcIq3sHadamardOracleService iq3sHadamardOracle = null)
         {
             var fitSvc = new FitCheckerService(fitHandler);
             var doctorSvc = new DoctorProbeService();
@@ -507,7 +517,9 @@ namespace ArcaneDesktop
                 wddmOracle: wddmOracle,
                 watchlistOracle: watchlistOracle,
                 h7P2pService: h7P2pService,
-                u9EnvRenameService: u9EnvRenameService);
+                u9EnvRenameService: u9EnvRenameService,
+                nextGenArchService: nextGenArchService,
+                iq3sHadamardOracle: iq3sHadamardOracle);
         }
 
         internal static string RedactSafe(string text)
@@ -2571,6 +2583,114 @@ namespace ArcaneDesktop
         {
             ThrowIfDisposed();
             return u9EnvRenameService.AuditDirectory(rootDir, registry ?? u9EnvRenameService.Registry, excludeGlobs, includeFrozen);
+        }
+
+        // =====================================================================
+        // Wave W14: M8 Dory2 GDP + M9 Nemotron-H + M10 GLM-5-Next +
+        //           IKC IQ3_S >=1280 Chunk Parity & prism.hadamard FWHT
+        // =====================================================================
+
+        internal M8Status ResolveDory2LoopTrap(
+            uint rawGgufNumLoops,
+            uint overrideLoops,
+            uint maxLoops,
+            bool useRecommendedDefault,
+            out M8TrapResolution resolution)
+        {
+            ThrowIfDisposed();
+            return nextGenArchService.ResolveDory2LoopTrap(rawGgufNumLoops, overrideLoops, maxLoops, useRecommendedDefault, out resolution);
+        }
+
+        internal M8Status PlanDory2Slots(M8SlotPlanRequest req, out M8SlotPlan plan)
+        {
+            ThrowIfDisposed();
+            return nextGenArchService.PlanDory2Slots(req, out plan);
+        }
+
+        internal M9Cascade3StateFootprint GetCascade3StateFootprint()
+        {
+            ThrowIfDisposed();
+            return nextGenArchService.GetCascade3StateFootprint();
+        }
+
+        internal M9Status CheckCascade3PromptNoBos(string prompt)
+        {
+            ThrowIfDisposed();
+            return nextGenArchService.CheckCascade3PromptNoBos(prompt);
+        }
+
+        internal M9Status ParseCascade3Xml(string text, M9XmlLimits limits, out M9XmlParser parser)
+        {
+            ThrowIfDisposed();
+            return nextGenArchService.ParseCascade3Xml(text, limits, out parser);
+        }
+
+        internal M10Status ValidateGlm5NextArchAlias(string arch, out M10ArchResult result)
+        {
+            ThrowIfDisposed();
+            return nextGenArchService.ValidateGlm5NextArchAlias(arch, out result);
+        }
+
+        internal M10Status ValidateGlm5NextFingerprint(M10ArchKind archKind, M10ArchFingerprint fp)
+        {
+            ThrowIfDisposed();
+            return nextGenArchService.ValidateGlm5NextFingerprint(archKind, fp);
+        }
+
+        internal M10ModelMeta GetGlm53FlashMeta()
+        {
+            ThrowIfDisposed();
+            return nextGenArchService.GetGlm53FlashMeta();
+        }
+
+        internal M10Status ValidateGlm53ModelMeta(M10ModelMeta meta)
+        {
+            ThrowIfDisposed();
+            return nextGenArchService.ValidateGlm53ModelMeta(meta);
+        }
+
+        internal M10Status EstimateGlm53Footprint(M10FleetSpec fleet, M10FootprintReq req, out M10FootprintEst est)
+        {
+            ThrowIfDisposed();
+            return nextGenArchService.EstimateGlm53Footprint(fleet, req, out est);
+        }
+
+        internal IkcIhStatus DequantizeIq3SBlockF64(IkcBlockIq3S block, double[] output)
+        {
+            ThrowIfDisposed();
+            return iq3sHadamardOracle.DequantizeBlockF64(block, output);
+        }
+
+        internal IkcIhStatus CheckIq3SChunkParity(
+            float[] candF32,
+            double[] refF64,
+            int seqLen,
+            int nOut,
+            int chunkSize,
+            IkcIhParityPolicy policy,
+            out IkcIhParityStats statsOut)
+        {
+            ThrowIfDisposed();
+            return iq3sHadamardOracle.VerifyParity(candF32, refF64, seqLen, nOut, chunkSize, policy, out statsOut);
+        }
+
+        internal IkcIhStatus ValidatePrismHadamardMeta(IkcIhPrismMeta meta)
+        {
+            ThrowIfDisposed();
+            return iq3sHadamardOracle.CheckPrismMetadata(meta);
+        }
+
+        internal IkcIhStatus ApplyBlockFwhtF64(
+            double[] input,
+            double[] output,
+            int nTotal,
+            int blockSize,
+            sbyte[] signs,
+            IkcIhHdmdMode mode,
+            bool normalize = true)
+        {
+            ThrowIfDisposed();
+            return iq3sHadamardOracle.ApplyBlockFwhtF64(input, output, nTotal, blockSize, signs, mode, normalize);
         }
 
         void ThrowIfDisposed()
