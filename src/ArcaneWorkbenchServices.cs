@@ -312,6 +312,8 @@ namespace ArcaneDesktop
         readonly SupportBundleExporterService supportBundleExporter;
         readonly H6ParallaxStickyRouterService stickyRouter;
         readonly U8UsageTelemetryTracker usageTracker;
+        readonly K3WddmBatchAndCacheOracleService wddmOracle;
+        readonly M1WatchlistCatalogOracleService watchlistOracle;
         readonly bool ownsPeerListService;
         readonly bool ownsSpeculativeSession;
         readonly object stateLock = new object();
@@ -334,6 +336,8 @@ namespace ArcaneDesktop
         internal SupportBundleExporterService SupportBundleExporter => supportBundleExporter;
         internal H6ParallaxStickyRouterService StickyRouter => stickyRouter;
         internal U8UsageTelemetryTracker UsageTracker => usageTracker;
+        internal K3WddmBatchAndCacheOracleService WddmOracle => wddmOracle;
+        internal M1WatchlistCatalogOracleService WatchlistOracle => watchlistOracle;
 
         internal WorkbenchPreflightSnapshot LastPreflight
         {
@@ -362,7 +366,9 @@ namespace ArcaneDesktop
             H1HybridHopTransportAdvisor hopAdvisor = null,
             SupportBundleExporterService supportBundleExporter = null,
             H6ParallaxStickyRouterService stickyRouter = null,
-            U8UsageTelemetryTracker usageTracker = null)
+            U8UsageTelemetryTracker usageTracker = null,
+            K3WddmBatchAndCacheOracleService wddmOracle = null,
+            M1WatchlistCatalogOracleService watchlistOracle = null)
         {
             if (string.IsNullOrWhiteSpace(workspaceRoot))
                 throw new ArgumentException("workspaceRoot must not be empty.", nameof(workspaceRoot));
@@ -407,6 +413,8 @@ namespace ArcaneDesktop
             this.supportBundleExporter = supportBundleExporter ?? new SupportBundleExporterService();
             this.stickyRouter = stickyRouter ?? new H6ParallaxStickyRouterService();
             this.usageTracker = usageTracker ?? new U8UsageTelemetryTracker();
+            this.wddmOracle = wddmOracle ?? new K3WddmBatchAndCacheOracleService();
+            this.watchlistOracle = watchlistOracle ?? new M1WatchlistCatalogOracleService();
             this.turnCoordinator = turnCoordinator ?? new WorkbenchAgentTurnCoordinator(this);
         }
 
@@ -427,7 +435,9 @@ namespace ArcaneDesktop
             H1HybridHopTransportAdvisor hopAdvisor = null,
             SupportBundleExporterService supportBundleExporter = null,
             H6ParallaxStickyRouterService stickyRouter = null,
-            U8UsageTelemetryTracker usageTracker = null)
+            U8UsageTelemetryTracker usageTracker = null,
+            K3WddmBatchAndCacheOracleService wddmOracle = null,
+            M1WatchlistCatalogOracleService watchlistOracle = null)
         {
             var fitSvc = new FitCheckerService(fitHandler);
             var doctorSvc = new DoctorProbeService();
@@ -468,7 +478,9 @@ namespace ArcaneDesktop
                 hopAdvisor: hopAdvisor,
                 supportBundleExporter: supportBundleExporter,
                 stickyRouter: stickyRouter,
-                usageTracker: usageTracker);
+                usageTracker: usageTracker,
+                wddmOracle: wddmOracle,
+                watchlistOracle: watchlistOracle);
         }
 
         internal static string RedactSafe(string text)
@@ -2020,6 +2032,48 @@ namespace ArcaneDesktop
                         if (res.Findings[i] != null && res.Findings[i].Message != null)
                             res.Findings[i].Message = RedactSafe(res.Findings[i].Message);
                     }
+                }
+            }
+            return res;
+        }
+
+        // =====================================================================
+        // Wave W5: K3 WDDM Batch/Cache Oracle + M1/M11/M13 Watchlist Policy Oracle
+        // =====================================================================
+
+        internal K3WPolicyEvaluationResult EvaluateWddmBatchAndCachePolicy(K3WPolicyEvaluationRequest request)
+        {
+            ThrowIfDisposed();
+            K3WPolicyEvaluationResult res = wddmOracle.EvaluatePolicy(request);
+            if (res != null) {
+                if (res.Summary != null)
+                    res.Summary = RedactSafe(res.Summary);
+                if (res.RejectionReasons != null) {
+                    for (int i = 0; i < res.RejectionReasons.Length; i++)
+                        res.RejectionReasons[i] = RedactSafe(res.RejectionReasons[i]);
+                }
+            }
+            return res;
+        }
+
+        internal M1WatchlistValidationResult ValidateWatchlistCatalogEntry(
+            M1WatchlistEntry entry,
+            M1WatchlistValidationOptions options = null)
+        {
+            ThrowIfDisposed();
+            M1WatchlistValidationResult res = watchlistOracle.ValidateEntry(entry, options);
+            if (res != null) {
+                if (res.Errors != null) {
+                    for (int i = 0; i < res.Errors.Length; i++)
+                        res.Errors[i] = RedactSafe(res.Errors[i]);
+                }
+                if (res.Warnings != null) {
+                    for (int i = 0; i < res.Warnings.Length; i++)
+                        res.Warnings[i] = RedactSafe(res.Warnings[i]);
+                }
+                if (res.RequiredNotices != null) {
+                    for (int i = 0; i < res.RequiredNotices.Length; i++)
+                        res.RequiredNotices[i] = RedactSafe(res.RequiredNotices[i]);
                 }
             }
             return res;
