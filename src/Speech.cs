@@ -14,12 +14,12 @@ namespace ArcaneDesktop
 {
     internal sealed class Speech : IDisposable
     {
-        internal const string Auto = "Automatic", Neural = "Piper · LJ Speech", Native = "Arcane server";
-        internal const string Joe = "Piper · Joe";
+        internal const string Auto = "Automatic", Neural = "Piper \u00B7 LJ Speech", Native = "Arcane server";
+        internal const string Joe = "Piper \u00B7 Joe";
         internal readonly SpeechPack PiperJoe = new SpeechPack("piper-joe"), Kokoro = new SpeechPack("kokoro");
         internal static readonly Dictionary<string,string> KokoroVoices = new Dictionary<string,string> {
-            { "Kokoro · Heart (US)", "af_heart" }, { "Kokoro · Michael (US)", "am_michael" },
-            { "Kokoro · Emma (UK)", "bf_emma" }, { "Kokoro · George (UK)", "bm_george" }
+            { "Kokoro \u00B7 Heart (US)", "af_heart" }, { "Kokoro \u00B7 Michael (US)", "am_michael" },
+            { "Kokoro \u00B7 Emma (UK)", "bf_emma" }, { "Kokoro \u00B7 George (UK)", "bm_george" }
         };
         internal readonly SpeechPack Piper = new SpeechPack("piper"), Whisper = new SpeechPack("whisper"), Tiny=new SpeechPack("tiny");
         internal readonly SpeechPack Base = new SpeechPack("whisper-base"), BaseEn = new SpeechPack("whisper-base.en");
@@ -251,6 +251,8 @@ namespace ArcaneDesktop
                 }
             } catch (OperationCanceledException) when (token.IsCancellationRequested) {
                 throw;
+            } catch (Exception ex) when (token.IsCancellationRequested) {
+                throw new OperationCanceledException(ex.Message, ex, token);
             } catch (Exception) {
                 InvalidateHealth(endpoint);
                 throw;
@@ -283,6 +285,8 @@ namespace ArcaneDesktop
                 }
             } catch (OperationCanceledException) when (token.IsCancellationRequested) {
                 throw;
+            } catch (Exception ex) when (token.IsCancellationRequested) {
+                throw new OperationCanceledException(ex.Message, ex, token);
             } catch (Exception) {
                 InvalidateHealth(endpoint);
                 throw;
@@ -322,7 +326,7 @@ namespace ArcaneDesktop
                     if (i > start && (text[i] == '\n' || ".?!".IndexOf(text[i-1]) >= 0)) { next = i + 1; break; }
                 }
                 if (next < text.Length && space > start) next = space + 1;
-                if (char.IsHighSurrogate(text[next - 1]) && next < text.Length) next--;
+                if (next - 1 > start && char.IsHighSurrogate(text[next - 1]) && next < text.Length) next--;
                 string phrase = text.Substring(start,next - start).Trim();
                 if (phrase.Length > 0) yield return phrase;
                 start = next;

@@ -44,10 +44,12 @@ namespace ArcaneDesktop
 
         internal static byte[] Resource(string name)
         {
-            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
-            using (var buffer = new MemoryStream()) {
-                stream.CopyTo(buffer);
-                return buffer.ToArray();
+            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name)) {
+                if (stream == null) throw new FileNotFoundException("Missing embedded resource: " + name);
+                using (var buffer = new MemoryStream()) {
+                    stream.CopyTo(buffer);
+                    return buffer.ToArray();
+                }
             }
         }
 
@@ -67,7 +69,9 @@ namespace ArcaneDesktop
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
                 RedirectStandardOutput = true, RedirectStandardError = true
             };
-            return Process.Start(info);
+            var started = Process.Start(info);
+            if (started == null) throw new IOException("Could not start speech pack process.");
+            return started;
         }
 
         internal async Task Install()
@@ -153,6 +157,7 @@ namespace ArcaneDesktop
             Kill(process);
             process.Dispose();
             process = null;
+            activeLanguage = null;
         }
         internal void Expire(DateTime cutoff)
         {

@@ -519,7 +519,7 @@ namespace ArcaneDesktop
         readonly TimeSpan requestTimeout;
         readonly object sessionLock = new object();
         readonly Dictionary<string, string> inMemorySession = new Dictionary<string, string>(StringComparer.Ordinal);
-        bool disposed;
+        volatile bool disposed;
 
         public string BaseAddress => client.BaseAddress.AbsoluteUri.TrimEnd('/');
         public bool ZeroArchive { get; }
@@ -755,7 +755,7 @@ namespace ArcaneDesktop
                     ? Array.Empty<string>()
                     : rawFeatures.Where(f => f is string).Cast<string>().Where(s => s.Length > 0).ToArray();
 
-                if (!TryParseFiniteDouble(Json.Get(entry, "ewma_rtt_ms"), requireNonNegative: false, out double? ewmaRtt)) {
+                if (!TryParseFiniteDouble(Json.Get(entry, "ewma_rtt_ms"), requireNonNegative: true, out double? ewmaRtt)) {
                     error = PeersPath + " peer '" + id + "' has invalid or non-finite 'ewma_rtt_ms'.";
                     return false;
                 }
@@ -805,6 +805,13 @@ namespace ArcaneDesktop
             return true;
         }
 
+        static double SortableRtt(double? rtt)
+        {
+            if (!rtt.HasValue || double.IsNaN(rtt.Value) || double.IsInfinity(rtt.Value) || rtt.Value < 0.0)
+                return double.MaxValue;
+            return rtt.Value;
+        }
+
         // Mirrors deterministic select_peer ordering in tools/arcane_p2p_bridge.py:
         // online, allowlisted, non-draining, model match, ranked by (idle lane first, lowest finite EWMA RTT, id).
         internal static P2PBridgePeer SelectBestPeer(P2PPeersSnapshot snapshot, string modelId = null)
@@ -815,7 +822,7 @@ namespace ArcaneDesktop
                             !string.Equals(p.Lane, "draining", StringComparison.OrdinalIgnoreCase) &&
                             p.SupportsModel(modelId))
                 .OrderBy(p => string.Equals(p.Lane, "idle", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-                .ThenBy(p => p.EwmaRttMs.HasValue ? p.EwmaRttMs.Value : double.MaxValue)
+                .ThenBy(p => SortableRtt(p.EwmaRttMs))
                 .ThenBy(p => p.Id ?? "", StringComparer.Ordinal)
                 .FirstOrDefault();
         }
@@ -838,7 +845,7 @@ namespace ArcaneDesktop
                 .Where(p => !q.MinContext.HasValue || p.EffectiveMaxContext >= q.MinContext.Value)
                 .Where(p => q.RequiredFeatures == null || q.RequiredFeatures.All(p.SupportsFeature))
                 .OrderBy(p => string.Equals(p.Lane, "idle", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-                .ThenBy(p => p.EwmaRttMs.HasValue ? p.EwmaRttMs.Value : double.MaxValue)
+                .ThenBy(p => SortableRtt(p.EwmaRttMs))
                 .ThenBy(p => p.Id ?? "", StringComparer.Ordinal)
                 .ToArray();
         }
@@ -855,9 +862,9 @@ namespace ArcaneDesktop
 
         public void RecordSessionEntry(string key, string value)
         {
-            if (disposed) throw new ObjectDisposedException(nameof(ArcaneP2PBridgeClient));
             if (string.IsNullOrEmpty(key)) throw new ArgumentException("Session key is required.", nameof(key));
             lock (sessionLock) {
+                if (disposed) throw new ObjectDisposedException(nameof(ArcaneP2PBridgeClient));
                 inMemorySession[key] = value ?? "";
             }
         }
@@ -929,6 +936,8 @@ namespace ArcaneDesktop
                 } catch (Exception ex) {
                     if (cancellationToken.IsCancellationRequested)
                         throw new OperationCanceledException(ex.Message, ex, cancellationToken);
+                    if (timeoutCts.IsCancellationRequested)
+                        return Tuple.Create(false, 0, (string)null, "Timed out waiting for P2P bridge " + label + ".");
                     return Tuple.Create(false, 0, (string)null, "Could not reach P2P bridge " + label + ": " + ex.Message);
                 }
             }
@@ -1049,8 +1058,10 @@ namespace ArcaneDesktop
 
         public void Dispose()
         {
-            disposed = true;
-            ClearSessionState();
+            lock (sessionLock) {
+                disposed = true;
+                inMemorySession.Clear();
+            }
             client.Dispose();
         }
     }

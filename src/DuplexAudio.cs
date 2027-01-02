@@ -56,6 +56,7 @@ namespace ArcaneDesktop
                 cursor=Now;
                 recorded=0;
                 recentVoice=false;
+                RecentPlayback=false;
                 ClearVoice=false;
                 lastEchoLag=-1;
                 ambientPower=0;
@@ -77,8 +78,8 @@ namespace ArcaneDesktop
         // Ring timestamps are samples in the microphone's 16 kHz timebase.
         internal void Append(object owner,IntPtr data,int bytes,int hz,long now)
         {
+            if (data==IntPtr.Zero || hz<=0 || bytes<2) return;
             int samples=bytes/2;
-            if (samples==0) return;
             long start=Math.Max(cursor,now-4*Frame);
             if (writer!=owner || start>end+Frame) {
                 if (start<end) end=start;
@@ -87,13 +88,13 @@ namespace ArcaneDesktop
                 writer=owner;
             }
             // Each full buffer spans 80 ms. The last one can be shorter.
-            int count=(samples*Rate+hz/2)/hz;
-            for (int i=0;i<count;i++) {
-                int pos=i*hz;
-                int offset=pos/Rate;
+            long count=((long)samples*Rate+hz/2)/hz;
+            for (long i=0;i<count;i++) {
+                long pos=i*hz;
+                int offset=(int)(pos/Rate);
                 int a=Marshal.ReadInt16(data,offset*2);
                 int b=Marshal.ReadInt16(data,Math.Min(offset+1,samples-1)*2);
-                reference[end++%reference.Length]=(short)(a+(b-a)*(pos%Rate)/Rate);
+                reference[end++%reference.Length]=(short)(a+(b-a)*(int)(pos%Rate)/Rate);
             }
             first=Math.Max(first,end-reference.Length);
         }
@@ -139,7 +140,7 @@ namespace ArcaneDesktop
         }
 
         // Measure post-AEC residual correlation only near the detected echo lag
-        // (±1 ms at 4 kHz). Checking the aligned lag rejects real residual echo
+        // (+/-1 ms at 4 kHz). Checking the aligned lag rejects real residual echo
         // (including nonlinear distortion and pre-convergence leakage) without
         // false-rejecting near-end vowels that happen to match another lag.
         double AlignedMatch(short[] signal,int count,int centerLag)
@@ -164,6 +165,7 @@ namespace ArcaneDesktop
 
         internal bool Filter(byte[] pcm)
         {
+            if (pcm==null) throw new ArgumentNullException(nameof(pcm));
             lock (gate) {
                 if (processor==IntPtr.Zero) throw new ObjectDisposedException(nameof(DuplexAudio));
                 if (pcm.Length==0 || pcm.Length>3200 || pcm.Length%(2*Frame)!=0)
@@ -192,15 +194,19 @@ namespace ArcaneDesktop
         {
             const int search=40*Frame;
             int skip=Lead-lead,history=History-skip;
-            if (recorded<history || !RecentPlayback) return null;
             var speaker=new short[history+search];
+            var micSnapshot=new short[history];
+            var cleanSnapshot=new short[lead];
             lock (gate) {
+                if (processor==IntPtr.Zero || recorded<history || !RecentPlayback) return null;
                 long start=cursor-speaker.Length;
                 for (int i=0;i<speaker.Length;i++)
                     if (start+i>=first && start+i<end) speaker[i]=reference[(start+i)%reference.Length];
+                Array.Copy(microphone,skip,micSnapshot,0,history);
+                Array.Copy(clean,skip,cleanSnapshot,0,lead);
             }
             var residual=new float[history];
-            for (int i=0;i<history;i++) residual[i]=microphone[skip+i];
+            for (int i=0;i<history;i++) residual[i]=micSnapshot[i];
             // Matching pursuit. Use a decimated dot product to locate each
             // reflection, then fit and subtract it at the full capture rate.
             int min=0,max=search;
@@ -240,7 +246,7 @@ namespace ArcaneDesktop
             bool Stable(int start,int end,double maxRatio,out double ratio) {
                 double raw=0,error=0,estPower=0,cross=0;
                 for (int i=start;i<end;i++) {
-                    double m=microphone[skip+i],r=residual[i],e=m-r;
+                    double m=micSnapshot[i],r=residual[i],e=m-r;
                     raw+=m*m;
                     error+=r*r;
                     estPower+=e*e;
@@ -259,7 +265,7 @@ namespace ArcaneDesktop
             // The estimate must not still carry (or over-subtract) the echo.
             double crossPower=0,near=0,far=0;
             for (int i=history-lead;i<history;i++) {
-                double x=residual[i],y=microphone[skip+i]-x;
+                double x=residual[i],y=micSnapshot[i]-x;
                 crossPower+=x*y;
                 near+=x*x;
                 far+=y*y;
@@ -271,7 +277,7 @@ namespace ArcaneDesktop
             var result=new short[lead];
             for (int i=0;i<lead;i++) {
                 double weight=.9*Math.Min(1,Math.Min(i,lead-i)/(2.0*Frame));
-                double v=clean[skip+i]*(1-weight)+weight*1.4*residual[history-lead+i-delay];
+                double v=cleanSnapshot[i]*(1-weight)+weight*1.4*residual[history-lead+i-delay];
                 result[i]=(short)Math.Max(short.MinValue,Math.Min(short.MaxValue,v));
             }
             var bytes=new byte[lead*2];

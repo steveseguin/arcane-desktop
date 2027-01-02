@@ -237,9 +237,15 @@ namespace ArcaneDesktop
             return true;
         }
 
+        sealed class BorrowedHandler : DelegatingHandler
+        {
+            internal BorrowedHandler(HttpMessageHandler inner) : base(inner) { }
+            protected override void Dispose(bool disposing) { }
+        }
+
         HttpMessageHandler CreateHandler()
         {
-            if (handlerFactory != null) return handlerFactory();
+            if (handlerFactory != null) return new BorrowedHandler(handlerFactory());
             return new HttpClientHandler {
                 AllowAutoRedirect = false,
                 UseCookies = false,
@@ -575,6 +581,7 @@ namespace ArcaneDesktop
                 ArcaneServer server = request.ConnectedServer;
                 Action<PromptProgressEvent> previousProgressHook = null;
                 bool hookInstalled = false;
+                bool fetchSucceeded = false;
 
                 try {
                     if (request.Stream) {
@@ -655,6 +662,7 @@ namespace ArcaneDesktop
                             returnedCalls,
                             ct).ConfigureAwait(false);
                     }
+                    fetchSucceeded = true;
                 } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
                     receipt.ErrorCode = "cancelled";
                     receipt.ErrorMessage = "Agent turn cancelled by caller.";
@@ -696,7 +704,7 @@ namespace ArcaneDesktop
                         server.OnPromptProgress = previousProgressHook;
                     if (ownedServer != null)
                         ownedServer.Dispose();
-                    if (stagedHandle != null && !draftFinalized && returnedCalls.Count == 0)
+                    if (stagedHandle != null && !draftFinalized && !fetchSucceeded)
                         workbench.SpeculativeSession.AbortStream(draftId);
                 }
 
@@ -911,7 +919,7 @@ namespace ArcaneDesktop
 
             string reqJson = Json.Write(reqMap);
             HttpMessageHandler handler = CreateHandler();
-            bool disposeHandler = handlerFactory == null;
+            bool disposeHandler = true;
 
             using (var httpClient = new HttpClient(handler, disposeHandler) {
                 BaseAddress = rootUri,

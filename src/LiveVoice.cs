@@ -14,7 +14,7 @@ namespace ArcaneDesktop
     {
         internal readonly bool Overlap;
         internal NoWords(bool overlap=false) : base(overlap ? "The reply was muted. Please repeat your question. Nothing was sent." :
-            "I didn’t catch that. Try again closer to the microphone.") { Overlap=overlap; }
+            "I didn\u2019t catch that. Try again closer to the microphone.") { Overlap=overlap; }
     }
 
     // Stabilizes incremental partial hypotheses via local agreement.
@@ -37,7 +37,7 @@ namespace ArcaneDesktop
         }
 
         static string NormalizeWord(string word) =>
-            Regex.Replace((word ?? "").Replace('’','\'').ToLowerInvariant(),@"^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$","");
+            Regex.Replace((word ?? "").Replace('\u2019','\'').ToLowerInvariant(),@"^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$","");
 
         static bool SameWord(string a,string b)
         {
@@ -161,7 +161,9 @@ namespace ArcaneDesktop
         // 800 ms of cleaned audio for quiet initial words during double-talk.
         internal void Push(byte[] pcm,bool confirmed,bool overlap=false,byte[] onset=null)
         {
-            if (reader.IsCompleted) reader.GetAwaiter().GetResult();
+            if (!Streaming) throw new InvalidOperationException("Not a streaming transcript.");
+            if (pcm==null) throw new ArgumentNullException(nameof(pcm));
+            if (reader!=null && reader.IsCompleted) reader.GetAwaiter().GetResult();
             lead.Enqueue((byte[])pcm.Clone());
             if (!confirmed) {
                 while (lead.Count>(overlap ? 800 : 400)/Microphone.LiveMs) lead.Dequeue();
@@ -212,6 +214,7 @@ namespace ArcaneDesktop
             long peak=0;
             for (int i=0;i<frames.Count;i++) {
                 var block=frames[i];
+                if (block==null || block.Length<2) continue;
                 long sum=0;
                 for (int n=0;n<block.Length;n+=2) {
                     int sample=BitConverter.ToInt16(block,n);
@@ -243,21 +246,28 @@ namespace ArcaneDesktop
         internal async Task<string> Listen(Func<bool?> capture)
         {
             if (Streaming) reader=Task.Run((Func<string>)ReadStream,token);
-            bool? heard;
+            bool? heard=null;
             string result=null;
+            Exception captureError=null;
             try {
                 heard=await Task.Run(capture,token).ConfigureAwait(false);
                 if (heard==true) Captured?.Invoke();
+            } catch (Exception ex) {
+                captureError=ex;
+                throw;
             } finally {
                 if (Streaming) {
                     frames.CompleteAdding();
-                    try { result=await reader.ConfigureAwait(false); }
-                    finally { frames.Dispose(); }
+                    try {
+                        result=await reader.ConfigureAwait(false);
+                    } catch (Exception) when (captureError!=null && !token.IsCancellationRequested) {
+                        // Preserve the capture failure while observing the reader task fault.
+                    } finally { frames.Dispose(); }
                 }
             }
             token.ThrowIfCancellationRequested();
             if (!heard.HasValue) return null; // Opted-in guide tip.
-            if (!heard.Value) throw new IOException("Listening paused. Start again when you’re ready.");
+            if (!heard.Value) throw new IOException("Listening paused. Start again when you\u2019re ready.");
             if (!Streaming) result=await Finish(FinalWave).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(result) || Overlap && RepeatAfterOverlap(result)) throw new NoWords(Overlap);
             Latency?.Recognized();
@@ -295,7 +305,7 @@ namespace ArcaneDesktop
             // Limit the short-phrase rule to space-delimited scripts. Do not
             // turn a complete unsegmented sentence into a one-word fragment.
             return !Regex.IsMatch(words,@"[\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff]") &&
-                Regex.Matches(words,@"[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*").Count<=3;
+                Regex.Matches(words,@"[\p{L}\p{N}]+(?:['\u2019][\p{L}\p{N}]+)*").Count<=3;
         }
 
         internal LiveTranscript(Func<byte[],string> decode,Action<string> display,CancellationToken token)
@@ -327,7 +337,7 @@ namespace ArcaneDesktop
             string stable=stabilizer.Update(text,sliding);
             if (string.IsNullOrWhiteSpace(stable) || stable==shown) return;
             shown=stable;
-            display(stable.TrimEnd('.','…',' ')+"…");
+            display(stable.TrimEnd('.','\u2026',' ')+"\u2026");
         }
 
         // Adapt spacing between display-only previews to observed decode time
@@ -356,7 +366,7 @@ namespace ArcaneDesktop
         {
             if (last!=word || preview.Status!=TaskStatus.RanToCompletion || token.IsCancellationRequested) return false;
             string text=preview.Result;
-            return !string.IsNullOrEmpty(text) && Regex.IsMatch(text,@"(?:\S+\s+){3}\S+[.!?。！？]$");
+            return !string.IsNullOrEmpty(text) && Regex.IsMatch(text,@"(?:\S+\s+){3}\S+[.!?\u3002\uFF01\uFF1F]$");
         }
 
         internal void Start(byte[] wave,int word,bool displayOnly=false,bool sliding=false)
@@ -375,7 +385,7 @@ namespace ArcaneDesktop
                     if (AfterPause) {
                         // A local action must always be recognized from the complete recording.
                         if (CheckIn.Quiet(text) || CheckIn.End(text) || CheckIn.Aside(text) || CheckIn.Switch(text)) return "";
-                    } else if (text.Length>0 && !token.IsCancellationRequested) display(text);
+                    } else if (!string.IsNullOrEmpty(text) && !token.IsCancellationRequested) display(text);
                     return text;
                 } catch (Exception) {return "";} // A preview failure is retried with the final audio.
             },token);
@@ -415,9 +425,10 @@ namespace ArcaneDesktop
         // Called on the dispatcher, only with visible answer text from ReplyStream.
         internal void Push(string answer,bool done)
         {
-            if (code || token.IsCancellationRequested || sent>=8192 || answer.Length<=sent) return;
+            if (answer==null || code || token.IsCancellationRequested || sent>=8192 || answer.Length<=sent) return;
             if (timing!=null && !speaking && !string.IsNullOrWhiteSpace(answer)) timing.Text();
             int end=Math.Min(8192,answer.Length);
+            if (end==8192 && end<answer.Length && char.IsHighSurrogate(answer[end-1])) end--;
             int fence=answer.IndexOf("\u0060\u0060\u0060",sent,StringComparison.Ordinal);
             if (fence>=0) { end=fence; code=true; }
             int cut=done || code ? end : sent;
@@ -426,7 +437,7 @@ namespace ArcaneDesktop
                     if (!char.IsWhiteSpace(answer[i])) continue;
                     bool breath=i-sent>=(sent==0 ? 12 : 28) && ",;:".IndexOf(answer[i-1])>=0;
                     bool opening=sent==0 && i>=12 && (i>=28 || !Linker.IsMatch(answer.Substring(0,i)));
-                    if (answer[i]=='\n' || ".?!。！？".IndexOf(answer[i-1])>=0 || breath ||
+                    if (answer[i]=='\n' || ".?!\u3002\uFF01\uFF1F".IndexOf(answer[i-1])>=0 || breath ||
                         opening || i-sent>=160) { cut=i+1; break; }
                 }
             }

@@ -48,8 +48,10 @@ namespace ArcaneDesktop
         }
         internal static void CleanEnvironment(ProcessStartInfo start) {
             start.EnvironmentVariables.Clear();
-            foreach (var key in new[]{"SystemRoot","TEMP","TMP","PATH","USERPROFILE","LOCALAPPDATA"})
-                start.EnvironmentVariables[key]=Environment.GetEnvironmentVariable(key);
+            foreach (var key in new[]{"SystemRoot","TEMP","TMP","PATH","USERPROFILE","LOCALAPPDATA"}) {
+                string val=Environment.GetEnvironmentVariable(key);
+                if (val!=null) start.EnvironmentVariables[key]=val;
+            }
         }
         static Match Parse(string invite) => Regex.Match(invite.Trim(),@"\Aarcane:join/((?:pc|ai)-[a-f0-9]{8})/([a-f0-9]{32})\z");
         internal static bool Valid(string invite) => invite!=null && invite.Length<=100 && Parse(invite).Success;
@@ -95,7 +97,7 @@ namespace ArcaneDesktop
                     room="arc"+BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(secret)),0,12).Replace("-","").ToLowerInvariant();
                 await Task.Run(()=>pack.Install(progress,token),token);
                 token.ThrowIfCancellationRequested();
-                progress.Report("Connecting to the private room…");
+                progress.Report("Connecting to the private room\u2026");
                 if (!Saved && Directory.Exists(Home)) throw new IOException("A session with that ID already exists.");
                 created=!Saved;
                 Directory.CreateDirectory(Folder);
@@ -119,6 +121,7 @@ namespace ArcaneDesktop
                 ConfigureTransport?.Invoke(start);
                 AppConnection.PlainInput();
                 child=Process.Start(start);
+                if (child==null) throw new IOException("Could not start Ninja.");
                 child.BeginOutputReadLine();
                 child.BeginErrorReadLine();
                 var session=Path.Combine(Folder,"session.json");
@@ -126,11 +129,19 @@ namespace ArcaneDesktop
                     await Task.Delay(150,token);
                     if (!File.Exists(session)) continue;
                     object state;
-                    try { state=Json.Read(File.ReadAllText(session)); }
+                    try {
+                        using (var file=new FileStream(session,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
+                        using (var reader=new StreamReader(file,Encoding.UTF8))
+                            state=Json.Read(reader.ReadToEnd());
+                    }
+                    catch (FileNotFoundException) { continue; }
+                    catch (DirectoryNotFoundException) { continue; }
                     catch (IOException) { continue; }
+                    catch (UnauthorizedAccessException) { continue; }
                     catch (ArgumentException) { continue; }
+                    var pid=FleetWork.Number(Json.Get(state,"pid"));
                     if (Json.Str(state,"streamId")!=Id || Json.Str(state,"room")!=room ||
-                        Convert.ToInt32(Json.Get(state,"pid"))!=child.Id || !Json.Flag(state,"connected")) continue;
+                        pid!=child.Id || !Json.Flag(state,"connected")) continue;
                     inbox?.Configure(pack.Node,pack.Adapter,Folder);
                     Reconnected=Saved ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() : 0;
                     if (!Saved) PrivateFile.Write(record,new {invite=Invite,model});
@@ -167,8 +178,9 @@ namespace ArcaneDesktop
         public void Dispose() {
             try {
                 if (Running) {
-                    child.StandardInput.Close();
-                    if (!child.WaitForExit(1200)) { child.Kill(); child.WaitForExit(); }
+                    try { child.StandardInput.Close(); }
+                    catch (IOException) {}
+                    if (!child.WaitForExit(1200)) { child.Kill(); child.WaitForExit(3000); }
                 }
             } catch (InvalidOperationException) {}
             catch (System.ComponentModel.Win32Exception) {}

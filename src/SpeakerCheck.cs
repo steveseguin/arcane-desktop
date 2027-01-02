@@ -18,6 +18,7 @@ namespace ArcaneDesktop
         internal double PlaybackRms => Math.Sqrt(input/(double)Math.Max(1,count));
         internal void Measure(byte[] pcm,DuplexAudio audio)
         {
+            if (pcm==null || pcm.Length==0 || audio==null) return;
             long raw=Power(pcm);
             detector.ReadFrame(pcm,false,()=>{
                 if (audio.RecentPlayback || count>0) triggered=true;
@@ -44,10 +45,14 @@ namespace ArcaneDesktop
         }
         internal string Result() => Describe(early,triggered,BaselineReady,AmbientRms,PlaybackRms,10*Math.Log10((input+1.0)/(output+1.0)));
 
+        static bool Finite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
+
         internal static string Describe(bool early,bool triggered,bool ready,double ambient,double playback,double reduction)
         {
             if (early) return "Sound interrupted the test before playback. Check your microphone input and try again in a quiet room.";
-            if (!triggered && playback<60) return "The mic heard very little. Check that it’s on and the test was audible.";
+            if (!Finite(ambient) || !Finite(playback) || !Finite(reduction))
+                return "Unable to measure speaker levels. Check the default input and output, then try again.";
+            if (!triggered && playback<60) return "The mic heard very little. Check that it\u2019s on and the test was audible.";
             // A similar room level before and during the phrase cannot establish
             // that the mic picked up the speakers, even with high suppression.
             if (!ready || playback<ambient*1.41)
@@ -95,7 +100,7 @@ namespace ArcaneDesktop
 
         async Task<string> TestSpeakerRoute(string voice,CancellationToken token)
         {
-            string devices="\nWindows input · "+Computer.SoundDevice(true)+"\nWindows output · "+Computer.SoundDevice(false);
+            string devices="\nWindows input \u00B7 "+Computer.SoundDevice(true)+"\nWindows output \u00B7 "+Computer.SoundDevice(false);
             using (var audio=new DuplexAudio())
             using (var limit=CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 limit.CancelAfter(TimeSpan.FromSeconds(20));

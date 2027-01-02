@@ -31,6 +31,7 @@ namespace ArcaneDesktop
         internal static IDictionary<string,string> Parse(string text)
         {
             var result=new Dictionary<string,string>();
+            if (string.IsNullOrEmpty(text)) return result;
             foreach (var raw in text.TrimStart('\uFEFF').Split('\n')) {
                 string line=raw.Trim();
                 if (line.StartsWith("#",StringComparison.Ordinal)) continue;
@@ -79,10 +80,12 @@ namespace ArcaneDesktop
 
         internal void Configure(ProcessStartInfo start)
         {
+            if (start==null) throw new ArgumentNullException(nameof(start));
+            string args=start.Arguments ?? "";
             foreach (var key in new[]{"NINJA_ROOM","NINJA_PASSWORD"}) {
                 string value=Value(key);
                 if (value==null) continue;
-                if (start.Arguments.Contains(value)) throw new InvalidOperationException(key+" must not be on the command line.");
+                if (args.IndexOf(value,StringComparison.Ordinal)>=0) throw new InvalidOperationException(key+" must not be on the command line.");
                 start.EnvironmentVariables[key]=value;
             }
         }
@@ -328,6 +331,7 @@ namespace ArcaneDesktop
 
         internal static string NormalizePath(string value)
         {
+            if (string.IsNullOrWhiteSpace(value)) return "";
             string path=Regex.Replace(value.Trim().Replace('\\','/'),"/+","/");
             while (path.StartsWith("./",StringComparison.Ordinal)) path=path.Substring(2);
             return path.Length>1 ? path[0]+path.Substring(1).TrimEnd('/') : path;
@@ -338,8 +342,9 @@ namespace ArcaneDesktop
         // dashboard agree. Claims without a repo are compared with every repo.
         internal static FleetConflict[] FindConflicts(IEnumerable<FleetPeer> peers)
         {
-            string[] Paths(string[] list) => list.Select(NormalizePath).Where(path=>path.Length>0).Distinct().ToArray();
-            var claims=peers.Where(peer=>peer.Work!=null && !peer.Expired && (peer.Self || peer.Online))
+            if (peers==null) return Array.Empty<FleetConflict>();
+            string[] Paths(string[] list) => (list ?? Array.Empty<string>()).Where(item=>item!=null).Select(NormalizePath).Where(path=>path.Length>0).Distinct().ToArray();
+            var claims=peers.Where(peer=>peer!=null && peer.Work!=null && !peer.Expired && (peer.Self || peer.Online))
                 .GroupBy(peer=>peer.Id).Select(group=>group.Last()).OrderBy(peer=>peer.Id,StringComparer.Ordinal)
                 .Select(peer=>new {peer.Id,Repo=string.IsNullOrWhiteSpace(peer.Work.Repo) ? null : peer.Work.Repo.Trim(),
                     Owns=Paths(peer.Work.Owns),Dirty=Paths(peer.Work.Dirty)}).ToArray();
@@ -439,7 +444,11 @@ namespace ArcaneDesktop
                         try { File.Move(temp,path); break; }
                         catch (Exception ex) when (attempt<5 && (ex is IOException || ex is UnauthorizedAccessException)) { Thread.Sleep(20); }
                     }
-                } finally { File.Delete(temp); }
+                } finally {
+                    try { if (File.Exists(temp)) File.Delete(temp); }
+                    catch (IOException) {}
+                    catch (UnauthorizedAccessException) {}
+                }
                 return new FleetReceipt {Id=id,CreatedAt=created,Path=path};
             }
         }
@@ -462,6 +471,7 @@ namespace ArcaneDesktop
         // True for only one reader when several consume the same mailbox.
         internal bool Consume(FleetMessage message)
         {
+            if (message==null || string.IsNullOrEmpty(message.Path)) return false;
             if (message.Type=="handoff" && Path.GetFileName(Path.GetDirectoryName(message.Path))=="handoffs") {
                 // Directory.CreateDirectory also succeeds when another reader got there first.
                 if (CreateDirectoryW(message.Path+".read",IntPtr.Zero)) return true;
@@ -621,7 +631,7 @@ namespace ArcaneDesktop
                             if (advanceBackoff || reconnectAttempts==0) {
                                 reconnectAttempts++;
                                 nextDelay=backoffMs;
-                                backoffMs=Math.Min(maxBackoffMs,backoffMs*2);
+                                backoffMs=Math.Min(maxBackoffMs,backoffMs>int.MaxValue/2 ? int.MaxValue : backoffMs*2);
                             } else nextDelay=backoffMs;
                         }
                         string sig=RosterSignature(current,nextState,reconnectAttempts);
@@ -672,13 +682,16 @@ namespace ArcaneDesktop
                                 InternalBufferSize=65536
                             };
                             void Arrived(object sender,FileSystemEventArgs e) {
-                                if (!IsJson(e.Name)) return;
+                                if (string.IsNullOrEmpty(e.Name) || !IsJson(e.Name)) return;
                                 if (name==".") {
                                     if (healthCallback!=null && (
                                         string.Equals(e.Name,"session.json",StringComparison.OrdinalIgnoreCase) ||
                                         string.Equals(e.Name,"peers.json",StringComparison.OrdinalIgnoreCase) ||
                                         string.Equals(e.Name,"presence.json",StringComparison.OrdinalIgnoreCase))) {
-                                        ThreadPool.QueueUserWorkItem(_=>{ if (!stopped) CheckHealth(advanceBackoff:false); });
+                                        ThreadPool.QueueUserWorkItem(_=>{
+                                            try { if (!stopped) CheckHealth(advanceBackoff:false); }
+                                            catch (Exception) {}
+                                        });
                                     }
                                     return;
                                 }
@@ -699,7 +712,7 @@ namespace ArcaneDesktop
                             };
                             watcher.EnableRaisingEvents=true;
                             folders[name]=watcher;
-                        } catch (Exception ex) when (ex is IOException || ex is ArgumentException) { watcher?.Dispose(); }
+                        } catch (Exception ex) when (ex is IOException || ex is ArgumentException || ex is UnauthorizedAccessException) { watcher?.Dispose(); }
                     }
                 }
             }
@@ -711,7 +724,10 @@ namespace ArcaneDesktop
                     int handled;
                     do {
                         handled=Volatile.Read(ref signals);
-                        Scan();
+                        if (!stopped) {
+                            try { Scan(); }
+                            catch (Exception) {}
+                        }
                     } while (Interlocked.Add(ref signals,-handled)!=0);
                 });
             }
@@ -725,7 +741,7 @@ namespace ArcaneDesktop
                 var quick=new List<string>();
                 while (arrived.TryDequeue(out var name)) quick.Add(name);
                 var found=pending.Concat(quick.Select(name=>Path.Combine(bridge.Folder,"inbox",name)))
-                    .Where(path=>!seen.Contains(Path.GetFileName(path))).Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Where(path=>!string.IsNullOrEmpty(path) && !seen.Contains(Path.GetFileName(path))).Distinct(StringComparer.OrdinalIgnoreCase)
                     .Select(path=>FleetMessage.Parse(ReadJson(path),path) ?? Archived(path))
                     .Where(message=>message!=null).OrderBy(message=>message.Time).ToArray();
                 foreach (var message in found) {

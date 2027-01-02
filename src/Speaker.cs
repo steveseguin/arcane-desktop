@@ -28,6 +28,7 @@ namespace ArcaneDesktop
         readonly int size=Marshal.SizeOf<Header>();
         IntPtr device;
         int rate,capacity,next,used;
+        bool disposed;
 
         internal Speaker(CancellationToken token,DuplexAudio duplex=null)
         {
@@ -48,7 +49,7 @@ namespace ArcaneDesktop
 
         static void Check(int result)
         {
-            if (result!=0) throw new IOException("Can’t play audio. Check your Windows output device or choose Save WAV.");
+            if (result!=0) throw new IOException("Can\u2019t play audio. Check your Windows output device or choose Save WAV.");
         }
 
         void Open(int hz)
@@ -83,6 +84,7 @@ namespace ArcaneDesktop
             // dwBufferLength is immediately after lpData in WAVEHDR.
             Marshal.WriteInt32(h,IntPtr.Size,used);
             lock (playback) {
+                if (disposed || device==IntPtr.Zero) throw new ObjectDisposedException(nameof(Speaker));
                 token.ThrowIfCancellationRequested();
                 Check(waveOutWrite(device,h,size));
                 duplex?.Submit(this,IntPtr.Add(h,size),used,rate);
@@ -93,6 +95,8 @@ namespace ArcaneDesktop
 
         internal void Write(int hz,byte[] bytes)
         {
+            if (bytes==null) throw new ArgumentNullException(nameof(bytes));
+            if (disposed) throw new ObjectDisposedException(nameof(Speaker));
             token.ThrowIfCancellationRequested();
             if (bytes.Length==0) return;
             if (device==IntPtr.Zero) Open(hz);
@@ -118,17 +122,29 @@ namespace ArcaneDesktop
 
         public void Dispose()
         {
+            // Dispose the token registration outside playback lock so any in-flight
+            // interrupt callback finishes cleanly without deadlock.
             interrupt.Dispose();
-            if (device!=IntPtr.Zero) {
-                waveOutReset(device);
-                duplex?.Reset(this);
-                foreach (var h in buffers) if (h!=IntPtr.Zero) {
-                    if (waveOutUnprepareHeader(device,h,size)==0) Marshal.FreeHGlobal(h);
+            bool shouldDisposeSignal=false;
+            lock (playback) {
+                if (disposed) return;
+                disposed=true;
+                shouldDisposeSignal=true;
+                if (device!=IntPtr.Zero) {
+                    waveOutReset(device);
+                    duplex?.Reset(this);
+                    for (int i=0;i<buffers.Length;i++) {
+                        var h=buffers[i];
+                        if (h!=IntPtr.Zero && waveOutUnprepareHeader(device,h,size)==0) {
+                            Marshal.FreeHGlobal(h);
+                            buffers[i]=IntPtr.Zero;
+                        }
+                    }
+                    waveOutClose(device);
+                    device=IntPtr.Zero;
                 }
-                waveOutClose(device);
-                device=IntPtr.Zero;
             }
-            signal.Dispose();
+            if (shouldDisposeSignal) signal.Dispose();
         }
     }
 }

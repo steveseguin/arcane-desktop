@@ -15,6 +15,8 @@ namespace ArcaneDesktop
         // Re-encoding also strips camera and filesystem metadata.
         internal static byte[] PeerPhoto(BitmapSource source)
         {
+            if (source==null || source.PixelWidth<=0 || source.PixelHeight<=0)
+                throw new IOException("Try a simpler picture.");
             for (int side=320;side>=80;side-=40) {
                 double scale=Math.Min(1,side/(double)Math.Max(source.PixelWidth,source.PixelHeight));
                 var small=new TransformedBitmap(source,new ScaleTransform(scale,scale));
@@ -45,7 +47,7 @@ namespace ArcaneDesktop
                 AppAction(row,"Cancel",()=>dialog.Close());
                 var take=AppAction(row,"Take photo",()=>{
                     try { result=PeerPhoto((BitmapSource)preview.Source); dialog.Close(); }
-                    catch (Exception) { hint.Text="Couldn’t prepare that photo. Try again."; }
+                    catch (Exception) { hint.Text="Couldn\u2019t prepare that photo. Try again."; }
                 },true);
                 take.IsEnabled=false;
                 take.Name="PeerTake";

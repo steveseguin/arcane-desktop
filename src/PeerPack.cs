@@ -89,22 +89,23 @@ namespace ArcaneDesktop
                                 " --strip-components=1"+(node ? " "+Runtime+"/node.exe "+Runtime+"/LICENSE":"")
                         };
                         using (var extract=Process.Start(start)) {
+                            if (extract==null) throw new IOException("Could not start the archive unpacker.");
                             if (!extract.WaitForExit(30000)) {
                                 extract.Kill();
-                                extract.WaitForExit();
+                                extract.WaitForExit(5000);
                                 throw new IOException("Unpack timed out.");
                             }
                             if (extract.ExitCode!=0) throw new IOException("Could not unpack the connection tools.");
                         }
                         File.Delete(archive);
                     }
-                    progress.Report("Downloading Node.js…");
+                    progress.Report("Downloading Node.js\u2026");
                     await Get("https://nodejs.org/dist/v22.24.0/"+Runtime+".zip",Digest,staging,true);
                     var packages=Encoding.UTF8.GetString(SpeechPack.Resource("connection-pack.txt"))
                         .Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
                     int index=0;
                     foreach (var line in packages) {
-                        progress.Report("Installing connection tools… "+(++index)+" of "+packages.Length);
+                        progress.Report("Installing connection tools\u2026 "+(++index)+" of "+packages.Length);
                         var fields=line.Split(' ');
                         string name=fields[0], shortName=name.Substring(name.LastIndexOf('/')+1);
                         await Get("https://registry.npmjs.org/"+name+"/-/"+shortName+"-"+fields[1]+".tgz",

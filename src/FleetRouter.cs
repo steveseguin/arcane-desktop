@@ -65,7 +65,7 @@ namespace ArcaneDesktop
         internal static FleetIntent Route(string transcript,FleetRoster roster)
         {
             if (roster==null || string.IsNullOrWhiteSpace(transcript) || transcript.Length>4000) return null;
-            string text=Lead.Replace(transcript.Replace('’','\'').Trim(),"");
+            string text=Lead.Replace(transcript.Replace('\u2019','\'').Trim(),"");
             string question=Regex.Replace(text.TrimEnd('.','?','!',' '),@"[\s,]+"," ");
             if (Online.IsMatch(question)) return Say(FleetAction.Status,Summary(roster));
             if (Overlaps.IsMatch(question)) return Say(FleetAction.Conflicts,Conflicts(roster));
@@ -96,6 +96,7 @@ namespace ArcaneDesktop
         // Routes and performs one utterance. Null means the local model should answer.
         internal static FleetIntent Handle(string transcript,FleetBridge bridge)
         {
+            if (bridge==null) return null;
             var roster=bridge.GetRoster();
             var intent=Route(transcript,roster);
             if (intent==null) return null;
@@ -108,6 +109,7 @@ namespace ArcaneDesktop
         internal static FleetIntent Dispatch(FleetIntent intent,FleetBridge bridge)
         {
             if (intent==null || !intent.Sends) return intent;
+            if (bridge==null) return Say(FleetAction.Clarify,"I couldn't queue that fleet message. Nothing was sent.",intent.PeerId);
             try {
                 if (intent.Action==FleetAction.Dm) bridge.SendDm(intent.PeerId,intent.Text);
                 else if (intent.Action==FleetAction.Handoff) bridge.SendHandoff(intent.PeerId,intent.Text);
@@ -154,9 +156,9 @@ namespace ArcaneDesktop
 
         static string Message(string text)
         {
-            text=text.Trim().TrimStart(',',':',';','.','-','–','—',' ','\t','\r','\n');
+            text=text.Trim().TrimStart(',',':',';','.','-','\u2013','\u2014',' ','\t','\r','\n');
             text=Regex.Replace(text,@"\A(?:that|to|saying(?: that)?|to say)\b[,:]?\s+","",Loose).Trim();
-            if (text.Length>1 && (text[0]=='"' && text[text.Length-1]=='"' || text[0]=='“' && text[text.Length-1]=='”'))
+            if (text.Length>1 && (text[0]=='"' && text[text.Length-1]=='"' || text[0]=='\u201C' && text[text.Length-1]=='\u201D'))
                 text=text.Substring(1,text.Length-2).Trim();
             return text.Any(char.IsLetterOrDigit) ? text : "";
         }
@@ -166,7 +168,7 @@ namespace ArcaneDesktop
             if (message.Length==0) return Say(FleetAction.Clarify,"What should I tell everyone?");
             // Unlike a direct message, room chat does not wait for absent peers.
             if (!roster.Live) return Say(FleetAction.Clarify,NotLive(roster)+" I didn't send that.");
-            if (!roster.Peers.Any(peer=>peer.Online)) return Say(FleetAction.Clarify,"Nobody else is online, so I didn't send that.");
+            if (!(roster.Peers ?? Array.Empty<FleetPeer>()).Any(peer=>peer!=null && peer.Online)) return Say(FleetAction.Clarify,"Nobody else is online, so I didn't send that.");
             return new FleetIntent {Action=FleetAction.Chat,Text=message,Speech="Sending that to everyone."};
         }
 
@@ -290,7 +292,7 @@ namespace ArcaneDesktop
                 int distance=Distance(alias,name);
                 return distance<=allowed ? 500-distance*100 : 0;
             }
-            var scored=roster.Peers.Concat(new[]{roster.Self}).Where(peer=>peer!=null).Select(peer=>new {peer,
+            var scored=(roster.Peers ?? Array.Empty<FleetPeer>()).Concat(new[]{roster.Self}).Where(peer=>peer!=null).Select(peer=>new {peer,
                 score=Aliases(peer).Select(alias=>new {alias,match=Match(alias.Key)}).Where(item=>item.match>0)
                     .Select(item=>item.match+item.alias.Value).DefaultIfEmpty().Max()}).Where(item=>item.score>0).ToArray();
             if (scored.Length==0) return none;
@@ -326,14 +328,14 @@ namespace ArcaneDesktop
         }
         static string NotLive(FleetRoster roster) => roster.State=="stale" ?
             "The fleet session has stopped responding." : "The fleet session isn't running.";
-        static string Sentence(string text) => text.Length==0 || ".!?…".IndexOf(text[text.Length-1])>=0 ? text : text+".";
+        static string Sentence(string text) => text.Length==0 || ".!?\u2026".IndexOf(text[text.Length-1])>=0 ? text : text+".";
         static string Activity(FleetPeer peer) => Clean(peer.Work!=null && !peer.Expired && !string.IsNullOrWhiteSpace(peer.Work.Task) ?
             peer.Work.Task : peer.Expired ? "" : peer.Detail,120);
 
         static string Summary(FleetRoster roster)
         {
             if (!roster.Live) return NotLive(roster);
-            var agents=roster.Peers.Where(peer=>peer.Online && peer.Role!="dashboard").ToArray();
+            var agents=(roster.Peers ?? Array.Empty<FleetPeer>()).Where(peer=>peer!=null && peer.Online && peer.Role!="dashboard").ToArray();
             if (agents.Length==0) return "No other agents are online.";
             var parts=new List<string> {agents.Length+(agents.Length==1 ? " agent online." : " agents online.")};
             foreach (var peer in agents.Take(6)) {
@@ -362,7 +364,7 @@ namespace ArcaneDesktop
                 Add("Lane ",work.Lane);
                 Add("GPU ",work.Gpu);
                 Add("Host busy with ",work.HostBusy);
-                if (work.Owns.Length>0)
+                if (work.Owns!=null && work.Owns.Length>0)
                     parts.Add("Owns "+Join(work.Owns.Take(3).Select(Leaf).Concat(work.Owns.Length>3 ? new[]{(work.Owns.Length-3)+" more"} : new string[0]),"and")+".");
             }
             return string.Join(" ",parts);
@@ -371,9 +373,9 @@ namespace ArcaneDesktop
         static string Conflicts(FleetRoster roster)
         {
             if (!roster.Live) return NotLive(roster)+" I can't check for conflicts.";
-            var conflicts=roster.Conflicts;
+            var conflicts=roster.Conflicts ?? Array.Empty<FleetConflict>();
             if (conflicts.Length==0) return "No path conflicts across active peers.";
-            string Who(string id) => Name(roster.Peers.Concat(new[]{roster.Self}).FirstOrDefault(peer=>peer.Id==id)?.Name ?? id);
+            string Who(string id) => Name((roster.Peers ?? Array.Empty<FleetPeer>()).Concat(new[]{roster.Self}).FirstOrDefault(peer=>peer!=null && peer.Id==id)?.Name ?? id);
             var parts=new List<string> {conflicts.Length+(conflicts.Length==1 ? " path conflict." : " path conflicts.")};
             foreach (var item in conflicts.Take(3)) {
                 // Overlapping claims can be a folder and a file inside it. Name the narrower one.
@@ -410,7 +412,7 @@ namespace ArcaneDesktop
                 string line=items[i];
                 if (line.Length>180) {
                     int cut=line.LastIndexOf(' ',179);
-                    line=line.Substring(0,cut>40 ? cut : 179).TrimEnd(',',';',':',' ')+"…";
+                    line=line.Substring(0,cut>40 ? cut : 179).TrimEnd(',',';',':',' ')+"\u2026";
                 }
                 parts.Add(Sentence(line));
             }
@@ -452,7 +454,7 @@ namespace ArcaneDesktop
         // Peers write Markdown for a screen. Keep only what sounds natural aloud.
         internal static string Clean(string text,int limit)
         {
-            if (string.IsNullOrWhiteSpace(text)) return "";
+            if (limit<=0 || string.IsNullOrWhiteSpace(text)) return "";
             if (text.Length>8000) text=text.Substring(0,8000);
             text=Regex.Replace(text.Replace("\r",""),@"```[^\n]*\n.*?(?:```|\z)"," (code block)\n",RegexOptions.Singleline);
             text=Regex.Replace(text,@"!?\[([^\[\]\n]*)\]\([^()\s]*\)","$1");
@@ -467,14 +469,14 @@ namespace ArcaneDesktop
             text=Regex.Replace(text,@"(?<=\w)_(?=\w)"," ");
             var lines=new List<string>();
             foreach (var raw in text.Split('\n')) {
-                string line=Regex.Replace(raw.Trim(),@"\A(?:#{1,6}|>+|[-*+•]|[0-9]{1,3}[.)])\s+","");
+                string line=Regex.Replace(raw.Trim(),@"\A(?:#{1,6}|>+|[-*+\u2022]|[0-9]{1,3}[.)])\s+","");
                 if (line.StartsWith("|",StringComparison.Ordinal))
                     line=string.Join(", ",line.Split('|').Select(cell=>cell.Trim()).Where(cell=>cell.Length>0));
                 if (line.Trim(' ',',','-',':','=','*','_','#','>').Length==0) continue;
                 lines.Add(line);
             }
             for (int i=0;i<lines.Count-1;i++)
-                if (!Regex.IsMatch(lines[i],@"[.!?:;,…]\z")) lines[i]+=".";
+                if (!Regex.IsMatch(lines[i],@"[.!?:;,\u2026]\z")) lines[i]+=".";
             // Emoji and control characters have no useful pronunciation.
             text=Regex.Replace(string.Join(" ",lines),@"[\p{Cs}\p{So}\p{Cc}\p{Cf}\uFE0F]"," ");
             text=Regex.Replace(text,@"\s+"," ").Trim();
@@ -482,7 +484,7 @@ namespace ArcaneDesktop
             int cut=text.LastIndexOfAny(new[]{'.','!','?'},limit-1);
             if (cut>=limit/2 && text[cut+1]==' ') return text.Substring(0,cut+1);
             cut=text.LastIndexOf(' ',limit-1);
-            return text.Substring(0,cut>0 ? cut : limit-1).TrimEnd(',',';',':',' ')+"…";
+            return text.Substring(0,cut>0 ? cut : limit-1).TrimEnd(',',';',':',' ')+"\u2026";
         }
     }
 }

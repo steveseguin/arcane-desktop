@@ -39,7 +39,7 @@ namespace ArcaneDesktop
 
         static void Check(int result)
         {
-            if (result!=0) throw new IOException("Can’t open the microphone. Check your input device and Windows microphone permissions.");
+            if (result!=0) throw new IOException("Can\u2019t open the microphone. Check your input device and Windows microphone permissions.");
         }
 
         internal sealed class Utterance
@@ -78,7 +78,7 @@ namespace ArcaneDesktop
                 if (!WaitForInterrupt) return false;
                 if (finished) WaitForInterrupt=false;
                 if (consecutive!=0 || !finished && quiet<3) return false;
-                frames=voiced=quiet=leading=recent=0;
+                frames=voiced=quiet=leading=recent=strong=0;
                 return true;
             }
             internal bool ReadFrame(byte[] pcm,bool finished,Action interrupt,DuplexAudio duplex=null)
@@ -102,17 +102,29 @@ namespace ArcaneDesktop
 
             internal void Add(byte[] pcm,bool? speech=null,bool clearVoice=false)
             {
+                if (pcm==null) throw new ArgumentNullException(nameof(pcm));
+                int samples=pcm.Length/2;
+                if (samples==0) {
+                    frames++;
+                    Level=0;
+                    consecutive=0;
+                    quiet++;
+                    if (voiced==0) leading++;
+                    recent=(recent<<1)&15;
+                    strong=(strong<<1)&3;
+                    return;
+                }
                 long energy=0;
-                for (int i=0;i<pcm.Length;i+=2) {
+                for (int i=0;i+1<pcm.Length;i+=2) {
                     int sample=BitConverter.ToInt16(pcm,i);
                     energy+=sample*sample;
                 }
                 frames++;
-                Level=Math.Min(1,Math.Sqrt((double)energy/(pcm.Length/2))/4000);
-                bool active=speech ?? (energy>=350L*350*(pcm.Length/2));
+                Level=Math.Min(1,Math.Sqrt((double)energy/samples)/4000);
+                bool active=speech ?? (energy>=350L*350*samples);
                 long strongThreshold=clearVoice ? 420L*420 : 500L*500;
                 recent=((recent<<1)|(active ? 1 : 0))&15;
-                strong=((strong<<1)|(active && energy>=strongThreshold*(pcm.Length/2) ? 1 : 0))&3;
+                strong=((strong<<1)|(active && energy>=strongThreshold*samples ? 1 : 0))&3;
                 if (active) { voiced++; consecutive++; quiet=0; }
                 else { consecutive=0; quiet++; if (voiced==0) leading++; }
             }
@@ -170,22 +182,28 @@ namespace ArcaneDesktop
 
             internal byte[] RecognitionWindow(MemoryStream audio,int windowMs)
             {
-                int skip=streaming ? Math.Max(0,leading*ms-(Overlap ? 800 : 500))*Rate*2/1000 :
-                    Math.Max(0,leading-5)*Chunk;
-                int maxBytes=windowMs*Rate*2/1000;
-                int available=(int)audio.Length-skip;
-                if (available>maxBytes) skip=(int)audio.Length-maxBytes;
-                return Wave(audio.GetBuffer(),Rate,skip,(int)audio.Length-skip,0);
+                long len=audio.Length;
+                long rawSkip=streaming ? Math.Max(0L,(long)leading*ms-(Overlap ? 800 : 500))*Rate*2/1000 :
+                    Math.Max(0L,(long)leading-5)*Chunk;
+                int skip=(int)Math.Max(0L,Math.Min(len,rawSkip));
+                long maxBytes=(long)Math.Max(0,windowMs)*Rate*2/1000;
+                long available=len-skip;
+                if (available>maxBytes) skip=(int)Math.Max(0L,len-maxBytes);
+                return Wave(audio.GetBuffer(),Rate,skip,(int)(len-skip),0);
             }
 
             internal byte[] RecognitionWave(MemoryStream audio,int trailingMs=0)
             {
                 if (quickEnd) trailingMs=Pause-QuietMs;
+                trailingMs=Math.Max(0,trailingMs);
                 // Keep half a second of soft speech before the first loud frame.
                 // Only trim recognition input. The listening clock includes the wait.
-                int skip=streaming ? Math.Max(0,leading*ms-(Overlap ? 800 : 500))*Rate*2/1000 :
-                    Math.Max(0,leading-5)*Chunk;
-                return Wave(audio.GetBuffer(),Rate,skip,(int)audio.Length-skip,trailingMs*Rate*2/1000);
+                long len=audio.Length;
+                long rawSkip=streaming ? Math.Max(0L,(long)leading*ms-(Overlap ? 800 : 500))*Rate*2/1000 :
+                    Math.Max(0L,(long)leading-5)*Chunk;
+                int skip=(int)Math.Max(0L,Math.Min(len,rawSkip));
+                int padding=(int)Math.Min(int.MaxValue/2L,(long)trailingMs*Rate*2/1000);
+                return Wave(audio.GetBuffer(),Rate,skip,(int)(len-skip),padding);
             }
         }
 
@@ -276,8 +294,7 @@ namespace ArcaneDesktop
                 } finally {
                     waveInReset(input);
                     foreach (var h in buffers) if (h!=IntPtr.Zero) {
-                        waveInUnprepareHeader(input,h,size);
-                        Marshal.FreeHGlobal(h);
+                        if (waveInUnprepareHeader(input,h,size)==0) Marshal.FreeHGlobal(h);
                     }
                     waveInClose(input);
                 }
