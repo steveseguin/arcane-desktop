@@ -198,10 +198,72 @@ namespace ArcaneDesktop
         }
     }
 
-    // Unified Wave R3 backend facade coordinating U9 env/path shims, model cache scanning,
+    internal sealed class WorkbenchHybridMoEPlan
+    {
+        internal bool Accepted { get; set; }
+        internal H4Status ResidencyStatus { get; set; }
+        internal H4Status DispatchStatus { get; set; }
+        internal bool DispatchEvaluated { get; set; }
+        internal H4Assignment[] Assignments { get; set; } = Array.Empty<H4Assignment>();
+        internal H4PlanSummary ResidencySummary { get; set; }
+        internal H4DispatchPlan DispatchPlan { get; set; }
+        internal H1HopTransportPlan HopTransportPlan { get; set; }
+        internal string RejectionCode { get; set; }
+        internal string RejectionReason { get; set; }
+
+        internal object ToPublicJsonObject()
+        {
+            return new Dictionary<string, object>(StringComparer.Ordinal) {
+                ["accepted"] = Accepted,
+                ["residency_status"] = H4AsymmetricMoEPlannerService.StatusStr(ResidencyStatus),
+                ["dispatch_evaluated"] = DispatchEvaluated,
+                ["dispatch_status"] = DispatchEvaluated ? H4AsymmetricMoEPlannerService.StatusStr(DispatchStatus) : null,
+                ["dispatch_mode"] = DispatchEvaluated && DispatchPlan.Valid == 1 ? DispatchPlan.Mode.ToString() : null,
+                ["tier0_experts"] = ResidencySummary.Tier0Experts,
+                ["tier1_experts"] = ResidencySummary.Tier1Experts,
+                ["tier2_experts"] = ResidencySummary.Tier2Experts,
+                ["hop_transport"] = HopTransportPlan?.ToPublicJsonObject(),
+                ["rejection_code"] = RejectionCode,
+                ["rejection_reason"] = RejectionReason
+            };
+        }
+    }
+
+    internal sealed class WorkbenchStickyRouteResult
+    {
+        internal bool Succeeded { get; set; }
+        internal H6RoutingDecision Decision { get; set; }
+        internal string ErrorCode { get; set; }
+        internal string ErrorMessage { get; set; }
+        internal string RedactedDiagnostic { get; set; } = "";
+
+        internal object ToPublicJsonObject()
+        {
+            return new Dictionary<string, object>(StringComparer.Ordinal) {
+                ["succeeded"] = Succeeded,
+                ["peer_id"] = Decision?.PeerId,
+                ["model_id"] = Decision?.ModelId,
+                ["score"] = Decision?.Score,
+                ["sticky_hit"] = Decision != null && Decision.StickyHit,
+                ["sticky_override"] = Decision != null && Decision.StickyOverride,
+                ["aux_offloaded"] = Decision != null && Decision.AuxOffloaded,
+                ["session_digest"] = Decision?.SessionDigest,
+                ["reason"] = Decision?.Reason,
+                ["circuit_state"] = Decision != null ? H6ParallaxConstants.ToWire(Decision.CircuitState) : null,
+                ["error_code"] = ErrorCode,
+                ["error_message"] = ErrorMessage,
+                ["redacted_diagnostic"] = RedactedDiagnostic ?? ""
+            };
+        }
+    }
+
+    // Unified backend facade coordinating U9 env/path shims, model cache scanning,
     // zero-duplication import planning, Doctor v2 checks, Fit Checker, Connect exporters,
     // workload presets, arcane-cap-v1 loopback peer discovery, strict tool_choice + SWAN
-    // speculative read-only execution, SSE prompt_progress tracking, and loopback-locked Omni sessions.
+    // speculative read-only execution, SSE prompt_progress tracking, loopback-locked Omni
+    // sessions, and Wave S4/T2/U1/U2/V1/V2 services (IKC, turn coordinator, H1 hop advisor,
+    // support bundle exporter, K2 Never-OOM, H4 MoE planner, M2 GGUF oracle, H6 sticky router,
+    // and K15 KVQSA routing).
     internal sealed class ArcaneWorkbenchServices : IDisposable
     {
         internal static readonly string[] DefaultInspectedEnvKeys = {
@@ -241,6 +303,11 @@ namespace ArcaneDesktop
         readonly IArcaneCapV1PeerListService peerListService;
         readonly Func<MiniCpmOmniSessionOptions, IMiniCpmOmniSessionService> omniSessionFactory;
         readonly SwanSpeculativeSession speculativeSession;
+        readonly IkcReceiptVerifierService ikcVerifier;
+        readonly WorkbenchAgentTurnCoordinator turnCoordinator;
+        readonly H1HybridHopTransportAdvisor hopAdvisor;
+        readonly SupportBundleExporterService supportBundleExporter;
+        readonly H6ParallaxStickyRouterService stickyRouter;
         readonly bool ownsPeerListService;
         readonly bool ownsSpeculativeSession;
         readonly object stateLock = new object();
@@ -257,6 +324,11 @@ namespace ArcaneDesktop
         internal IConnectExporterService ConnectExporter => connectExporter;
         internal IArcaneCapV1PeerListService PeerListService => peerListService;
         internal SwanSpeculativeSession SpeculativeSession => speculativeSession;
+        internal IkcReceiptVerifierService IkcVerifier => ikcVerifier;
+        internal WorkbenchAgentTurnCoordinator TurnCoordinator => turnCoordinator;
+        internal H1HybridHopTransportAdvisor HopAdvisor => hopAdvisor;
+        internal SupportBundleExporterService SupportBundleExporter => supportBundleExporter;
+        internal H6ParallaxStickyRouterService StickyRouter => stickyRouter;
 
         internal WorkbenchPreflightSnapshot LastPreflight
         {
@@ -279,7 +351,12 @@ namespace ArcaneDesktop
             bool ownsPeerListService = false,
             bool ownsSpeculativeSession = true,
             Func<string, bool> directoryExists = null,
-            Func<string, bool> fileExists = null)
+            Func<string, bool> fileExists = null,
+            IkcReceiptVerifierService ikcVerifier = null,
+            WorkbenchAgentTurnCoordinator turnCoordinator = null,
+            H1HybridHopTransportAdvisor hopAdvisor = null,
+            SupportBundleExporterService supportBundleExporter = null,
+            H6ParallaxStickyRouterService stickyRouter = null)
         {
             if (string.IsNullOrWhiteSpace(workspaceRoot))
                 throw new ArgumentException("workspaceRoot must not be empty.", nameof(workspaceRoot));
@@ -318,6 +395,12 @@ namespace ArcaneDesktop
                 this.speculativeSession = new SwanSpeculativeSession(fullRoot, swanOptions);
                 this.ownsSpeculativeSession = true;
             }
+
+            this.ikcVerifier = ikcVerifier ?? new IkcReceiptVerifierService();
+            this.hopAdvisor = hopAdvisor ?? new H1HybridHopTransportAdvisor();
+            this.supportBundleExporter = supportBundleExporter ?? new SupportBundleExporterService();
+            this.stickyRouter = stickyRouter ?? new H6ParallaxStickyRouterService();
+            this.turnCoordinator = turnCoordinator ?? new WorkbenchAgentTurnCoordinator(this);
         }
 
         internal static ArcaneWorkbenchServices CreateDefault(
@@ -331,7 +414,12 @@ namespace ArcaneDesktop
             ArcaneCapV1PeerListOptions peerOptions = null,
             Func<IRealtimeTransport> realtimeTransportFactory = null,
             Func<string, bool> directoryExists = null,
-            Func<string, bool> fileExists = null)
+            Func<string, bool> fileExists = null,
+            IkcReceiptVerifierService ikcVerifier = null,
+            WorkbenchAgentTurnCoordinator turnCoordinator = null,
+            H1HybridHopTransportAdvisor hopAdvisor = null,
+            SupportBundleExporterService supportBundleExporter = null,
+            H6ParallaxStickyRouterService stickyRouter = null)
         {
             var fitSvc = new FitCheckerService(fitHandler);
             var doctorSvc = new DoctorProbeService();
@@ -366,7 +454,12 @@ namespace ArcaneDesktop
                 ownsPeerListService: true,
                 ownsSpeculativeSession: true,
                 directoryExists: directoryExists,
-                fileExists: fileExists);
+                fileExists: fileExists,
+                ikcVerifier: ikcVerifier,
+                turnCoordinator: turnCoordinator,
+                hopAdvisor: hopAdvisor,
+                supportBundleExporter: supportBundleExporter,
+                stickyRouter: stickyRouter);
         }
 
         internal static string RedactSafe(string text)
@@ -1067,6 +1160,534 @@ namespace ArcaneDesktop
                 FitSummaryLine = RedactSafe(fitLine),
                 SummaryText = summaryText
             };
+        }
+
+        // =====================================================================
+        // Wave S4 / T2 / U1 / U2 / V1 / V2 Unified Facade Operations
+        // =====================================================================
+
+        internal K2FitEvaluation EvaluateNeverOomBudget(
+            FitCheckRequest request,
+            WindowsMemoryCommitSnapshot commitOverride = null,
+            ulong vramOffloadedMiB = 0UL,
+            ulong missingExpertMiB = 0UL,
+            uint ringMode = 1u)
+        {
+            ThrowIfDisposed();
+            return K2NeverOomGovernorService.EvaluateFitCommit(
+                request,
+                commitOverride,
+                vramOffloadedMiB,
+                missingExpertMiB,
+                ringMode);
+        }
+
+        static bool TryMapHopActivationDtype(H4Dtype dtype, out H1ActivationDtype mapped)
+        {
+            switch (dtype) {
+                case H4Dtype.Fp16:
+                    mapped = H1ActivationDtype.Fp16;
+                    return true;
+                case H4Dtype.Bf16:
+                    mapped = H1ActivationDtype.Bf16;
+                    return true;
+                case H4Dtype.Fp32:
+                    mapped = H1ActivationDtype.Fp32;
+                    return true;
+                default:
+                    mapped = H1ActivationDtype.Fp16;
+                    return false;
+            }
+        }
+
+        internal WorkbenchHybridMoEPlan PlanHybridAsymmetricMoE(
+            in H4ModelSpec model,
+            in H4BudgetSpec budget,
+            H4ExpertEntry[] experts,
+            H4DispatchInput? dispatchInput = null,
+            HopPayloadSpec hopSpecOverride = null,
+            bool coResidentServerDetected = false,
+            double secondaryGpuFreeVramMiB = 16384.0)
+        {
+            ThrowIfDisposed();
+            var result = new WorkbenchHybridMoEPlan();
+
+            if (experts == null) {
+                result.Accepted = false;
+                result.ResidencyStatus = H4Status.ErrNullArg;
+                result.RejectionCode = "h4_residency_failed";
+                result.RejectionReason = RedactSafe(H4AsymmetricMoEPlannerService.StatusStr(H4Status.ErrNullArg));
+                return result;
+            }
+
+            ulong totalExpertsU64 = (ulong)model.NumLayers * model.ExpertsPerLayer;
+            if (totalExpertsU64 == 0UL || totalExpertsU64 > H4AsymmetricMoEPlannerService.MaxTotalExperts) {
+                result.Accepted = false;
+                result.ResidencyStatus = H4Status.ErrInvalidModel;
+                result.RejectionCode = "h4_residency_failed";
+                result.RejectionReason = RedactSafe(H4AsymmetricMoEPlannerService.StatusStr(H4Status.ErrInvalidModel));
+                return result;
+            }
+
+            uint totalExperts = (uint)totalExpertsU64;
+            var assignments = new H4Assignment[totalExperts];
+            var summary = default(H4PlanSummary);
+            H4Status resStatus = H4AsymmetricMoEPlannerService.PlanResidency(
+                in model,
+                in budget,
+                experts,
+                (uint)experts.Length,
+                assignments,
+                totalExperts,
+                ref summary);
+            result.ResidencyStatus = resStatus;
+            if (resStatus != H4Status.Ok) {
+                result.Accepted = false;
+                result.RejectionCode = "h4_residency_failed";
+                result.RejectionReason = RedactSafe(H4AsymmetricMoEPlannerService.StatusStr(resStatus));
+                return result;
+            }
+            result.Assignments = assignments;
+            result.ResidencySummary = summary;
+
+            if (dispatchInput.HasValue) {
+                result.DispatchEvaluated = true;
+                var dIn = dispatchInput.Value;
+                var dPlan = default(H4DispatchPlan);
+                H4Status dispStatus = H4AsymmetricMoEPlannerService.PlanDispatch(in dIn, ref dPlan);
+                result.DispatchStatus = dispStatus;
+                if (dispStatus != H4Status.Ok) {
+                    result.Accepted = false;
+                    result.RejectionCode = "h4_dispatch_failed";
+                    result.RejectionReason = RedactSafe(H4AsymmetricMoEPlannerService.StatusStr(dispStatus));
+                    return result;
+                }
+                result.DispatchPlan = dPlan;
+            }
+
+            HopPayloadSpec effectiveHopSpec = hopSpecOverride;
+            if (effectiveHopSpec == null) {
+                H4Dtype actDt = dispatchInput.HasValue ? dispatchInput.Value.ActivationDtype : model.ActivationDtype;
+                H1ActivationDtype hopDt;
+                if (!TryMapHopActivationDtype(actDt, out hopDt)) {
+                    result.Accepted = false;
+                    result.RejectionCode = "unsupported_hop_activation_dtype";
+                    result.RejectionReason = RedactSafe(
+                        "Cannot derive H1 hop payload spec from H4 activation dtype '" + actDt +
+                        "'; pass an explicit hopSpecOverride.");
+                    return result;
+                }
+
+                uint batchTokens = dispatchInput.HasValue
+                    ? (dispatchInput.Value.Tier1RoutedTokens > 0u ? dispatchInput.Value.Tier1RoutedTokens : dispatchInput.Value.BatchM)
+                    : 1u;
+                uint hiddenDim = dispatchInput.HasValue ? dispatchInput.Value.HiddenDim : model.HiddenDim;
+                if (batchTokens > int.MaxValue || hiddenDim > int.MaxValue) {
+                    result.Accepted = false;
+                    result.RejectionCode = "payload_size_overflow";
+                    result.RejectionReason = "Derived hop payload dimensions exceed Int32.MaxValue.";
+                    return result;
+                }
+
+                effectiveHopSpec = new HopPayloadSpec {
+                    BatchTokens = (int)Math.Max(1u, batchTokens),
+                    HiddenDim = (int)Math.Max(1u, hiddenDim),
+                    ActivationDtype = hopDt,
+                    CoResidentServerDetected = coResidentServerDetected,
+                    SecondaryGpuFreeVramMiB = secondaryGpuFreeVramMiB
+                };
+            }
+
+            H1HopTransportPlan hopPlan = hopAdvisor.Plan(effectiveHopSpec);
+            result.HopTransportPlan = hopPlan;
+            if (!hopPlan.Accepted) {
+                result.Accepted = false;
+                result.RejectionCode = hopPlan.RejectionCode ?? "hop_plan_rejected";
+                result.RejectionReason = RedactSafe(hopPlan.RejectionReason ?? "H1 hop transport plan rejected.");
+                return result;
+            }
+
+            result.Accepted = true;
+            return result;
+        }
+
+        static bool HasInvalidDriveOrAdsColon(string rawPath)
+        {
+            int idx = rawPath.IndexOf(':');
+            if (idx < 0) return false;
+            bool drivePrefix = idx == 1 && rawPath.Length >= 2 &&
+                ((rawPath[0] >= 'A' && rawPath[0] <= 'Z') || (rawPath[0] >= 'a' && rawPath[0] <= 'z'));
+            return !drivePrefix || rawPath.IndexOf(':', 2) >= 0;
+        }
+
+        static bool HasTraversalSegment(string rawPath)
+        {
+            string[] parts = rawPath.Split(new[] { '/', '\\' }, StringSplitOptions.None);
+            for (int i = 0; i < parts.Length; i++) {
+                string seg = parts[i];
+                if (seg == "..") return true;
+                if (seg.Length >= 2 && seg.StartsWith("..", StringComparison.Ordinal) && seg.TrimEnd('.', ' ').Length == 0)
+                    return true;
+            }
+            return false;
+        }
+
+        static bool TryValidateSafeModelPath(
+            string rawPath,
+            string allowedBaseDirectory,
+            out string fullPath,
+            out Gm2Status failStatus,
+            out string failMessage)
+        {
+            fullPath = null;
+            failStatus = Gm2Status.ErrInvalidName;
+            failMessage = null;
+
+            if (string.IsNullOrWhiteSpace(rawPath)) {
+                failStatus = Gm2Status.ErrNullArg;
+                failMessage = "Model path must not be empty.";
+                return false;
+            }
+            if (SwanSpeculativeToolGuard.HasControlChar(rawPath) || SwanSpeculativeToolGuard.HasInvisibleOrBidiChar(rawPath)) {
+                failMessage = "Model path must not contain control or invisible/BiDi characters.";
+                return false;
+            }
+            if (rawPath.StartsWith(@"\\?\", StringComparison.Ordinal) ||
+                rawPath.StartsWith(@"\\.\", StringComparison.Ordinal) ||
+                rawPath.StartsWith("//?/", StringComparison.Ordinal) ||
+                rawPath.StartsWith("//./", StringComparison.Ordinal) ||
+                rawPath.StartsWith(@"\??\", StringComparison.Ordinal)) {
+                failMessage = "Windows device paths are forbidden for GGUF compatibility preflight.";
+                return false;
+            }
+            if (rawPath.StartsWith(@"\\", StringComparison.Ordinal) || rawPath.StartsWith("//", StringComparison.Ordinal)) {
+                failMessage = "UNC network paths are forbidden for GGUF compatibility preflight.";
+                return false;
+            }
+            if (HasInvalidDriveOrAdsColon(rawPath)) {
+                failMessage = "Alternate data stream ':' marker is forbidden in GGUF model path.";
+                return false;
+            }
+            if (HasTraversalSegment(rawPath)) {
+                failMessage = "Path traversal ('..') is forbidden in GGUF model path.";
+                return false;
+            }
+
+            try {
+                string resolved = Path.GetFullPath(rawPath);
+                string root = Path.GetPathRoot(resolved);
+                bool isDriveRoot = !string.IsNullOrEmpty(root) &&
+                    string.Equals(
+                        resolved.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                        root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                        StringComparison.OrdinalIgnoreCase);
+                fullPath = isDriveRoot
+                    ? root
+                    : resolved.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            } catch (Exception ex) {
+                failMessage = "Invalid GGUF model path: " + ex.Message;
+                return false;
+            }
+
+            if (!string.IsNullOrEmpty(allowedBaseDirectory)) {
+                string baseFull;
+                Gm2Status baseStatus;
+                string baseMsg;
+                if (!TryValidateSafeModelPath(allowedBaseDirectory, null, out baseFull, out baseStatus, out baseMsg)) {
+                    failStatus = baseStatus;
+                    failMessage = "Invalid allowedBaseDirectory: " + baseMsg;
+                    return false;
+                }
+                if (!SwanSpeculativeToolGuard.IsWithinRoot(fullPath, baseFull)) {
+                    failMessage = "GGUF model path escapes allowedBaseDirectory.";
+                    return false;
+                }
+            }
+
+            // Walk path and ancestors checking reparse points without trimming drive root trailing '\'.
+            string current = fullPath;
+            for (int step = 0; step < 256 && !string.IsNullOrEmpty(current); step++) {
+                try {
+                    if (File.Exists(current) || Directory.Exists(current)) {
+                        FileAttributes attrs = File.GetAttributes(current);
+                        if ((attrs & FileAttributes.ReparsePoint) != 0) {
+                            failMessage = "Reparse point (symlink/junction) forbidden in GGUF model path: " + current;
+                            return false;
+                        }
+                    }
+                } catch (UnauthorizedAccessException) {
+                    failMessage = "Access denied inspecting GGUF model path attributes.";
+                    return false;
+                } catch (IOException) {
+                    failMessage = "I/O error inspecting GGUF model path attributes.";
+                    return false;
+                }
+
+                string root = Path.GetPathRoot(current);
+                if (!string.IsNullOrEmpty(root) &&
+                    string.Equals(
+                        current.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                        root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                        StringComparison.OrdinalIgnoreCase)) {
+                    break;
+                }
+
+                DirectoryInfo parent = Directory.GetParent(current);
+                if (parent == null) break;
+                string next = parent.FullName;
+                if (string.Equals(next, current, StringComparison.OrdinalIgnoreCase)) break;
+                current = next;
+            }
+
+            return true;
+        }
+
+        internal Gm2PreflightReport AuditGgufModelCompatibility(
+            string modelPath,
+            Gm2PreflightOptions options = null,
+            string allowedBaseDirectory = null)
+        {
+            ThrowIfDisposed();
+            string safePath;
+            Gm2Status failStatus;
+            string failMsg;
+            if (!TryValidateSafeModelPath(modelPath, allowedBaseDirectory, out safePath, out failStatus, out failMsg)) {
+                return new Gm2PreflightReport {
+                    Verdict = Gm2PreflightVerdict.Fail,
+                    Status = failStatus,
+                    Alignment = 32UL,
+                    Message = RedactSafe(failMsg)
+                };
+            }
+
+            Gm2PreflightReport report = GgufM2CompatOracleService.PreflightGgufFile(safePath, options);
+            if (report != null && report.Message != null)
+                report.Message = RedactSafe(report.Message);
+            return report;
+        }
+
+        internal KvqGateEvaluation EvaluateKvqsaRoutingGate(in KvqGateConfig config)
+        {
+            ThrowIfDisposed();
+            return K15KvqsaRoutingService.EvaluateGateResult(in config);
+        }
+
+        internal KvqTopKResult SelectKvqsaTopKPages(
+            in KvqGateConfig gateConfig,
+            in KvqIndexTag tableTag,
+            in KvqIndexTag expectedTag,
+            float[] scores,
+            uint kOlder,
+            KvqSelectOrder order = KvqSelectOrder.AscPageId,
+            bool includeSelectedScores = false)
+        {
+            ThrowIfDisposed();
+            var gateDec = default(KvqGateDecision);
+            KvqStatus gateSt = K15KvqsaRoutingService.EvaluateGate(in gateConfig, ref gateDec);
+            if (gateSt != KvqStatus.Ok) {
+                return new KvqTopKResult {
+                    Succeeded = false,
+                    Status = gateSt,
+                    StatusText = K15KvqsaRoutingService.StatusStr(gateSt)
+                };
+            }
+            if (!gateDec.Enabled) {
+                return new KvqTopKResult {
+                    Succeeded = false,
+                    Status = KvqStatus.ErrGateDisabled,
+                    StatusText = K15KvqsaRoutingService.StatusStr(KvqStatus.ErrGateDisabled),
+                    GateDecision = gateDec
+                };
+            }
+
+            if (scores == null) {
+                return new KvqTopKResult {
+                    Succeeded = false,
+                    Status = KvqStatus.ErrNullPtr,
+                    StatusText = K15KvqsaRoutingService.StatusStr(KvqStatus.ErrNullPtr),
+                    GateDecision = gateDec
+                };
+            }
+            if (gateConfig.CtxLen != tableTag.CtxLen || gateConfig.PRecentTokens != tableTag.PRecentTokens) {
+                return new KvqTopKResult {
+                    Succeeded = false,
+                    Status = KvqStatus.ErrShapeMismatch,
+                    StatusText = K15KvqsaRoutingService.StatusStr(KvqStatus.ErrShapeMismatch),
+                    GateDecision = gateDec
+                };
+            }
+
+            var pin = default(KvqPinRange);
+            KvqStatus pinSt = K15KvqsaRoutingService.ComputePinRange(
+                tableTag.CtxLen, tableTag.PageSize, tableTag.PRecentTokens, ref pin);
+            if (pinSt != KvqStatus.Ok) {
+                return new KvqTopKResult {
+                    Succeeded = false,
+                    Status = pinSt,
+                    StatusText = K15KvqsaRoutingService.StatusStr(pinSt),
+                    GateDecision = gateDec
+                };
+            }
+            if (tableTag.NumPages != pin.TotalPages || scores.Length != (int)pin.TotalPages) {
+                return new KvqTopKResult {
+                    Succeeded = false,
+                    Status = KvqStatus.ErrShapeMismatch,
+                    StatusText = K15KvqsaRoutingService.StatusStr(KvqStatus.ErrShapeMismatch),
+                    GateDecision = gateDec
+                };
+            }
+            if (kOlder > pin.OlderCount) {
+                return new KvqTopKResult {
+                    Succeeded = false,
+                    Status = KvqStatus.ErrKOutOfBounds,
+                    StatusText = K15KvqsaRoutingService.StatusStr(KvqStatus.ErrKOutOfBounds),
+                    GateDecision = gateDec
+                };
+            }
+
+            uint totalSelected = pin.PinnedCount + kOlder;
+            var outIds = new uint[totalSelected];
+            float[] outScores = includeSelectedScores ? new float[totalSelected] : null;
+            uint[] scratch = kOlder > 0u ? new uint[kOlder] : null;
+            var meta = default(KvqSelectMeta);
+
+            KvqStatus rc = K15KvqsaRoutingService.RunGatedTopK(
+                in gateConfig,
+                in tableTag,
+                in expectedTag,
+                scores,
+                scores.Length,
+                kOlder,
+                order,
+                ref gateDec,
+                outIds,
+                outScores,
+                ref meta,
+                scratch);
+            if (rc != KvqStatus.Ok) {
+                return new KvqTopKResult {
+                    Succeeded = false,
+                    Status = rc,
+                    StatusText = K15KvqsaRoutingService.StatusStr(rc),
+                    GateDecision = gateDec
+                };
+            }
+
+            return new KvqTopKResult {
+                Succeeded = true,
+                Status = KvqStatus.Ok,
+                StatusText = K15KvqsaRoutingService.StatusStr(KvqStatus.Ok),
+                GateDecision = gateDec,
+                Meta = meta,
+                SelectedPageIds = outIds,
+                SelectedScores = outScores ?? Array.Empty<float>()
+            };
+        }
+
+        internal WorkbenchStickyRouteResult RouteStickyFleetRequest(
+            H6RoutingRequest request,
+            double? now = null,
+            ISet<string> excludePeerIds = null,
+            bool reserve = false)
+        {
+            ThrowIfDisposed();
+            try {
+                H6RoutingDecision decision = stickyRouter.Route(request, now, excludePeerIds, reserve);
+                string diag = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "sticky_route=ok peer={0} model={1} score={2:0.####} reason={3} sticky_hit={4} aux_offloaded={5} circuit={6}",
+                    decision.PeerId,
+                    decision.ModelId,
+                    decision.Score,
+                    decision.Reason,
+                    decision.StickyHit ? "true" : "false",
+                    decision.AuxOffloaded ? "true" : "false",
+                    H6ParallaxConstants.ToWire(decision.CircuitState));
+                if (!string.IsNullOrEmpty(decision.SessionDigest))
+                    diag += " session_digest=" + decision.SessionDigest;
+
+                return new WorkbenchStickyRouteResult {
+                    Succeeded = true,
+                    Decision = decision,
+                    RedactedDiagnostic = RedactSafe(H6TelemetryScrubber.ScrubSensitiveText(diag))
+                };
+            } catch (H6RouterException ex) {
+                string safeMsg = RedactSafe(H6TelemetryScrubber.ScrubSensitiveText(ex.SafeMessage));
+                string safeDiag = RedactSafe(H6TelemetryScrubber.ScrubSensitiveText(
+                    "sticky_route=failed error_code=" + ex.Code + " error=" + safeMsg));
+                return new WorkbenchStickyRouteResult {
+                    Succeeded = false,
+                    ErrorCode = ex.Code,
+                    ErrorMessage = safeMsg,
+                    RedactedDiagnostic = safeDiag
+                };
+            }
+        }
+
+        internal IkcKernelScanVerificationResult VerifyIkcReceipt(
+            string rawJson,
+            bool strictZeroSpill = true)
+        {
+            ThrowIfDisposed();
+            IkcKernelScanVerificationResult res = ikcVerifier.VerifyKernelScanReceiptJson(rawJson, strictZeroSpill);
+            if (res != null && res.ErrorMessage != null)
+                res.ErrorMessage = RedactSafe(res.ErrorMessage);
+            return res;
+        }
+
+        internal IkcCrossVendorVerificationResult VerifyIkcCrossVendorReceipt(
+            string rawJson,
+            double minSqnrDb = IkcReceiptVerifierService.DefaultMinSqnrDb,
+            IkcCrossVendorVerifyOptions options = null)
+        {
+            ThrowIfDisposed();
+            IkcCrossVendorVerificationResult res = ikcVerifier.VerifyCrossVendorReceiptJson(rawJson, minSqnrDb, options);
+            if (res != null && res.ErrorMessage != null)
+                res.ErrorMessage = RedactSafe(res.ErrorMessage);
+            return res;
+        }
+
+        internal SupportBundleDocument ExportRedactedSupportBundle(SupportBundleExportRequest request = null)
+        {
+            ThrowIfDisposed();
+            var src = request ?? new SupportBundleExportRequest();
+            WorkbenchPreflightSnapshot snap = src.PreflightSnapshot ?? LastPreflight;
+            WorkbenchDiagnosticSummary diag = src.DiagnosticSummary ?? BuildDiagnosticSummary(snap);
+
+            var enriched = new SupportBundleExportRequest {
+                Workbench = src.Workbench ?? this,
+                PreflightSnapshot = snap,
+                DiagnosticSummary = diag,
+                ExtraEnvironmentVars = src.ExtraEnvironmentVars,
+                IkcKernelScan = src.IkcKernelScan,
+                IkcCrossVendor = src.IkcCrossVendor,
+                NumericsReport = src.NumericsReport,
+                HopPlan = src.HopPlan,
+                HopTelemetry = src.HopTelemetry,
+                CustomNotes = src.CustomNotes,
+                ErrorStrings = src.ErrorStrings,
+                ScrubLocalUserPaths = src.ScrubLocalUserPaths,
+                LocalUserNameOverride = src.LocalUserNameOverride,
+                GeneratedAtUtc = src.GeneratedAtUtc,
+                MaxBundleBytes = src.MaxBundleBytes
+            };
+            return supportBundleExporter.BuildBundle(enriched);
+        }
+
+        internal SupportBundleWriteResult WriteRedactedSupportBundle(
+            string targetDirectory,
+            SupportBundleExportRequest request = null,
+            string allowedBaseDirectory = null,
+            string fileStem = SupportBundleExporterService.DefaultFileStem)
+        {
+            ThrowIfDisposed();
+            SupportBundleDocument bundle = ExportRedactedSupportBundle(request);
+            return supportBundleExporter.WriteBundleToDirectory(
+                bundle,
+                targetDirectory,
+                allowedBaseDirectory,
+                fileStem,
+                request != null ? request.MaxBundleBytes : SupportBundleExporterService.DefaultMaxBundleBytes);
         }
 
         void ThrowIfDisposed()
