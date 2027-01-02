@@ -788,8 +788,8 @@ namespace ArcaneDesktop
                 minVramGiB: 28,
                 fullVramGiB: 60,
                 minHostRamGiB: 48,
-                recommendedHostCacheMiB: 2048,
-                recommendedKv: "q8_0",
+                recommendedHostCacheMiB: 0,
+                recommendedKv: "f16",
                 recommendedContext: 32768,
                 supportsDFlash: false,
                 supportsOmni: false,
@@ -797,7 +797,7 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "Mistral 5 Nano (NemoChonk 95B): runs on 1x B70 + >=48 GiB host RAM (hybrid offload) or 100% VRAM-resident on 2x-4x B70 EP2/EP4 (with optional MTP k=3).",
+                hardwareNote: "Mistral 5 Nano (NemoChonk 95B): runs on 1x B70 + >=48 GiB host RAM (hybrid offload) or 100% VRAM-resident on 2x-4x B70 EP2/EP4 (with optional MTP k=3). Requires --kv f16; host-prefix cache is disabled on the current native engine.",
                 bundleFiles: new[] {
                     new CatalogArtifact(
                         "Mistral-5-Nano-NemoChonk-95B-UD-Q4_K_XL-00001-of-00002.gguf",
@@ -938,9 +938,12 @@ namespace ArcaneDesktop
             int? requestedInkSnapMaxMiB = null)
         {
             var env = new Dictionary<string, string>(StringComparer.Ordinal);
-            int hostCache = Math.Max(RecommendedHostCacheMiB, requestedHostCacheMiB ?? RecommendedHostCacheMiB);
-            if (hostCache > 0)
-                env["B70_HOST_CACHE_MB"] = hostCache.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            bool hostCacheSupported = !string.Equals(Arch, "nemochonk", StringComparison.OrdinalIgnoreCase);
+            if (hostCacheSupported) {
+                int hostCache = Math.Max(RecommendedHostCacheMiB, requestedHostCacheMiB ?? RecommendedHostCacheMiB);
+                if (hostCache > 0)
+                    env["B70_HOST_CACHE_MB"] = hostCache.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
             int inkSnap = Math.Max(RecommendedInkSnapMaxMiB, requestedInkSnapMaxMiB ?? RecommendedInkSnapMaxMiB);
             if (inkSnap > 0)
                 env["INK_SNAP_MAX_MB"] = inkSnap.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -954,10 +957,15 @@ namespace ArcaneDesktop
             int? requestedHostCacheMiB = null,
             int? requestedInkSnapMaxMiB = null)
         {
-            int effectiveCache = Math.Max(RecommendedHostCacheMiB, requestedHostCacheMiB ?? RecommendedHostCacheMiB);
+            bool isNemochonk = string.Equals(Arch, "nemochonk", StringComparison.OrdinalIgnoreCase);
+            int effectiveCache = isNemochonk
+                ? 0
+                : Math.Max(RecommendedHostCacheMiB, requestedHostCacheMiB ?? RecommendedHostCacheMiB);
             int effectiveInkSnap = Math.Max(RecommendedInkSnapMaxMiB, requestedInkSnapMaxMiB ?? RecommendedInkSnapMaxMiB);
             var warns = new List<string>();
-            if (requestedHostCacheMiB.HasValue && requestedHostCacheMiB.Value < RecommendedHostCacheMiB) {
+            if (isNemochonk && requestedHostCacheMiB.HasValue && requestedHostCacheMiB.Value > 0) {
+                warns.Add(Name + " does not support host-prefix cache on the current native engine; leaving B70_HOST_CACHE_MB disabled (0 MiB).");
+            } else if (!isNemochonk && requestedHostCacheMiB.HasValue && requestedHostCacheMiB.Value < RecommendedHostCacheMiB) {
                 warns.Add(Name + " requires B70_HOST_CACHE_MB>=" + RecommendedHostCacheMiB +
                     " (requested " + requestedHostCacheMiB.Value + " MiB); raising to " + effectiveCache + " MiB.");
             }

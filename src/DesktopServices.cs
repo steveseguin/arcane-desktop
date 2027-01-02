@@ -131,10 +131,25 @@ namespace ArcaneDesktop
             foreach (var pack in speech.Cohere.Values) pack.Expire(cutoff);
         }
 
+        internal SystemReadinessSnapshot BuildCurrentReadinessSnapshot()
+        {
+            var upstream = server;
+            string selectedLocalModel = upstream == null ? model : null;
+            string activeModelId = upstream?.Model ?? (selectedLocalModel != null ? Path.GetFileNameWithoutExtension(selectedLocalModel) : null);
+            return ArcaneOnboardingService.BuildProductionReadinessSnapshot(
+                configuredEngineExe: settings?.Engine,
+                installedEngineExe: settings?.Installed,
+                selectedLocalModelPath: selectedLocalModel,
+                libraryRoots: Gguf.Roots(),
+                localPort: services?.Port ?? 8001,
+                activeModelId: activeModelId);
+        }
+
         internal void StartApi(ServiceOptions opt)
         {
             api = new LocalApi(opt,speech,(request,token) =>
                 Window.Dispatcher.InvokeAsync(() => ServeChat(request,token)).Task.Unwrap().GetAwaiter().GetResult());
+            api.ReadinessProvider = BuildCurrentReadinessSnapshot;
             RefreshServices();
         }
 

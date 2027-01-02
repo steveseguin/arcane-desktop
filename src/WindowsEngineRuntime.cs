@@ -242,9 +242,18 @@ namespace ArcaneDesktop
                     throw new InvalidOperationException(validation.Error);
             }
 
+            bool isNemochonk = preset != null && string.Equals(preset.Arch, "nemochonk", StringComparison.OrdinalIgnoreCase);
             string effectiveKv = string.IsNullOrWhiteSpace(kvDtype)
-                ? (preset?.RecommendedKv ?? "q8_0")
+                ? (isNemochonk ? "f16" : (preset?.RecommendedKv ?? "q8_0"))
                 : kvDtype.Trim();
+            if (isNemochonk) {
+                if (!string.Equals(effectiveKv, "f16", StringComparison.OrdinalIgnoreCase)) {
+                    throw new ArgumentException(
+                        "Model preset '" + preset.Name + "' (arch 'nemochonk') only supports --kv f16 on the current native engine (requested '" +
+                        effectiveKv + "').", nameof(kvDtype));
+                }
+                effectiveKv = "f16";
+            }
 
             var args = new List<string>();
             if (isolatedMode) args.Add("-I");

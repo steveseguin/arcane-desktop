@@ -80,7 +80,13 @@ namespace ArcaneDesktop
         internal string MatchedPresetName { get; set; }
         internal string[] ShardPaths { get; set; } = Array.Empty<string>();
         internal int ExpectedShardCount { get; set; } = 1;
-        internal bool ShardsComplete => ShardPaths.Length >= ExpectedShardCount;
+        internal bool ShardSetValid { get; set; } = true;
+        internal string ShardWarning { get; set; }
+        internal bool ShardsComplete =>
+            ExpectedShardCount >= 1 &&
+            ShardSetValid &&
+            ShardPaths != null &&
+            ShardPaths.Length == ExpectedShardCount;
         internal string DrafterPath { get; set; }
         internal string[] LoraPaths { get; set; } = Array.Empty<string>();
         internal string VisionPath { get; set; }
@@ -778,6 +784,7 @@ namespace ArcaneDesktop
             }
 
             var allGgufs = new List<FileInfo>();
+            var emptyShardWarnings = new List<string>();
             var visitedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var queue = new Queue<Tuple<string, int>>();
             queue.Enqueue(Tuple.Create(result.RootDirectory, Math.Max(0, maxDepth)));
@@ -793,9 +800,12 @@ namespace ArcaneDesktop
                         if (entry is DirectoryInfo subDir) {
                             if (item.Item2 > 0) queue.Enqueue(Tuple.Create(subDir.FullName, item.Item2 - 1));
                         } else if (entry is FileInfo fi &&
-                                   fi.Extension.Equals(".gguf", StringComparison.OrdinalIgnoreCase) &&
-                                   fi.Length >= 24) {
-                            allGgufs.Add(fi);
+                                   fi.Extension.Equals(".gguf", StringComparison.OrdinalIgnoreCase)) {
+                            if (fi.Length >= 24) {
+                                allGgufs.Add(fi);
+                            } else if (SplitShardPattern.IsMatch(fi.Name)) {
+                                emptyShardWarnings.Add("Ignored empty or truncated GGUF shard '" + fi.FullName + "' (" + fi.Length + " bytes).");
+                            }
                         }
                     }
                 } catch (IOException ex) {
@@ -804,14 +814,16 @@ namespace ArcaneDesktop
                     warnings.Add("Skipped restricted directory '" + item.Item1 + "': " + ex.Message);
                 }
             }
+            warnings.AddRange(emptyShardWarnings);
 
             result.ScannedFiles = allGgufs.Count;
 
-            // Group multi-shard sets by (directory, stem, total) so shards 2..N attach to shard 1.
-            var shardGroups = new Dictionary<string, List<FileInfo>>(StringComparer.OrdinalIgnoreCase);
-            var primaryCandidates = new List<Tuple<FileInfo, string, int>>();
+            // Group multi-shard sets by (directory, stem, declared total) preserving exact parsed shard indices.
+            var shardGroups = new Dictionary<string, List<ShardEntry>>(StringComparer.OrdinalIgnoreCase);
+            var shardGroupOrder = new List<string>();
+            var singleCandidates = new List<FileInfo>();
 
-            foreach (var fi in allGgufs.OrderBy(f => f.FullName, StringComparer.OrdinalIgnoreCase)) {
+            foreach (var fi in allGgufs.OrderBy(f => f.FullName, StringComparer.Ordinal)) {
                 if (IsAuxiliaryGgufName(fi.Name)) continue;
                 var sm = SplitShardPattern.Match(fi.Name);
                 if (sm.Success) {
@@ -819,27 +831,61 @@ namespace ArcaneDesktop
                     int tot = int.Parse(sm.Groups["total"].Value, CultureInfo.InvariantCulture);
                     string key = fi.DirectoryName + "|" + sm.Groups["stem"].Value + "|" + tot;
                     if (!shardGroups.TryGetValue(key, out var list)) {
-                        list = new List<FileInfo>();
+                        list = new List<ShardEntry>();
                         shardGroups[key] = list;
+                        shardGroupOrder.Add(key);
                     }
-                    list.Add(fi);
-                    if (idx == 1)
-                        primaryCandidates.Add(Tuple.Create(fi, key, tot));
+                    list.Add(new ShardEntry(fi, idx, tot));
                 } else {
-                    primaryCandidates.Add(Tuple.Create(fi, (string)null, 1));
+                    singleCandidates.Add(fi);
                 }
             }
 
             var models = new List<LocalImportedModel>();
-            foreach (var cand in primaryCandidates) {
-                FileInfo primary = cand.Item1;
-                string shardKey = cand.Item2;
-                int expectedShards = cand.Item3;
-                string dir = primary.DirectoryName;
+            foreach (var fi in singleCandidates) {
+                TryReadGgufArchitecture(fi.FullName, out string arch);
+                Catalog matched = MatchCatalogPreset(fi.Name, arch);
+                var model = new LocalImportedModel {
+                    PrimaryPath = fi.FullName,
+                    FileName = fi.Name,
+                    Directory = fi.DirectoryName,
+                    Architecture = arch ?? matched?.Arch ?? "unknown",
+                    TotalBytes = fi.Length,
+                    MatchedPresetId = matched?.Id,
+                    MatchedPresetName = matched?.Name,
+                    ShardPaths = new[] { fi.FullName },
+                    ExpectedShardCount = 1,
+                    ShardSetValid = true
+                };
+                DiscoverCompanions(model, matched, fi.DirectoryName);
+                models.Add(model);
+            }
 
-                List<FileInfo> shards = shardKey != null && shardGroups.TryGetValue(shardKey, out var grp)
-                    ? grp.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToList()
-                    : new List<FileInfo> { primary };
+            foreach (string key in shardGroupOrder) {
+                var grp = shardGroups[key];
+                int declaredTotal = grp[0].DeclaredTotal;
+                var firstParts = grp.Where(e => e.Index == 1).OrderBy(e => e.File.FullName, StringComparer.Ordinal).ToList();
+                if (firstParts.Count == 0) {
+                    warnings.Add("Orphaned GGUF shard group '" + key + "' is missing shard 00001.");
+                    continue;
+                }
+
+                var primary = firstParts[0].File;
+                bool validSet = ValidateShardGroup(
+                    grp.Select(e => Tuple.Create(e.File.FullName, e.Index)),
+                    declaredTotal,
+                    out string[] validatedOrderedPaths,
+                    out string groupWarning);
+
+                if (!string.IsNullOrEmpty(groupWarning))
+                    warnings.Add(groupWarning);
+
+                string[] recordedPaths = validSet
+                    ? validatedOrderedPaths
+                    : grp.OrderBy(e => e.Index).ThenBy(e => e.File.FullName, StringComparer.Ordinal).Select(e => e.File.FullName).ToArray();
+                long totalBytes = validSet
+                    ? grp.Where(e => e.Index >= 1 && e.Index <= declaredTotal).Sum(e => e.File.Length)
+                    : grp.Sum(e => e.File.Length);
 
                 TryReadGgufArchitecture(primary.FullName, out string arch);
                 Catalog matched = MatchCatalogPreset(primary.Name, arch);
@@ -847,22 +893,149 @@ namespace ArcaneDesktop
                 var model = new LocalImportedModel {
                     PrimaryPath = primary.FullName,
                     FileName = primary.Name,
-                    Directory = dir,
+                    Directory = primary.DirectoryName,
                     Architecture = arch ?? matched?.Arch ?? "unknown",
-                    TotalBytes = shards.Sum(s => s.Length),
+                    TotalBytes = totalBytes,
                     MatchedPresetId = matched?.Id,
                     MatchedPresetName = matched?.Name,
-                    ShardPaths = shards.Select(s => s.FullName).ToArray(),
-                    ExpectedShardCount = expectedShards
+                    ShardPaths = recordedPaths,
+                    ExpectedShardCount = declaredTotal,
+                    ShardSetValid = validSet,
+                    ShardWarning = groupWarning
                 };
 
-                DiscoverCompanions(model, matched, dir);
+                DiscoverCompanions(model, matched, primary.DirectoryName);
                 models.Add(model);
             }
 
-            result.Models = models.ToArray();
+            result.Models = models.OrderBy(m => m.PrimaryPath, StringComparer.OrdinalIgnoreCase).ToArray();
             result.Warnings = warnings.ToArray();
             return result;
+        }
+
+        sealed class ShardEntry
+        {
+            internal readonly FileInfo File;
+            internal readonly int Index;
+            internal readonly int DeclaredTotal;
+
+            internal ShardEntry(FileInfo file, int index, int declaredTotal)
+            {
+                File = file;
+                Index = index;
+                DeclaredTotal = declaredTotal;
+            }
+        }
+
+        // Validates that a split GGUF shard group declares a positive total N and contains
+        // exactly one distinct file at every index 1..N (no zero, out-of-range, or duplicate indices).
+        internal static bool ValidateShardGroup(
+            IEnumerable<Tuple<string, int>> entries,
+            int declaredTotal,
+            out string[] orderedValidPaths,
+            out string warning)
+        {
+            orderedValidPaths = Array.Empty<string>();
+            warning = null;
+            var list = (entries ?? Array.Empty<Tuple<string, int>>()).ToList();
+            if (list.Count == 0) {
+                warning = "Shard group contains no files.";
+                return false;
+            }
+            if (declaredTotal <= 0) {
+                warning = "Malformed GGUF shard group '" + Path.GetFileName(list[0].Item1) +
+                    "': declared shard total " + declaredTotal + " must be positive.";
+                return false;
+            }
+
+            var byIndex = new Dictionary<int, string>();
+            var invalidReasons = new List<string>();
+            foreach (var entry in list.OrderBy(e => e.Item2).ThenBy(e => e.Item1, StringComparer.Ordinal)) {
+                int idx = entry.Item2;
+                if (idx < 1 || idx > declaredTotal) {
+                    invalidReasons.Add("out-of-range shard index " + idx + " (expected 1.." + declaredTotal + ")");
+                    continue;
+                }
+                if (byIndex.ContainsKey(idx)) {
+                    invalidReasons.Add("duplicate shard index " + idx + " of " + declaredTotal);
+                    continue;
+                }
+                byIndex[idx] = entry.Item1;
+            }
+
+            var missing = new List<int>();
+            for (int i = 1; i <= declaredTotal; i++) {
+                if (!byIndex.ContainsKey(i))
+                    missing.Add(i);
+            }
+            if (missing.Count > 0)
+                invalidReasons.Add("missing shard index(es) [" + string.Join(", ", missing) + "] of " + declaredTotal);
+
+            if (invalidReasons.Count > 0) {
+                warning = "Incomplete or malformed GGUF shard group for '" + Path.GetFileName(list[0].Item1) +
+                    "': " + string.Join("; ", invalidReasons.Distinct(StringComparer.Ordinal)) + ".";
+                return false;
+            }
+
+            var ordered = new string[declaredTotal];
+            for (int i = 1; i <= declaredTotal; i++)
+                ordered[i - 1] = byIndex[i];
+            orderedValidPaths = ordered;
+            return true;
+        }
+
+        // Pure helper exercising full filename parsing + shard group validation (usable even for case-sensitive duplicate tests on NTFS).
+        internal static LocalImportedModel[] ValidateShardFileSet(string directory, IEnumerable<string> fileNames)
+        {
+            var groups = new Dictionary<string, List<Tuple<string, int, int>>>(StringComparer.OrdinalIgnoreCase);
+            var order = new List<string>();
+            var results = new List<LocalImportedModel>();
+
+            foreach (string rawName in (fileNames ?? Array.Empty<string>()).OrderBy(n => n, StringComparer.Ordinal)) {
+                if (string.IsNullOrWhiteSpace(rawName) || IsAuxiliaryGgufName(rawName)) continue;
+                string full = Path.Combine(directory ?? "", rawName);
+                var sm = SplitShardPattern.Match(rawName);
+                if (!sm.Success) {
+                    results.Add(new LocalImportedModel {
+                        PrimaryPath = full,
+                        FileName = rawName,
+                        Directory = directory ?? "",
+                        Architecture = "unknown",
+                        ShardPaths = new[] { full },
+                        ExpectedShardCount = 1,
+                        ShardSetValid = true
+                    });
+                    continue;
+                }
+                int idx = int.Parse(sm.Groups["index"].Value, CultureInfo.InvariantCulture);
+                int tot = int.Parse(sm.Groups["total"].Value, CultureInfo.InvariantCulture);
+                string key = (directory ?? "") + "|" + sm.Groups["stem"].Value + "|" + tot;
+                if (!groups.TryGetValue(key, out var list)) {
+                    list = new List<Tuple<string, int, int>>();
+                    groups[key] = list;
+                    order.Add(key);
+                }
+                list.Add(Tuple.Create(full, idx, tot));
+            }
+
+            foreach (string key in order) {
+                var grp = groups[key];
+                int tot = grp[0].Item3;
+                var first = grp.Where(e => e.Item2 == 1).OrderBy(e => e.Item1, StringComparer.Ordinal).FirstOrDefault();
+                if (first == null) continue;
+                bool ok = ValidateShardGroup(grp.Select(e => Tuple.Create(e.Item1, e.Item2)), tot, out string[] ordered, out string warn);
+                results.Add(new LocalImportedModel {
+                    PrimaryPath = first.Item1,
+                    FileName = Path.GetFileName(first.Item1),
+                    Directory = directory ?? "",
+                    Architecture = "unknown",
+                    ShardPaths = ok ? ordered : grp.Select(e => e.Item1).ToArray(),
+                    ExpectedShardCount = tot,
+                    ShardSetValid = ok,
+                    ShardWarning = warn
+                });
+            }
+            return results.ToArray();
         }
 
         static Catalog MatchCatalogPreset(string fileName, string arch)

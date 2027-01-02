@@ -115,10 +115,15 @@ internal static partial class Smoke
             Check(omniPlan.Success &&
                 omniPlan.OmniMode &&
                 omniPlan.EffectiveKv == "f16" &&
-                omniPlan.StartInfo.Arguments.Contains("--omni") &&
+                !omniPlan.StartInfo.Arguments.Contains("--omni") &&
                 omniPlan.StartInfo.Arguments.Contains("--kv f16") &&
-                omniPlan.StartInfo.Arguments.Contains("--vision"),
-                "BuildVerifiedLaunchPlan wires MiniCPM-o 5.5 4-tower omni with --omni, --kv f16, and --vision");
+                omniPlan.StartInfo.Arguments.Contains("--vision ") &&
+                omniPlan.StartInfo.Arguments.Contains("--audio ") &&
+                omniPlan.StartInfo.Arguments.Contains("--tts ") &&
+                omniPlan.StartInfo.Arguments.Contains("MiniCPM-o-5_5-tts-F16.gguf") &&
+                !omniPlan.StartInfo.Arguments.Contains("MiniCPM-o-5_5-projector-F16.gguf") &&
+                omniPlan.StartInfo.Arguments.Contains("--token2wav "),
+                "BuildVerifiedLaunchPlan wires MiniCPM-o 5.5 4-tower omni with --vision, --audio, --tts (talker), --token2wav, --kv f16, and no --omni");
 
             // 5. Fail-closed launch plan checks (missing engine, incomplete model, incomplete 4-tower omni, unknown ID)
             var noEngine = ArcaneOnboardingService.BuildVerifiedLaunchPlan(

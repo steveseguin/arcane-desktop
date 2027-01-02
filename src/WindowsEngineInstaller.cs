@@ -264,7 +264,9 @@ namespace ArcaneDesktop
             return adapters
                 .Where(a => a != null)
                 .OrderByDescending(a => ArchPriority(a.Arch))
+                .ThenBy(a => a.DriverNeedsInstall)
                 .ThenBy(a => a.DeviceId ?? "", StringComparer.OrdinalIgnoreCase)
+                .ThenBy(a => a.RawInput ?? "", StringComparer.OrdinalIgnoreCase)
                 .FirstOrDefault();
         }
 
@@ -335,6 +337,87 @@ namespace ArcaneDesktop
         internal const string V212ReleaseTag = ArcaneReleaseVersion.V212EngineRelease;
         internal const string V212Win64BmgG31ZipName = "arcane-v2.12-universal-bmg_g31-win64-x86_64.zip";
         internal const string V212Win64BmgG21ZipName = "arcane-v2.12-universal-bmg_g21-win64-x86_64.zip";
+
+        // Canonical 9/9 serve/*.py module contract synchronized with arcane/scripts/make_windows_release.ps1.
+        internal static readonly KeyValuePair<string, string>[] RequiredServerModuleEntries = {
+            new KeyValuePair<string, string>("entrypoint", "serve/universal_server.py"),
+            new KeyValuePair<string, string>("audio_helper", "serve/audio_helper_server.py"),
+            new KeyValuePair<string, string>("tts_helper", "serve/tts_helper_server.py"),
+            new KeyValuePair<string, string>("host_ram", "serve/host_ram.py"),
+            new KeyValuePair<string, string>("residency", "serve/residency.py"),
+            new KeyValuePair<string, string>("ws_stdlib", "serve/ws_stdlib.py"),
+            new KeyValuePair<string, string>("realtime_bridge", "serve/realtime_bridge.py"),
+            new KeyValuePair<string, string>("vision_shm_ring", "serve/vision_shm_ring.py"),
+            new KeyValuePair<string, string>("omni_vision_policy", "serve/omni_vision_policy.py")
+        };
+
+        internal static readonly string[] RequiredServerModules =
+            RequiredServerModuleEntries.Select(kv => kv.Value).ToArray();
+
+        internal static string[] FindMissingOrEmptyServerModules(string bundleRoot)
+        {
+            if (string.IsNullOrWhiteSpace(bundleRoot) || !Directory.Exists(bundleRoot))
+                return RequiredServerModules.ToArray();
+            var missing = new List<string>();
+            foreach (string rel in RequiredServerModules) {
+                string full = Path.Combine(bundleRoot, rel.Replace('/', Path.DirectorySeparatorChar));
+                if (!File.Exists(full)) {
+                    missing.Add(rel);
+                    continue;
+                }
+                try {
+                    if (new FileInfo(full).Length <= 0)
+                        missing.Add(rel);
+                } catch (IOException) {
+                    missing.Add(rel);
+                } catch (UnauthorizedAccessException) {
+                    missing.Add(rel);
+                }
+            }
+            return missing.ToArray();
+        }
+
+        static bool VerifyRequiredServerModules(string pkgRoot, object manifestObj, out string error)
+        {
+            error = null;
+            string[] missing = FindMissingOrEmptyServerModules(pkgRoot);
+            if (missing.Length > 0) {
+                error = "Release bundle is missing or has empty required serve module(s) (" +
+                    (RequiredServerModules.Length - missing.Length) + "/" + RequiredServerModules.Length +
+                    " present): " + string.Join(", ", missing) + ".";
+                return false;
+            }
+
+            var serverMap = Json.Get(manifestObj, "server") as IDictionary<string, object>;
+            if (serverMap == null || serverMap.Count == 0) {
+                error = "Release manifest is missing required 'server' module map for full v2.11+ Windows release profile.";
+                return false;
+            }
+
+            foreach (var entry in RequiredServerModuleEntries) {
+                if (!serverMap.TryGetValue(entry.Key, out object modObj) || modObj == null) {
+                    error = "Release manifest 'server' map is missing required module key '" + entry.Key + "' (" + entry.Value + ").";
+                    return false;
+                }
+                string relPath = (Json.Str(modObj, "path") ?? "").Trim().Replace('\\', '/');
+                if (!string.Equals(relPath, entry.Value, StringComparison.OrdinalIgnoreCase)) {
+                    error = "Release manifest 'server." + entry.Key + "' path '" + relPath + "' does not match required '" + entry.Value + "'.";
+                    return false;
+                }
+                string expectedSha = (Json.Str(modObj, "sha256") ?? "").Trim().ToLowerInvariant();
+                if (!Hex64Pattern.IsMatch(expectedSha)) {
+                    error = "Release manifest 'server." + entry.Key + "' is missing a valid 64-hex SHA-256 digest.";
+                    return false;
+                }
+                string diskPath = Path.Combine(pkgRoot, entry.Value.Replace('/', Path.DirectorySeparatorChar));
+                string actualSha = ComputeFileSha256(diskPath);
+                if (!string.Equals(actualSha, expectedSha, StringComparison.Ordinal)) {
+                    error = "Release manifest SHA-256 mismatch for required serve module '" + entry.Value + "'.";
+                    return false;
+                }
+            }
+            return true;
+        }
 
         static readonly Regex Sha256LinePattern = new Regex(
             @"^([0-9a-fA-F]{64})\s+\*?(.+)$",
@@ -593,11 +676,11 @@ namespace ArcaneDesktop
                     return res;
                 }
 
-                string stagedServer = Path.Combine(pkgRoot, "serve", "universal_server.py");
-                if (!File.Exists(stagedServer) || new FileInfo(stagedServer).Length <= 0) {
-                    res.Error = "Release bundle is missing non-empty serve/universal_server.py.";
+                if (!VerifyRequiredServerModules(pkgRoot, manifestObj, out string serveErr)) {
+                    res.Error = serveErr;
                     return res;
                 }
+                string stagedServer = Path.Combine(pkgRoot, "serve", "universal_server.py");
 
                 ct.ThrowIfCancellationRequested();
 

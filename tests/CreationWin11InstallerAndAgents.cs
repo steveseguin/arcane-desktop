@@ -43,9 +43,19 @@ internal static partial class Smoke
         bool zeroByteUmf = false,
         bool omitTokenizer = false,
         bool addUnlistedRogueFile = false,
-        string injectZipSlipEntry = null)
+        string injectZipSlipEntry = null,
+        string omitServeModule = null,
+        string zeroByteServeModule = null,
+        bool omitServerManifest = false,
+        string provenanceAotTargetOverride = null,
+        string manifestGpuTargetOverride = null,
+        bool omitManifestTarget = false)
     {
         string top = releaseTag + "-" + gpuTargetName + "-win64-x86_64";
+        string provTarget = provenanceAotTargetOverride ??
+            (gpuTargetName == "xelpg" || gpuTargetName == "xe_lpg" || gpuTargetName == "spir64"
+                ? "spir64"
+                : "intel_gpu_" + gpuTargetName);
         var files = new SortedDictionary<string, byte[]>(StringComparer.Ordinal) {
             ["bin/arcane.exe"] = Encoding.UTF8.GetBytes(enginePayload),
             ["bin/libmmd.dll"] = Encoding.UTF8.GetBytes("LIBMMD"),
@@ -54,10 +64,20 @@ internal static partial class Smoke
             ["bin/ur_loader_shared.dll"] = Encoding.UTF8.GetBytes("UR_SHARED_2026_3"),
             ["bin/umf.dll"] = zeroByteUmf ? Array.Empty<byte>() : Encoding.UTF8.GetBytes("UMF"),
             ["bin/libhwloc-15.dll"] = Encoding.UTF8.GetBytes("HWLOC"),
-            ["bin/arcane-build-provenance.json"] = Encoding.UTF8.GetBytes("{\"aot_target\":\"intel_gpu_" + gpuTargetName + "\"}"),
-            ["serve/universal_server.py"] = Encoding.UTF8.GetBytes("# universal_server stub\n"),
+            ["bin/arcane-build-provenance.json"] = Encoding.UTF8.GetBytes(
+                omitManifestTarget && provenanceAotTargetOverride == null
+                    ? "{}"
+                    : "{\"aot_target\":\"" + provTarget + "\"}"),
             ["README.md"] = Encoding.UTF8.GetBytes("# Arcane Test Bundle\n")
         };
+        foreach (var mod in WindowsEngineInstaller.RequiredServerModuleEntries) {
+            if (!string.IsNullOrEmpty(omitServeModule) &&
+                string.Equals(mod.Value, omitServeModule, StringComparison.OrdinalIgnoreCase))
+                continue;
+            bool makeZero = !string.IsNullOrEmpty(zeroByteServeModule) &&
+                string.Equals(mod.Value, zeroByteServeModule, StringComparison.OrdinalIgnoreCase);
+            files[mod.Value] = makeZero ? Array.Empty<byte>() : Encoding.UTF8.GetBytes("# " + mod.Value + " stub\n");
+        }
         if (!omitTokenizer)
             files["bin/arcane_tokenizer.exe"] = Encoding.UTF8.GetBytes("MZ-TOK");
         if (addMixedLegacyUr)
@@ -83,14 +103,32 @@ internal static partial class Smoke
             };
         }
 
-        string manifestJson = Json.Write(new Dictionary<string, object> {
+        var manifestDict = new Dictionary<string, object> {
             ["format"] = "b70-runtime-release-v1",
             ["release"] = releaseTag,
             ["tag"] = releaseTag,
-            ["gpu_target_name"] = gpuTargetName,
-            ["gpu_target"] = "intel_gpu_" + gpuTargetName,
             ["binaries"] = binaries
-        });
+        };
+        if (!omitManifestTarget) {
+            manifestDict["gpu_target_name"] = gpuTargetName;
+            manifestDict["gpu_target"] = manifestGpuTargetOverride ??
+                (gpuTargetName == "xelpg" || gpuTargetName == "xe_lpg" || gpuTargetName == "spir64"
+                    ? "spir64"
+                    : "intel_gpu_" + gpuTargetName);
+        }
+        if (!omitServerManifest) {
+            var serverMap = new Dictionary<string, object>();
+            foreach (var mod in WindowsEngineInstaller.RequiredServerModuleEntries) {
+                if (!files.TryGetValue(mod.Value, out byte[] modBytes)) continue;
+                serverMap[mod.Key] = new Dictionary<string, object> {
+                    ["path"] = mod.Value,
+                    ["bytes"] = modBytes.Length,
+                    ["sha256"] = shaOf(modBytes)
+                };
+            }
+            manifestDict["server"] = serverMap;
+        }
+        string manifestJson = Json.Write(manifestDict);
         files["manifest.json"] = Encoding.UTF8.GetBytes(manifestJson);
 
         var sumSb = new StringBuilder();
@@ -194,7 +232,7 @@ internal static partial class Smoke
                 ok1.ReleaseTag == "arcane-v2.11-universal" &&
                 ok1.TargetArch == "bmg_g31" &&
                 ok1.OneApiLayout == "2026.3+" &&
-                ok1.VerifiedFileCount == 12 &&
+                ok1.VerifiedFileCount == 20 &&
                 File.Exists(ok1.EngineExecutable) &&
                 File.Exists(ok1.TokenizerExecutable) &&
                 File.Exists(ok1.UniversalServerScript) &&

@@ -33,6 +33,7 @@ namespace ArcaneDesktop
         internal double CommitLimitGiB { get; set; }
         internal double CommitAvailableGiB { get; set; }
         internal double EstimatedPagefileGiB { get; set; }
+        internal double RequiredCommitMiB { get; set; }
         internal double RequiredCommitGiB { get; set; }
         internal int? SuggestedHostCacheMiB { get; set; }
         internal string Message { get; set; }
@@ -48,6 +49,7 @@ namespace ArcaneDesktop
                 commit_limit_gib = Math.Round(CommitLimitGiB, 1),
                 commit_available_gib = Math.Round(CommitAvailableGiB, 1),
                 estimated_pagefile_gib = Math.Round(EstimatedPagefileGiB, 1),
+                required_commit_mb = RequiredCommitMiB,
                 required_commit_gib = Math.Round(RequiredCommitGiB, 1),
                 suggested_host_cache_mb = SuggestedHostCacheMiB,
                 message = Message,
@@ -64,13 +66,28 @@ namespace ArcaneDesktop
         internal string UniversalServerScript { get; set; }
         internal string ReleaseTag { get; set; }
         internal string AotTarget { get; set; }
+        internal string ManifestGpuTarget { get; set; }
+        internal string ManifestGpuTargetName { get; set; }
+        internal string NormalizedTarget { get; set; } // "bmg_g31" | "bmg_g21" | "xelpg" | "spir64" | null
+        internal bool HasTargetDisagreement { get; set; }
+        internal string LayoutKind { get; set; } // "verified_bundle" | "unverified_legacy" | "incomplete_bundle" | "invalid"
         internal string OneApiLayout { get; set; }
         internal bool Valid { get; set; }
         internal bool ManifestVerified { get; set; }
         internal int StagedDllCount { get; set; }
         internal string[] MissingDlls { get; set; } = Array.Empty<string>();
+        internal string[] MissingServerModules { get; set; } = Array.Empty<string>();
         internal string[] Warnings { get; set; } = Array.Empty<string>();
         internal string Error { get; set; }
+    }
+
+    internal sealed class ReadinessDiscoveryContext
+    {
+        internal string PrimaryInstallRoot { get; set; }
+        internal string[] EngineBundleDirs { get; set; } = Array.Empty<string>();
+        internal string[] ModelDirs { get; set; } = Array.Empty<string>();
+        internal bool EngineContextEvaluated { get; set; }
+        internal bool ModelContextEvaluated { get; set; }
     }
 
     internal sealed class CatalogModelReadinessItem
@@ -124,9 +141,12 @@ namespace ArcaneDesktop
         internal WddmCommitGuardrailResult WddmCommitGuardrail { get; set; }
         internal InstalledEngineBundleStatus[] Engines { get; set; } = Array.Empty<InstalledEngineBundleStatus>();
         internal InstalledEngineBundleStatus PreferredEngine { get; set; }
+        internal string EngineEvaluationState { get; set; } = "evaluated"; // "evaluated" | "not_evaluated"
+        internal string EngineCompatibilityError { get; set; }
         internal bool HasValidEngine => PreferredEngine != null && PreferredEngine.Valid;
         internal CatalogModelReadinessItem[] CatalogModels { get; set; } = Array.Empty<CatalogModelReadinessItem>();
         internal LocalImportedModel[] ImportedLocalModels { get; set; } = Array.Empty<LocalImportedModel>();
+        internal string ModelEvaluationState { get; set; } = "evaluated"; // "evaluated" | "not_evaluated"
         internal int ReadyCatalogModelCount => CatalogModels.Count(m => m.IsPrimaryReady);
         internal int LocalPort { get; set; }
         internal string ActiveModelId { get; set; }
@@ -161,25 +181,47 @@ namespace ArcaneDesktop
                     estimated_b70_cards = EstimatedB70Cards,
                     estimated_vram_gib = Math.Round(EstimatedVramGiB, 1),
                     estimated_host_ram_gib = Math.Round(EstimatedHostRamGiB, 1),
+                    non_ready_adapters = Adapters
+                        .Where(a => a != null && a.Supported && a.DriverNeedsInstall)
+                        .OrderBy(a => a.DeviceId ?? "", StringComparer.OrdinalIgnoreCase)
+                        .ThenBy(a => a.RawInput ?? "", StringComparer.OrdinalIgnoreCase)
+                        .Select(a => new {
+                            vendor_id = a.VendorId,
+                            device_id = a.DeviceId,
+                            arch = a.Arch,
+                            pnp_status = a.PnpStatus,
+                            config_manager_error_code = a.ConfigManagerErrorCode,
+                            is_basic_display_adapter = a.IsBasicDisplayAdapter,
+                            driver_remediation = a.DriverRemediation
+                        }).ToArray(),
                     diagnostic = GpuDiagnostic
                 },
                 engine = new {
                     ready = HasValidEngine,
+                    evaluation_state = EngineEvaluationState,
+                    compatibility_error = EngineCompatibilityError,
                     installed_count = Engines.Length,
                     preferred = PreferredEngine == null ? null : new {
                         valid = PreferredEngine.Valid,
                         manifest_verified = PreferredEngine.ManifestVerified,
+                        layout_kind = PreferredEngine.LayoutKind,
                         release_tag = PreferredEngine.ReleaseTag,
                         aot_target = PreferredEngine.AotTarget,
+                        manifest_gpu_target = PreferredEngine.ManifestGpuTarget,
+                        manifest_gpu_target_name = PreferredEngine.ManifestGpuTargetName,
+                        normalized_target = PreferredEngine.NormalizedTarget,
+                        has_target_disagreement = PreferredEngine.HasTargetDisagreement,
                         oneapi_layout = PreferredEngine.OneApiLayout,
                         staged_dll_count = PreferredEngine.StagedDllCount,
                         missing_dlls = PreferredEngine.MissingDlls,
+                        missing_server_modules = PreferredEngine.MissingServerModules,
                         warnings = PreferredEngine.Warnings,
                         has_universal_server = !string.IsNullOrEmpty(PreferredEngine.UniversalServerScript),
                         error = PreferredEngine.Error
                     }
                 },
                 models = new {
+                    evaluation_state = ModelEvaluationState,
                     catalog_count = CatalogModels.Length,
                     ready_catalog_count = ReadyCatalogModelCount,
                     imported_local_count = ImportedLocalModels.Length,
@@ -336,11 +378,26 @@ namespace ArcaneDesktop
             };
         }
 
+        // Exact calibrated Dell T2 R6 Win11 WDDM commit charge formula (MiB).
+        internal static double ComputeDellT2RequiredCommitMiB(
+            double vramMb,
+            double vmmReservedVaMb = 0.0,
+            double hpcBudgetMb = 0.0)
+        {
+            double safeVram = Math.Max(0.0, vramMb);
+            double safeVmm = Math.Max(0.0, vmmReservedVaMb);
+            double safeHpc = Math.Max(0.0, hpcBudgetMb);
+            return Math.Ceiling(1.011 * (safeVram + safeVmm) + safeHpc + 1000.0);
+        }
+
         internal static WddmCommitGuardrailResult EvaluateWddmCommitGuardrail(
             WindowsMemoryCommitSnapshot mem,
             double totalVramGiB,
             Catalog preset = null,
-            double? hostRamGiBOverride = null)
+            double? hostRamGiBOverride = null,
+            double? vmmReservedVaMiB = null,
+            double? hpcBudgetMiBOverride = null,
+            double? vramMiBOverride = null)
         {
             double totalPhys = hostRamGiBOverride ?? (mem?.TotalPhysicalGiB ?? 32.0);
             double commitLimit = mem?.CommitLimitGiB ?? 0.0;
@@ -349,21 +406,27 @@ namespace ArcaneDesktop
             bool measured = mem != null && mem.Measured && commitLimit > 0.0;
             bool lowRamLargeVram = totalPhys > 0.0 && totalPhys <= LowHostRamThresholdGiB && totalVramGiB >= LargeVramThresholdGiB;
 
-            double requiredCommitGiB = BaselineLargeGgufCommitGiB;
+            double vramMb;
+            double vmmReservedVaMb = Math.Max(0.0, vmmReservedVaMiB ?? 0.0);
+            double hpcBudgetMb;
             string workloadLabel = "large GGUF models";
             int? suggestedCacheMiB = null;
             if (preset != null) {
                 long modelBytes = preset.Size > 0 ? preset.Size : preset.RequiredBundleBytes;
-                double modelGiB = Math.Max(0.0, modelBytes / (1024.0 * 1024.0 * 1024.0));
-                double hostCacheGiB = preset.RecommendedHostCacheMiB / 1024.0;
-                double inkSnapGiB = preset.RecommendedInkSnapMaxMiB / 1024.0;
-                requiredCommitGiB = modelGiB + hostCacheGiB + inkSnapGiB + BaselineOsCommitReserveGiB;
+                vramMb = vramMiBOverride ?? Math.Max(0.0, modelBytes / (1024.0 * 1024.0));
+                hpcBudgetMb = hpcBudgetMiBOverride ?? (preset.RecommendedHostCacheMiB + preset.RecommendedInkSnapMaxMiB);
                 workloadLabel = preset.Name;
                 if (lowRamLargeVram && preset.RecommendedHostCacheMiB > 512)
                     suggestedCacheMiB = 512;
-            } else if (lowRamLargeVram) {
-                suggestedCacheMiB = 512;
+            } else {
+                vramMb = vramMiBOverride ?? (totalVramGiB > 0.0 ? totalVramGiB * 1024.0 : BaselineLargeGgufCommitGiB * 1024.0);
+                hpcBudgetMb = hpcBudgetMiBOverride ?? 0.0;
+                if (lowRamLargeVram)
+                    suggestedCacheMiB = 512;
             }
+
+            double requiredCommitMiB = ComputeDellT2RequiredCommitMiB(vramMb, vmmReservedVaMb, hpcBudgetMb);
+            double requiredCommitGiB = requiredCommitMiB / 1024.0;
 
             string remediation =
                 "Increase Windows Virtual Memory (pagefile) on a fast NVMe SSD " +
@@ -379,6 +442,7 @@ namespace ArcaneDesktop
                 CommitLimitGiB = commitLimit,
                 CommitAvailableGiB = commitAvail,
                 EstimatedPagefileGiB = pagefileGiB,
+                RequiredCommitMiB = requiredCommitMiB,
                 RequiredCommitGiB = requiredCommitGiB,
                 SuggestedHostCacheMiB = suggestedCacheMiB
             };
@@ -496,7 +560,192 @@ namespace ArcaneDesktop
             }
         }
 
-        internal static InstalledEngineBundleStatus[] InspectInstalledEngines(string installRoot = null)
+        internal static string NormalizeEngineTarget(string rawTarget)
+        {
+            if (string.IsNullOrWhiteSpace(rawTarget)) return null;
+            string t = rawTarget.Trim().ToLowerInvariant();
+            if (t.StartsWith("intel_gpu_", StringComparison.Ordinal))
+                t = t.Substring("intel_gpu_".Length);
+            switch (t) {
+                case "bmg_g31": return "bmg_g31";
+                case "bmg_g21": return "bmg_g21";
+                case "xelpg":
+                case "xe_lpg": return "xelpg";
+                case "lnl_m": return "lnl_m";
+                case "spir64": return "spir64";
+                default: return null;
+            }
+        }
+
+        internal static string ResolveBundleRootFromExecutable(string engineExecutableOrDir)
+        {
+            if (string.IsNullOrWhiteSpace(engineExecutableOrDir)) return null;
+            try {
+                string full = Path.GetFullPath(engineExecutableOrDir.Trim().Trim('"'));
+                string dir = Directory.Exists(full) ? full : Path.GetDirectoryName(full);
+                if (string.IsNullOrWhiteSpace(dir)) return null;
+                if (string.Equals(Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), "bin", StringComparison.OrdinalIgnoreCase)) {
+                    string parent = Path.GetDirectoryName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    if (!string.IsNullOrWhiteSpace(parent) &&
+                        (File.Exists(Path.Combine(parent, "manifest.json")) ||
+                         Directory.Exists(Path.Combine(parent, "serve")))) {
+                        return parent;
+                    }
+                }
+                return dir;
+            } catch {
+                return null;
+            }
+        }
+
+        // Production context factory reused by LocalApi GET /v1/arcane/readiness (issue #24).
+        internal static ReadinessDiscoveryContext ResolveProductionReadinessContext(
+            string configuredEngineExe,
+            string installedEngineExe,
+            string selectedLocalModelPath,
+            IEnumerable<string> libraryRoots)
+        {
+            var engineDirs = new List<string>();
+            var seenEngines = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string raw in new[] { configuredEngineExe, installedEngineExe }) {
+                string root = ResolveBundleRootFromExecutable(raw);
+                if (!string.IsNullOrWhiteSpace(root) && seenEngines.Add(root))
+                    engineDirs.Add(root);
+            }
+
+            var modelDirs = new List<string>();
+            var seenModels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(selectedLocalModelPath)) {
+                try {
+                    string selDir = Directory.Exists(selectedLocalModelPath)
+                        ? Path.GetFullPath(selectedLocalModelPath)
+                        : Path.GetDirectoryName(Path.GetFullPath(selectedLocalModelPath));
+                    if (!string.IsNullOrWhiteSpace(selDir) && seenModels.Add(selDir))
+                        modelDirs.Add(selDir);
+                } catch { }
+            }
+            if (libraryRoots != null) {
+                foreach (string raw in libraryRoots) {
+                    if (string.IsNullOrWhiteSpace(raw)) continue;
+                    try {
+                        string full = Path.GetFullPath(raw);
+                        if (seenModels.Add(full))
+                            modelDirs.Add(full);
+                    } catch { }
+                }
+            }
+
+            return new ReadinessDiscoveryContext {
+                PrimaryInstallRoot = engineDirs.FirstOrDefault(),
+                EngineBundleDirs = engineDirs.ToArray(),
+                ModelDirs = modelDirs.ToArray(),
+                EngineContextEvaluated = engineDirs.Count > 0,
+                ModelContextEvaluated = modelDirs.Count > 0
+            };
+        }
+
+        internal static SystemReadinessSnapshot BuildProductionReadinessSnapshot(
+            string configuredEngineExe,
+            string installedEngineExe,
+            string selectedLocalModelPath,
+            IEnumerable<string> libraryRoots,
+            int localPort = 8001,
+            string activeModelId = null,
+            ArcGpuProbeResult gpuProbeOverride = null,
+            double? vramGiBOverride = null,
+            double? hostRamGiBOverride = null,
+            WindowsMemoryCommitSnapshot memoryCommitOverride = null)
+        {
+            var ctx = ResolveProductionReadinessContext(
+                configuredEngineExe, installedEngineExe, selectedLocalModelPath, libraryRoots);
+            return ProbeSystem(
+                installRoot: ctx.PrimaryInstallRoot,
+                modelDirs: ctx.ModelContextEvaluated ? ctx.ModelDirs : null,
+                localPort: localPort,
+                activeModelId: activeModelId,
+                gpuProbeOverride: gpuProbeOverride,
+                vramGiBOverride: vramGiBOverride,
+                hostRamGiBOverride: hostRamGiBOverride,
+                memoryCommitOverride: memoryCommitOverride,
+                extraEngineRoots: ctx.EngineBundleDirs.Length > 1 ? ctx.EngineBundleDirs.Skip(1) : null);
+        }
+
+        internal static InstalledEngineBundleStatus SelectCompatibleEngine(
+            IEnumerable<InstalledEngineBundleStatus> engines,
+            ArcGpuClassification gpu,
+            out string compatibilityError)
+        {
+            compatibilityError = null;
+            var all = (engines ?? Array.Empty<InstalledEngineBundleStatus>()).Where(e => e != null).ToArray();
+            if (gpu == null || !gpu.Supported) {
+                return null;
+            }
+
+            string requiredTarget = gpu.Arch == "bmg_g31" ? "bmg_g31"
+                : gpu.Arch == "bmg_g21" ? "bmg_g21"
+                : gpu.Arch == "xe_lpg" ? "xelpg"
+                : gpu.Arch == "xe1" ? "spir64"
+                : NormalizeEngineTarget(gpu.SyclTarget);
+
+            var qualified = all.Where(e =>
+                e.Valid &&
+                e.ManifestVerified &&
+                !e.HasTargetDisagreement &&
+                !string.IsNullOrEmpty(e.UniversalServerScript) &&
+                !string.IsNullOrEmpty(e.NormalizedTarget)).ToArray();
+
+            int MatchRank(InstalledEngineBundleStatus e)
+            {
+                if (string.Equals(e.NormalizedTarget, requiredTarget, StringComparison.Ordinal))
+                    return 2; // Exact target specialization match
+                if (requiredTarget == "lnl_m" && string.Equals(e.NormalizedTarget, "xelpg", StringComparison.Ordinal))
+                    return 1;
+                if (string.Equals(e.NormalizedTarget, "spir64", StringComparison.Ordinal) &&
+                    (requiredTarget == "bmg_g31" || requiredTarget == "bmg_g21" || requiredTarget == "xelpg"))
+                    return 1; // Qualified portable SPIR64 fallback (never conflated with xelpg or wrong BMG target)
+                return 0;
+            }
+
+            var match = qualified
+                .Select(e => new { Engine = e, Rank = MatchRank(e) })
+                .Where(x => x.Rank > 0)
+                .OrderByDescending(x => x.Rank)
+                .ThenByDescending(x => x.Engine.ReleaseTag ?? "", Comparer<string>.Create(ArcaneReleaseVersion.Compare))
+                .ThenBy(x => x.Engine.BundleDirectory ?? "", StringComparer.OrdinalIgnoreCase)
+                .Select(x => x.Engine)
+                .FirstOrDefault();
+
+            if (match != null) return match;
+
+            if (all.Length > 0) {
+                if (all.Any(e => e.HasTargetDisagreement)) {
+                    compatibilityError = "Installed engine bundle has conflicting target metadata (manifest vs build provenance) and cannot be verified for '" +
+                        (requiredTarget ?? gpu.Arch) + "'. Reinstall the matching verified Windows portable ZIP.";
+                } else if (all.Any(e => e.LayoutKind == "unverified_legacy")) {
+                    compatibilityError = "Detected legacy standalone engine without manifest.json (unverified for target '" +
+                        (requiredTarget ?? gpu.Arch) + "'). Install the verified Windows portable ZIP for '" + (requiredTarget ?? gpu.Arch) + "'.";
+                } else if (all.Any(e => e.Valid && e.ManifestVerified && string.IsNullOrEmpty(e.NormalizedTarget))) {
+                    compatibilityError = "Installed engine bundle has unknown AOT target metadata and cannot be verified for '" +
+                        (requiredTarget ?? gpu.Arch) + "'. Install the matching Windows portable ZIP for '" + (requiredTarget ?? gpu.Arch) + "'.";
+                } else {
+                    string foundTargets = string.Join(", ", all
+                        .Where(e => e.Valid && e.ManifestVerified && !string.IsNullOrEmpty(e.NormalizedTarget))
+                        .Select(e => e.NormalizedTarget)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .OrderBy(t => t, StringComparer.OrdinalIgnoreCase));
+                    if (!string.IsNullOrEmpty(foundTargets)) {
+                        compatibilityError = "Installed engine bundle target(s) [" + foundTargets +
+                            "] do not match detected GPU target '" + (requiredTarget ?? gpu.Arch) +
+                            "'. Install the Windows portable ZIP for '" + (requiredTarget ?? gpu.Arch) + "'.";
+                    }
+                }
+            }
+            return null;
+        }
+
+        internal static InstalledEngineBundleStatus[] InspectInstalledEngines(
+            string installRoot = null,
+            IEnumerable<string> extraRoots = null)
         {
             var results = new List<InstalledEngineBundleStatus>();
             var seenBins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -512,28 +761,104 @@ namespace ArcaneDesktop
 
                 var val = WindowsEngineRuntime.ValidateEngineDirectory(binDir, requireTokenizer: true);
                 string manifestPath = Path.Combine(fullBundle, "manifest.json");
+                bool hasManifest = File.Exists(manifestPath);
                 bool manifestOk = false;
                 string releaseTag = Path.GetFileName(fullBundle);
                 string manifestErr = null;
-                if (File.Exists(manifestPath)) {
+                string manifestGpuTarget = null;
+                string manifestGpuTargetName = null;
+                if (hasManifest) {
                     manifestOk = ArcaneReleaseVersion.VerifyReleaseManifestFile(
                         fullBundle, manifestPath, out string tag, out manifestErr,
                         ArcaneReleaseVersion.RecommendedEngineRelease);
                     if (!string.IsNullOrWhiteSpace(tag)) releaseTag = tag;
+                    try {
+                        object mObj = Json.Read(File.ReadAllText(manifestPath));
+                        manifestGpuTarget = Json.Str(mObj, "gpu_target");
+                        manifestGpuTargetName = Json.Str(mObj, "gpu_target_name");
+                    } catch { }
                 }
 
                 string servePy = Path.Combine(fullBundle, "serve", "universal_server.py");
                 if (!File.Exists(servePy)) servePy = null;
+                string[] missingServe = hasManifest
+                    ? WindowsEngineInstaller.FindMissingOrEmptyServerModules(fullBundle)
+                    : Array.Empty<string>();
 
-                bool strictlyValid = val.Valid &&
-                    (val.Warnings == null || val.Warnings.Length == 0) &&
-                    (!File.Exists(manifestPath) || manifestOk);
+                var allWarnings = new List<string>(val.Warnings ?? Array.Empty<string>());
+                string normTargetName = NormalizeEngineTarget(manifestGpuTargetName);
+                string normManifestTarget = NormalizeEngineTarget(manifestGpuTarget);
+                string normProvTarget = NormalizeEngineTarget(val.AotTarget);
+                bool hasDisagreement = false;
 
+                // Validate agreement between manifest.gpu_target_name, manifest.gpu_target, and binary provenance aot_target.
+                // Note: xelpg / xe_lpg intentionally compiles with sycl target spir64.
+                if (normTargetName != null && normManifestTarget != null) {
+                    bool compatiblePair = string.Equals(normTargetName, normManifestTarget, StringComparison.Ordinal) ||
+                        (normTargetName == "xelpg" && normManifestTarget == "spir64");
+                    if (!compatiblePair) {
+                        hasDisagreement = true;
+                        allWarnings.Add("Engine target metadata disagreement: manifest gpu_target_name '" +
+                            manifestGpuTargetName + "' conflicts with gpu_target '" + manifestGpuTarget + "'.");
+                    }
+                }
+                if (normProvTarget != null && normManifestTarget != null &&
+                    !string.Equals(normProvTarget, normManifestTarget, StringComparison.Ordinal)) {
+                    hasDisagreement = true;
+                    allWarnings.Add("Engine target metadata disagreement: build provenance aot_target '" +
+                        val.AotTarget + "' conflicts with manifest gpu_target '" + manifestGpuTarget + "'.");
+                } else if (normProvTarget != null && normTargetName != null &&
+                    !string.Equals(normProvTarget, normTargetName, StringComparison.Ordinal) &&
+                    !(normTargetName == "xelpg" && normProvTarget == "spir64")) {
+                    hasDisagreement = true;
+                    allWarnings.Add("Engine target metadata disagreement: build provenance aot_target '" +
+                        val.AotTarget + "' conflicts with manifest gpu_target_name '" + manifestGpuTargetName + "'.");
+                }
+
+                string normalizedTarget = hasDisagreement
+                    ? null
+                    : (normTargetName ?? normManifestTarget ?? normProvTarget);
+
+                string layoutKind;
+                bool strictlyValid;
                 string err = val.Error;
-                if (string.IsNullOrEmpty(err) && val.Warnings != null && val.Warnings.Length > 0)
-                    err = string.Join("; ", val.Warnings);
-                if (string.IsNullOrEmpty(err) && File.Exists(manifestPath) && !manifestOk)
-                    err = manifestErr;
+
+                if (!hasManifest) {
+                    if (val.Valid && (val.Warnings == null || val.Warnings.Length == 0)) {
+                        layoutKind = "unverified_legacy";
+                        strictlyValid = false;
+                        if (string.IsNullOrEmpty(err))
+                            err = "Legacy standalone engine lacks manifest.json (unverified bundle).";
+                    } else {
+                        layoutKind = "invalid";
+                        strictlyValid = false;
+                    }
+                } else if (!manifestOk) {
+                    layoutKind = "invalid";
+                    strictlyValid = false;
+                    if (string.IsNullOrEmpty(err)) err = manifestErr;
+                } else if (hasDisagreement) {
+                    layoutKind = "invalid";
+                    strictlyValid = false;
+                    if (string.IsNullOrEmpty(err)) err = string.Join("; ", allWarnings);
+                } else if (missingServe.Length > 0) {
+                    layoutKind = "incomplete_bundle";
+                    strictlyValid = false;
+                    if (string.IsNullOrEmpty(err)) {
+                        err = "Incomplete serve module set (" +
+                            (WindowsEngineInstaller.RequiredServerModules.Length - missingServe.Length) + "/" +
+                            WindowsEngineInstaller.RequiredServerModules.Length + "): missing " +
+                            string.Join(", ", missingServe) + ".";
+                    }
+                } else if (!val.Valid || (val.Warnings != null && val.Warnings.Length > 0)) {
+                    layoutKind = "invalid";
+                    strictlyValid = false;
+                    if (string.IsNullOrEmpty(err) && val.Warnings != null && val.Warnings.Length > 0)
+                        err = string.Join("; ", val.Warnings);
+                } else {
+                    layoutKind = "verified_bundle";
+                    strictlyValid = true;
+                }
 
                 results.Add(new InstalledEngineBundleStatus {
                     BundleDirectory = fullBundle,
@@ -543,24 +868,32 @@ namespace ArcaneDesktop
                     UniversalServerScript = servePy,
                     ReleaseTag = releaseTag,
                     AotTarget = val.AotTarget,
+                    ManifestGpuTarget = manifestGpuTarget,
+                    ManifestGpuTargetName = manifestGpuTargetName,
+                    NormalizedTarget = normalizedTarget,
+                    HasTargetDisagreement = hasDisagreement,
+                    LayoutKind = layoutKind,
                     OneApiLayout = val.OneApiLayout,
                     Valid = strictlyValid,
                     ManifestVerified = manifestOk,
                     StagedDllCount = val.StagedDlls?.Length ?? 0,
                     MissingDlls = val.MissingDlls ?? Array.Empty<string>(),
-                    Warnings = val.Warnings ?? Array.Empty<string>(),
+                    MissingServerModules = missingServe,
+                    Warnings = allWarnings.ToArray(),
                     Error = err
                 });
             }
 
-            if (!string.IsNullOrWhiteSpace(installRoot) && Directory.Exists(installRoot)) {
-                if (File.Exists(Path.Combine(installRoot, "manifest.json")) ||
-                    File.Exists(Path.Combine(installRoot, "arcane.exe")) ||
-                    Directory.Exists(Path.Combine(installRoot, "bin"))) {
-                    InspectBundleDir(installRoot);
+            void ScanRoot(string root)
+            {
+                if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return;
+                if (File.Exists(Path.Combine(root, "manifest.json")) ||
+                    File.Exists(Path.Combine(root, "arcane.exe")) ||
+                    Directory.Exists(Path.Combine(root, "bin"))) {
+                    InspectBundleDir(root);
                 }
                 try {
-                    foreach (string sub in Directory.GetDirectories(installRoot)) {
+                    foreach (string sub in Directory.GetDirectories(root)) {
                         string name = Path.GetFileName(sub);
                         if (name.StartsWith(".", StringComparison.Ordinal)) continue; // skip .staging / .backup
                         if (File.Exists(Path.Combine(sub, "manifest.json")) ||
@@ -573,12 +906,19 @@ namespace ArcaneDesktop
                 catch (UnauthorizedAccessException) { }
             }
 
-            // Sort: valid + manifestVerified + hasUniversalServer first, then newest semver tag first.
+            ScanRoot(installRoot);
+            if (extraRoots != null) {
+                foreach (string extra in extraRoots)
+                    ScanRoot(extra);
+            }
+
+            // Sort: valid + manifestVerified + hasUniversalServer first, then newest semver tag first, then deterministic path.
             return results
                 .OrderByDescending(e => e.Valid)
                 .ThenByDescending(e => e.ManifestVerified)
                 .ThenByDescending(e => !string.IsNullOrEmpty(e.UniversalServerScript))
                 .ThenByDescending(e => e.ReleaseTag ?? "", Comparer<string>.Create(ArcaneReleaseVersion.Compare))
+                .ThenBy(e => e.BundleDirectory ?? "", StringComparer.OrdinalIgnoreCase)
                 .ToArray();
         }
 
@@ -590,7 +930,8 @@ namespace ArcaneDesktop
             ArcGpuProbeResult gpuProbeOverride = null,
             double? vramGiBOverride = null,
             double? hostRamGiBOverride = null,
-            WindowsMemoryCommitSnapshot memoryCommitOverride = null)
+            WindowsMemoryCommitSnapshot memoryCommitOverride = null,
+            IEnumerable<string> extraEngineRoots = null)
         {
             var gpuProbe = gpuProbeOverride ?? IntelArcGpuClassifier.ProbeLocalGpus();
             var adapters = gpuProbe?.Adapters ?? Array.Empty<ArcGpuClassification>();
@@ -602,13 +943,19 @@ namespace ArcaneDesktop
             var memCommit = memoryCommitOverride ?? QueryWindowsMemoryCommit();
             double hostRamGiB = hostRamGiBOverride ?? (memCommit.TotalPhysicalGiB > 0 ? memCommit.TotalPhysicalGiB : EstimateTotalHostRamGiB());
 
-            var engines = InspectInstalledEngines(installRoot);
-            var preferredEngine = engines.FirstOrDefault(e => e.Valid);
+            bool engineCtxEvaluated = !string.IsNullOrWhiteSpace(installRoot) ||
+                (extraEngineRoots != null && extraEngineRoots.Any(r => !string.IsNullOrWhiteSpace(r)));
+            bool modelCtxEvaluated = modelDirs != null;
+
+            var engines = InspectInstalledEngines(installRoot, extraEngineRoots);
+            string engineCompatError = null;
+            var preferredEngine = SelectCompatibleEngine(engines, recGpu, out engineCompatError);
 
             var dirs = (modelDirs ?? Array.Empty<string>())
                 .Where(d => !string.IsNullOrWhiteSpace(d) && Directory.Exists(d))
                 .Select(Path.GetFullPath)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(d => d, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
             var importedAll = new List<LocalImportedModel>();
@@ -624,43 +971,109 @@ namespace ArcaneDesktop
             var catalogItems = new List<CatalogModelReadinessItem>();
             foreach (var preset in Catalog.Choices) {
                 var fit = preset.CheckHardwareFit(b70Cards, vramGiB, hostRamGiB);
-                ModelBundleReadiness bestReadiness = null;
+                ModelBundleReadiness bestCatalog = null;
 
-                // Check direct modelDirs AND any directory where LocalModelScanner matched this preset!
+                // Evaluate each candidate directory independently and deterministically.
                 var candidateDirs = new List<string>(dirs);
                 foreach (var im in importedAll.Where(x => string.Equals(x.MatchedPresetId, preset.Id, StringComparison.OrdinalIgnoreCase))) {
                     if (!candidateDirs.Contains(im.Directory, StringComparer.OrdinalIgnoreCase))
                         candidateDirs.Add(im.Directory);
                 }
+                candidateDirs.Sort(StringComparer.OrdinalIgnoreCase);
 
                 foreach (string dir in candidateDirs) {
                     var r = ModelBundleFetcher.InspectBundleReadiness(preset, dir);
-                    if (bestReadiness == null ||
-                        (r.IsOmni4TowerReady && !bestReadiness.IsOmni4TowerReady) ||
-                        (r.IsPrimaryReady && !bestReadiness.IsPrimaryReady) ||
-                        (r.IsPrimaryReady == bestReadiness.IsPrimaryReady && r.MissingRequiredFiles.Length < bestReadiness.MissingRequiredFiles.Length)) {
-                        bestReadiness = r;
+                    if (bestCatalog == null ||
+                        (r.IsOmni4TowerReady && !bestCatalog.IsOmni4TowerReady) ||
+                        (r.IsOmni4TowerReady == bestCatalog.IsOmni4TowerReady && r.IsPrimaryReady && !bestCatalog.IsPrimaryReady) ||
+                        (r.IsOmni4TowerReady == bestCatalog.IsOmni4TowerReady && r.IsPrimaryReady == bestCatalog.IsPrimaryReady && r.MissingRequiredFiles.Length < bestCatalog.MissingRequiredFiles.Length)) {
+                        bestCatalog = r;
                     }
                 }
 
-                var matchedImported = importedAll.FirstOrDefault(x =>
-                    string.Equals(x.MatchedPresetId, preset.Id, StringComparison.OrdinalIgnoreCase) && x.ShardsComplete);
+                // Coherent single-candidate selection (#17): NEVER combine paths/readiness/missing files from different directories.
+                bool catalogQualified = bestCatalog != null &&
+                    bestCatalog.IsPrimaryReady &&
+                    (!preset.SupportsOmni || bestCatalog.IsOmni4TowerReady);
 
-                bool isPrimaryReady = (bestReadiness != null && bestReadiness.IsPrimaryReady) ||
-                    (matchedImported != null && matchedImported.ShardsComplete && !preset.SupportsOmni);
-                string primaryPath = bestReadiness?.PrimaryModelPath ?? matchedImported?.PrimaryPath;
-                string drafterPath = bestReadiness?.DrafterPath ?? matchedImported?.DrafterPath;
-                string[] loraPaths = (bestReadiness?.LoraPaths != null && bestReadiness.LoraPaths.Length > 0)
-                    ? bestReadiness.LoraPaths
-                    : (matchedImported?.LoraPaths ?? Array.Empty<string>());
-                string visionPath = bestReadiness?.VisionPath ?? matchedImported?.VisionPath;
-                string audioPath = bestReadiness?.AudioPath ?? matchedImported?.AudioPath;
-                string[] ttsPaths = (bestReadiness?.TtsPaths != null && bestReadiness.TtsPaths.Length > 0)
-                    ? bestReadiness.TtsPaths
-                    : (matchedImported?.TtsPaths ?? Array.Empty<string>());
-                string tok2wavDir = bestReadiness?.Token2WavDirectory ?? matchedImported?.Token2WavDirectory;
-                bool isOmniReady = (bestReadiness != null && bestReadiness.IsOmni4TowerReady) ||
-                    (matchedImported != null && matchedImported.IsOmni4TowerReady);
+                LocalImportedModel selectedImported = null;
+                if (!catalogQualified) {
+                    selectedImported = importedAll
+                        .Where(x =>
+                            string.Equals(x.MatchedPresetId, preset.Id, StringComparison.OrdinalIgnoreCase) &&
+                            x.ShardsComplete &&
+                            (!preset.SupportsOmni || x.IsOmni4TowerReady) &&
+                            (string.IsNullOrEmpty(x.Architecture) ||
+                             string.Equals(x.Architecture, "unknown", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(x.Architecture, preset.Arch, StringComparison.OrdinalIgnoreCase)))
+                        .OrderByDescending(x => x.IsOmni4TowerReady)
+                        .ThenBy(x => x.Directory ?? "", StringComparer.OrdinalIgnoreCase)
+                        .ThenBy(x => x.PrimaryPath ?? "", StringComparer.OrdinalIgnoreCase)
+                        .FirstOrDefault();
+                }
+
+                bool isPrimaryReady;
+                bool isOmniReady;
+                string primaryPath;
+                string drafterPath;
+                string[] loraPaths;
+                string visionPath;
+                string audioPath;
+                string[] ttsPaths;
+                string tok2wavDir;
+                string[] missingReq;
+                string[] missingOpt;
+
+                if (catalogQualified) {
+                    isPrimaryReady = bestCatalog.IsPrimaryReady;
+                    isOmniReady = bestCatalog.IsOmni4TowerReady;
+                    primaryPath = bestCatalog.PrimaryModelPath;
+                    drafterPath = bestCatalog.DrafterPath;
+                    loraPaths = bestCatalog.LoraPaths ?? Array.Empty<string>();
+                    visionPath = bestCatalog.VisionPath;
+                    audioPath = bestCatalog.AudioPath;
+                    ttsPaths = bestCatalog.TtsPaths ?? Array.Empty<string>();
+                    tok2wavDir = bestCatalog.Token2WavDirectory;
+                    missingReq = bestCatalog.MissingRequiredFiles ?? Array.Empty<string>();
+                    missingOpt = bestCatalog.MissingOptionalFiles ?? Array.Empty<string>();
+                } else if (selectedImported != null) {
+                    isPrimaryReady = selectedImported.ShardsComplete;
+                    isOmniReady = selectedImported.IsOmni4TowerReady;
+                    primaryPath = selectedImported.PrimaryPath;
+                    drafterPath = selectedImported.DrafterPath;
+                    loraPaths = selectedImported.LoraPaths ?? Array.Empty<string>();
+                    visionPath = selectedImported.VisionPath;
+                    audioPath = selectedImported.AudioPath;
+                    ttsPaths = selectedImported.TtsPaths ?? Array.Empty<string>();
+                    tok2wavDir = selectedImported.Token2WavDirectory;
+                    missingReq = Array.Empty<string>();
+                    missingOpt = Array.Empty<string>();
+                } else if (bestCatalog != null) {
+                    isPrimaryReady = false;
+                    isOmniReady = false;
+                    primaryPath = bestCatalog.PrimaryModelPath;
+                    drafterPath = bestCatalog.DrafterPath;
+                    loraPaths = bestCatalog.LoraPaths ?? Array.Empty<string>();
+                    visionPath = bestCatalog.VisionPath;
+                    audioPath = bestCatalog.AudioPath;
+                    ttsPaths = bestCatalog.TtsPaths ?? Array.Empty<string>();
+                    tok2wavDir = bestCatalog.Token2WavDirectory;
+                    missingReq = bestCatalog.MissingRequiredFiles ?? Array.Empty<string>();
+                    missingOpt = bestCatalog.MissingOptionalFiles ?? Array.Empty<string>();
+                } else {
+                    isPrimaryReady = false;
+                    isOmniReady = false;
+                    primaryPath = null;
+                    drafterPath = null;
+                    loraPaths = Array.Empty<string>();
+                    visionPath = null;
+                    audioPath = null;
+                    ttsPaths = Array.Empty<string>();
+                    tok2wavDir = null;
+                    missingReq = preset.BundleFiles.Where(f => f.Required).Select(f => f.RelativeLocalPath).ToArray();
+                    missingOpt = Array.Empty<string>();
+                }
+
                 var wddmGuardrail = EvaluateWddmCommitGuardrail(memCommit, vramGiB, preset, hostRamGiB);
 
                 catalogItems.Add(new CatalogModelReadinessItem {
@@ -692,9 +1105,8 @@ namespace ArcaneDesktop
                     AudioPath = audioPath,
                     TtsPaths = ttsPaths,
                     Token2WavDirectory = tok2wavDir,
-                    MissingRequiredFiles = bestReadiness?.MissingRequiredFiles ??
-                        (isPrimaryReady ? Array.Empty<string>() : preset.BundleFiles.Where(f => f.Required).Select(f => f.RelativeLocalPath).ToArray()),
-                    MissingOptionalFiles = bestReadiness?.MissingOptionalFiles ?? Array.Empty<string>()
+                    MissingRequiredFiles = missingReq,
+                    MissingOptionalFiles = missingOpt
                 });
             }
 
@@ -716,10 +1128,27 @@ namespace ArcaneDesktop
                 nextActions.Add(recGpu.DriverRemediation ?? ("Install the Intel Arc Pro Graphics Driver for Windows for PCI " + recGpu.VendorId + ":" + recGpu.DeviceId + "."));
             } else if (execMode == "remote_fleet_fallback") {
                 nextActions.Add("No local Intel Arc GPU detected; connect Arcane Desktop to a remote 1x-6x B70 peer via ninja-p2p or Arcane Server URL.");
+            } else if (!engineCtxEvaluated) {
+                nextActions.Add("Engine install path was not supplied for local readiness evaluation.");
             } else if (preferredEngine == null) {
-                nextActions.Add("Install the verified Windows 11 portable Arcane Engine ZIP for " + (recGpu?.Arch ?? "bmg_g31") + " via WindowsEngineInstaller.");
+                nextActions.Add(!string.IsNullOrEmpty(engineCompatError)
+                    ? engineCompatError
+                    : "Install the verified Windows 11 portable Arcane Engine ZIP for " + (recGpu?.Arch ?? "bmg_g31") + " via WindowsEngineInstaller.");
             }
-            if (catalogItems.All(m => !m.IsPrimaryReady) && importedAll.Count == 0) {
+            // Report warnings for every non-ready supported adapter even when recommended adapter is healthy (#20).
+            foreach (var faulty in adapters
+                .Where(a => a != null && a.Supported && a.DriverNeedsInstall)
+                .OrderByDescending(a => string.Equals(a.Arch, "bmg_g31", StringComparison.OrdinalIgnoreCase))
+                .ThenBy(a => a.DeviceId ?? "", StringComparer.OrdinalIgnoreCase)
+                .ThenBy(a => a.RawInput ?? "", StringComparer.OrdinalIgnoreCase)) {
+                string msg = faulty.DriverRemediation ??
+                    ("Install the Intel Arc Pro Graphics Driver for Windows for PCI " + faulty.VendorId + ":" + faulty.DeviceId + ".");
+                if (!nextActions.Contains(msg, StringComparer.Ordinal))
+                    nextActions.Add(msg);
+            }
+            if (!modelCtxEvaluated && execMode != "remote_fleet_fallback") {
+                nextActions.Add("Model library paths were not supplied for local readiness evaluation.");
+            } else if (modelCtxEvaluated && catalogItems.All(m => !m.IsPrimaryReady) && importedAll.Count == 0) {
                 nextActions.Add("Download a flagship bundle via ModelBundleFetcher or point LocalModelScanner at an existing local GGUF folder.");
             }
             if (hostWddmGuardrail.Severity != "ok" && !string.IsNullOrEmpty(hostWddmGuardrail.Message)) {
@@ -742,8 +1171,11 @@ namespace ArcaneDesktop
                 WddmCommitGuardrail = hostWddmGuardrail,
                 Engines = engines,
                 PreferredEngine = preferredEngine,
+                EngineEvaluationState = engineCtxEvaluated ? "evaluated" : "not_evaluated",
+                EngineCompatibilityError = engineCompatError,
                 CatalogModels = catalogItems.ToArray(),
                 ImportedLocalModels = importedAll.ToArray(),
+                ModelEvaluationState = modelCtxEvaluated ? "evaluated" : "not_evaluated",
                 LocalPort = safePort,
                 ActiveModelId = effectiveModel,
                 CodingAgentConfigs = agentConfigs,
@@ -792,6 +1224,10 @@ namespace ArcaneDesktop
 
             var engine = snapshot.PreferredEngine;
             if (engine == null || !engine.Valid) {
+                if (!string.IsNullOrEmpty(snapshot.EngineCompatibilityError)) {
+                    plan.Error = snapshot.EngineCompatibilityError;
+                    return plan;
+                }
                 string detail = snapshot.Engines.Length > 0 && !string.IsNullOrEmpty(snapshot.Engines[0].Error)
                     ? " (" + snapshot.Engines[0].Error + ")"
                     : "";
@@ -861,6 +1297,7 @@ namespace ArcaneDesktop
             }
 
             bool omniActive = false;
+            string omniTalkerTtsPath = null;
             if (preset.SupportsOmni && enableOmniIfReady) {
                 if (!modelItem.IsOmni4TowerReady) {
                     string missing = modelItem.MissingRequiredFiles.Length > 0
@@ -869,13 +1306,50 @@ namespace ArcaneDesktop
                     plan.Error = "MiniCPM-o 5.5 4-tower omni bundle is incomplete. Missing: " + missing + ".";
                     return plan;
                 }
+                omniTalkerTtsPath = ResolveMiniCpmTalkerPath(modelItem.TtsPaths);
+                var missingTowers = new List<string>();
+                if (string.IsNullOrEmpty(modelItem.VisionPath) || !File.Exists(modelItem.VisionPath))
+                    missingTowers.Add("vision");
+                if (string.IsNullOrEmpty(modelItem.AudioPath) || !File.Exists(modelItem.AudioPath))
+                    missingTowers.Add("audio");
+                if (string.IsNullOrEmpty(omniTalkerTtsPath) || !File.Exists(omniTalkerTtsPath))
+                    missingTowers.Add("tts (MiniCPM-o-5_5-tts-F16.gguf)");
+                if (string.IsNullOrEmpty(modelItem.Token2WavDirectory) || !Directory.Exists(modelItem.Token2WavDirectory))
+                    missingTowers.Add("token2wav");
+                if (missingTowers.Count > 0) {
+                    plan.Error = "MiniCPM-o 5.5 4-tower omni bundle is missing required native tower path(s): " +
+                        string.Join(", ", missingTowers) + ".";
+                    return plan;
+                }
+                string bundleDir = Path.GetDirectoryName(Path.GetFullPath(modelItem.PrimaryModelPath));
+                string bundlePrefix = bundleDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                    + Path.DirectorySeparatorChar;
+                foreach (string towerPath in new[] { modelItem.VisionPath, modelItem.AudioPath, omniTalkerTtsPath, modelItem.Token2WavDirectory }) {
+                    string fullTower = Path.GetFullPath(towerPath);
+                    if (!fullTower.StartsWith(bundlePrefix, StringComparison.OrdinalIgnoreCase)) {
+                        plan.Error = "MiniCPM-o 5.5 companion path '" + fullTower +
+                            "' does not reside inside the selected bundle directory '" + bundleDir + "'.";
+                        return plan;
+                    }
+                }
                 omniActive = true;
             }
 
+            bool isNemochonk = string.Equals(preset.Arch, "nemochonk", StringComparison.OrdinalIgnoreCase);
             int effectiveCtx = contextLength ?? preset.RecommendedContext;
             string effectiveKv = omniActive
                 ? "f16"
                 : (string.IsNullOrWhiteSpace(kvDtype) ? preset.RecommendedKv : kvDtype.Trim());
+
+            if (isNemochonk) {
+                if (!string.Equals(effectiveKv, "f16", StringComparison.OrdinalIgnoreCase)) {
+                    plan.Warnings = warnings.ToArray();
+                    plan.Error = "Model preset '" + preset.Name + "' (arch 'nemochonk') only supports '--kv f16' on the current native engine (requested '" +
+                        effectiveKv + "'). Remove the override or pass kvDtype='f16'.";
+                    return plan;
+                }
+                effectiveKv = "f16";
+            }
 
             ProcessStartInfo psi;
             try {
@@ -898,7 +1372,7 @@ namespace ArcaneDesktop
             }
 
             var extraArgs = new List<string>();
-            if (preferDrafter && modelItem.HasDrafter) {
+            if (!omniActive && preferDrafter && modelItem.HasDrafter) {
                 if (Directory.Exists(modelItem.DrafterPath)) {
                     extraArgs.Add("--dflash");
                     extraArgs.Add(QuoteArg(modelItem.DrafterPath));
@@ -908,11 +1382,15 @@ namespace ArcaneDesktop
                 }
             }
             if (omniActive) {
-                extraArgs.Add("--omni");
-                if (!string.IsNullOrEmpty(modelItem.VisionPath)) {
-                    extraArgs.Add("--vision");
-                    extraArgs.Add(QuoteArg(modelItem.VisionPath));
-                }
+                // Match universal_server.py contract exactly: --vision, --audio, --tts (talker), --token2wav (never --omni).
+                extraArgs.Add("--vision");
+                extraArgs.Add(QuoteArg(modelItem.VisionPath));
+                extraArgs.Add("--audio");
+                extraArgs.Add(QuoteArg(modelItem.AudioPath));
+                extraArgs.Add("--tts");
+                extraArgs.Add(QuoteArg(omniTalkerTtsPath));
+                extraArgs.Add("--token2wav");
+                extraArgs.Add(QuoteArg(modelItem.Token2WavDirectory));
             } else if (modelItem.HasVision && File.Exists(modelItem.VisionPath)) {
                 extraArgs.Add("--vision");
                 extraArgs.Add(QuoteArg(modelItem.VisionPath));
@@ -924,16 +1402,16 @@ namespace ArcaneDesktop
             var recEnv = preset.RecommendedServerEnv();
             plan.Success = true;
             plan.ModelPath = modelItem.PrimaryModelPath;
-            plan.DrafterPath = modelItem.DrafterPath;
+            plan.DrafterPath = omniActive ? null : modelItem.DrafterPath;
             plan.LoraSpecs = effectiveLoras.ToArray();
             plan.VisionPath = modelItem.VisionPath;
-            plan.AudioPath = modelItem.AudioPath;
-            plan.TtsPaths = modelItem.TtsPaths;
-            plan.Token2WavDirectory = modelItem.Token2WavDirectory;
+            plan.AudioPath = omniActive ? modelItem.AudioPath : null;
+            plan.TtsPaths = omniActive ? modelItem.TtsPaths : Array.Empty<string>();
+            plan.Token2WavDirectory = omniActive ? modelItem.Token2WavDirectory : null;
             plan.EngineExecutable = engine.EngineExecutable;
             plan.UniversalServerScript = engine.UniversalServerScript;
             plan.OneApiLayout = engine.OneApiLayout;
-            plan.EffectiveHostCacheMiB = preset.RecommendedHostCacheMiB;
+            plan.EffectiveHostCacheMiB = isNemochonk ? 0 : preset.RecommendedHostCacheMiB;
             plan.EffectiveInkSnapMaxMiB = preset.RecommendedInkSnapMaxMiB;
             plan.EffectiveKv = effectiveKv;
             plan.OmniMode = omniActive;
@@ -942,6 +1420,26 @@ namespace ArcaneDesktop
             plan.RecommendedEnv = recEnv;
             plan.StartInfo = psi;
             return plan;
+        }
+
+        internal static string ResolveMiniCpmTalkerPath(IEnumerable<string> ttsPaths)
+        {
+            var candidates = (ttsPaths ?? Array.Empty<string>())
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .ToArray();
+            // Prefer exact canonical talker filename over projector regardless of array order (#22).
+            var exactTalker = candidates.FirstOrDefault(p =>
+                string.Equals(Path.GetFileName(p), "MiniCPM-o-5_5-tts-F16.gguf", StringComparison.OrdinalIgnoreCase));
+            if (exactTalker != null) return exactTalker;
+
+            var nonProjector = candidates
+                .Where(p => {
+                    string name = Path.GetFileName(p) ?? "";
+                    return name.IndexOf("projector", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        name.IndexOf("-tts-", StringComparison.OrdinalIgnoreCase) >= 0;
+                })
+                .ToArray();
+            return nonProjector.Length == 1 ? nonProjector[0] : null;
         }
     }
 }

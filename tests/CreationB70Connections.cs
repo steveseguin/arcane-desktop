@@ -2229,6 +2229,7 @@ internal static partial class Smoke
         await CheckWaveHLModelBundleAndLocalImport();
         await CheckWaveHNOnboardingAndReadinessApi();
         await CheckWave1BV212Backend();
+        await CheckWaveC4BackendFixes();
     }
 
     sealed class SyncProgress<T> : IProgress<T>
