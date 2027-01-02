@@ -129,6 +129,7 @@ namespace ArcaneDesktop
         internal bool WheaSkipped { get; set; }
         internal string WheaReason { get; set; }
         internal int? Whea17Count { get; set; }
+        internal int? Whea17Recent1hCount { get; set; }
         internal int? Whea17CappedAt { get; set; }
         internal bool HasAspmProbe { get; set; }
         internal bool AspmSkipped { get; set; }
@@ -1279,31 +1280,50 @@ namespace ArcaneDesktop
                     });
             }
             int count = inputs.Whea17Count ?? 0;
+            int? recent1h = inputs.Whea17Recent1hCount;
+            bool activeBurst = recent1h.HasValue
+                ? K7DoctorAspmAndCanaryService.IsWhea17ActiveBurst(recent1h.Value)
+                : K7DoctorAspmAndCanaryService.IsWhea17ActiveBurst(count);
+            string countLabel = count.ToString("N0", CultureInfo.InvariantCulture);
             var details = new Dictionary<string, object> {
                 ["event_id"] = 17,
                 ["provider"] = "WHEA-Logger",
                 ["count"] = count,
                 ["capped_at"] = inputs.Whea17CappedAt,
+                ["active_burst"] = activeBurst,
                 ["non_fatal"] = true
             };
-            if (count == 0) {
+            if (recent1h.HasValue)
+                details["recent_1h_count"] = recent1h.Value;
+            if (count == 0 && !activeBurst) {
                 details["display_status"] = "All Clear";
                 details["plain_english_summary"] = "Your graphics card connection looks healthy with no retry notices.";
                 return MakeCheck("whea_17_cold_ramp", "pass",
                     "No recent graphics-card bus retry notices detected (WHEA Event ID 17: 0). Your PC looks healthy.", "", details);
             }
-            if (count <= 3) {
+            if (count <= 3 && !activeBurst) {
                 details["display_status"] = "Needs Attention (non-fatal)";
                 details["plain_english_summary"] = calmExplanation;
                 return MakeCheck("whea_17_cold_ramp", "warn",
-                    "Needs Attention (non-fatal): Windows logged " + count + " correctable graphics-card bus retry notice(s) (WHEA Event ID 17). Your PC is safe, and turning off PCIe Link State Power Management usually fixes it.",
+                    "Needs Attention (non-fatal): Windows logged " + countLabel + " correctable graphics-card bus retry notice(s) (WHEA Event ID 17). Your PC is safe, and turning off PCIe Link State Power Management usually fixes it.",
                     "Turning off PCIe Link State Power Management usually fixes this. " + AspmRemediation,
+                    details);
+            }
+            if (activeBurst) {
+                details["display_status"] = "Action Recommended (non-fatal)";
+                details["plain_english_summary"] = K7DoctorAspmAndCanaryService.Whea17ActiveBurstCalmExplanation;
+                string burstClause = recent1h.HasValue
+                    ? recent1h.Value.ToString("N0", CultureInfo.InvariantCulture) + " in the last hour; active burst of correctable graphics-card bus retries"
+                    : "active burst of correctable graphics-card bus retries";
+                return MakeCheck("whea_17_cold_ramp", "fail",
+                    "Action Recommended (non-fatal): Windows logged " + countLabel + " auto-corrected graphics-card bus retries (" + burstClause + ", WHEA Event ID 17). Your PC is safe and did not crash, though heavy sustained GPU runs should be paused until fixed. Unlike uncorrectable/fatal hardware errors (Event ID 18/19/47), these were auto-corrected.",
+                    "Turning off PCIe Link State Power Management usually fixes this. " + AspmRemediation + ". Check GPU seating and power cables before resuming heavy sustained GPU runs.",
                     details);
             }
             details["display_status"] = "Action Recommended (non-fatal)";
             details["plain_english_summary"] = calmExplanation;
             return MakeCheck("whea_17_cold_ramp", "fail",
-                "Action Recommended (non-fatal): Windows logged " + count + " correctable graphics-card bus retries (WHEA Event ID 17). Your PC is safe, and turning off PCIe Link State Power Management usually fixes it.",
+                "Action Recommended (non-fatal): Windows logged " + countLabel + " correctable graphics-card bus retries (WHEA Event ID 17). Your PC is safe, and turning off PCIe Link State Power Management usually fixes it.",
                 "Turning off PCIe Link State Power Management usually fixes this. " + AspmRemediation + ". If retries continue under steady load, check card seating and power cables.",
                 details);
         }

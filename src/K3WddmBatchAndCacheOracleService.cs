@@ -1282,7 +1282,10 @@ namespace ArcaneDesktop
 
         internal static bool BatcherMeetsStressGate(K3WBatcher b)
         {
-            if (b == null || !b.Initialized || b.Faulted)
+            if (b == null || !b.Initialized || b.Faulted || b.Stats == null)
+                return false;
+            // Issue #936: in-flight or open-recording batches cannot pass the stress gate before zero-fault drain.
+            if (!BatcherIsDrained(b))
                 return false;
             if (b.Stats.TotalCmds < K3WddmConstants.StressMinTotalCmds)
                 return false;

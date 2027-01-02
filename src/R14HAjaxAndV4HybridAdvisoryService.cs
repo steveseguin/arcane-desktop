@@ -55,6 +55,42 @@ namespace ArcaneDesktop
         }
     }
 
+    internal sealed class Ajax9bImageOcrGeometryAdvisory
+    {
+        internal bool Valid { get; set; }
+        internal string ErrorCode { get; set; }
+        internal string ErrorMessage { get; set; }
+        internal int WidthPx { get; set; }
+        internal int HeightPx { get; set; }
+        internal int ShortStripThresholdPx { get; set; } = R14HAjaxAndV4HybridAdvisoryService.Ajax9bShortStripHeightThresholdPx;
+        internal bool PadRequiredForFineOcr { get; set; }
+        internal int RecommendedPadHeightPx { get; set; }
+        internal int PaddingRowsToAdd { get; set; }
+        internal string Severity { get; set; } = "info"; // "info" | "warn" | "invalid"
+        internal string Summary { get; set; } = "";
+        internal string Remediation { get; set; } = "";
+        internal string VisionOcrNote { get; set; } = "";
+
+        internal object ToPublicJsonObject()
+        {
+            return new Dictionary<string, object>(StringComparer.Ordinal) {
+                ["valid"] = Valid,
+                ["error_code"] = ErrorCode,
+                ["error_message"] = ErrorMessage,
+                ["width_px"] = WidthPx,
+                ["height_px"] = HeightPx,
+                ["short_strip_threshold_px"] = ShortStripThresholdPx,
+                ["pad_required_for_fine_ocr"] = PadRequiredForFineOcr,
+                ["recommended_pad_height_px"] = RecommendedPadHeightPx,
+                ["padding_rows_to_add"] = PaddingRowsToAdd,
+                ["severity"] = Severity,
+                ["summary"] = Summary,
+                ["remediation"] = Remediation,
+                ["vision_ocr_note"] = VisionOcrNote
+            };
+        }
+    }
+
     internal sealed class V4S0CodecSelection
     {
         internal bool Valid { get; set; }
@@ -108,7 +144,13 @@ namespace ArcaneDesktop
         internal const string WarnAjax9bNonLosslessKv = "AJAX9B_NON_LOSSLESS_KV";
         internal const string WarnAjax9bBalancedMode = "AJAX9B_BALANCED_MODE_SLOWDOWN";
         internal const string Ajax9bVisionOcrNote =
-            "Vision/OCR note (R14L-Win11): Ajax-9B + mmproj-ajax-f16 passes coarse shapes yet garbles fine OCR (A1/A10/Aa/AIA); use Venus or Agnes mmproj for fine OCR until root-cause lands.";
+            "Vision/OCR note: Ajax-9B + mmproj-ajax-f16 matches llama.cpp CPU token-for-token (not an Arcane bug and not a <576-row bug). Natural photos and coarse shapes work cleanly, while crisp un-resampled synthetic text edges (e.g., A1/A10/Aa/AIA) are model-intrinsic (0/10 crisp vs 10/10 with light ~0.3px Gaussian blur or gentle bicubic resample). Prefer Venus or Agnes mmproj for mission-critical fine synthetic OCR.";
+
+        // Ajax-9B OCR geometry heuristic constants: NOT an Arcane bug and NOT a <576-row bug;
+        // matches llama.cpp CPU token-for-token. Small/crisp synthetic strips benefit from light anti-aliasing.
+        internal const int Ajax9bShortStripHeightThresholdPx = 576;
+        internal const int Ajax9bRecommendedPadHeightPx = 1024;
+        internal const string ErrInvalidImageDimensions = "INVALID_IMAGE_DIMENSIONS";
 
         // V4 constants: live-measured OLS crossover at 2.62 MiB (2,747,269 bytes).
         internal const double S0Fp16ThresholdMib = 2.62;
@@ -335,10 +377,74 @@ namespace ArcaneDesktop
             };
         }
 
+        internal static Ajax9bImageOcrGeometryAdvisory EvaluateAjax9bImageOcrGeometry(int widthPx, int heightPx)
+        {
+            if (widthPx <= 0 || heightPx <= 0) {
+                string msg = "Image width and height must both be positive whole-pixel sizes.";
+                return new Ajax9bImageOcrGeometryAdvisory {
+                    Valid = false,
+                    ErrorCode = ErrInvalidImageDimensions,
+                    ErrorMessage = msg,
+                    WidthPx = widthPx,
+                    HeightPx = heightPx,
+                    PadRequiredForFineOcr = false,
+                    RecommendedPadHeightPx = 0,
+                    PaddingRowsToAdd = 0,
+                    Severity = "invalid",
+                    Summary = msg,
+                    Remediation = "Provide valid positive image dimensions (widthPx > 0 and heightPx > 0).",
+                    VisionOcrNote = ""
+                };
+            }
+
+            if (heightPx < Ajax9bShortStripHeightThresholdPx) {
+                int padRows = Ajax9bRecommendedPadHeightPx - heightPx;
+                return new Ajax9bImageOcrGeometryAdvisory {
+                    Valid = true,
+                    WidthPx = widthPx,
+                    HeightPx = heightPx,
+                    PadRequiredForFineOcr = true,
+                    RecommendedPadHeightPx = Ajax9bRecommendedPadHeightPx,
+                    PaddingRowsToAdd = padRows,
+                    Severity = "warn",
+                    Summary = "Small image strip (" + widthPx.ToString(CultureInfo.InvariantCulture) + "x" +
+                              heightPx.ToString(CultureInfo.InvariantCulture) + " px; height < 576): Ajax-9B mmproj-ajax-f16 matches llama.cpp CPU token-for-token (not an Arcane bug and not a <576-row bug). " +
+                              "Natural photos work cleanly; if this contains crisp un-resampled synthetic text, light anti-aliasing (e.g., gentle bicubic resize to 1024 rows or ~0.3px Gaussian blur) softens hard edges. " +
+                              "For mission-critical fine OCR, still prefer Venus or Agnes mmproj.",
+                    Remediation = "For crisp un-resampled synthetic text strips, apply light anti-aliasing (~0.3px Gaussian blur or gentle bicubic resize/letterbox to " +
+                                  Ajax9bRecommendedPadHeightPx.ToString(CultureInfo.InvariantCulture) + " rows, +" +
+                                  padRows.ToString(CultureInfo.InvariantCulture) +
+                                  " rows); natural photos need no change. Prefer Venus or Agnes mmproj for mission-critical fine OCR.",
+                    VisionOcrNote = Ajax9bVisionOcrNote
+                };
+            }
+
+            return new Ajax9bImageOcrGeometryAdvisory {
+                Valid = true,
+                WidthPx = widthPx,
+                HeightPx = heightPx,
+                PadRequiredForFineOcr = false,
+                RecommendedPadHeightPx = heightPx,
+                PaddingRowsToAdd = 0,
+                Severity = "info",
+                Summary = "Image height (" + heightPx.ToString(CultureInfo.InvariantCulture) +
+                          " px) meets the 576-row heuristic; no vertical resizing or padding is suggested. " +
+                          "Ajax-9B mmproj-ajax-f16 matches llama.cpp CPU token-for-token (not an Arcane bug and not a <576-row bug): natural photos work cleanly, while crisp un-resampled synthetic text may benefit from light anti-aliasing (~0.3px Gaussian blur or gentle bicubic resample). " +
+                          "For mission-critical fine OCR, still prefer Venus or Agnes mmproj.",
+                Remediation = "No padding needed; natural photos work cleanly. For crisp un-resampled synthetic text, try light ~0.3px Gaussian blur or gentle bicubic resample, or use Venus or Agnes mmproj for mission-critical fine OCR.",
+                VisionOcrNote = Ajax9bVisionOcrNote
+            };
+        }
+
         // Instance facade helpers
         internal Ajax9bDefaultAdvisory EvaluateAjax9b(string modelOrArch, int slots, string kv = null, string mode = null, bool isWindowsArc = true)
         {
             return EvaluateAjax9bDefault(modelOrArch, slots, kv, mode, isWindowsArc);
+        }
+
+        internal Ajax9bImageOcrGeometryAdvisory EvaluateImageOcrGeometry(int widthPx, int heightPx)
+        {
+            return EvaluateAjax9bImageOcrGeometry(widthPx, heightPx);
         }
 
         internal V4S0CodecSelection SelectS0BoundaryCodec(ulong chunkBytes, string userOverrideCodec = null)

@@ -334,6 +334,7 @@ namespace ArcaneDesktop
         readonly K4K5MoeAndPrefillGuardService k4k5GuardService;
         readonly I4I5I6IkcOraclesService i4i5i6OraclesService;
         readonly R14HAjaxAndV4HybridAdvisoryService r14hV4AdvisoryService;
+        readonly W16ParityAndGuardsService w16ParityService;
         readonly U6PauseWhenBusyGovernor pauseGovernor = new U6PauseWhenBusyGovernor();
         readonly M11Registry m11Registry = M11AudioOmniCompatService.BuildDefaultRegistry();
         readonly bool ownsPeerListService;
@@ -367,6 +368,7 @@ namespace ArcaneDesktop
         internal K4K5MoeAndPrefillGuardService K4K5GuardService => k4k5GuardService;
         internal I4I5I6IkcOraclesService I4I5I6OraclesService => i4i5i6OraclesService;
         internal R14HAjaxAndV4HybridAdvisoryService R14HV4AdvisoryService => r14hV4AdvisoryService;
+        internal W16ParityAndGuardsService W16ParityService => w16ParityService;
 
         internal WorkbenchPreflightSnapshot LastPreflight
         {
@@ -404,7 +406,8 @@ namespace ArcaneDesktop
             IkcIq3sHadamardOracleService iq3sHadamardOracle = null,
             K4K5MoeAndPrefillGuardService k4k5GuardService = null,
             I4I5I6IkcOraclesService i4i5i6OraclesService = null,
-            R14HAjaxAndV4HybridAdvisoryService r14hV4AdvisoryService = null)
+            R14HAjaxAndV4HybridAdvisoryService r14hV4AdvisoryService = null,
+            W16ParityAndGuardsService w16ParityService = null)
         {
             if (string.IsNullOrWhiteSpace(workspaceRoot))
                 throw new ArgumentException("workspaceRoot must not be empty.", nameof(workspaceRoot));
@@ -458,6 +461,7 @@ namespace ArcaneDesktop
             this.k4k5GuardService = k4k5GuardService ?? new K4K5MoeAndPrefillGuardService();
             this.i4i5i6OraclesService = i4i5i6OraclesService ?? new I4I5I6IkcOraclesService();
             this.r14hV4AdvisoryService = r14hV4AdvisoryService ?? new R14HAjaxAndV4HybridAdvisoryService();
+            this.w16ParityService = w16ParityService ?? new W16ParityAndGuardsService();
             this.turnCoordinator = turnCoordinator ?? new WorkbenchAgentTurnCoordinator(this);
         }
 
@@ -487,7 +491,8 @@ namespace ArcaneDesktop
             IkcIq3sHadamardOracleService iq3sHadamardOracle = null,
             K4K5MoeAndPrefillGuardService k4k5GuardService = null,
             I4I5I6IkcOraclesService i4i5i6OraclesService = null,
-            R14HAjaxAndV4HybridAdvisoryService r14hV4AdvisoryService = null)
+            R14HAjaxAndV4HybridAdvisoryService r14hV4AdvisoryService = null,
+            W16ParityAndGuardsService w16ParityService = null)
         {
             var fitSvc = new FitCheckerService(fitHandler);
             var doctorSvc = new DoctorProbeService();
@@ -537,7 +542,8 @@ namespace ArcaneDesktop
                 iq3sHadamardOracle: iq3sHadamardOracle,
                 k4k5GuardService: k4k5GuardService,
                 i4i5i6OraclesService: i4i5i6OraclesService,
-                r14hV4AdvisoryService: r14hV4AdvisoryService);
+                r14hV4AdvisoryService: r14hV4AdvisoryService,
+                w16ParityService: w16ParityService);
         }
 
         internal static string RedactSafe(string text)
@@ -2810,6 +2816,47 @@ namespace ArcaneDesktop
         {
             ThrowIfDisposed();
             return DoctorProbeService.ClassifyPagefileProbeState(hasPagefileProbe, pagefileBytes, systemManaged);
+        }
+
+        // =====================================================================
+        // Wave W16: R14T --ctx guard + Ajax-9B OCR anti-aliasing geometry (llama.cpp parity)
+        //           + R14Q T=0 vs T>0 prefix-cache note + Wave 15 calibration
+        // =====================================================================
+
+        internal CtxValidationResult ValidateCtxArg(string rawValue, bool allowAuto = false)
+        {
+            ThrowIfDisposed();
+            return w16ParityService.ValidateCtx(rawValue, allowAuto);
+        }
+
+        internal CtxValidationResult ValidateCtxTokens(int? tokens)
+        {
+            ThrowIfDisposed();
+            return w16ParityService.ValidateCtx(tokens);
+        }
+
+        internal Ajax9bImageOcrGeometryAdvisory EvaluateAjax9bImageOcrGeometry(int widthPx, int heightPx)
+        {
+            ThrowIfDisposed();
+            return r14hV4AdvisoryService.EvaluateImageOcrGeometry(widthPx, heightPx);
+        }
+
+        internal PrefixCacheTemperatureGuidance EvaluatePrefixCacheTemperatureGuidance(double temperature, bool prefixCacheEnabled)
+        {
+            ThrowIfDisposed();
+            return w16ParityService.EvaluatePrefixCacheTemperature(temperature, prefixCacheEnabled);
+        }
+
+        internal Qwen4PleHostMappingResult ComputeQwen4HostMappedPleMiB(double declaredPleMiB, string pleVramMode = null)
+        {
+            ThrowIfDisposed();
+            return w16ParityService.ComputePleHostMapping(declaredPleMiB, pleVramMode);
+        }
+
+        internal Wave15CalibrationSummary GetWave15CalibrationSummary()
+        {
+            ThrowIfDisposed();
+            return w16ParityService.GetWave15CalibrationSummary();
         }
 
         void ThrowIfDisposed()

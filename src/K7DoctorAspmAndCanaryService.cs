@@ -153,6 +153,8 @@ namespace ArcaneDesktop
         internal double PeakBurstPerSec { get; set; }
         internal double SteadyRatePerSec { get; set; }
         internal int FaultDeltaSession { get; set; }
+        internal int Recent1hCount { get; set; }
+        internal bool ActiveBurst { get; set; }
         internal string[] SourceBdfs { get; set; } = Array.Empty<string>();
         internal string AspmAcPolicyHex { get; set; }
         internal bool ColdRampAttributedToAspm { get; set; }
@@ -167,6 +169,8 @@ namespace ArcaneDesktop
                 ["peak_burst_per_sec"] = PeakBurstPerSec,
                 ["steady_rate_per_sec"] = SteadyRatePerSec,
                 ["fault_delta_session"] = FaultDeltaSession,
+                ["recent_1h_count"] = Recent1hCount,
+                ["active_burst"] = ActiveBurst,
                 ["source_bdfs"] = SourceBdfs ?? Array.Empty<string>(),
                 ["aspm_ac_policy_hex"] = AspmAcPolicyHex,
                 ["cold_ramp_attributed_to_aspm"] = ColdRampAttributedToAspm
@@ -438,8 +442,19 @@ namespace ArcaneDesktop
             "powercfg /query SCHEME_CURRENT SUB_PCIEXPRESS ASPM";
         internal const string OptionalAspmOffCommand =
             "powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 0; powercfg /setactive SCHEME_CURRENT";
+        internal const int Whea17ActiveBurstThreshold = 5;
         internal const string Whea17CalmExplanation =
             "Windows logged correctable graphics-card bus retries -- your PC is safe, and turning off PCIe Link State Power Management usually fixes it.";
+        internal const string Whea17ActiveBurstCalmExplanation =
+            "Windows logged an active burst of auto-corrected graphics-card bus retries (WHEA Event ID 17). " +
+            "Your PC is safe and did not crash, though heavy sustained GPU runs should be paused until fixed. " +
+            "Unlike uncorrectable/fatal hardware errors (Event ID 18/19/47), these are correctable graphics-card bus retries. " +
+            "Turning off PCIe Link State Power Management usually fixes it.";
+
+        internal static bool IsWhea17ActiveBurst(int recent1hCount)
+        {
+            return recent1hCount >= Whea17ActiveBurstThreshold;
+        }
         internal const string WddmCommitCalmExplanation =
             "Windows memory is tight for big AI models -- close heavy browser tabs or pick a smaller model.";
         internal const string WddmPagefileProbeUnavailableExplanation =
@@ -1640,8 +1655,10 @@ namespace ArcaneDesktop
             double peakBurst = buckets.Count > 0 ? buckets.Values.Max() : 0.0;
 
             double steadyRate;
+            int recent1hCount;
             if (correctedEvents.Length == 0) {
                 steadyRate = 0.0;
+                recent1hCount = 0;
             } else {
                 double endEpoch = measurementEndUtc != null
                     ? (ParseSystemTimeUtc(measurementEndUtc) - UnixEpoch).TotalSeconds
@@ -1649,6 +1666,8 @@ namespace ArcaneDesktop
                 double windowStart = endEpoch - steadyWindowS;
                 int inWindow = correctedEvents.Count(e => e.EpochSeconds > windowStart && e.EpochSeconds <= endEpoch);
                 steadyRate = Math.Round(inWindow / steadyWindowS, 3, MidpointRounding.ToEven);
+                double recent1hStart = endEpoch - 3600.0;
+                recent1hCount = correctedEvents.Count(e => e.EpochSeconds > recent1hStart && e.EpochSeconds <= endEpoch);
             }
 
             double? startEpoch = sessionStartUtc != null
@@ -1676,6 +1695,7 @@ namespace ArcaneDesktop
             }
 
             string classification = ClassifyAerWhea(correctedTotal, uncorrectedTotal, steadyRate);
+            bool activeBurst = uncorrectedTotal == 0 && IsWhea17ActiveBurst(recent1hCount);
             bool win11Risk = acHex == "0x2" && correctedTotal > 0;
             bool coldRampAttrAspm = classification == "cold_ramp_benign" && acHex == "0x2";
 
@@ -1694,7 +1714,7 @@ namespace ArcaneDesktop
 
             if (classification == "uncorrected_fatal") {
                 displayStatus = "Action Needed";
-                beginnerHint = "Your computer logged serious (uncorrected) graphics slot notices. " +
+                beginnerHint = "Your computer logged serious uncorrectable/fatal hardware errors (Event ID 18/19/47), which are different from auto-corrected graphics-card bus retries (Event ID 17). " +
                     "Check that the card and power cables are seated firmly, update BIOS/drivers, and pause heavy workloads until this stops.";
                 plainSummary = beginnerHint;
                 findings.Add(new K7Finding {
@@ -1703,7 +1723,7 @@ namespace ArcaneDesktop
                     Component = "pcie_aer",
                     GpuBdf = validFindingBdf,
                     Message = string.Format(CultureInfo.InvariantCulture,
-                        "{0} uncorrected/fatal WHEA event(s) detected (corrected={1}, session_delta={2}, ASPM AC={3}).",
+                        "{0} uncorrected/fatal WHEA hardware error(s) detected (Event ID 18/19/47; corrected_event17={1}, session_delta={2}, ASPM AC={3}).",
                         uncorrectedTotal, correctedTotal, faultDeltaSession, acHex),
                     Remediation = "Inspect PCIe seating/riser/PSU and check BIOS PCIe Gen/ASPM settings. " +
                         PowerShellAdminPrefix + " to run read-only check: `" + readonlyCheckCmd +
@@ -1711,36 +1731,64 @@ namespace ArcaneDesktop
                 });
             } else if (classification == "sustained_corrected") {
                 displayStatus = "Needs Attention (non-fatal)";
-                beginnerHint = Whea17CalmExplanation;
-                plainSummary = Whea17CalmExplanation;
+                beginnerHint = activeBurst ? Whea17ActiveBurstCalmExplanation : Whea17CalmExplanation;
+                plainSummary = beginnerHint;
                 findings.Add(new K7Finding {
                     Code = acHex == "0x2" ? "WIN11_ASPM_AC_0X2_WHEA17_SUSTAINED" : "WHEA17_SUSTAINED_CORRECTED",
                     Severity = "warn",
                     Component = "pcie_aer",
                     GpuBdf = validFindingBdf,
-                    Message = string.Format(CultureInfo.InvariantCulture,
-                        "Needs Attention (non-fatal): sustained correctable graphics-card bus retries at {0}/s (WHEA Event ID 17; total={1}, peak={2}/s, session_delta={3}, ASPM AC={4}). Your PC is safe.",
-                        steadyRate, correctedTotal, peakBurst, faultDeltaSession, acHex),
+                    Message = activeBurst
+                        ? string.Format(CultureInfo.InvariantCulture,
+                            "Needs Attention (non-fatal): active burst of auto-corrected graphics-card bus retries at {0}/s (WHEA Event ID 17; recent_1h={1}, total={2}, peak={3}/s, session_delta={4}, ASPM AC={5}). Your PC is safe and did not crash; pause heavy sustained GPU runs until fixed. Distinct from uncorrectable/fatal hardware errors (Event ID 18/19/47).",
+                            steadyRate, recent1hCount, correctedTotal, peakBurst, faultDeltaSession, acHex)
+                        : string.Format(CultureInfo.InvariantCulture,
+                            "Needs Attention (non-fatal): sustained correctable graphics-card bus retries at {0}/s (WHEA Event ID 17; total={1}, peak={2}/s, session_delta={3}, ASPM AC={4}). Your PC is safe.",
+                            steadyRate, correctedTotal, peakBurst, faultDeltaSession, acHex),
                     Remediation = PowerShellAdminPrefix + ". Read-only check: `" + readonlyCheckCmd +
                         "`. Turning off PCIe Link State Power Management usually fixes it (optional user action, doctor is read-only): `" +
-                        optionalUserCmd + "`. Also verify GPU seating, riser, and BIOS PCIe link mode if retries continue."
+                        optionalUserCmd + "`. Also check GPU seating and power cables before resuming heavy sustained GPU runs."
                 });
             } else if (classification == "cold_ramp_benign") {
                 if (acHex == "0x2") {
                     displayStatus = "Action Recommended (non-fatal)";
-                    beginnerHint = Whea17CalmExplanation;
-                    plainSummary = "Windows is using Maximum Power Savings on the graphics card slot (AC=0x2). " + Whea17CalmExplanation;
+                    beginnerHint = activeBurst ? Whea17ActiveBurstCalmExplanation : Whea17CalmExplanation;
+                    plainSummary = "Windows is using Maximum Power Savings on the graphics card slot (AC=0x2). " + beginnerHint;
                     findings.Add(new K7Finding {
                         Code = "WIN11_ASPM_AC_0X2_WHEA17_COLD_RAMP",
                         Severity = "info",
                         Component = "pcie_aer",
                         GpuBdf = validFindingBdf,
+                        Message = activeBurst
+                            ? string.Format(CultureInfo.InvariantCulture,
+                                "Action Recommended (non-fatal): active burst of auto-corrected graphics-card bus retries with Win11 AC ASPM=0x2 (WHEA Event ID 17; recent_1h={0}, total={1}, peak={2}/s -> {3}/s steady, ECRC={4}, 0 uncorr vs Event ID 18/19/47, session_delta={5}). Your PC is safe and did not crash; pause heavy sustained GPU runs until fixed.",
+                                recent1hCount, correctedTotal, peakBurst, steadyRate, ecrcTotal, faultDeltaSession)
+                            : string.Format(CultureInfo.InvariantCulture,
+                                "Action Recommended (non-fatal): Win11 AC ASPM=0x2 correlates with brief wake-up WHEA 17 retries (total={0}, peak={1}/s -> {2}/s steady, ECRC={3}, 0 uncorr, session_delta={4}). Your PC is safe.",
+                                correctedTotal, peakBurst, steadyRate, ecrcTotal, faultDeltaSession),
+                        Remediation = activeBurst
+                            ? PowerShellAdminPrefix + ". Read-only check: `" + readonlyCheckCmd +
+                              "`. Turning off PCIe Link State Power Management usually fixes it (AC=Off / 0x0): `" +
+                              optionalUserCmd + "`. Check GPU seating and power cables before resuming heavy sustained GPU runs."
+                            : PowerShellAdminPrefix + ". Read-only check: `" + readonlyCheckCmd +
+                              "`. Usually harmless; if you want to turn off PCIe Link State Power Management (AC=Off / 0x0): `" +
+                              optionalUserCmd + "`."
+                    });
+                } else if (activeBurst) {
+                    displayStatus = "Action Recommended (non-fatal)";
+                    beginnerHint = Whea17ActiveBurstCalmExplanation;
+                    plainSummary = Whea17ActiveBurstCalmExplanation;
+                    findings.Add(new K7Finding {
+                        Code = "WHEA17_COLD_RAMP_BENIGN",
+                        Severity = "info",
+                        Component = "pcie_aer",
+                        GpuBdf = validFindingBdf,
                         Message = string.Format(CultureInfo.InvariantCulture,
-                            "Action Recommended (non-fatal): Win11 AC ASPM=0x2 correlates with brief wake-up WHEA 17 retries (total={0}, peak={1}/s -> {2}/s steady, ECRC={3}, 0 uncorr, session_delta={4}). Your PC is safe.",
-                            correctedTotal, peakBurst, steadyRate, ecrcTotal, faultDeltaSession),
+                            "Action Recommended (non-fatal): active burst of auto-corrected graphics-card bus retries (WHEA Event ID 17; recent_1h={0}, total={1}, ECRC={2}, 0 uncorr vs Event ID 18/19/47, peak={3}/s -> {4}/s steady, ASPM AC={5}). Your PC is safe and did not crash; pause heavy sustained GPU runs until fixed.",
+                            recent1hCount, correctedTotal, ecrcTotal, peakBurst, steadyRate, acHex),
                         Remediation = PowerShellAdminPrefix + ". Read-only check: `" + readonlyCheckCmd +
-                            "`. Usually harmless; if you want to turn off PCIe Link State Power Management (AC=Off / 0x0): `" +
-                            optionalUserCmd + "`."
+                            "`. Turning off PCIe Link State Power Management usually fixes it: `" +
+                            optionalUserCmd + "`. Check GPU seating and power cables before resuming heavy sustained GPU runs."
                     });
                 } else {
                     displayStatus = "All Clear";
@@ -1785,6 +1833,8 @@ namespace ArcaneDesktop
                     PeakBurstPerSec = peakBurst,
                     SteadyRatePerSec = steadyRate,
                     FaultDeltaSession = faultDeltaSession,
+                    Recent1hCount = recent1hCount,
+                    ActiveBurst = activeBurst,
                     SourceBdfs = sourceBdfs.ToArray(),
                     AspmAcPolicyHex = aspmSchemaHex,
                     ColdRampAttributedToAspm = coldRampAttrAspm
@@ -3532,8 +3582,11 @@ namespace ArcaneDesktop
                 bool pfProbeUnavailable = check.Details != null &&
                                           check.Details.ContainsKey("pagefile_probe_unavailable") &&
                                           check.Details["pagefile_probe_unavailable"] is bool pfu && pfu;
+                bool activeBurst = check.Details != null &&
+                                   check.Details.ContainsKey("active_burst") &&
+                                   check.Details["active_burst"] is bool ab && ab;
                 if (id == "whea_17_cold_ramp" && (machineStatus == "warn" || machineStatus == "fail")) {
-                    summary = Whea17CalmExplanation;
+                    summary = activeBurst ? Whea17ActiveBurstCalmExplanation : Whea17CalmExplanation;
                 } else if (id == "win11_wddm_commit_budget" && pfProbeUnavailable) {
                     summary = WddmPagefileProbeUnavailableExplanation;
                 } else if (id == "win11_wddm_commit_budget" && (machineStatus == "warn" || machineStatus == "fail")) {
@@ -3592,7 +3645,8 @@ namespace ArcaneDesktop
                     : report.AspmWhea.AerWhea != null && report.AspmWhea.AerWhea.Classification == "sustained_corrected" ? "warn"
                     : report.AspmWhea.Measured ? (report.AspmWhea.Win11AspmAcSetting == "0x2" ? "warn" : "pass")
                     : "skip";
-                string action = report.AspmWhea.Win11AspmAcSetting == "0x2" || isFatal || status == "warn"
+                bool activeBurst = report.AspmWhea.AerWhea != null && report.AspmWhea.AerWhea.ActiveBurst;
+                string action = report.AspmWhea.Win11AspmAcSetting == "0x2" || isFatal || status == "warn" || activeBurst
                     ? EnsurePowercfgAdminPrompt(report.AspmWhea.OptionalUserRemediationInstructions)
                     : "";
                 string summary = !string.IsNullOrWhiteSpace(report.AspmWhea.PlainEnglishSummary)

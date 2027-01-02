@@ -993,7 +993,11 @@ namespace ArcaneDesktop
             kv.SlotPosTag[slot] = pos;
             kv.SlotValid[slot] = 1;
             kv.CommittedLen = pos + 1u;
-            if (kv.CommittedLen > kv.KvCap) kv.ValidStart = kv.CommittedLen - kv.KvCap;
+            // Issue #937: keep valid_start monotonic on append so truncate+refill can never expose evicted slots.
+            if (kv.CommittedLen > kv.KvCap) {
+                uint minValid = kv.CommittedLen - kv.KvCap;
+                if (minValid > kv.ValidStart) kv.ValidStart = minValid;
+            }
             kv.StageActive = false;
             kv.StagePos = 0u;
             kv.StageLoopIdx = 0u;
