@@ -2079,6 +2079,151 @@ namespace ArcaneDesktop
             return res;
         }
 
+        // =====================================================================
+        // Wave W8: M7 v1.1 Streaming Loop-Breaker / Tier-1 Presets +
+        //          K13 Launch-Budget / KL-Gate / Intel KB 000103639 Disambiguator
+        // =====================================================================
+
+        internal M7StreamingLoopBreaker CreateStreamingLoopBreaker(
+            M7LoopBreakerConfig config = null,
+            string requestId = null,
+            string presetId = null)
+        {
+            ThrowIfDisposed();
+            M7LoopBreakerConfig effective = config;
+            if (effective == null && !string.IsNullOrWhiteSpace(presetId))
+                effective = M7LoopBreakerConfig.ForPresetId(presetId);
+            return new M7StreamingLoopBreaker(effective, requestId);
+        }
+
+        internal M7PreserveThinkingResult EnforcePreserveThinkingPolicy(
+            IDictionary<string, object> requestKwargs,
+            bool allowUnsafeSkipThinking = false)
+        {
+            ThrowIfDisposed();
+            M7PreserveThinkingResult res = M7StreamingLoopBreaker.EnforcePreserveThinking(
+                requestKwargs, allowUnsafeSkipThinking);
+            if (res != null && res.Warnings != null) {
+                for (int i = 0; i < res.Warnings.Length; i++)
+                    res.Warnings[i] = RedactSafe(res.Warnings[i]);
+            }
+            return res;
+        }
+
+        internal M7VerificationResult VerifyTier1PresetPolicy(M7Tier1Preset preset)
+        {
+            ThrowIfDisposed();
+            M7VerificationResult res = M7Tier1PresetVerifier.VerifyPresetPolicy(preset);
+            ScrubM7VerificationResult(res);
+            return res;
+        }
+
+        internal M7VerificationResult VerifyTier1PresetPolicy(M7PresetManifest manifest)
+        {
+            ThrowIfDisposed();
+            M7VerificationResult res = M7Tier1PresetVerifier.VerifyManifestOffline(
+                manifest ?? M7Tier1PresetVerifier.GetBuiltInManifest());
+            ScrubM7VerificationResult(res);
+            return res;
+        }
+
+        static void ScrubM7VerificationResult(M7VerificationResult res)
+        {
+            if (res == null || res.Errors == null) return;
+            for (int i = 0; i < res.Errors.Length; i++)
+                res.Errors[i] = RedactSafe(K13ContribRolloutValidator.ScrubSensitiveText(res.Errors[i]));
+        }
+
+        internal K13LaunchBudgetGateResult EvaluateLaunchBudgetGate(
+            string candidateJson,
+            string baselineManifestJson,
+            K13LaunchBudgetOptions options = null,
+            string candidatePath = "candidate.json",
+            string baselinePath = "baseline_manifest.json")
+        {
+            ThrowIfDisposed();
+            K13LaunchBudgetGateResult res = K13LaunchBudgetEvaluator.EvaluateJson(
+                candidateJson, baselineManifestJson, options, candidatePath, baselinePath);
+            ScrubK13Findings(res != null ? res.Findings : null);
+            return res;
+        }
+
+        internal K13LaunchBudgetGateResult EvaluateLaunchBudgetCsvGate(
+            string candidateCsv,
+            string metaJson,
+            string baselineCsvOrManifestJson,
+            K13LaunchBudgetOptions options = null,
+            string candidatePath = "candidate.csv",
+            string baselinePath = "baseline.csv")
+        {
+            ThrowIfDisposed();
+            K13LaunchBudgetGateResult res = K13LaunchBudgetEvaluator.EvaluateCsv(
+                candidateCsv, metaJson, baselineCsvOrManifestJson, options, candidatePath, baselinePath);
+            ScrubK13Findings(res != null ? res.Findings : null);
+            return res;
+        }
+
+        internal K13KlGateResult EvaluateStreamingKlGate(
+            Stream refStream,
+            Stream candStream,
+            int vocabSize,
+            K13KlGateOptions options = null)
+        {
+            ThrowIfDisposed();
+            K13KlGateResult res = K13KlGateEvaluator.EvaluateStreams(refStream, candStream, vocabSize, options);
+            ScrubK13Findings(res != null ? res.Findings : null);
+            return res;
+        }
+
+        internal K13KlGateResult EvaluateStreamingKlGate(
+            float[] refLogits,
+            float[] candLogits,
+            int vocabSize,
+            K13KlGateOptions options = null)
+        {
+            ThrowIfDisposed();
+            K13KlGateResult res = K13KlGateEvaluator.EvaluateArrays(refLogits, candLogits, vocabSize, options);
+            ScrubK13Findings(res != null ? res.Findings : null);
+            return res;
+        }
+
+        internal K13B65DisambiguationResult DisambiguateB65GpuHardware(K13B65DisambiguationRequest request)
+        {
+            ThrowIfDisposed();
+            K13B65DisambiguationResult res = K13ContribRolloutValidator.DisambiguateB65Hardware(request);
+            if (res != null) {
+                if (res.Diagnostic != null)
+                    res.Diagnostic = RedactSafe(K13ContribRolloutValidator.ScrubSensitiveText(res.Diagnostic));
+                if (res.EvidenceSignals != null) {
+                    for (int i = 0; i < res.EvidenceSignals.Length; i++)
+                        res.EvidenceSignals[i] = RedactSafe(K13ContribRolloutValidator.ScrubSensitiveText(res.EvidenceSignals[i]));
+                }
+                ScrubK13Findings(res.Findings);
+            }
+            return res;
+        }
+
+        internal K13ContribValidationResult ValidateContribReceiptJson(
+            string rawJson,
+            string filePath = "contrib.json",
+            bool strictWarnings = false)
+        {
+            ThrowIfDisposed();
+            K13ContribValidationResult res = K13ContribRolloutValidator.ValidateContribJson(
+                rawJson, filePath, strictWarnings);
+            ScrubK13Findings(res != null ? res.Findings : null);
+            return res;
+        }
+
+        static void ScrubK13Findings(K13Finding[] findings)
+        {
+            if (findings == null) return;
+            for (int i = 0; i < findings.Length; i++) {
+                if (findings[i] != null && findings[i].Message != null)
+                    findings[i].Message = RedactSafe(K13ContribRolloutValidator.ScrubSensitiveText(findings[i].Message));
+            }
+        }
+
         void ThrowIfDisposed()
         {
             if (disposed) throw new ObjectDisposedException(nameof(ArcaneWorkbenchServices));
