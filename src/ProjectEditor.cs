@@ -38,8 +38,10 @@ namespace ArcaneDesktop
             if (item==null && Regex.IsMatch(file,@"\.(png|jpe?g|webp)$",RegexOptions.IgnoreCase)) {
                 try {
                     using (var input=new MemoryStream(creations.Read(file,Attachment.MaxBytes))) {
-                        var frame=BitmapDecoder.Create(input,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.None).Frames[0];
-                        if ((long)frame.PixelWidth*frame.PixelHeight>16000000) return null;
+                        var decoder=BitmapDecoder.Create(input,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.None);
+                        if (decoder.Frames.Count==0) return null;
+                        var frame=decoder.Frames[0];
+                        if (frame.PixelWidth<=0 || frame.PixelHeight<=0 || (long)frame.PixelWidth*frame.PixelHeight>16000000) return null;
                         input.Position=0;
                         var image=new BitmapImage();
                         image.BeginInit();
@@ -175,15 +177,30 @@ namespace ArcaneDesktop
                         };
                     } else {
                         var days=new List<TextBox>();
-                        var import=ActionButton("Import calendar…",()=>{
+                        var import=ActionButton("Import calendar\u2026",()=>{
                             var picker=new OpenFileDialog {Filter="Arcane calendar|*.html",Title="Choose your downloaded calendar"};
                             if (picker.ShowDialog(Window)!=true) return;
                             try {
-                                if (new FileInfo(picker.FileName).Length>1024*1024) throw new IOException("Choose a calendar under 1 MB.");
-                                var copy=Starter.Decode(File.ReadAllText(picker.FileName));
+                                const int maxCalendarBytes=1024*1024;
+                                byte[] raw;
+                                using (var stream=new FileStream(picker.FileName,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) {
+                                    if (stream.Length>maxCalendarBytes) throw new IOException("Choose a calendar under 1 MB.");
+                                    using (var buffer=new MemoryStream()) {
+                                        var chunk=new byte[81920];
+                                        int n;
+                                        long total=0;
+                                        while ((n=stream.Read(chunk,0,chunk.Length))>0) {
+                                            total+=n;
+                                            if (total>maxCalendarBytes) throw new IOException("Choose a calendar under 1 MB.");
+                                            buffer.Write(chunk,0,n);
+                                        }
+                                        raw=buffer.ToArray();
+                                    }
+                                }
+                                var copy=Starter.Decode(Encoding.UTF8.GetString(raw));
                                 if (copy?.kind!="calendar" || copy.month!=item.month || copy.year!=item.year)
                                     throw new IOException("Choose an Arcane calendar for "+item.Title+".");
-                                for (int i=0;i<days.Count;i++) days[i].Text=copy.notes?[i]??"";
+                                for (int i=0;i<days.Count;i++) days[i].Text=copy.notes!=null && i<copy.notes.Length ? copy.notes[i]??"" : "";
                                 color.SelectedIndex=Array.IndexOf(colors,copy.color);
                                 hint.Text="Review the imported days, then save.";
                             } catch(Exception ex){hint.Text=ex.Message;}
@@ -191,7 +208,7 @@ namespace ArcaneDesktop
                         fields.Children.Add(import);
                         for (int i=0;i<DateTime.DaysInMonth(item.year,item.month);i++){
                             var day=new DateTime(item.year,item.month,i+1);
-                            var box=Input(day.ToString("ddd d",CultureInfo.CurrentCulture),item.notes?[i]??"",800);
+                            var box=Input(day.ToString("ddd d",CultureInfo.CurrentCulture),item.notes!=null && i<item.notes.Length ? item.notes[i]??"" : "",800);
                             box.AcceptsReturn=true;box.TextWrapping=TextWrapping.Wrap;
                             days.Add(box);
                         }

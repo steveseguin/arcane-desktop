@@ -20,16 +20,18 @@ namespace ArcaneDesktop
         readonly PeerLink parent;
         readonly ChatWindow chat;
         readonly string temp=Path.Combine(Path.GetTempPath(),"Arcane-host-"+Guid.NewGuid().ToString("N"));
+        readonly object pipeLock=new object();
         internal readonly PeerLink Link;
         internal readonly BrowserModel Model;
         internal readonly ArcaneServer Upstream;
         internal bool IsRemoteBacked => Upstream!=null;
         internal object State { get; private set; }
-        internal bool Stopped { get; private set; }
+        internal bool Stopped => Volatile.Read(ref stopped)!=0;
         internal event Action Changed;
         Process worker;
         StreamWriter pipe;
         CancellationTokenSource active;
+        int stopped;
         int turn;
 
         internal ModelHost(ChatWindow chat,PeerLink parent,BrowserModel selected)
@@ -44,7 +46,14 @@ namespace ArcaneDesktop
             Link=parent.ForSharing();
             Model=selected;
             Upstream=upstream;
-            monitor.Tick+=(_,e)=>{ if (!parent.Running || !Link.Running || worker.HasExited) Dispose(); };
+            monitor.Tick+=(_,e)=>{ if (Stopped || !parent.Running || !Link.Running || WorkerExited()) Dispose(); };
+        }
+
+        bool WorkerExited() {
+            var current=worker;
+            if (current==null) return true;
+            try { return current.HasExited; }
+            catch (InvalidOperationException) { return true; }
         }
 
         internal static BrowserModel BuildUpstreamModel(ArcaneServer upstream) {
@@ -114,53 +123,66 @@ namespace ArcaneDesktop
 
         internal async Task Start(string path,IProgress<string> progress,CancellationToken cancel) {
             await Link.Connect(null,Link.Saved ? null : parent.Invite,progress,cancel,path);
-            if (Stopped || !parent.Running) { Link.Dispose(); throw new OperationCanceledException(); }
-            cancel.ThrowIfCancellationRequested();
-            progress.Report("Starting the shared model…");
-            Directory.CreateDirectory(temp);
-            foreach (var script in new[]{"work.cjs","worker.cjs","host.cjs"}) {
-                var file=new FileStream(Path.Combine(temp,script),FileMode.CreateNew,FileAccess.Write,FileShare.Read,
-                    4096,FileOptions.DeleteOnClose);
-                files.Add(file);
-                var data=SpeechPack.Resource(script);
-                file.Write(data,0,data.Length);
-                file.Flush();
+            if (Stopped || !parent.Running) { Dispose(); throw new OperationCanceledException(); }
+            try {
+                cancel.ThrowIfCancellationRequested();
+                progress.Report("Starting the shared model\u2026");
+                Directory.CreateDirectory(temp);
+                foreach (var script in new[]{"work.cjs","worker.cjs","host.cjs"}) {
+                    var file=new FileStream(Path.Combine(temp,script),FileMode.CreateNew,FileAccess.Write,FileShare.Read,
+                        4096,FileOptions.DeleteOnClose);
+                    files.Add(file);
+                    var data=SpeechPack.Resource(script);
+                    file.Write(data,0,data.Length);
+                    file.Flush();
+                }
+                const string launch="import('@vdoninja/ninja-p2p/agent-state').then(api=>require(process.argv[1]).main(api)).catch(()=>process.exit(1))";
+                var start=new ProcessStartInfo {
+                    FileName=Link.Node,WorkingDirectory=Path.GetDirectoryName(Link.Node),
+                    Arguments="-e "+AppConnection.Quote(launch)+" "+AppConnection.Quote(Path.Combine(temp,"host.cjs")),
+                    UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
+                    RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8
+                };
+                PeerLink.CleanEnvironment(start);
+                AppConnection.PlainInput();
+                worker=Process.Start(start);
+                if (worker==null) throw new IOException("Could not start the shared model worker.");
+                worker.BeginErrorReadLine();
+                lock (pipeLock) {
+                    pipe=new StreamWriter(worker.StandardInput.BaseStream,new UTF8Encoding(false)) {AutoFlush=true};
+                }
+                // Only a display name crosses the pairing protocol. The protected
+                // local record above binds resumption to the selected file path or remote server key.
+                string name=Regex.Replace(Model?.Name ?? "Arcane",@"[^a-zA-Z0-9._+-]","-").Trim('-','.','_','+');
+                if (name.Length==0) name="Arcane";
+                Send(new {home=Link.Home,model=name.Substring(0,Math.Min(128,name.Length))});
+                _=Read();
+                await Task.WhenAny(ready.Task,Task.Delay(15000,cancel));
+                cancel.ThrowIfCancellationRequested();
+                if (!ready.Task.IsCompleted || !ready.Task.Result || Stopped) throw new IOException();
+                monitor.Start();
+            } catch {
+                Dispose();
+                throw;
             }
-            const string launch="import('@vdoninja/ninja-p2p/agent-state').then(api=>require(process.argv[1]).main(api)).catch(()=>process.exit(1))";
-            var start=new ProcessStartInfo {
-                FileName=Link.Node,WorkingDirectory=Path.GetDirectoryName(Link.Node),
-                Arguments="-e "+AppConnection.Quote(launch)+" "+AppConnection.Quote(Path.Combine(temp,"host.cjs")),
-                UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
-                RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8
-            };
-            PeerLink.CleanEnvironment(start);
-            AppConnection.PlainInput();
-            worker=Process.Start(start);
-            worker.BeginErrorReadLine();
-            pipe=new StreamWriter(worker.StandardInput.BaseStream,new UTF8Encoding(false)) {AutoFlush=true};
-            // Only a display name crosses the pairing protocol. The protected
-            // local record above binds resumption to the selected file path or remote server key.
-            string name=Regex.Replace(Model.Name,@"[^a-zA-Z0-9._+-]","-").Trim('-','.','_','+');
-            if (name.Length==0) name="Arcane";
-            Send(new {home=Link.Home,model=name.Substring(0,Math.Min(128,name.Length))});
-            _=Read();
-            await Task.WhenAny(ready.Task,Task.Delay(15000,cancel));
-            cancel.ThrowIfCancellationRequested();
-            if (!ready.Task.IsCompleted || !ready.Task.Result || Stopped) throw new IOException();
-            monitor.Start();
         }
 
         internal void Send(object message) {
-            var writer=pipe;
-            if (Stopped || writer==null) return;
-            try { writer.WriteLine(Json.Write(message)); }
-            catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException) { Dispose(); }
+            bool failed=false;
+            lock (pipeLock) {
+                if (Stopped || pipe==null) return;
+                try { pipe.WriteLine(Json.Write(message)); }
+                catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException) { failed=true; }
+            }
+            if (failed) Dispose();
         }
 
         async Task Read() {
             try {
                 while (!Stopped) {
-                    string line=await worker.StandardOutput.ReadLineAsync();
+                    var currentWorker=worker;
+                    if (currentWorker==null) break;
+                    string line=await currentWorker.StandardOutput.ReadLineAsync();
                     if (line==null || Stopped) break;
                     var msg=Json.Read(line);
                     string type=Json.Str(msg,"type");
@@ -170,7 +192,10 @@ namespace ArcaneDesktop
                         Changed?.Invoke();
                     } else {
                         int id=Convert.ToInt32(Json.Get(msg,"id"));
-                        if (type=="cancel" && id==turn) active?.Cancel();
+                        if (type=="cancel" && id==Volatile.Read(ref turn)) {
+                            var current=Volatile.Read(ref active);
+                            try { current?.Cancel(); } catch (ObjectDisposedException) { }
+                        }
                         if (type=="ask") _=Answer(id,Json.Str(msg,"prompt"),Json.Flag(msg,"live"));
                     }
                 }
@@ -179,47 +204,62 @@ namespace ArcaneDesktop
         }
 
         async Task Answer(int id,string prompt,bool live) {
-            if (active!=null || string.IsNullOrWhiteSpace(prompt) || prompt.Length>2000) {
+            if (string.IsNullOrWhiteSpace(prompt) || prompt.Length>2000) {
                 Send(new {type="reply",id});
                 return;
             }
-            turn=id;
             using (var source=new CancellationTokenSource(TimeSpan.FromMinutes(2))) {
-                active=source;
+                if (Interlocked.CompareExchange(ref active,source,null)!=null) {
+                    Send(new {type="reply",id});
+                    return;
+                }
+                Volatile.Write(ref turn,id);
                 string value=null;
                 try {
                     var partial=new Progress<string>(part=>{
-                        if (turn==id && active==source && !Stopped && part.Length<=2000)
+                        if (Volatile.Read(ref turn)==id && ReferenceEquals(Volatile.Read(ref active),source) && !Stopped && part!=null && part.Length<=2000)
                             Send(new {type="part",id,value=part});
                     });
                     value=await chat.AnswerPeer(Model,Upstream,prompt,live ? partial : null,source.Token);
                 } catch (Exception) { /* Never send diagnostics or a partial answer as a result. */ }
                 finally {
-                    active=null;
+                    Interlocked.CompareExchange(ref active,null,source);
                     Send(new {type="reply",id,value=source.IsCancellationRequested ? null : value});
                 }
             }
         }
 
         public void Dispose() {
-            if (Stopped) return;
-            Stopped=true;
+            if (Interlocked.Exchange(ref stopped,1)!=0) return;
             ready.TrySetResult(false);
             monitor.Stop();
-            active?.Cancel();
+            var currentActive=Interlocked.Exchange(ref active,null);
+            try { currentActive?.Cancel(); } catch (ObjectDisposedException) { }
+            var currentWorker=worker;
             try {
-                if (worker!=null && !worker.HasExited) {
-                    worker.StandardInput.Close();
-                    if (!worker.WaitForExit(900)) { worker.Kill(); worker.WaitForExit(); }
+                if (currentWorker!=null && !currentWorker.HasExited) {
+                    try { currentWorker.StandardInput.Close(); }
+                    catch (IOException) {}
+                    catch (ObjectDisposedException) {}
+                    catch (InvalidOperationException) {}
+                    if (!currentWorker.WaitForExit(900)) {
+                        currentWorker.Kill();
+                        currentWorker.WaitForExit(3000);
+                    }
                 }
             } catch (InvalidOperationException) {}
             catch (System.ComponentModel.Win32Exception) {}
             finally {
-                pipe?.Dispose();
-                pipe=null;
-                worker?.Dispose();
-                foreach (var file in files) file.Dispose();
-                try { Directory.Delete(temp); } catch (IOException) {} catch (UnauthorizedAccessException) {}
+                lock (pipeLock) {
+                    try { pipe?.Dispose(); } catch (IOException) {} catch (ObjectDisposedException) {}
+                    pipe=null;
+                }
+                currentWorker?.Dispose();
+                foreach (var file in files) {
+                    try { file.Dispose(); } catch (IOException) {} catch (ObjectDisposedException) {}
+                }
+                files.Clear();
+                try { if (Directory.Exists(temp)) Directory.Delete(temp,true); } catch (IOException) {} catch (UnauthorizedAccessException) {}
                 Link.Dispose();
                 Changed?.Invoke();
             }
@@ -248,7 +288,7 @@ namespace ArcaneDesktop
                 string soFar="";
                 request.Delta=part=>live.Report(soFar+=part);
             }
-            await ServeChat(request,token,"Answering a paired PC…");
+            await ServeChat(request,token,"Answering a paired PC\u2026");
             return request.Reason=="stop" ? request.Answer.Trim() : null;
         }
     }

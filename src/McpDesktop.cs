@@ -53,7 +53,7 @@ namespace ArcaneDesktop
                 token.ThrowIfCancellationRequested();
                 var tool=McpTools.Validate(name,args);
                 if (closing || !Permitted(tool))
-                    return McpTools.Failure("permission_denied","Check the permissions in Arcane Desktop under Advanced → Local services → MCP.");
+                    return McpTools.Failure("permission_denied","Check the permissions in Arcane Desktop under Advanced \u2192 Local services \u2192 MCP.");
                 if (name=="arcane_get_capabilities") return McpTools.Success(new {
                     version=McpTools.Version,workspace=services.McpWorkspace,control=services.McpControl,paired_tasks=services.McpAgents,
                     connected_server_allowed=services.McpServer,images=Caps.Images,audio=Caps.Audio,video=Caps.Video,
@@ -68,8 +68,9 @@ namespace ArcaneDesktop
                     chat=services.McpWorkspace && workspace==null ? McpId(History) : null
                 });
                 if (name=="arcane_cancel") {
-                    bool requested=mcpWork!=null;
-                    mcpWork?.Cancel();
+                    var active=mcpWork;
+                    bool requested=active!=null;
+                    try { active?.Cancel(); } catch (ObjectDisposedException) { }
                     return McpTools.Success(new {requested});
                 }
                 if (workspace!=null && (tool.Control || tool.Read))
@@ -152,12 +153,12 @@ namespace ArcaneDesktop
                     return Ok(new {limit=budget,thinking=next.Thinking,temperature=next.Temperature});
                 case "arcane_list_chats":
                     return Ok(new {chats=OpenChats().Take(100).Select(c=>new {id=McpId(c),active=c==History,
-                        title=new string(ChatName(c).Take(100).ToArray()),turns=c.Count}).ToArray()});
+                        title=SafePrefix(ChatName(c),100),turns=c.Count}).ToArray()});
                 case "arcane_get_chat":
                     var chat=Chat();
                     int offset=Number("offset",0);
                     return Ok(new {id=McpId(chat),total=chat.Count,turns=chat.Skip(offset).Take(Number("limit",20))
-                        .Select((t,i)=>new {index=offset+i,role=t.Role,text=new string(t.Text.Take(8192).ToArray()),
+                        .Select((t,i)=>new {index=offset+i,role=t.Role,text=SafePrefix(t.Text,8192),
                             truncated=t.Text.Length>8192,creation=t.Creation,attachments=t.Files.Count}).ToArray()});
                 case "arcane_new_chat":
                     SelectChat(new List<Turn>());
@@ -206,11 +207,11 @@ namespace ArcaneDesktop
                 case "arcane_read_creation":
                     string file=FileId("file");
                     string ext=Path.GetExtension(file).ToLowerInvariant();
-                    byte[] bytes=creations.Read(file,3*1024*1024);
                     if (new[]{".html",".md",".txt",".obj",".scad"}.Contains(ext)) {
-                        if (bytes.Length>524288) throw new ArgumentException("Text creation exceeds 512 KiB.");
-                        return Ok(new {file,text=new UTF8Encoding(false,true).GetString(bytes)});
+                        byte[] textBytes=creations.Read(file,524288);
+                        return Ok(new {file,text=new UTF8Encoding(false,true).GetString(textBytes)});
                     }
+                    byte[] bytes=creations.Read(file,3*1024*1024);
                     if (ext==".wav") return McpAudio(bytes);
                     if (!new[]{".jpeg",".jpg",".png",".webp"}.Contains(ext)) throw new ArgumentException("Choose a text document, picture or WAV.");
                     return McpTools.Success(new {file,bytes=bytes.Length},new {type="image",mimeType="image/"+(ext==".jpg" ? "jpeg" : ext.Substring(1)),data=Convert.ToBase64String(bytes)});
@@ -305,17 +306,27 @@ namespace ArcaneDesktop
             return new Attachment(png ? "image.png" : "image.jpg",bytes,save ? new Features{Images=true} : Caps);
         }
 
+        internal static string SafePrefix(string value,int max)
+        {
+            if (string.IsNullOrEmpty(value) || max<=0) return "";
+            if (value.Length<=max) return value;
+            int len=max;
+            if (char.IsHighSurrogate(value[len-1])) len--;
+            return value.Substring(0,len);
+        }
+
         // Isolated calls share the selected engine but never the conversation,
         // draft, system prompt, server session, shortcuts or external tools.
         async Task<object> McpGenerate(object args,CancellationToken token)
         {
-            if (server==null && model==null) throw new ArgumentException("Load a model in Arcane Desktop first.");
+            var activeServer=server;
+            if (activeServer==null && model==null) throw new ArgumentException("Load a model in Arcane Desktop first.");
             cancel=CancellationTokenSource.CreateLinkedTokenSource(token);
             var ct=cancel.Token;
-            var previous=server?.Session;
+            var previous=activeServer?.Session;
             try {
-                Refresh("MCP request…");
-                if (server==null && Engine?.Alive!=true) {
+                Refresh("MCP request\u2026");
+                if (activeServer==null && Engine?.Alive!=true) {
                     Unload();
                     Engine=new Worker(settings.Engine,model,settings.Card,settings.Context,projector);
                     using (ct.Register(Engine.Abort)) await Task.Run(Engine.Load,ct);
@@ -331,9 +342,9 @@ namespace ArcaneDesktop
                 var output=new Turn("assistant","");
                 var stream=new ReplyStream(output,()=>{});
                 int count;
-                if (server!=null) {
-                    server.Session=null;
-                    count=await server.Generate(new[]{input},limit,opt,output,stream.Push,ct);
+                if (activeServer!=null) {
+                    activeServer.Session=null;
+                    count=await activeServer.Generate(new[]{input},limit,opt,output,stream.Push,ct);
                 } else {
                     using (ct.Register(Engine.Abort))
                         count=await Task.Run(()=>Engine.Generate(new[]{input},limit,s=>stream.Push(s),opt,()=>stream.Push("<think>")),ct);
@@ -341,10 +352,10 @@ namespace ArcaneDesktop
                 ct.ThrowIfCancellationRequested();
                 stream.Finish();
                 if (string.IsNullOrWhiteSpace(output.Text)) return McpTools.Failure("empty","No visible reply. Check the model and token limit.");
-                return McpTools.Success(new {text=output.Text,tokens=count,finish=server==null ? Engine.LimitReason : server.Status});
+                return McpTools.Success(new {text=output.Text,tokens=count,finish=activeServer==null ? Engine.LimitReason : activeServer.Status});
             } catch (ArgumentException) {throw;}
-            catch { if (server==null) Unload(); throw; }
-            finally { if (server!=null) server.Session=previous; EndOperation(); }
+            catch { if (activeServer==null) Unload(); throw; }
+            finally { if (activeServer!=null) activeServer.Session=previous; EndOperation(); }
         }
     }
 }

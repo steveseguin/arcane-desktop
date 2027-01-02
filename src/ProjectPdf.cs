@@ -40,12 +40,15 @@ namespace ArcaneDesktop
 
         internal static string Extract(byte[] bytes, int maxChars)
         {
-            if (bytes.Length<5 || Encoding.ASCII.GetString(bytes,0,5)!="%PDF-")
+            if (bytes==null || bytes.Length<5 || Encoding.ASCII.GetString(bytes,0,5)!="%PDF-")
                 throw new ProjectDocuments.ReadFailure("Missing PDF header.");
+            if (maxChars<=0) throw new ProjectDocuments.ReadFailure("PDF contains too much text.");
             object obj=null;
             IntPtr stream=IntPtr.Zero,buffer=IntPtr.Zero;
             try {
-                obj=Activator.CreateInstance(Type.GetTypeFromCLSID(WindowsPdf));
+                var clsid=Type.GetTypeFromCLSID(WindowsPdf);
+                if (clsid==null) throw new ProjectDocuments.ReadFailure("The Windows PDF text filter is unavailable.");
+                obj=Activator.CreateInstance(clsid);
                 stream=SHCreateMemStream(bytes,bytes.Length);
                 if (stream==IntPtr.Zero) throw new ProjectDocuments.ReadFailure("Cannot copy the PDF.");
                 ((IInitializeWithStream)obj).Initialize(stream,0);
@@ -65,14 +68,18 @@ namespace ArcaneDesktop
                     Marshal.ThrowExceptionForHR(status);
                     // Only PID_STG_CONTENTS, never author or other metadata.
                     if ((chunk.Flags&1)==0 || chunk.Property!=Storage || chunk.Id!=19) continue;
-                    if (chunk.Break!=0 && result.Length!=0) result.AppendLine();
+                    if (chunk.Break!=0 && result.Length!=0) {
+                        if ((long)result.Length+Environment.NewLine.Length>maxChars)
+                            throw new ProjectDocuments.ReadFailure("PDF contains too much text.");
+                        result.AppendLine();
+                    }
                     while (true) {
                         int n=size;
                         status=filter.GetText(ref n,buffer);
                         if (status==noMore) break;
                         Marshal.ThrowExceptionForHR(status);
                         if (n<=0 || n>size) throw new ProjectDocuments.ReadFailure("Unreadable PDF text.");
-                        if (result.Length+n>maxChars) throw new ProjectDocuments.ReadFailure("PDF contains too much text.");
+                        if ((long)result.Length+n>maxChars) throw new ProjectDocuments.ReadFailure("PDF contains too much text.");
                         result.Append(Marshal.PtrToStringUni(buffer,n));
                         if (status==last) break;
                     }

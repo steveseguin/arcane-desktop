@@ -20,6 +20,8 @@ namespace ArcaneDesktop
         internal readonly BitmapSource Preview;
         internal Attachment(string name, byte[] data, Features caps, bool audioWebm = false, Action<BitmapSource> review = null)
         {
+            if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Select a supported image, audio recording or video.");
+            if (data == null) throw new ArgumentException("Choose a nonempty file up to 32 MiB.");
             Name = Path.GetFileName(name);
             Format = Path.GetExtension(name).TrimStart('.').ToLowerInvariant();
             if (Format == "jpg") Format = "jpeg";
@@ -27,15 +29,18 @@ namespace ArcaneDesktop
             else if (Format == "mp4" || Format == "webm" && !audioWebm) Kind = "video";
             else if (new[] {"wav","mp3","ogg","flac","m4a","aac","webm"}.Contains(Format)) Kind = "audio";
             else throw new ArgumentException("Select a supported image, audio recording or video.");
-            if (Kind == "image" && !caps.Images || Kind == "video" && !caps.Video || Kind == "audio" && !caps.Audio)
-                throw new ArgumentException("The current model cannot accept " + Kind + ". Check the server’s media helpers.");
+            if (caps == null || Kind == "image" && !caps.Images || Kind == "video" && !caps.Video || Kind == "audio" && !caps.Audio)
+                throw new ArgumentException("The current model cannot accept " + Kind + ". Check the server\u2019s media helpers.");
             if (data.Length == 0 || data.Length > MaxBytes) throw new ArgumentException("Choose a nonempty file up to 32 MiB.");
             Data = data;
             if (review!=null && (Kind!="image" || Format=="svg")) throw new ArgumentException("Choose a JPEG, PNG or WebP photo.");
             if (Kind == "image" && (Format == "png" || Format == "jpeg" || review!=null)) {
                 using (var input = new MemoryStream(data,false)) {
-                    var frame = BitmapDecoder.Create(input,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.None).Frames[0];
-                    if ((long)frame.PixelWidth * frame.PixelHeight > 16000000) throw new ArgumentException("Choose an image of up to 16 megapixels.");
+                    var decoder = BitmapDecoder.Create(input,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.None);
+                    if (decoder.Frames.Count == 0) throw new ArgumentException("Choose a valid JPEG, PNG or WebP photo.");
+                    var frame = decoder.Frames[0];
+                    if (frame.PixelWidth <= 0 || frame.PixelHeight <= 0 || (long)frame.PixelWidth * frame.PixelHeight > 16000000)
+                        throw new ArgumentException("Choose an image of up to 16 megapixels.");
                     // Only the review dialog needs the larger image. Keep the normal thumbnail in chat.
                     var source = review==null ? frame : Scaled(frame,1024);
                     review?.Invoke(source);
@@ -46,6 +51,8 @@ namespace ArcaneDesktop
 
         static BitmapSource Scaled(BitmapSource image,int edge)
         {
+            if (image == null || image.PixelWidth <= 0 || image.PixelHeight <= 0 || edge <= 0)
+                throw new ArgumentException("Choose a valid JPEG, PNG or WebP photo.");
             double scale = Math.Min(1.0,(double)edge / Math.Max(image.PixelWidth,image.PixelHeight));
             var copy = new WriteableBitmap(new TransformedBitmap(image, new System.Windows.Media.ScaleTransform(scale,scale)));
             copy.Freeze();
@@ -96,7 +103,7 @@ namespace ArcaneDesktop
                         if (workspace!=null) { Notice("Start a regular chat to attach an image."); return; }
                         if (!Caps.Images) { Notice("Image paste requires a vision model and projector or a vision helper."); return; }
                         var image = Clipboard.GetImage();
-                        if (image == null || (long)image.PixelWidth * image.PixelHeight > 16000000)
+                        if (image == null || image.PixelWidth <= 0 || image.PixelHeight <= 0 || (long)image.PixelWidth * image.PixelHeight > 16000000)
                             throw new IOException("Paste an image of up to 16 megapixels.");
                         var png = new PngBitmapEncoder();
                         png.Frames.Add(BitmapFrame.Create(image));
@@ -111,8 +118,9 @@ namespace ArcaneDesktop
 
         void ReadFiles(IEnumerable<string> files)
         {
+            if (files == null) return;
             try {
-                var paths=files.ToArray();
+                var paths=files.Where(p=>!string.IsNullOrWhiteSpace(p)).ToArray();
                 string[] media={".png",".jpg",".jpeg",".webp",".svg",".mp4",".webm",".wav",".mp3",".ogg",".flac",".m4a",".aac"};
                 if (PlainChat && paths.Any(p=>!media.Contains(Path.GetExtension(p),StringComparer.OrdinalIgnoreCase))) {
                     ReviewDocuments(paths);
@@ -121,15 +129,33 @@ namespace ArcaneDesktop
                 if (workspace!=null) throw new ArgumentException("Project sources use text documents. Start a regular chat to attach media.");
                 if (!CanAttach) throw new ArgumentException("Media requires a compatible Arcane server.");
                 var items = new List<Attachment>();
-                long room = Attachment.MaxBytes - pending.Sum(f => f.Data.Length);
+                long room = Attachment.MaxBytes - pending.Sum(f => (long)f.Data.Length);
                 foreach (string file in paths) {
-                    if ((room -= new FileInfo(file).Length) < 0 || items.Count + pending.Count >= 16)
+                    if (items.Count + pending.Count >= 16 || room <= 0)
                         throw new IOException("Choose up to 16 files totaling at most 32 MiB.");
+                    byte[] bytes;
+                    using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
+                        if (stream.Length > room)
+                            throw new IOException("Choose up to 16 files totaling at most 32 MiB.");
+                        using (var buffer = new MemoryStream()) {
+                            var chunk = new byte[81920];
+                            int n;
+                            long total = 0;
+                            while ((n = stream.Read(chunk, 0, chunk.Length)) > 0) {
+                                total += n;
+                                if (total > room)
+                                    throw new IOException("Choose up to 16 files totaling at most 32 MiB.");
+                                buffer.Write(chunk, 0, n);
+                            }
+                            bytes = buffer.ToArray();
+                        }
+                    }
+                    room -= bytes.Length;
                     bool audio = false;
                     if (Path.GetExtension(file).Equals(".webm", StringComparison.OrdinalIgnoreCase) && Caps.Audio)
                         audio = !Caps.Video || MessageBox.Show(Window,"Use this WebM as audio?", "Arcane",
                             MessageBoxButton.YesNo) == MessageBoxResult.Yes;
-                    items.Add(new Attachment(file, File.ReadAllBytes(file), Caps, audio));
+                    items.Add(new Attachment(file, bytes, Caps, audio));
                 }
                 AddFiles(items);
             } catch (Exception ex) { Notice(ex.Message); }
@@ -163,7 +189,7 @@ namespace ArcaneDesktop
                     System.Windows.Automation.AutomationProperties.SetName(speech,"Transcribe "+file.Name);
                     content.Children.Add(speech);
                 }
-                var remove=ActionButton("×",()=>{ pending.Remove(file); ShowFiles(); Prompt.Focus(); });
+                var remove=ActionButton("\u00D7",()=>{ pending.Remove(file); ShowFiles(); Prompt.Focus(); });
                 remove.Width=remove.Height=28;
                 remove.FontSize=17;
                 remove.Foreground=Brush("Muted");
@@ -178,16 +204,17 @@ namespace ArcaneDesktop
         async Task Transcribe(Attachment file)
         {
             if (Busy) return;
-            cancel = new CancellationTokenSource();
-            Refresh("Transcribing…");
+            var op = new CancellationTokenSource();
+            cancel = op;
+            Refresh("Transcribing\u2026");
             try {
-                string text = await server.Transcribe(file,cancel.Token);
-                cancel.Token.ThrowIfCancellationRequested();
+                string text = await server.Transcribe(file,op.Token);
+                op.Token.ThrowIfCancellationRequested();
                 if (string.IsNullOrWhiteSpace(text)) throw new IOException("No speech detected.");
                 Draft(Prompt.Text + (Prompt.Text.Length > 0 ? "\n" : "") + text);
                 pending.Remove(file);
                 ShowFiles();
-            } catch (Exception ex) { Notice(cancel.IsCancellationRequested ? "Transcription cancelled." : ex.Message); }
+            } catch (Exception ex) { Notice(op.IsCancellationRequested ? "Transcription cancelled." : ex.Message); }
             finally { EndOperation(); }
         }
     }

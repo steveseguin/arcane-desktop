@@ -483,12 +483,27 @@ namespace ArcaneDesktop
             return SelectPortableZipAssetName(best, releaseTag);
         }
 
+        const int MaxArchiveEntries = 10000;
+        const long MaxSingleEntryBytes = 2L * 1024 * 1024 * 1024;
+        const long MaxTotalExtractedBytes = 8L * 1024 * 1024 * 1024;
+        const long MaxDownloadBytes = 4L * 1024 * 1024 * 1024;
+        const long MaxManifestBytes = 4L * 1024 * 1024;
+        const long MaxSha256SumsBytes = 16L * 1024 * 1024;
+        const int MaxRedirects = 5;
+
+        static readonly HashSet<char> InvalidSegmentChars = new HashSet<char>(Path.GetInvalidFileNameChars());
+        static readonly Regex ReservedDeviceNamePattern = new Regex(
+            @"^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?:\.|$)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
         internal static bool IsSupportedPortableZipName(string fileName, out string releaseTag, out string targetArch)
         {
             releaseTag = null;
             targetArch = null;
             if (string.IsNullOrWhiteSpace(fileName)) return false;
-            string baseName = Path.GetFileName(fileName.Trim());
+            string baseName;
+            try { baseName = Path.GetFileName(fileName.Trim()); }
+            catch (ArgumentException) { return false; }
             var m = PortableZipNamePattern.Match(baseName);
             if (!m.Success) return false;
             releaseTag = m.Groups[1].Value;
@@ -542,42 +557,77 @@ namespace ArcaneDesktop
             string fullRoot = Path.GetFullPath(installRoot);
             Directory.CreateDirectory(fullRoot);
             string tempZip = Path.Combine(fullRoot, ".download-" + Guid.NewGuid().ToString("N") + ".zip");
-            bool disposeClient = handler == null;
-            var client = handler != null
-                ? new HttpClient(handler, disposeHandler: false)
-                : new HttpClient();
-            try {
-                client.Timeout = TimeSpan.FromMinutes(20);
-                using (var resp = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false)) {
-                    if (!resp.IsSuccessStatusCode) {
-                        fail.Error = "Release download failed with HTTP " + (int)resp.StatusCode + " " + resp.ReasonPhrase + ".";
-                        return fail;
-                    }
-                    long? totalBytes = resp.Content.Headers.ContentLength;
-                    using (var src = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                    using (var dst = new FileStream(tempZip, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true)) {
-                        var buffer = new byte[81920];
-                        long readTotal = 0;
-                        int n;
-                        while ((n = await src.ReadAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false)) > 0) {
-                            await dst.WriteAsync(buffer, 0, n, cancellationToken).ConfigureAwait(false);
-                            readTotal += n;
-                            if (progress != null && totalBytes.HasValue && totalBytes.Value > 0)
-                                progress.Report(Math.Min(1.0, (double)readTotal / totalBytes.Value));
+            HttpMessageHandler ownHandler = handler == null
+                ? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }
+                : null;
+            using (ownHandler)
+            using (var client = new HttpClient(handler ?? ownHandler, disposeHandler: false)) {
+                try {
+                    client.Timeout = TimeSpan.FromMinutes(20);
+                    Uri currentUri = uri;
+                    HttpResponseMessage resp = null;
+                    try {
+                        for (int hop = 0; ; hop++) {
+                            resp = await client.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                            int code = (int)resp.StatusCode;
+                            if (handler == null && (code == 301 || code == 302 || code == 303 || code == 307 || code == 308)) {
+                                if (hop >= MaxRedirects || resp.Headers.Location == null) {
+                                    fail.Error = "Release download exceeded redirect limit or omitted Location header.";
+                                    return fail;
+                                }
+                                Uri nextUri = resp.Headers.Location.IsAbsoluteUri
+                                    ? resp.Headers.Location
+                                    : new Uri(currentUri, resp.Headers.Location);
+                                if (!IsAllowedDownloadUrl(nextUri.AbsoluteUri, out Uri validatedNext, out string redirErr)) {
+                                    fail.Error = "Release download redirect rejected: " + redirErr;
+                                    return fail;
+                                }
+                                resp.Dispose();
+                                resp = null;
+                                currentUri = validatedNext;
+                                continue;
+                            }
+                            break;
                         }
+                        if (!resp.IsSuccessStatusCode) {
+                            fail.Error = "Release download failed with HTTP " + (int)resp.StatusCode + " " + resp.ReasonPhrase + ".";
+                            return fail;
+                        }
+                        long? totalBytes = resp.Content.Headers.ContentLength;
+                        if (totalBytes.HasValue && totalBytes.Value > MaxDownloadBytes) {
+                            fail.Error = "Release download exceeds maximum allowed size.";
+                            return fail;
+                        }
+                        using (var src = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                        using (var dst = new FileStream(tempZip, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true)) {
+                            var buffer = new byte[81920];
+                            long readTotal = 0;
+                            int n;
+                            while ((n = await src.ReadAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false)) > 0) {
+                                readTotal += n;
+                                if (readTotal > MaxDownloadBytes) {
+                                    fail.Error = "Release download exceeds maximum allowed size.";
+                                    return fail;
+                                }
+                                await dst.WriteAsync(buffer, 0, n, cancellationToken).ConfigureAwait(false);
+                                if (progress != null && totalBytes.HasValue && totalBytes.Value > 0)
+                                    progress.Report(Math.Min(1.0, (double)readTotal / totalBytes.Value));
+                            }
+                        }
+                    } finally {
+                        resp?.Dispose();
                     }
+                    var res = await InstallFromZipAsync(tempZip, fullRoot, expectedZipSha256, minimumRelease, cancellationToken).ConfigureAwait(false);
+                    res.Source = zipUrl;
+                    return res;
+                } catch (OperationCanceledException) {
+                    throw;
+                } catch (Exception ex) {
+                    fail.Error = "Release download/install failed: " + ex.Message;
+                    return fail;
+                } finally {
+                    TryDeleteFile(tempZip);
                 }
-                var res = await InstallFromZipAsync(tempZip, fullRoot, expectedZipSha256, minimumRelease, cancellationToken).ConfigureAwait(false);
-                res.Source = zipUrl;
-                return res;
-            } catch (OperationCanceledException) {
-                throw;
-            } catch (Exception ex) {
-                fail.Error = "Release download/install failed: " + ex.Message;
-                return fail;
-            } finally {
-                if (disposeClient) client.Dispose();
-                TryDeleteFile(tempZip);
             }
         }
 
@@ -608,15 +658,11 @@ namespace ArcaneDesktop
                 return res;
             }
 
+            string wantSha = null;
             if (!string.IsNullOrWhiteSpace(expectedZipSha256)) {
-                string want = expectedZipSha256.Trim().ToLowerInvariant();
-                if (!Hex64Pattern.IsMatch(want)) {
+                wantSha = expectedZipSha256.Trim().ToLowerInvariant();
+                if (!Hex64Pattern.IsMatch(wantSha)) {
                     res.Error = "Expected ZIP SHA-256 must be a 64-character hexadecimal string.";
-                    return res;
-                }
-                string got = ComputeFileSha256(zipPath);
-                if (!string.Equals(got, want, StringComparison.Ordinal)) {
-                    res.Error = "ZIP archive SHA-256 mismatch (expected " + want + ", got " + got + ").";
                     return res;
                 }
             }
@@ -629,10 +675,22 @@ namespace ArcaneDesktop
             try {
                 Directory.CreateDirectory(stagingDir);
 
-                // 1. Safe zip-slip-proof extraction into staging sibling directory.
-                if (!ExtractZipSafely(zipPath, stagingDir, ct, out string extractErr)) {
-                    res.Error = extractErr;
-                    return res;
+                // 1. Open ZIP once across SHA-256 verification and extraction (prevents TOCTOU swap).
+                using (var zipStream = new FileStream(zipPath, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                    if (wantSha != null) {
+                        string got;
+                        using (var sha = SHA256.Create())
+                            got = BitConverter.ToString(sha.ComputeHash(zipStream)).Replace("-", "").ToLowerInvariant();
+                        if (!string.Equals(got, wantSha, StringComparison.Ordinal)) {
+                            res.Error = "ZIP archive SHA-256 mismatch (expected " + wantSha + ", got " + got + ").";
+                            return res;
+                        }
+                        zipStream.Position = 0;
+                    }
+                    if (!ExtractZipSafely(zipStream, stagingDir, ct, out string extractErr)) {
+                        res.Error = extractErr;
+                        return res;
+                    }
                 }
 
                 // 2. Locate single package root containing manifest.json.
@@ -643,6 +701,10 @@ namespace ArcaneDesktop
 
                 // 3. Verify manifest.json version, minimum release, and binaries hashes.
                 string manifestPath = Path.Combine(pkgRoot, "manifest.json");
+                if (new FileInfo(manifestPath).Length > MaxManifestBytes) {
+                    res.Error = "Release manifest.json exceeds maximum allowed size.";
+                    return res;
+                }
                 string minRel = string.IsNullOrWhiteSpace(minimumRelease)
                     ? ArcaneReleaseVersion.RecommendedEngineRelease
                     : minimumRelease.Trim();
@@ -697,6 +759,10 @@ namespace ArcaneDesktop
                 }
 
                 if (Directory.Exists(finalDir)) {
+                    if ((File.GetAttributes(finalDir) & FileAttributes.ReparsePoint) != 0) {
+                        res.Error = "Refusing to replace reparse point / linked install directory.";
+                        return res;
+                    }
                     backupDir = Path.Combine(fullRoot, ".backup-" + Guid.NewGuid().ToString("N"));
                     Directory.Move(finalDir, backupDir);
                 }
@@ -716,6 +782,10 @@ namespace ArcaneDesktop
 
                 string finalBin = Path.Combine(finalDir, "bin");
                 var finalVal = WindowsEngineRuntime.ValidateEngineDirectory(finalBin, requireTokenizer: true);
+                if (!finalVal.Valid) {
+                    res.Error = "Post-install engine runtime validation failed: " + finalVal.Error;
+                    return res;
+                }
                 res.Success = true;
                 res.InstallDirectory = finalDir;
                 res.BinDirectory = finalBin;
@@ -740,18 +810,22 @@ namespace ArcaneDesktop
             }
         }
 
-        static bool ExtractZipSafely(string zipPath, string stagingDir, CancellationToken ct, out string error)
+        static bool ExtractZipSafely(Stream zipStream, string stagingDir, CancellationToken ct, out string error)
         {
             error = null;
             string stagingFull = Path.GetFullPath(stagingDir);
             string stagingPrefix = stagingFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
                 + Path.DirectorySeparatorChar;
             var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            long totalWritten = 0;
 
-            using (var fs = File.OpenRead(zipPath))
-            using (var archive = new ZipArchive(fs, ZipArchiveMode.Read, leaveOpen: false)) {
+            using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Read, leaveOpen: true)) {
                 if (archive.Entries.Count == 0) {
                     error = "ZIP archive is empty.";
+                    return false;
+                }
+                if (archive.Entries.Count > MaxArchiveEntries) {
+                    error = "ZIP archive contains too many entries.";
                     return false;
                 }
                 foreach (var entry in archive.Entries) {
@@ -777,6 +851,12 @@ namespace ArcaneDesktop
                         continue;
                     }
 
+                    if (entry.Length < 0 || entry.Length > MaxSingleEntryBytes ||
+                        entry.Length > MaxTotalExtractedBytes - totalWritten) {
+                        error = "ZIP archive entry exceeds extraction size limit: '" + rawName + "'.";
+                        return false;
+                    }
+
                     string destPath = Path.GetFullPath(Path.Combine(stagingFull, normalizedRel));
                     if (!destPath.StartsWith(stagingPrefix, StringComparison.OrdinalIgnoreCase)) {
                         error = "Zip-slip path traversal blocked: '" + rawName + "'.";
@@ -791,12 +871,19 @@ namespace ArcaneDesktop
                     if (!string.IsNullOrEmpty(parent))
                         Directory.CreateDirectory(parent);
 
+                    long entryWritten = 0;
                     using (var src = entry.Open())
                     using (var dst = new FileStream(destPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920)) {
                         var buffer = new byte[81920];
                         int n;
                         while ((n = src.Read(buffer, 0, buffer.Length)) > 0) {
                             ct.ThrowIfCancellationRequested();
+                            entryWritten += n;
+                            totalWritten += n;
+                            if (entryWritten > MaxSingleEntryBytes || totalWritten > MaxTotalExtractedBytes) {
+                                error = "ZIP archive exceeded extraction size limit while reading '" + rawName + "'.";
+                                return false;
+                            }
                             dst.Write(buffer, 0, n);
                         }
                     }
@@ -859,9 +946,27 @@ namespace ArcaneDesktop
                     error = "dot-segment traversal ('" + seg + "') is forbidden";
                     return false;
                 }
+                if (seg.EndsWith(".") || seg.EndsWith(" ")) {
+                    error = "trailing dot or space in segment ('" + seg + "') is forbidden";
+                    return false;
+                }
+                if (ReservedDeviceNamePattern.IsMatch(seg)) {
+                    error = "reserved Windows device name ('" + seg + "') is forbidden";
+                    return false;
+                }
+                foreach (char c in seg) {
+                    if (InvalidSegmentChars.Contains(c)) {
+                        error = "invalid Windows filename character in segment ('" + seg + "')";
+                        return false;
+                    }
+                }
                 cleanParts.Add(seg);
             }
 
+            if (!isDirectory && cleanParts.Count == 0) {
+                error = "path is empty";
+                return false;
+            }
             normalizedWindowsRel = string.Join(Path.DirectorySeparatorChar.ToString(), cleanParts);
             return true;
         }
@@ -910,6 +1015,10 @@ namespace ArcaneDesktop
             string sumsPath = Path.Combine(pkgRoot, "SHA256SUMS.txt");
             if (!File.Exists(sumsPath)) {
                 error = "Release bundle is missing SHA256SUMS.txt.";
+                return false;
+            }
+            if (new FileInfo(sumsPath).Length > MaxSha256SumsBytes) {
+                error = "SHA256SUMS.txt exceeds maximum allowed size.";
                 return false;
             }
 

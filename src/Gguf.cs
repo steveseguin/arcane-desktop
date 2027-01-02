@@ -129,6 +129,7 @@ namespace ArcaneDesktop
 
         internal static string ProjectorFor(string path, EngineProfile target, string family)
         {
+            if (string.IsNullOrEmpty(path)) return "";
             if (family == "muse-glimmer" && !target.MuseVision) return "";
             if (!target.AllowsProjector(family) ||
                 (family != "muse-glimmer" && family != "gemma4" && family != "qwen35" && family != "qwen35moe"
@@ -137,12 +138,19 @@ namespace ArcaneDesktop
             // precision can differ. Never guess based on a generic mmproj filename.
             string Stem(string name) => Regex.Replace(name, @"[-_.](?:BF16|F16|F32|I?Q\d(?:_[A-Z0-9]+)*)$", "",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-            string model = Path.GetFileNameWithoutExtension(path);
+            string model, dirPath;
+            try {
+                model = Path.GetFileNameWithoutExtension(path);
+                dirPath = Path.GetDirectoryName(path);
+            } catch (ArgumentException) { return ""; }
+            if (string.IsNullOrEmpty(model) || string.IsNullOrEmpty(dirPath)) return "";
             string stem = Stem(model), candidate = "";
             bool ambiguous = false;
             try {
+                var dir = new DirectoryInfo(dirPath);
+                if (!dir.Exists) return "";
                 int visited = 0;
-                foreach (var file in new DirectoryInfo(Path.GetDirectoryName(path)).EnumerateFiles("mmproj-*.gguf")) {
+                foreach (var file in dir.EnumerateFiles("mmproj-*.gguf")) {
                     if (++visited > 100) return "";
                     if ((file.Attributes & (FileAttributes.Offline | FileAttributes.ReparsePoint)) != 0 ||
                         !file.Name.StartsWith("mmproj-", StringComparison.OrdinalIgnoreCase) || file.Length < 24) continue;
@@ -154,6 +162,8 @@ namespace ArcaneDesktop
                 }
             } catch (IOException) { return ""; }
             catch (UnauthorizedAccessException) { return ""; }
+            catch (System.Security.SecurityException) { return ""; }
+            catch (ArgumentException) { return ""; }
             return ambiguous ? "" : candidate;
         }
 
@@ -161,7 +171,10 @@ namespace ArcaneDesktop
         {
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             yield return Catalog.Folder;
-            yield return Path.Combine(Path.GetPathRoot(home), "models");
+            if (string.IsNullOrWhiteSpace(home)) yield break;
+            string driveRoot = null;
+            try { driveRoot = Path.GetPathRoot(home); } catch (ArgumentException) { }
+            if (!string.IsNullOrWhiteSpace(driveRoot)) yield return Path.Combine(driveRoot, "models");
             yield return Path.Combine(home, "models");
             yield return Path.Combine(home, "Downloads");
             yield return Path.Combine(home, ".lmstudio", "models");
@@ -173,8 +186,14 @@ namespace ArcaneDesktop
             var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var queue = new Queue<Tuple<string,int>>();
-            foreach (string root in roots)
-                queue.Enqueue(Tuple.Create(root, Path.GetFileName(root) == "Downloads" ? 0 : 4));
+            if (roots != null) {
+                foreach (string root in roots) {
+                    if (string.IsNullOrWhiteSpace(root)) continue;
+                    string leaf = null;
+                    try { leaf = Path.GetFileName(root); } catch (ArgumentException) { continue; }
+                    queue.Enqueue(Tuple.Create(root, leaf == "Downloads" ? 0 : 4));
+                }
+            }
             while (queue.Count > 0 && seen.Count < 400 && files.Count < 100) {
                 var entry = queue.Dequeue();
                 if (!seen.Add(entry.Item1)) continue;
@@ -193,6 +212,9 @@ namespace ArcaneDesktop
                     }
                 } catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
+                catch (System.Security.SecurityException) { }
+                catch (ArgumentException) { }
+                catch (NotSupportedException) { }
             }
             return files;
         }

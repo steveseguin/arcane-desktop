@@ -119,7 +119,7 @@ namespace ArcaneDesktop
             if (!(args is IDictionary<string,object> values)) throw new ArgumentException("Expected an arguments object.");
             if (tool.Required.Any(key=>!values.ContainsKey(key))) throw new ArgumentException("Missing required argument.");
             foreach (var pair in values) {
-                if (!tool.Fields.TryGetValue(pair.Key,out var spec)) throw new ArgumentException("Unexpected argument.");
+                if (pair.Key==null || !tool.Fields.TryGetValue(pair.Key,out var spec)) throw new ArgumentException("Unexpected argument.");
                 var schema=Json.Read(Json.Write(spec));
                 object value=pair.Value;
                 bool valid;
@@ -131,9 +131,12 @@ namespace ArcaneDesktop
                             (!(Json.Get(schema,"enum") is object[] choices) || choices.Contains(s));
                         break;
                     default:
-                        valid=Json.Get(schema,"enum") is object[] limits ? limits.Contains(value) :
-                            (value is int || (Json.Str(schema,"type")=="number" && (value is double || value is decimal))) &&
-                            Convert.ToDouble(value)>=(int)Json.Get(schema,"minimum") && Convert.ToDouble(value)<=(int)Json.Get(schema,"maximum");
+                        if (Json.Get(schema,"enum") is object[] limits) valid=limits.Contains(value);
+                        else if (value is int || (Json.Str(schema,"type")=="number" && (value is double || value is decimal))) {
+                            double d=Convert.ToDouble(value);
+                            valid=!double.IsNaN(d) && !double.IsInfinity(d) &&
+                                d>=(int)Json.Get(schema,"minimum") && d<=(int)Json.Get(schema,"maximum");
+                        } else valid=false;
                         break;
                 }
                 if (!valid) throw new ArgumentException("Invalid value for "+pair.Key+". Check the tool schema.");

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
@@ -19,6 +20,7 @@ namespace ArcaneDesktop
 
         internal static string Extract(byte[] bytes,string format,int maxChars,ref int available)
         {
+            if (bytes==null || maxChars<0 || available<=0) throw new InvalidDataException();
             using (var zip=new ZipArchive(new MemoryStream(bytes,false),ZipArchiveMode.Read)) {
                 if (zip.Entries.Count>2048) throw new InvalidDataException();
                 int budget=Math.Min(16*1024*1024,available);
@@ -35,6 +37,44 @@ namespace ArcaneDesktop
             }
         }
 
+        // Enforce the declared uncompressed byte limit on the actual deflate
+        // stream so spoofed ZIP headers cannot expand past the XML budget.
+        sealed class BoundedReadStream : Stream
+        {
+            readonly Stream inner;
+            readonly long limit;
+            long total;
+            internal BoundedReadStream(Stream inner,long limit) { this.inner=inner; this.limit=limit; }
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => total; set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer,int offset,int count)
+            {
+                if (count<=0) return 0;
+                long left=limit-total;
+                if (left<=0) {
+                    int probe=inner.Read(buffer,offset,1);
+                    if (probe>0) throw new InvalidDataException();
+                    return 0;
+                }
+                int ask=(int)Math.Min(count,left);
+                int n=inner.Read(buffer,offset,ask);
+                total+=n;
+                return n;
+            }
+            public override long Seek(long offset,SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer,int offset,int count) => throw new NotSupportedException();
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) inner.Dispose();
+                base.Dispose(disposing);
+            }
+        }
+
         void Append(string text)
         {
             if (text==null || text.Length>maxChars-output.Length) throw new InvalidDataException();
@@ -47,12 +87,14 @@ namespace ArcaneDesktop
         {
             var item=archive.GetEntry(name);
             if (item==null || item.Length<=0 || item.Length>remaining) throw new InvalidDataException();
-            remaining-=(int)item.Length;
+            long limit=item.Length;
+            remaining-=(int)limit;
             var settings=new XmlReaderSettings {
                 XmlResolver=null, DtdProcessing=DtdProcessing.Prohibit,
-                MaxCharactersInDocument=item.Length, IgnoreComments=true
+                MaxCharactersInDocument=limit, MaxCharactersFromEntities=1024, IgnoreComments=true
             };
-            using (var stream=item.Open())
+            using (var raw=item.Open())
+            using (var stream=new BoundedReadStream(raw,limit))
             using (var xml=XmlReader.Create(stream,settings)) {
                 while (xml.Read()) {
                     if (xml.NodeType!=XmlNodeType.Element) continue;
@@ -190,7 +232,8 @@ namespace ArcaneDesktop
                 string text=value.ToString();
                 if (text.Length==0) text="[no cached formula result]";
                 else if (type=="s") {
-                    if (!int.TryParse(text,out int n) || n<0 || n>=shared.Count) throw new InvalidDataException();
+                    if (!int.TryParse(text,NumberStyles.Integer,CultureInfo.InvariantCulture,out int n) || n<0 || n>=shared.Count)
+                        throw new InvalidDataException();
                     text=shared[n];
                 } else if (type=="b") text=text=="1" ? "TRUE" : "FALSE";
                 Append(address+"="+text+"\t");
@@ -205,7 +248,8 @@ namespace ArcaneDesktop
                         break;
                     case "col":
                         if (!On(x.GetAttribute("hidden"))) break;
-                        if (!int.TryParse(x.GetAttribute("min"),out int first) || !int.TryParse(x.GetAttribute("max"),out int last))
+                        if (!int.TryParse(x.GetAttribute("min"),NumberStyles.Integer,CultureInfo.InvariantCulture,out int first) ||
+                            !int.TryParse(x.GetAttribute("max"),NumberStyles.Integer,CultureInfo.InvariantCulture,out int last))
                             throw new InvalidDataException();
                         if (first<1 || last<first || last>=hidden.Length || first<=lastHidden) throw new InvalidDataException();
                         for (int i=first;i<=last;i++) hidden[i]=true;

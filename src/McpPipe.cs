@@ -13,7 +13,14 @@ namespace ArcaneDesktop
     // Windows account and exclude remote pipe clients. No HTTP or browser route.
     internal sealed class McpPipe : IDisposable
     {
-        internal static string Name => "Arcane.Desktop."+WindowsIdentity.GetCurrent().User.Value+"."+System.Diagnostics.Process.GetCurrentProcess().SessionId;
+        internal static string Name {
+            get {
+                using (var identity = WindowsIdentity.GetCurrent())
+                using (var current = System.Diagnostics.Process.GetCurrentProcess()) {
+                    return "Arcane.Desktop."+identity.User.Value+"."+current.SessionId;
+                }
+            }
+        }
         readonly string name;
         readonly Func<string,object,CancellationToken,Task<object>> dispatch;
         readonly CancellationTokenSource lifetime=new CancellationTokenSource();
@@ -21,21 +28,44 @@ namespace ArcaneDesktop
         readonly Mutex owner;
         readonly SemaphoreSlim slots=new SemaphoreSlim(8);
         int active;
+        int disposed;
+        int refCount=1;
 
         internal McpPipe(string name,Func<string,object,CancellationToken,Task<object>> dispatch)
         {
+            if (string.IsNullOrWhiteSpace(name) || name.IndexOf('\\')>=0 || name.IndexOf('\0')>=0)
+                throw new ArgumentException("Invalid pipe name.",nameof(name));
             this.name=name;
-            this.dispatch=dispatch;
+            this.dispatch=dispatch ?? throw new ArgumentNullException(nameof(dispatch));
             security.SetAccessRuleProtection(true,false);
             security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid,null),
                 PipeAccessRights.FullControl,AccessControlType.Deny));
-            security.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User,PipeAccessRights.FullControl,AccessControlType.Allow));
+            using (var identity=WindowsIdentity.GetCurrent()) {
+                security.AddAccessRule(new PipeAccessRule(identity.User,PipeAccessRights.FullControl,AccessControlType.Allow));
+            }
             owner=new Mutex(false,@"Local\"+name,out bool first);
-            if (!first) { owner.Dispose(); throw new IOException("MCP is already active in another Arcane window."); }
+            if (!first) { owner.Dispose(); lifetime.Dispose(); slots.Dispose(); throw new IOException("MCP is already active in another Arcane window."); }
+            NamedPipeServerStream listener=null;
             try {
-                var listener=Listen();
+                listener=Listen();
+                AddRef();
                 _=Task.Run(()=>Accept(listener));
-            } catch { owner.Dispose(); throw; }
+            } catch {
+                listener?.Dispose();
+                owner.Dispose();
+                lifetime.Dispose();
+                slots.Dispose();
+                throw;
+            }
+        }
+
+        void AddRef() => Interlocked.Increment(ref refCount);
+        void ReleaseRef()
+        {
+            if (Interlocked.Decrement(ref refCount)==0) {
+                lifetime.Dispose();
+                slots.Dispose();
+            }
         }
 
         NamedPipeServerStream Listen() => new NamedPipeServerStream(name,PipeDirection.InOut,12,PipeTransmissionMode.Byte,
@@ -48,6 +78,7 @@ namespace ArcaneDesktop
                 while (!token.IsCancellationRequested) {
                     await slots.WaitAsync(token);
                     bool handedOff=false;
+                    bool failed=false;
                     try {
                         if (pending==null) pending=Listen();
                         using (token.Register(pending.Dispose)) await pending.WaitForConnectionAsync(token);
@@ -55,16 +86,23 @@ namespace ArcaneDesktop
                         var connected=pending;
                         pending=null;
                         handedOff=true;
-                        _=Handle(connected);
+                        AddRef();
+                        try { _=Handle(connected); }
+                        catch { ReleaseRef(); connected.Dispose(); throw; }
                     } catch (Exception) when (!token.IsCancellationRequested) {
                         pending?.Dispose();
                         pending=null;
+                        failed=true;
                     } finally {
                         if (!handedOff) slots.Release();
                     }
+                    if (failed) await Task.Delay(50,token);
                 }
             } catch (Exception) when (token.IsCancellationRequested) {}
-            finally { pending?.Dispose(); }
+            finally {
+                pending?.Dispose();
+                ReleaseRef();
+            }
         }
 
         async Task Handle(NamedPipeServerStream stream)
@@ -105,6 +143,7 @@ namespace ArcaneDesktop
                 finally {
                     if (reserved) Interlocked.Exchange(ref active,0);
                     slots.Release();
+                    ReleaseRef();
                 }
             }
         }
@@ -154,8 +193,12 @@ namespace ArcaneDesktop
 
         public void Dispose()
         {
-            lifetime.Cancel();
-            owner.Dispose();
+            if (Interlocked.Exchange(ref disposed,1)!=0) return;
+            try { lifetime.Cancel(); } catch (ObjectDisposedException) {}
+            finally {
+                owner.Dispose();
+                ReleaseRef();
+            }
         }
     }
 }

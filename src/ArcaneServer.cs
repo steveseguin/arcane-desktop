@@ -107,8 +107,10 @@ namespace ArcaneDesktop
 
         internal TimeSpan GenerationTimeout()
         {
-            if (GenerationTimeoutOverride.HasValue && GenerationTimeoutOverride.Value > TimeSpan.Zero)
-                return GenerationTimeoutOverride.Value;
+            if (GenerationTimeoutOverride.HasValue && GenerationTimeoutOverride.Value > TimeSpan.Zero) {
+                var max = TimeSpan.FromMilliseconds(int.MaxValue);
+                return GenerationTimeoutOverride.Value > max ? max : GenerationTimeoutOverride.Value;
+            }
             double seconds = 600.0;
             if (PrefillStallTimeoutSeconds is double advertised && advertised > 0) {
                 double needed = Math.Min(4 * 3600.0, advertised + 60.0);
@@ -218,8 +220,17 @@ namespace ArcaneDesktop
             client = new HttpClient(handler ?? new HttpClientHandler {
                 AllowAutoRedirect = false, UseCookies = false, UseProxy = false
             }) { BaseAddress = url, Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = 4 * 1024 * 1024 };
-            if (!string.IsNullOrEmpty(key)) client.DefaultRequestHeaders.Authorization=
-                new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",key);
+            try {
+                if (!string.IsNullOrEmpty(key)) {
+                    if (key.Any(char.IsControl))
+                        throw new ArgumentException("API key contains invalid control characters.", nameof(key));
+                    client.DefaultRequestHeaders.Authorization =
+                        new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key);
+                }
+            } catch {
+                client.Dispose();
+                throw;
+            }
         }
 
         internal async Task Connect(CancellationToken token, string selected = null)
@@ -422,7 +433,7 @@ namespace ArcaneDesktop
                     @"\b(maximum context length|context (?:window|length|size) (?:is )?exceeded|prompt (?:is )?too long|context is full)\b",
                     RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)))
                 throw new ContextRejected();
-            throw new IOException("Arcane server " + (int)response.StatusCode + " · " + message);
+            throw new IOException("Arcane server " + (int)response.StatusCode + " \u00B7 " + message);
         }
 
         // b70d's named health lookup has no fallback. A completion can fall
@@ -483,7 +494,9 @@ namespace ArcaneDesktop
             if (opt.ReturnProgress) request["return_progress"] = true;
             if (opt.Raw) {
                 if (opt.Input != "Raw prompt") throw new ArgumentException("Token IDs require a local worker.");
-                if (routed && UsesKeeper) request["model"]=Model.Substring(0,Model.Length-4);
+                if (history.Count == 0) throw new ArgumentException("Enter a prompt before sending.");
+                if (routed && UsesKeeper && Model != null && Model.EndsWith("+ctx", StringComparison.Ordinal))
+                    request["model"]=Model.Substring(0,Model.Length-4);
                 request.Remove("messages");
                 request["prompt"] = history.Last().Text;
             }
@@ -720,7 +733,7 @@ namespace ArcaneDesktop
 
         internal async Task<string> Transcribe(Attachment audio, CancellationToken token)
         {
-            if (!Transcriptions || audio.Kind != "audio") throw new ArgumentException("Choose an audio file with a speech helper active.");
+            if (!Transcriptions || audio == null || audio.Kind != "audio") throw new ArgumentException("Choose an audio file with a speech helper active.");
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token))
             using (var form = new MultipartFormDataContent()) {
                 timeout.CancelAfter(TimeSpan.FromMinutes(10));
@@ -880,8 +893,8 @@ namespace ArcaneDesktop
         {
             int attempts = maxRetries < 0 ? 0 : maxRetries;
             int singleCap = HotSwapMaxSingleDelaySeconds > 0 ? HotSwapMaxSingleDelaySeconds : 10;
-            int totalCapMs = (HotSwapMaxTotalDelaySeconds > 0 ? HotSwapMaxTotalDelaySeconds : 25) * 1000;
-            int elapsedDelayMs = 0;
+            long totalCapMs = (long)(HotSwapMaxTotalDelaySeconds > 0 ? HotSwapMaxTotalDelaySeconds : 25) * 1000L;
+            long elapsedDelayMs = 0;
             for (int attempt = 0; ; attempt++) {
                 token.ThrowIfCancellationRequested();
                 var request = buildRequest();
@@ -893,18 +906,25 @@ namespace ArcaneDesktop
                 }
                 if (attempt >= attempts || (int)response.StatusCode != 503)
                     return response;
-                int? delaySec = await CheckRetryableHotSwap503Async(response, attempt).ConfigureAwait(false);
+                int? delaySec;
+                try {
+                    delaySec = await CheckRetryableHotSwap503Async(response, attempt).ConfigureAwait(false);
+                } catch {
+                    response.Dispose();
+                    throw;
+                }
                 if (!delaySec.HasValue)
                     return response;
                 int clampedSec = Math.Max(1, Math.Min(delaySec.Value, singleCap));
-                int delayMs = clampedSec * 1000;
+                long delayMs = (long)clampedSec * 1000L;
+                if (delayMs > int.MaxValue) delayMs = int.MaxValue;
                 if (elapsedDelayMs + delayMs > totalCapMs)
                     return response;
                 response.Dispose();
                 elapsedDelayMs += delayMs;
                 var delayFn = RetryDelayAsync;
-                if (delayFn != null) await delayFn(delayMs, token).ConfigureAwait(false);
-                else await Task.Delay(delayMs, token).ConfigureAwait(false);
+                if (delayFn != null) await delayFn((int)delayMs, token).ConfigureAwait(false);
+                else await Task.Delay((int)delayMs, token).ConfigureAwait(false);
             }
         }
 
@@ -955,6 +975,10 @@ namespace ArcaneDesktop
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 timeout.CancelAfter(GenerationTimeout());
                 bool sticky = !resume && !Compatible && !CanResume && !opt.Raw && IsValidSessionId(Session);
+                if (UsesKeeper && !opt.Raw && Session != null && Session.Any(char.IsControl))
+                    throw new ArgumentException("Session ID contains invalid control characters.");
+                if (resume && Session != null && Session.Any(char.IsControl))
+                    throw new ArgumentException("Session ID contains invalid control characters.");
                 using (var response = await SendWithHotSwapRetryAsync(() => {
                     var request = new HttpRequestMessage(HttpMethod.Post, opt.Raw ? "v1/completions" : "v1/chat/completions");
                     request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
@@ -974,12 +998,13 @@ namespace ArcaneDesktop
                     using (var reader = new StreamReader(body, Encoding.UTF8))
                     using (var lineWaiter = new StreamLineCancelWaiter(timeout.Token, token)) {
                         LastStreamCancelRegistrations = lineWaiter.RegistrationCount;
-                        int tokens = 0, size = 0;
+                        int tokens = 0;
+                        long size = 0;
                         var progressTracker = new PromptProgressTracker();
                         while (true) {
                             var line = await lineWaiter.ReadLineAsync(reader);
                             if (line == null) throw new IOException("The server closed the stream before completion.");
-                            if ((size += line.Length) > 32 * 1024 * 1024) throw new IOException("Response too large.");
+                            if ((size += line.Length) > 32L * 1024 * 1024) throw new IOException("Response too large.");
                             if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
                             string json = line.Substring(5).Trim();
                             if (json.Length == 0) continue;
@@ -996,8 +1021,8 @@ namespace ArcaneDesktop
                                 throw new IOException(Json.Str(error,"message") ?? error.ToString());
                             }
                             var usage = Json.Get(item,"usage");
-                            if (Json.Get(usage,"completion_tokens") is int n) tokens = n;
-                            if (Json.Get(usage,"prompt_tokens") is int prompt) Caps.PromptTokens = prompt;
+                            if (Json.Get(usage,"completion_tokens") is int n && n >= 0) tokens = n;
+                            if (Json.Get(usage,"prompt_tokens") is int prompt && prompt >= 0) Caps.PromptTokens = prompt;
                             var visionMeta = Json.Get(item,"vision_meta");
                             if (visionMeta != null) ReadVisionMeta(visionMeta);
                             bool hasProgress;

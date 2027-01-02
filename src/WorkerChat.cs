@@ -39,13 +39,19 @@ namespace ArcaneDesktop
             return !string.IsNullOrEmpty(completed) && completed.Length+next.Length<=2000 ? completed+next : next;
         }
 
+        static void SafeCancel(CancellationTokenSource source)
+        {
+            try { source?.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+
         WorkerChat LiveChat(AppPages ui,IPairedInbox inbox,string pair,string name,string model,bool vision,
             StackPanel sessions,Action back,Action remove)
         {
             var chat=new WorkerChat();
             var page=new StackPanel {Name="WorkThread"};
             var header=new StackPanel {Margin=new Thickness(24,0,24,0)};
-            var identity=AppHint(header,name+"  ·  "+model);
+            var identity=AppHint(header,name+"  \u00B7  "+model);
             identity.Name="WorkIdentity";
             identity.MaxHeight=58;
             identity.ToolTip=identity.Text;
@@ -131,7 +137,7 @@ namespace ArcaneDesktop
             bool closed=false;
             bool Here() => ui.Body.Content==page;
             void Quiet() { spoken?.Mute(); }
-            void StopAll() { session?.Cancel(); Quiet(); running?.Cancel(); audio?.Cancel(); }
+            void StopAll() { SafeCancel(session); Quiet(); SafeCancel(running); SafeCancel(audio); }
             string Progress() => running==null ? name+" has no live reply in progress." :
                 received==0 ? "Waiting for "+name+"." : name+" has returned "+received+" characters so far.";
             void CheckProgress(string text) {
@@ -143,7 +149,7 @@ namespace ArcaneDesktop
             microphone.Click+=(_,e)=>{
                 if (voiceGate==null) return;
                 voiceGate.SetMuted(!voiceGate.Muted);
-                caption=voiceGate.Muted ? "" : "Resuming microphone…";
+                caption=voiceGate.Muted ? "" : "Resuming microphone\u2026";
                 RefreshChat();
             };
             string PromptText() => (include.IsChecked==true ? context : "")+input.Text;
@@ -163,10 +169,10 @@ namespace ArcaneDesktop
                 microphone.Content=voiceGate?.Muted==true ? "Resume mic" : "Mute mic";
                 check.IsEnabled=audio==null;
                 include.Visibility=context.Length==0 ? Visibility.Collapsed : Visibility.Visible;
-                status.Text=caption.Length!=0 ? caption : !busy && size>2000 ? "Shorten by "+(size-2000)+" characters or untick “Include last exchange”." : note;
+                status.Text=caption.Length!=0 ? caption : !busy && size>2000 ? "Shorten by "+(size-2000)+" characters or untick \u201CInclude last exchange\u201D." : note;
                 if (voiceGate?.Muted==true) status.Text="Microphone muted. Resume to listen again.";
                 status.Visibility=status.Text.Length==0 ? Visibility.Collapsed : Visibility.Visible;
-                badge.Text=name+"  ·  "+(busy ? "Answering…" : empty ? "Return to chat" : "Draft");
+                badge.Text=name+"  \u00B7  "+(busy ? "Answering\u2026" : empty ? "Return to chat" : "Draft");
                 AutomationProperties.SetName(resume,badge.Text);
                 if (Here()) ui.Interrupt=chat.Running ? (Action)StopAll : null;
             }
@@ -191,7 +197,7 @@ namespace ArcaneDesktop
                 if (chat.Running || !Here()) return;
                 using (var cancel=CancellationTokenSource.CreateLinkedTokenSource(ui.Closed)) {
                     audio=cancel;
-                    note="Listening locally… Pause to review your draft.";
+                    note="Listening locally\u2026 Pause to review your draft.";
                     RefreshChat();
                     try {
                         if (!RecognitionReady) { note="Choose an installed recognizer in Speech settings to dictate."; return; }
@@ -223,10 +229,10 @@ namespace ArcaneDesktop
             chat.Open=()=>{
                 if (closed) return;
                 ui.Show("Live chat",page,back,header);
-                ui.PageLeaving=()=>{ CloseCheckInForContext(chat); session?.Cancel(); audio?.Cancel(); Quiet(); };
+                ui.PageLeaving=()=>{ CloseCheckInForContext(chat); SafeCancel(session); SafeCancel(audio); Quiet(); };
                 ui.OnAway=()=>{
                     if (session!=null) StopAll();
-                    else { audio?.Cancel(); Quiet(); }
+                    else { SafeCancel(audio); Quiet(); }
                     RefreshChat();
                 };
                 ui.Dialog.SizeToContent=SizeToContent.Manual;
@@ -259,61 +265,65 @@ namespace ArcaneDesktop
                     running=stop;
                     inFlight=question;
                     received=0;
-                    input.Clear();
-                    intro.Visibility=Visibility.Collapsed;
-                    AddMessage(new Turn("user",image==null ? question : "Photo attached\n"+question),liveChat:page);
-                    var answer=new Turn("assistant","");
-                    var update=AddMessage(answer,true,page);
-                    note="Connecting…";
-                    var timing=voice ? voiceGate?.TakeTiming() : null;
-                    if (voice || read.IsChecked==true)
-                        spoken=new ReplyPlayback(speech,stop.Token,()=>{ note="Reading on this PC…"; },
-                            voice:LocalVoice,duplex:duplex,timing:timing);
-                    RefreshChat();
-                    ui.Body.ScrollToEnd();
-                    string result;
+                    bool complete=false, played=false;
                     try {
-                        ready?.Invoke(spoken);
-                        var response=await Task.Run(()=>inbox.Work(new {type="live",pair,text=prompt,image},stop.Token,
-                            value=>ui.Dialog.Dispatcher.Invoke(()=>{
-                                if (stop.IsCancellationRequested || closed) return;
-                                bool follow=Here() && ui.Body.ScrollableHeight-ui.Body.VerticalOffset<30;
-                                answer.Text=value;
-                                received=value.Length;
-                                update(false);
-                                note="Answering…";
-                                // The verified wire emits cumulative, prefix-stable text.
-                                if (Here()) spoken?.Push(value);
-                                RefreshChat();
-                                if (follow) ui.Body.ScrollToEnd();
-                            })));
-                        result=Json.Str(response,"status");
-                    } catch (Exception) { result="interrupted"; }
-                    bool complete=result=="done" && answer.Text.Length>0 && !stop.IsCancellationRequested;
-                    bool played=spoken==null || await spoken.Finish(complete ? answer.Text : null);
-                    spoken=null;
-                    running=null;
-                    inFlight=null;
-                    if (closed || ui.Closed.IsCancellationRequested) return false;
-                    if (voice) VoiceLatency.Show(latency,complete && played ? timing : null);
-                    update(true);
-                    if (complete) {
-                        SetPhoto(null);
-                        note=played ? "" : "The reply is here. Check the audio output on this PC.";
-                        context="Previous question: "+question+"\nPrevious answer: "+answer.Text+"\nFollow-up: ";
-                        include.IsChecked=false;
-                        if (context.Length>=2000) {
-                            context="";
-                            note="That exchange is too long to include. Your next question will go on its own.";
+                        input.Clear();
+                        intro.Visibility=Visibility.Collapsed;
+                        AddMessage(new Turn("user",image==null ? question : "Photo attached\n"+question),liveChat:page);
+                        var answer=new Turn("assistant","");
+                        var update=AddMessage(answer,true,page);
+                        note="Connecting\u2026";
+                        var timing=voice ? voiceGate?.TakeTiming() : null;
+                        if (voice || read.IsChecked==true)
+                            spoken=new ReplyPlayback(speech,stop.Token,()=>{ note="Reading on this PC\u2026"; },
+                                voice:LocalVoice,duplex:duplex,timing:timing);
+                        RefreshChat();
+                        ui.Body.ScrollToEnd();
+                        string result;
+                        try {
+                            ready?.Invoke(spoken);
+                            var response=await Task.Run(()=>inbox.Work(new {type="live",pair,text=prompt,image},stop.Token,
+                                value=>ui.Dialog.Dispatcher.Invoke(()=>{
+                                    if (value==null || stop.IsCancellationRequested || closed) return;
+                                    bool follow=Here() && ui.Body.ScrollableHeight-ui.Body.VerticalOffset<30;
+                                    answer.Text=value;
+                                    received=value.Length;
+                                    update(false);
+                                    note="Answering\u2026";
+                                    // The verified wire emits cumulative, prefix-stable text.
+                                    if (Here()) spoken?.Push(value);
+                                    RefreshChat();
+                                    if (follow) ui.Body.ScrollToEnd();
+                                })));
+                            result=Json.Str(response,"status");
+                        } catch (Exception) { result="interrupted"; }
+                        complete=result=="done" && answer.Text.Length>0 && !stop.IsCancellationRequested;
+                        played=spoken==null || await spoken.Finish(complete ? answer.Text : null);
+                        if (closed || ui.Closed.IsCancellationRequested) return false;
+                        if (voice) VoiceLatency.Show(latency,complete && played ? timing : null);
+                        update(true);
+                        if (complete) {
+                            SetPhoto(null);
+                            note=played ? "" : "The reply is here. Check the audio output on this PC.";
+                            context="Previous question: "+question+"\nPrevious answer: "+answer.Text+"\nFollow-up: ";
+                            include.IsChecked=false;
+                            if (context.Length>=2000) {
+                                context="";
+                                note="That exchange is too long to include. Your next question will go on its own.";
+                            }
+                        } else {
+                            note=stop.IsCancellationRequested ? "Stopped. Your question is still here." :
+                                result=="busy" ? "Worker busy or paused. Try again later." :
+                                result=="failed" ? "No complete answer. Check the model or try a shorter question." :
+                                "Connection lost. Reconnect before sending again.";
+                            AppHint(page,answer.Text.Length>0 ? "Partial answer" : "No reply");
+                            input.Text=question;
+                            input.CaretIndex=question.Length;
                         }
-                    } else {
-                        note=stop.IsCancellationRequested ? "Stopped. Your question is still here." :
-                            result=="busy" ? "Worker busy or paused. Try again later." :
-                            result=="failed" ? "No complete answer. Check the model or try a shorter question." :
-                            "Connection lost. Reconnect before sending again.";
-                        AppHint(page,answer.Text.Length>0 ? "Partial answer" : "No reply");
-                        input.Text=question;
-                        input.CaretIndex=question.Length;
+                    } finally {
+                        spoken=null;
+                        running=null;
+                        inFlight=null;
                     }
                     RefreshChat();
                     if (Here() && !voice) input.Focus();
@@ -330,13 +340,13 @@ namespace ArcaneDesktop
                 {
                     capture.ThrowIfCancellationRequested();
                     var waiting=reply!=null && !reply.Token.IsCancellationRequested;
-                    caption=repeat ? "Please repeat. Nothing was sent. Listening · Pause to send to "+name+"." :
-                        waiting ? "Mic on · Speak to interrupt or ask for progress." : "Listening · Pause to send to "+name+".";
+                    caption=repeat ? "Please repeat. Nothing was sent. Listening \u00B7 Pause to send to "+name+"." :
+                        waiting ? "Mic on \u00B7 Speak to interrupt or ask for progress." : "Listening \u00B7 Pause to send to "+name+".";
                     RefreshChat();
                     bool active=true;
                     void Show(string value) {
                         ui.Dialog.Dispatcher.BeginInvoke(new Action(()=>{
-                            if (active && Here() && !capture.IsCancellationRequested) {
+                            if (active && !closed && Here() && !capture.IsCancellationRequested) {
                                 caption=value;
                                 RefreshChat();
                             }
@@ -347,9 +357,9 @@ namespace ArcaneDesktop
                     try {
                         return await Microphone.Listen(capture,_=>{},false,transcript,waiting ? (Action)(()=>
                             ui.Dialog.Dispatcher.BeginInvoke(new Action(()=>{
-                                if (!active || capture.IsCancellationRequested) return;
+                                if (!active || closed || capture.IsCancellationRequested) return;
                                 reply.Mute();
-                                Show("Listening…");
+                                Show("Listening\u2026");
                             }))) : null,null,reply?.Token ?? CancellationToken.None,duplex);
                     } finally { active=false; }
                 }
@@ -363,13 +373,13 @@ namespace ArcaneDesktop
                     token.ThrowIfCancellationRequested();
                     if (CheckIn.End(text)) {
                         reply?.Mute();
-                        session?.Cancel();
+                        SafeCancel(session);
                         token.ThrowIfCancellationRequested();
                     }
                     if (CheckIn.Quiet(text)) { reply?.Mute(); continue; }
                     if (!CheckIn.Aside(text)) return text;
                     reply?.Mute();
-                    caption="Checking progress on this PC…";
+                    caption="Checking progress on this PC\u2026";
                     RefreshChat();
                     string summary=CheckIn.Switch(text) ? "End paired chat to open a local project. Your worker stays selected." :
                         await QuickStatus(text,inbox,token,Progress);
@@ -393,21 +403,25 @@ namespace ArcaneDesktop
                 bool clean=echo.IsChecked==true;
                 string route=clean ? "Echo cancellation is on. " : "Echo cancellation is off. Use headphones. ";
                 if (host!=null && !sessionRegistered) route+="Lock detection is unavailable. Stop voice chat before locking Windows. ";
-                if (MessageBox.Show(ui.Dialog,"Start voice chat with "+name+"?\n\n"+route+"Pausing sends your words and up to one previous exchange to this worker. A correction like “I meant…” can include your interrupted question. Say “New topic” to start fresh. Audio stays on this PC. Speak to interrupt. Stop ends voice chat.",
+                if (MessageBox.Show(ui.Dialog,"Start voice chat with "+name+"?\n\n"+route+"Pausing sends your words and up to one previous exchange to this worker. A correction like \u201CI meant\u2026\u201D can include your interrupted question. Say \u201CNew topic\u201D to start fresh. Audio stays on this PC. Speak to interrupt. Stop ends voice chat.",
                     "Voice chat",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
                 using (var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ui.Closed)) {
                     session=lifetime;
                     voiceGate=new VoiceInput(advanced);
                     var token=lifetime.Token;
                     Task<string> next=null;
+                    Task warm=null;
+                    Task<bool> answer=null;
                     try {
-                        caption=clean ? "Starting echo cancellation…" : "Starting voice chat…";
+                        caption=clean ? "Starting echo cancellation\u2026" : "Starting voice chat\u2026";
                         RefreshChat();
                         if (clean) duplex=await Task.Run(()=>new DuplexAudio(),token);
                         token.ThrowIfCancellationRequested();
-                        var warm=WarmVoice(LocalVoice,token);
+                        warm=WarmVoice(LocalVoice,token);
+                        _=warm.ContinueWith(t=>{ _=t.Exception; },TaskContinuationOptions.OnlyOnFaulted);
                         string question=await Question(token);
                         await warm;
+                        warm=null;
                         string prompt=PairedVoicePrompt(question,null,null);
                         while (Here() && !closed && !token.IsCancellationRequested) {
                             if (prompt==null) {
@@ -417,10 +431,11 @@ namespace ArcaneDesktop
                                 break;
                             }
                             caption="";
-                            var answer=SendTurn(question,prompt,null,true,play=>next=Question(token,play));
-                            if (next==null) { await answer; break; }
-                            bool replace=await ReplyPlayback.Replace(next,answer,token,()=>running?.Cancel());
+                            answer=SendTurn(question,prompt,null,true,play=>next=Question(token,play));
+                            if (next==null) { await answer; answer=null; break; }
+                            bool replace=await ReplyPlayback.Replace(next,answer,token,()=>SafeCancel(running));
                             bool ok=await answer;
+                            answer=null;
                             if (!ok && !replace) break;
                             token.ThrowIfCancellationRequested();
                             string follow=await next;
@@ -432,8 +447,10 @@ namespace ArcaneDesktop
                         }
                     } catch (Exception ex) { if (!token.IsCancellationRequested) note=ex.Message; }
                     finally {
-                        lifetime.Cancel();
+                        SafeCancel(lifetime);
+                        if (answer!=null) try { await answer; } catch (Exception) { }
                         if (next!=null) try { await next; } catch (Exception) { }
+                        if (warm!=null) try { await warm; } catch (Exception) { }
                         duplex?.Dispose();
                         duplex=null;
                         caption="";
@@ -446,7 +463,7 @@ namespace ArcaneDesktop
             }
             handsFree.Click+=async (_,e)=>await Converse();
             void Minimized(object sender,EventArgs e) {
-                if (ui.Dialog.WindowState==WindowState.Minimized) { session?.Cancel(); audio?.Cancel(); Quiet(); }
+                if (ui.Dialog.WindowState==WindowState.Minimized) { SafeCancel(session); SafeCancel(audio); Quiet(); }
             }
             ui.Dialog.StateChanged+=Minimized;
             void Shortcut(object sender,KeyEventArgs e) {

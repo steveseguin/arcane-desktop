@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 namespace ArcaneDesktop
 {
@@ -17,6 +18,7 @@ namespace ArcaneDesktop
         readonly StreamReader output;
         readonly StreamWriter input;
         readonly Queue<string> log = new Queue<string>();
+        int disposed;
         byte[][] pieces;
         bool native, g2, smol, sampled, constrained, startsThinking, rawOnly;
         readonly bool allowRaw;
@@ -78,9 +80,9 @@ namespace ArcaneDesktop
             if (!string.IsNullOrEmpty(projector) && !File.Exists(projector)) throw new FileNotFoundException("Choose a matching vision projector in Engine settings.");
             var info = new ProcessStartInfo {
                 FileName = Path.GetFullPath(exe), WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(exe)),
-                Arguments = "--model \"" + Path.GetFullPath(model) + "\" --card " + card +
+                Arguments = "--model " + AppConnection.Quote(Path.GetFullPath(model)) + " --card " + card +
                     " --ctx " + ctx + " --kv f16 --temp 0" +
-                    (string.IsNullOrEmpty(projector) ? "" : " --vision \"" + Path.GetFullPath(projector) + "\"") + " --serve",
+                    (string.IsNullOrEmpty(projector) ? "" : " --vision " + AppConnection.Quote(Path.GetFullPath(projector))) + " --serve",
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
                 RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
@@ -89,7 +91,7 @@ namespace ArcaneDesktop
             child.ErrorDataReceived += (_, e) => {
                 if (string.IsNullOrEmpty(e.Data)) return;
                 var match = Regex.Match(e.Data, @"\bname=(.+?) arch=([^ ]+)");
-                if (match.Success) Device = match.Groups[1].Value + " · " + match.Groups[2].Value;
+                if (match.Success) Device = match.Groups[1].Value + " \u00B7 " + match.Groups[2].Value;
                 var size = Regex.Match(e.Data, @"\bVRAM=(\d+(?:\.\d+)? GiB)\b");
                 if (size.Success) Memory = size.Groups[1].Value;
                 lock (log) {
@@ -100,7 +102,7 @@ namespace ArcaneDesktop
             Device = "Intel GPU " + card;
             try {
                 AppConnection.PlainInput();
-                child.Start();
+                if (!child.Start()) throw new IOException("Could not start the Arcane engine process.");
                 child.BeginErrorReadLine();
                 output = child.StandardOutput;
                 input = child.StandardInput;
@@ -120,7 +122,15 @@ namespace ArcaneDesktop
                 if (child.WaitForExit(500)) child.WaitForExit();
                 string last;
                 lock (log) last = log.LastOrDefault();
-                if (!Alive && child.ExitCode == unchecked((int)0xc0000135)) {
+                int exitCode = 0;
+                bool hasExit = false;
+                try {
+                    if (!Alive) {
+                        exitCode = child.ExitCode;
+                        hasExit = true;
+                    }
+                } catch (InvalidOperationException) { }
+                if (hasExit && exitCode == unchecked((int)0xc0000135)) {
                     var check = WindowsEngineRuntime.ValidateEngineDirectory(Path.GetDirectoryName(exePath));
                     last = check.MissingDlls.Length > 0
                         ? "Missing engine runtime DLL(s): " + string.Join(", ", check.MissingDlls) +
@@ -153,7 +163,8 @@ namespace ArcaneDesktop
 
         static byte[] Bytes(string hex)
         {
-            if ((hex.Length & 1) != 0) throw new InvalidDataException("Invalid tokenizer data.");
+            if (hex == null || (hex.Length & 1) != 0 || hex.Length > 1024 * 1024)
+                throw new InvalidDataException("Invalid tokenizer data.");
             var bytes = new byte[hex.Length / 2];
             for (int i = 0; i < bytes.Length; ++i)
                 bytes[i] = byte.Parse(hex.Substring(2*i, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
@@ -182,8 +193,11 @@ namespace ArcaneDesktop
                 (arch == "muse-glimmer" && native) || arch.StartsWith("lfm", StringComparison.Ordinal);
             Caps.Thinking = arch == "qwen3" || arch == "qwen35" || arch == "qwen35moe" || arch == "qwen4exp" || native && Field(line, "native_text_chat") != "smollm";
             if (Field(line, "tok") != "1") throw new InvalidDataException("This GGUF has no embedded tokenizer.");
-            Caps.Context = context = int.Parse(Field(line, "ctx"));
-            eos = int.Parse(Field(line, "eos"));
+            if (!int.TryParse(Field(line, "ctx"), NumberStyles.Integer, CultureInfo.InvariantCulture, out context) || context <= 0)
+                throw new InvalidDataException("Invalid context size.");
+            Caps.Context = context;
+            if (!int.TryParse(Field(line, "eos"), NumberStyles.Integer, CultureInfo.InvariantCulture, out eos))
+                throw new InvalidDataException("Invalid EOS token ID.");
             if (!native && arch != "gemma4" && arch != "phi3") {
                 chatStart = Encode("<|im_start|>", true);
                 chatEnd = Encode("<|im_end|>", true);
@@ -196,8 +210,9 @@ namespace ArcaneDesktop
                 if (rawOnly && !allowRaw) throw new NotSupportedException("No verified chat template for " + arch +
                     ". Select Raw prompt in Chat options or connect to an Arcane server.");
             }
-            int size = int.Parse(Ask("V", "@@VOCAB"));
-            if (size < 1 || size > 2000000 || size != int.Parse(Field(line, "vocab")))
+            if (!int.TryParse(Ask("V", "@@VOCAB"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int size) ||
+                !int.TryParse(Field(line, "vocab"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int expectedVocab) ||
+                size < 1 || size > 2000000 || size != expectedVocab)
                 throw new InvalidDataException("Unexpected vocabulary size.");
             // One vocabulary read allows output to stream without interleaving D with G.
             pieces = new byte[size][];
@@ -232,6 +247,7 @@ namespace ArcaneDesktop
             var opt = options ?? new Generation();
             startsThinking = false;
             if (opt.Raw) {
+                if (history.Count == 0) throw new ArgumentException("Enter a prompt before sending.");
                 var prompt = history.Last().Text;
                 stops = eos >= 0 ? eos.ToString() : "";
                 if (opt.Input == "Raw prompt") {
@@ -466,7 +482,8 @@ namespace ArcaneDesktop
                 if (id < 0 || id >= pieces.Length) throw new InvalidDataException("Token outside model vocabulary.");
                 var bytes = pieces[id];
                 tokenCount++;
-                if (chars.Length < bytes.Length + 2) chars = new char[bytes.Length + 2];
+                int needed = Math.Max(bytes.Length + 2, decoder.GetCharCount(bytes, 0, bytes.Length, false));
+                if (chars.Length < needed) chars = new char[needed];
                 int n = decoder.GetChars(bytes, 0, bytes.Length, chars, 0, false);
                 if (n > 0) append(new string(chars, 0, n));
             }
@@ -475,16 +492,25 @@ namespace ArcaneDesktop
 
         internal void Abort()
         {
-            try { if (!child.HasExited) child.Kill(); } catch (InvalidOperationException) { }
+            try { if (!child.HasExited) child.Kill(); }
+            catch (InvalidOperationException) { }
             catch (System.ComponentModel.Win32Exception) { }
         }
 
         public void Dispose()
         {
+            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
             try {
                 if (Alive) {
-                    try { input.WriteLine("Q"); } catch (IOException) { }
-                    if (!child.WaitForExit(2500)) Abort();
+                    try { input?.WriteLine("Q"); }
+                    catch (IOException) { }
+                    catch (InvalidOperationException) { }
+                    if (!child.WaitForExit(2500)) {
+                        Abort();
+                        try { child.WaitForExit(3000); }
+                        catch (InvalidOperationException) { }
+                        catch (System.ComponentModel.Win32Exception) { }
+                    }
                 }
             } finally { child.Dispose(); }
         }

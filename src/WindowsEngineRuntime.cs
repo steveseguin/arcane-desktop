@@ -128,8 +128,10 @@ namespace ArcaneDesktop
             string provPath = Path.Combine(fullDir, "arcane-build-provenance.json");
             if (IsNonEmptyFile(provPath)) {
                 try {
-                    var meta = Json.Read(File.ReadAllText(provPath));
-                    result.AotTarget = Json.Str(meta, "aot_target");
+                    if (new FileInfo(provPath).Length <= 1024 * 1024) {
+                        var meta = Json.Read(File.ReadAllText(provPath));
+                        result.AotTarget = Json.Str(meta, "aot_target");
+                    }
                 } catch { }
             }
 
@@ -193,7 +195,13 @@ namespace ArcaneDesktop
         {
             if (string.IsNullOrEmpty(value)) return "\"\"";
             if (!value.Any(c => char.IsWhiteSpace(c) || c == '"')) return value;
-            return "\"" + value.Replace("\"", "\\\"") + "\"";
+            return AppConnection.Quote(value);
+        }
+
+        static void RejectControlChars(string value, string paramName)
+        {
+            if (value.IndexOfAny(new[] { '\0', '\r', '\n' }) >= 0)
+                throw new ArgumentException("Argument contains illegal control characters.", paramName);
         }
 
         // Validates and formats 1..8 distinct non-negative GPU indices for universal_server.py --cards.
@@ -240,6 +248,12 @@ namespace ArcaneDesktop
                 throw new ArgumentException("Engine executable path is required.", nameof(engineExe));
             if (string.IsNullOrWhiteSpace(modelPath))
                 throw new ArgumentException("Model GGUF path is required.", nameof(modelPath));
+            RejectControlChars(pythonExecutable, nameof(pythonExecutable));
+            RejectControlChars(universalServerPy, nameof(universalServerPy));
+            RejectControlChars(engineExe, nameof(engineExe));
+            RejectControlChars(modelPath, nameof(modelPath));
+            if (!string.IsNullOrEmpty(kvDtype))
+                RejectControlChars(kvDtype, nameof(kvDtype));
             if (port < 1 || port > 65535)
                 throw new ArgumentOutOfRangeException(nameof(port), "Port must be in 1..65535.");
             if (contextLength < 256)

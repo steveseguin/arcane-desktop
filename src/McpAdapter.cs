@@ -66,8 +66,11 @@ namespace ArcaneDesktop
             }
         }
 
+        static object CallKey(object id) => id is long l && l >= int.MinValue && l <= int.MaxValue ? (object)(int)l : id;
+
         void Message(string line)
         {
+            if (Encoding.UTF8.GetByteCount(line) > McpTools.MaxFrame) { Error(null,-32600,"Message too large."); return; }
             object request;
             try { request=Json.Read(line); }
             catch (Exception) { Error(null,-32700,"Invalid JSON."); return; }
@@ -80,7 +83,7 @@ namespace ArcaneDesktop
             }
             if (id==null) {
                 if (method=="notifications/cancelled" && Json.Get(parameters,"requestId") is object target &&
-                    calls.TryGetValue(target,out var current)) {
+                    calls.TryGetValue(CallKey(target),out var current)) {
                     try { current.Cancel(); } catch (ObjectDisposedException) {}
                 }
                 return;
@@ -105,23 +108,30 @@ namespace ArcaneDesktop
             var args=Json.Get(parameters,"arguments") ?? new Dictionary<string,object>();
             try { McpTools.Validate(name,args); }
             catch (Exception ex) { Error(id,-32602,ex.Message); return; }
+            var key=CallKey(id);
             var cancel=new CancellationTokenSource();
-            if (calls.Count>=6 || !calls.TryAdd(id,cancel)) { cancel.Dispose(); Error(id,-32600,"Busy or duplicate request ID."); return; }
-            _=Task.Run(async ()=>{
-                try {
-                    object response;
+            if (calls.Count>=6 || !calls.TryAdd(key,cancel)) { cancel.Dispose(); Error(id,-32600,"Busy or duplicate request ID."); return; }
+            try {
+                _=Task.Run(async ()=>{
                     try {
-                        response=await McpPipe.Call(pipe,new {name,arguments=args},cancel.Token);
-                    } catch (Exception) {
-                        response=McpTools.Failure("unavailable","Open Arcane Desktop and enable MCP under Advanced → Local services. If interrupted, check the result before retrying.");
+                        object response;
+                        try {
+                            response=await McpPipe.Call(pipe,new {name,arguments=args},cancel.Token);
+                        } catch (Exception) {
+                            response=McpTools.Failure("unavailable","Open Arcane Desktop and enable MCP under Advanced \u2192 Local services. If interrupted, check the result before retrying.");
+                        }
+                        if (!cancel.IsCancellationRequested) Reply(id,response);
+                    } catch (Exception) { /* The client may have closed stdout. */ }
+                    finally {
+                        calls.TryRemove(key,out _);
+                        cancel.Dispose();
                     }
-                    if (!cancel.IsCancellationRequested) Reply(id,response);
-                } catch (Exception) { /* The client may have closed stdout. */ }
-                finally {
-                    calls.TryRemove(id,out _);
-                    cancel.Dispose();
-                }
-            });
+                });
+            } catch {
+                calls.TryRemove(key,out _);
+                cancel.Dispose();
+                throw;
+            }
         }
     }
 }

@@ -58,6 +58,7 @@ namespace ArcaneDesktop
             @"\b(?:bearer|basic)\s+[a-z0-9+/._=-]{24,}|(?<![a-z0-9])(?:api[-_]?key|private[-_]?key|secret|password|passwd|"+
             @"access[-_]?key(?:[-_]?id)?|access[-_]?token|refresh[-_]?token)\b[""']?\s*[:=]\s*\S");
         static readonly Regex UnsafeName=Pattern(@"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]");
+        static readonly Regex ReservedDeviceName=Pattern(@"^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?:\.|$)");
 
         internal static Result Read(string[] paths)
         {
@@ -87,7 +88,7 @@ namespace ArcaneDesktop
 
             void Warn(string name,string reason)
             {
-                if (result.Warnings.Count<24) result.Warnings.Add(name+" — "+reason);
+                if (result.Warnings.Count<24) result.Warnings.Add(name+" \u2014 "+reason);
                 else suppressed++;
             }
 
@@ -101,13 +102,14 @@ namespace ArcaneDesktop
                     if (string.IsNullOrWhiteSpace(path) || path.StartsWith(@"\\") || path.StartsWith("//"))
                         throw new ArgumentException();
                     string file=Path.GetFullPath(path).TrimEnd('\\','/');
-                    if (file.Length<4 || file[1]!=':' || file.IndexOf(':',2)>=0 ||
+                    if (file.Length<4 || file.StartsWith(@"\\") || file[1]!=':' || file.IndexOf(':',2)>=0 ||
+                        ReservedDeviceName.IsMatch(Path.GetFileName(file)) ||
                         new DriveInfo(file.Substring(0,1)).DriveType==DriveType.Network)
                         throw new ArgumentException();
                     var parents=new Stack<DirectoryInfo>();
                     for (var d=Directory.GetParent(file);d!=null && d.Parent!=null;d=d.Parent) parents.Push(d);
                     foreach (var d in parents)
-                        if ((d.Attributes&FileAttributes.ReparsePoint)!=0) throw new ArgumentException();
+                        if (!d.Exists || (d.Attributes&FileAttributes.ReparsePoint)!=0) throw new ArgumentException();
                     Visit(file,Path.GetFileName(file),0);
                 } catch (Exception e) when (Expected(e)) {
                     entries++;
@@ -122,6 +124,7 @@ namespace ArcaneDesktop
                     if (!visited.Add(file)) { Warn(name,"Already selected."); return; }
                     string leaf=Path.GetFileName(file);
                     if (UnsafeName.IsMatch(leaf)) { Warn("Skipped item","Unusual formatting in the name."); return; }
+                    if (ReservedDeviceName.IsMatch(leaf)) { Warn(name,"Unsupported device name."); return; }
                     var attrs=File.GetAttributes(file);
                     if ((attrs&Excluded)!=0 || leaf.StartsWith(".") || leaf.StartsWith("~$")) {
                         Warn(name,"Hidden, temporary, offline, system file or link.");
@@ -143,7 +146,7 @@ namespace ArcaneDesktop
                     byte[] data;
                     using (var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) {
                         long length=stream.Length;
-                        if (length==0) { Warn(name,"Empty file."); return; }
+                        if (length<=0) { Warn(name,"Empty file."); return; }
                         if (length>(office || pdf ? MaxBytes : MaxChars*4L+4) || bytes+length>TotalBytes) {
                             Warn(name,"File exceeds the import size limit.");
                             return;
