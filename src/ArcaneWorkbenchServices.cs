@@ -263,7 +263,8 @@ namespace ArcaneDesktop
     // speculative read-only execution, SSE prompt_progress tracking, loopback-locked Omni
     // sessions, and Wave S4/T2/U1/U2/V1/V2/W1 services (IKC, turn coordinator, H1 hop advisor,
     // support bundle exporter, K2 Never-OOM, H4 MoE planner, M2 GGUF oracle, H6 sticky router,
-    // K15 KVQSA routing, K11 LoomKV TileStream/FragPack, and K2b/K12b BigRabbit/Coda).
+    // K15 KVQSA routing, K11 LoomKV TileStream/FragPack, K2b/K12b BigRabbit/Coda,
+    // H8 LAN PP Waterfill Scheduler & Trust Tiers 0/1/2, and K8 PlateauTree GDN).
     internal sealed class ArcaneWorkbenchServices : IDisposable
     {
         internal static readonly string[] DefaultInspectedEnvKeys = {
@@ -1747,6 +1748,72 @@ namespace ArcaneDesktop
             if (report != null && report.Note != null)
                 report.Note = RedactSafe(report.Note);
             return report;
+        }
+
+        internal H8LanWaterfillPlanResult PlanLanPipelineWaterfill(
+            IList<H8PeerSpec> peers,
+            H8ModelSpec model,
+            H8TrustPolicy policy = null,
+            double alphaPrefillBlend = 0.0,
+            string solver = "dp_hamilton")
+        {
+            ThrowIfDisposed();
+            H8LanWaterfillPlanResult res = H8LanPpWaterfillService.TryPlanLanPp(
+                peers, model, policy, alphaPrefillBlend, solver);
+            if (res != null) {
+                if (res.ErrorMessage != null)
+                    res.ErrorMessage = RedactSafe(res.ErrorMessage);
+                if (res.RedactedDiagnostic != null)
+                    res.RedactedDiagnostic = RedactSafe(res.RedactedDiagnostic);
+                if (res.Plan != null) {
+                    if (res.Plan.PrivacyDisclosure != null)
+                        res.Plan.PrivacyDisclosure = RedactSafe(res.Plan.PrivacyDisclosure);
+                    if (res.Plan.Telemetry != null)
+                        res.Plan.Telemetry = (Dictionary<string, object>)H8LanPpWaterfillService.ScrubTelemetry(res.Plan.Telemetry);
+                    if (res.Plan.Warnings != null) {
+                        var safeWarnings = new string[res.Plan.Warnings.Length];
+                        for (int i = 0; i < res.Plan.Warnings.Length; i++)
+                            safeWarnings[i] = RedactSafe(res.Plan.Warnings[i]);
+                        res.Plan.Warnings = safeWarnings;
+                    }
+                }
+            }
+            return res;
+        }
+
+        internal H8TrustEvaluationResult EvaluateLanTrustTier(
+            IList<H8PeerSpec> peers,
+            H8ModelSpec model,
+            H8TrustPolicy policy = null)
+        {
+            ThrowIfDisposed();
+            H8TrustEvaluationResult res = H8LanPpWaterfillService.EvaluateTrustTier(peers, model, policy);
+            if (res != null) {
+                if (res.ErrorMessage != null)
+                    res.ErrorMessage = RedactSafe(res.ErrorMessage);
+                if (res.RedactedDiagnostic != null)
+                    res.RedactedDiagnostic = RedactSafe(res.RedactedDiagnostic);
+                if (res.PrivacyDisclosure != null)
+                    res.PrivacyDisclosure = RedactSafe(res.PrivacyDisclosure);
+                if (res.Telemetry != null)
+                    res.Telemetry = (Dictionary<string, object>)H8LanPpWaterfillService.ScrubTelemetry(res.Telemetry);
+                if (res.Warnings != null) {
+                    var safeWarnings = new string[res.Warnings.Length];
+                    for (int i = 0; i < res.Warnings.Length; i++)
+                        safeWarnings[i] = RedactSafe(res.Warnings[i]);
+                    res.Warnings = safeWarnings;
+                }
+            }
+            return res;
+        }
+
+        internal K8PlateauTreeGdnEvaluation EvaluatePlateauTreeGdn(K8PlateauTreeGdnRequest request)
+        {
+            ThrowIfDisposed();
+            K8PlateauTreeGdnEvaluation eval = K8PlateauTreeGdnService.Evaluate(request);
+            if (eval != null && eval.Diagnostic != null)
+                eval.Diagnostic = RedactSafe(eval.Diagnostic);
+            return eval;
         }
 
         void ThrowIfDisposed()
