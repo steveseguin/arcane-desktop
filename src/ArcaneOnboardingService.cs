@@ -283,23 +283,47 @@ namespace ArcaneDesktop
             string b70Executable = "b70",
             TimeSpan? doctorTimeout = null,
             CancellationToken cancellationToken = default);
+
+        ZeroDupImportPlan BuildZeroDupImportPlan(
+            LocalModelCacheScanOptions scanOptions = null,
+            CatalogV2Document catalogV2Document = null,
+            ZeroDupImportPlanOptions planOptions = null);
     }
 
-    // Injectable readiness evaluator wiring IFitCheckerService and IDoctorProbeService into Desktop readiness.
+    // Injectable readiness evaluator wiring IFitCheckerService, IDoctorProbeService,
+    // and IZeroDupImportPlanService into Desktop readiness.
     internal sealed class DesktopReadinessService : IDesktopReadinessService
     {
         readonly IFitCheckerService fitChecker;
         readonly IDoctorProbeService doctorProbe;
+        readonly IZeroDupImportPlanService zeroDupImportPlan;
 
         internal DesktopReadinessService()
-            : this(new FitCheckerService(), new DoctorProbeService())
+            : this(new FitCheckerService(), new DoctorProbeService(), new ZeroDupImportPlanService())
         {
         }
 
         internal DesktopReadinessService(IFitCheckerService fitChecker, IDoctorProbeService doctorProbe)
+            : this(fitChecker, doctorProbe, new ZeroDupImportPlanService())
+        {
+        }
+
+        internal DesktopReadinessService(
+            IFitCheckerService fitChecker,
+            IDoctorProbeService doctorProbe,
+            IZeroDupImportPlanService zeroDupImportPlan)
         {
             this.fitChecker = fitChecker ?? new FitCheckerService();
             this.doctorProbe = doctorProbe ?? new DoctorProbeService();
+            this.zeroDupImportPlan = zeroDupImportPlan ?? new ZeroDupImportPlanService();
+        }
+
+        public ZeroDupImportPlan BuildZeroDupImportPlan(
+            LocalModelCacheScanOptions scanOptions = null,
+            CatalogV2Document catalogV2Document = null,
+            ZeroDupImportPlanOptions planOptions = null)
+        {
+            return zeroDupImportPlan.BuildImportPlan(scanOptions, catalogV2Document, planOptions);
         }
 
         public SystemReadinessSnapshot BuildProductionReadinessSnapshot(
@@ -425,6 +449,7 @@ namespace ArcaneDesktop
         internal bool HasValidEngine => PreferredEngine != null && PreferredEngine.Valid;
         internal CatalogModelReadinessItem[] CatalogModels { get; set; } = Array.Empty<CatalogModelReadinessItem>();
         internal LocalImportedModel[] ImportedLocalModels { get; set; } = Array.Empty<LocalImportedModel>();
+        internal ZeroDupImportPlan ZeroDupImportPlan { get; set; }
         internal string ModelEvaluationState { get; set; } = "evaluated"; // "evaluated" | "not_evaluated"
         internal int ReadyCatalogModelCount => CatalogModels.Count(m => m.IsPrimaryReady);
         internal int LocalPort { get; set; }
@@ -574,6 +599,7 @@ namespace ArcaneDesktop
                         notes = c.Notes
                     }).ToArray()
                 },
+                zero_dup_import_plan = ZeroDupImportPlan?.ToPublicJsonObject(),
                 next_actions = NextActions
             };
         }

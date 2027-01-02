@@ -132,6 +132,17 @@ namespace ArcaneDesktop
         }
 
         internal IDesktopReadinessService ReadinessService { get; set; } = new DesktopReadinessService();
+        internal IZeroDupImportPlanService ZeroDupImportPlanService { get; set; } = new ZeroDupImportPlanService();
+        internal IConnectExporterService ConnectExporterService { get; set; } = new ConnectExporterService();
+
+        internal ZeroDupImportPlan BuildCurrentZeroDupImportPlan(
+            LocalModelCacheScanOptions scanOptions = null,
+            CatalogV2Document catalogV2Document = null,
+            ZeroDupImportPlanOptions planOptions = null)
+        {
+            var svc = ZeroDupImportPlanService ?? new ZeroDupImportPlanService();
+            return svc.BuildImportPlan(scanOptions, catalogV2Document, planOptions);
+        }
 
         internal SystemReadinessSnapshot BuildCurrentReadinessSnapshot()
         {
