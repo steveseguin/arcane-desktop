@@ -638,7 +638,7 @@ namespace ArcaneDesktop
             if (!string.IsNullOrEmpty(options.NinjaPassword))
                 env["NINJA_PASSWORD"] = options.NinjaPassword;
             if (options.ZeroArchive)
-                env["ARCANE_ZERO_ARCHIVE"] = "1";
+                env[ArcaneEnvironmentCompat.ZeroArchiveCanonical] = "1";
             return env;
         }
 

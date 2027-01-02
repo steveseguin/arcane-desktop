@@ -479,6 +479,7 @@ namespace ArcaneDesktop
                 if (opt.Seed.HasValue) request["seed"] = opt.Seed.Value;
             }
             if (opt.Tools != null) request["tools"] = opt.Tools;
+            if (opt.ToolChoice != null) request["tool_choice"] = opt.ToolChoice;
             if (opt.Format == "JSON object") request["response_format"] = new { type = "json_object" };
             if (opt.Format == "JSON schema") request["response_format"] = new {
                 type = "json_schema", json_schema = new { name = "reply", strict = true, schema = opt.Schema }

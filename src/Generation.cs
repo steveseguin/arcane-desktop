@@ -75,6 +75,7 @@ namespace ArcaneDesktop
         internal bool Sampling => Temperature != 0 || TopP != 1 || MinP != 0 || TopK != 0 || Penalty != 1 || Seed.HasValue;
         internal object Schema;
         internal object[] Tools;
+        internal object ToolChoice;
         internal sealed class InvalidSampling : ArgumentException
         {
             internal readonly string Field;
@@ -136,6 +137,13 @@ namespace ArcaneDesktop
                 if (tools == null || tools.Length == 0 || tools.Any(t => Json.Str(t,"type") != "function" ||
                     string.IsNullOrWhiteSpace(Json.Str(Json.Get(t,"function"),"name"))))
                     throw new ArgumentException("Provide a JSON array of function tool definitions.");
+            }
+            if (ToolChoice != null) {
+                if (!caps.Tools || Structured)
+                    throw new ArgumentException("tool_choice requires a compatible Arcane server and Text output.");
+                ToolChoiceValidationResult choiceCheck = ToolChoiceValidator.Validate(ToolChoice, tools);
+                if (!choiceCheck.IsValid) throw new ArgumentException(choiceCheck.ErrorMessage);
+                ToolChoice = choiceCheck.NormalizedToolChoice;
             }
             Schema = schema;
             Tools = tools;

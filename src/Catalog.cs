@@ -951,11 +951,14 @@ namespace ArcaneDesktop
             if (hostCacheSupported) {
                 int hostCache = Math.Max(RecommendedHostCacheMiB, requestedHostCacheMiB ?? RecommendedHostCacheMiB);
                 if (hostCache > 0)
-                    env["B70_HOST_CACHE_MB"] = hostCache.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    ArcaneEnvironmentCompat.SetWithLegacyAlias(
+                        env,
+                        ArcaneEnvironmentCompat.HostCacheMbCanonical,
+                        hostCache.ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
             int inkSnap = Math.Max(RecommendedInkSnapMaxMiB, requestedInkSnapMaxMiB ?? RecommendedInkSnapMaxMiB);
             if (inkSnap > 0)
-                env["INK_SNAP_MAX_MB"] = inkSnap.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                env[ArcaneEnvironmentCompat.InkSnapMaxMb] = inkSnap.ToString(System.Globalization.CultureInfo.InvariantCulture);
             return env;
         }
 
