@@ -2230,6 +2230,7 @@ internal static partial class Smoke
         await CheckWaveHNOnboardingAndReadinessApi();
         await CheckWave1BV212Backend();
         await CheckWaveC4BackendFixes();
+        await CheckTrackE2Backend();
     }
 
     sealed class SyncProgress<T> : IProgress<T>
