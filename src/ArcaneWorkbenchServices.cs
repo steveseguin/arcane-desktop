@@ -336,6 +336,7 @@ namespace ArcaneDesktop
         readonly R14HAjaxAndV4HybridAdvisoryService r14hV4AdvisoryService;
         readonly W16ParityAndGuardsService w16ParityService;
         readonly W17V5CalibrationAndResilienceService w17ResilienceService;
+        readonly W18AutoAttachAndWin11SecurityService w18SecurityService;
         readonly U6PauseWhenBusyGovernor pauseGovernor = new U6PauseWhenBusyGovernor();
         readonly M11Registry m11Registry = M11AudioOmniCompatService.BuildDefaultRegistry();
         readonly bool ownsPeerListService;
@@ -371,6 +372,7 @@ namespace ArcaneDesktop
         internal R14HAjaxAndV4HybridAdvisoryService R14HV4AdvisoryService => r14hV4AdvisoryService;
         internal W16ParityAndGuardsService W16ParityService => w16ParityService;
         internal W17V5CalibrationAndResilienceService W17ResilienceService => w17ResilienceService;
+        internal W18AutoAttachAndWin11SecurityService W18SecurityService => w18SecurityService;
 
         internal WorkbenchPreflightSnapshot LastPreflight
         {
@@ -410,7 +412,8 @@ namespace ArcaneDesktop
             I4I5I6IkcOraclesService i4i5i6OraclesService = null,
             R14HAjaxAndV4HybridAdvisoryService r14hV4AdvisoryService = null,
             W16ParityAndGuardsService w16ParityService = null,
-            W17V5CalibrationAndResilienceService w17ResilienceService = null)
+            W17V5CalibrationAndResilienceService w17ResilienceService = null,
+            W18AutoAttachAndWin11SecurityService w18SecurityService = null)
         {
             if (string.IsNullOrWhiteSpace(workspaceRoot))
                 throw new ArgumentException("workspaceRoot must not be empty.", nameof(workspaceRoot));
@@ -466,6 +469,7 @@ namespace ArcaneDesktop
             this.r14hV4AdvisoryService = r14hV4AdvisoryService ?? new R14HAjaxAndV4HybridAdvisoryService();
             this.w16ParityService = w16ParityService ?? new W16ParityAndGuardsService();
             this.w17ResilienceService = w17ResilienceService ?? new W17V5CalibrationAndResilienceService();
+            this.w18SecurityService = w18SecurityService ?? new W18AutoAttachAndWin11SecurityService();
             this.turnCoordinator = turnCoordinator ?? new WorkbenchAgentTurnCoordinator(this);
         }
 
@@ -497,7 +501,8 @@ namespace ArcaneDesktop
             I4I5I6IkcOraclesService i4i5i6OraclesService = null,
             R14HAjaxAndV4HybridAdvisoryService r14hV4AdvisoryService = null,
             W16ParityAndGuardsService w16ParityService = null,
-            W17V5CalibrationAndResilienceService w17ResilienceService = null)
+            W17V5CalibrationAndResilienceService w17ResilienceService = null,
+            W18AutoAttachAndWin11SecurityService w18SecurityService = null)
         {
             var fitSvc = new FitCheckerService(fitHandler);
             var doctorSvc = new DoctorProbeService();
@@ -549,7 +554,8 @@ namespace ArcaneDesktop
                 i4i5i6OraclesService: i4i5i6OraclesService,
                 r14hV4AdvisoryService: r14hV4AdvisoryService,
                 w16ParityService: w16ParityService,
-                w17ResilienceService: w17ResilienceService);
+                w17ResilienceService: w17ResilienceService,
+                w18SecurityService: w18SecurityService);
         }
 
         internal static string RedactSafe(string text)
@@ -2942,6 +2948,125 @@ namespace ArcaneDesktop
         {
             ThrowIfDisposed();
             return w17ResilienceService.CreateDirtyTracker(warningRateLimitMs);
+        }
+
+        // =====================================================================
+        // Wave W18: pull_autoattach companion auto-ON & collision guard
+        //           + cli_p0 v1.1 Win11 safe ZIP & U7 transactional swap plan
+        //           + P0-1 spaced home-path PII scrubber & #934 PCI VRAM matcher
+        // =====================================================================
+
+        internal CollisionCheckResult CheckArtifactCollisionGuard(
+            long sizeBytes,
+            string sha256 = null,
+            string expectedRepoId = null,
+            string expectedRfilename = null)
+        {
+            ThrowIfDisposed();
+            return W18AutoAttachAndWin11SecurityService.CheckArtifactCollision(sizeBytes, sha256, expectedRepoId, expectedRfilename);
+        }
+
+        internal CollisionCheckResult VerifyArtifactFileSha256Strict(
+            string filePath,
+            string expectedSha256 = null,
+            string expectedRepoId = null,
+            string expectedRfilename = null,
+            Func<string, bool> isReparseOrSymlink = null)
+        {
+            ThrowIfDisposed();
+            return W18AutoAttachAndWin11SecurityService.VerifyFileSha256Strict(
+                filePath, expectedSha256, expectedRepoId, expectedRfilename, isReparseOrSymlink);
+        }
+
+        internal CompanionSelectionResult ResolveCompanionSelection(
+            CompanionEntryDescriptor entry,
+            CompanionSelectionOptions options = null)
+        {
+            ThrowIfDisposed();
+            return W18AutoAttachAndWin11SecurityService.ResolveCompanionSelection(entry, options);
+        }
+
+        internal AutoAttachFlagsResult BuildCompanionAutoAttachFlags(
+            CompanionEntryDescriptor entry,
+            bool noLora = false,
+            bool noVision = false,
+            bool noDrafter = false,
+            bool requireExists = true,
+            bool failClosedOnMissing = false,
+            Func<string, bool> fileExists = null,
+            Func<string, long> fileLength = null,
+            Func<string, bool> isReparseOrSymlink = null)
+        {
+            ThrowIfDisposed();
+            return W18AutoAttachAndWin11SecurityService.BuildAutoAttachCliFlags(
+                entry, noLora, noVision, noDrafter, requireExists, failClosedOnMissing,
+                fileExists, fileLength, isReparseOrSymlink);
+        }
+
+        internal StrictUtf8DecodeResult DecodeUtf8StrictRejectBom(byte[] data, string source = "<bytes>")
+        {
+            ThrowIfDisposed();
+            return W18AutoAttachAndWin11SecurityService.DecodeUtf8StrictRejectBom(data, source);
+        }
+
+        internal ZipEntryValidationResult ValidateZipEntryNameWin11(
+            string entryName,
+            string lfhRawName = null,
+            string extra0x7075UnicodeName = null)
+        {
+            ThrowIfDisposed();
+            return W18AutoAttachAndWin11SecurityService.ValidateZipEntryNameWin11(
+                entryName, lfhRawName, extra0x7075UnicodeName);
+        }
+
+        internal ZipEntryValidationResult ValidateZipEntryMetadataWin11(
+            string entryName,
+            ushort flagBits,
+            uint externalAttributes,
+            string lfhRawName = null,
+            string extra0x7075UnicodeName = null)
+        {
+            ThrowIfDisposed();
+            return W18AutoAttachAndWin11SecurityService.ValidateZipEntryMetadataWin11(
+                entryName, flagBits, externalAttributes, lfhRawName, extra0x7075UnicodeName);
+        }
+
+        internal Zip0x7075ParseResult ParseAndValidateZip0x7075Extra(byte[] extraBytes, byte[] origNameBytes)
+        {
+            ThrowIfDisposed();
+            return W18AutoAttachAndWin11SecurityService.ParseAndValidateZip0x7075Extra(extraBytes, origNameBytes);
+        }
+
+        internal TransactionalSwapPlan PlanTransactionalSwap(
+            string activeDir,
+            string stagedDir,
+            string backupDir,
+            bool stagingHashVerified = true,
+            bool activeDirExists = true)
+        {
+            ThrowIfDisposed();
+            return W18AutoAttachAndWin11SecurityService.PlanTransactionalSwap(
+                activeDir, stagedDir, backupDir, stagingHashVerified, activeDirExists);
+        }
+
+        internal string ScrubSpacedHomePathPii(string text, string userName = null, string homeDir = null)
+        {
+            ThrowIfDisposed();
+            return W18AutoAttachAndWin11SecurityService.ScrubSpacedHomePathPii(text, userName, homeDir);
+        }
+
+        internal string[] AuditSpacedHomePathPii(string text, string userName = null, string homeDir = null)
+        {
+            ThrowIfDisposed();
+            return W18AutoAttachAndWin11SecurityService.AuditSpacedHomePathPii(text, userName, homeDir);
+        }
+
+        internal PciVramMatchResult[] MatchDuplicatePciVramDeterministic(
+            IReadOnlyList<PciAdapterCandidate> adapters,
+            IReadOnlyList<RegistryVramRecord> registryRecords)
+        {
+            ThrowIfDisposed();
+            return W18AutoAttachAndWin11SecurityService.MatchDuplicatePciVramDeterministic(adapters, registryRecords);
         }
 
         void ThrowIfDisposed()
