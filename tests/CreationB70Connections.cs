@@ -2238,6 +2238,7 @@ internal static partial class Smoke
         await CheckTrackN2Backend();
         await CheckTrackO1Backend();
         await CheckTrackP1Backend();
+        CheckTrackQ1Backend();
     }
 
     sealed class SyncProgress<T> : IProgress<T>
