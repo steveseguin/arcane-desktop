@@ -33,12 +33,14 @@ namespace ArcaneDesktop
         internal string PrimaryModelPath { get; set; }
         internal string[] ShardPaths { get; set; } = Array.Empty<string>();
         internal string DrafterPath { get; set; }
+        internal string[] LoraPaths { get; set; } = Array.Empty<string>();
         internal string VisionPath { get; set; }
         internal string AudioPath { get; set; }
         internal string[] TtsPaths { get; set; } = Array.Empty<string>();
         internal string Token2WavDirectory { get; set; }
         internal bool IsPrimaryReady { get; set; }
         internal bool HasDrafter { get; set; }
+        internal bool HasLora { get; set; }
         internal bool HasVision { get; set; }
         internal bool HasAudio { get; set; }
         internal bool HasTts { get; set; }
@@ -80,11 +82,13 @@ namespace ArcaneDesktop
         internal int ExpectedShardCount { get; set; } = 1;
         internal bool ShardsComplete => ShardPaths.Length >= ExpectedShardCount;
         internal string DrafterPath { get; set; }
+        internal string[] LoraPaths { get; set; } = Array.Empty<string>();
         internal string VisionPath { get; set; }
         internal string AudioPath { get; set; }
         internal string[] TtsPaths { get; set; } = Array.Empty<string>();
         internal string Token2WavDirectory { get; set; }
         internal bool HasDrafter => !string.IsNullOrEmpty(DrafterPath);
+        internal bool HasLora => LoraPaths != null && LoraPaths.Length > 0;
         internal bool HasVision => !string.IsNullOrEmpty(VisionPath);
         internal bool IsOmni4TowerReady =>
             ShardsComplete &&
@@ -238,6 +242,7 @@ namespace ArcaneDesktop
                 return r;
 
             var shards = new List<string>();
+            var loras = new List<string>();
             var tts = new List<string>();
             var missingReq = new List<string>();
             var missingOpt = new List<string>();
@@ -276,6 +281,10 @@ namespace ArcaneDesktop
                         dflashFound++;
                         dflashDir = Path.GetDirectoryName(found);
                         break;
+                    case "lora":
+                        loras.Add(found);
+                        r.HasLora = true;
+                        break;
                     case "vision":
                         r.VisionPath = found;
                         r.HasVision = true;
@@ -312,6 +321,7 @@ namespace ArcaneDesktop
 
             r.IsPrimaryReady = !string.IsNullOrEmpty(r.PrimaryModelPath) && allPrimaryPartsPresent;
             r.ShardPaths = shards.ToArray();
+            r.LoraPaths = loras.ToArray();
             r.TtsPaths = tts.ToArray();
             r.MissingRequiredFiles = missingReq.ToArray();
             r.MissingOptionalFiles = missingOpt.ToArray();
@@ -748,7 +758,9 @@ namespace ArcaneDesktop
             if (Token2WavRequiredFiles.Contains(lower))
                 return true;
             if (lower.Contains("-vision-") || lower.Contains("-audio-") ||
-                lower.Contains("-tts-") || lower.Contains("-projector-"))
+                lower.Contains("-tts-") || lower.Contains("-projector-") ||
+                lower.Contains("-adapter-") || lower.Contains("-lora-") ||
+                lower.EndsWith("-lora.gguf"))
                 return true;
             return false;
         }
@@ -879,6 +891,7 @@ namespace ArcaneDesktop
             if (lower.Contains("gemma-4-26b")) return Catalog.FindById("gemma-4-26b-a4b");
             if (lower.Contains("gemma-4-12b")) return Catalog.FindById("gemma-4-12b");
             if (lower.Contains("nemochonk") || lower.Contains("mistral-5-nano")) return Catalog.FindById("mistral-5-nano-nemochonk-95b");
+            if (lower.Contains("ajax-base") || lower.Contains("ajax-9b")) return Catalog.FindById("ajax-9b");
             if (lower.Contains("deepseek-v4.1-flash")) return Catalog.FindById("deepseek-v4.1-flash-1214");
             if (lower.Contains("qwen3-0.6b")) return Catalog.FindById("qwen3-0.6b-compact");
             return null;
@@ -889,6 +902,7 @@ namespace ArcaneDesktop
             if (preset != null) {
                 var ready = ModelBundleFetcher.InspectBundleReadiness(preset, dir);
                 if (!string.IsNullOrEmpty(ready.DrafterPath)) model.DrafterPath = ready.DrafterPath;
+                if (ready.LoraPaths != null && ready.LoraPaths.Length > 0) model.LoraPaths = ready.LoraPaths;
                 if (!string.IsNullOrEmpty(ready.VisionPath)) model.VisionPath = ready.VisionPath;
                 if (!string.IsNullOrEmpty(ready.AudioPath)) model.AudioPath = ready.AudioPath;
                 if (ready.TtsPaths != null && ready.TtsPaths.Length > 0) model.TtsPaths = ready.TtsPaths;
@@ -923,6 +937,18 @@ namespace ArcaneDesktop
                     var mmproj = di.EnumerateFiles("mmproj*.gguf")
                         .FirstOrDefault(f => f.Length >= 24);
                     if (mmproj != null) model.VisionPath = mmproj.FullName;
+                }
+
+                if (model.LoraPaths == null || model.LoraPaths.Length == 0) {
+                    var adapterGgufs = di.EnumerateFiles("*.gguf")
+                        .Where(f => f.Length >= 24 && (
+                            f.Name.IndexOf("-adapter-", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            f.Name.IndexOf("-lora-", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            f.Name.EndsWith("-lora.gguf", StringComparison.OrdinalIgnoreCase)))
+                        .Select(f => f.FullName)
+                        .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                        .ToArray();
+                    if (adapterGgufs.Length > 0) model.LoraPaths = adapterGgufs;
                 }
 
                 // Generic 4-tower omni subdir fallback (vision/, audio/, tts/, token2wav-gguf/).

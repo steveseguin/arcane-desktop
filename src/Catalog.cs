@@ -1,15 +1,97 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace ArcaneDesktop
 {
+    // Validated --lora PATH[:SCALE] specification matching arcane/serve/universal_server.py:_parse_lora_spec.
+    internal sealed class LoraAdapterSpec
+    {
+        static readonly Regex AsciiFloatPattern = new Regex(
+            @"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$",
+            RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        internal readonly string Path;
+        internal readonly float Scale;
+        internal readonly bool HasExplicitScale;
+        internal readonly string RawSpec;
+
+        LoraAdapterSpec(string path, float scale, bool hasExplicitScale, string rawSpec)
+        {
+            Path = path;
+            Scale = scale;
+            HasExplicitScale = hasExplicitScale;
+            RawSpec = rawSpec;
+        }
+
+        internal static LoraAdapterSpec Parse(string spec)
+        {
+            if (string.IsNullOrEmpty(spec))
+                throw new ArgumentException("--lora requires a non-empty PATH[:SCALE].", nameof(spec));
+
+            int lastSep = Math.Max(spec.LastIndexOf('/'), spec.LastIndexOf('\\'));
+            int lastColon = spec.LastIndexOf(':');
+            string path = spec;
+            float scale = 1.0f;
+            bool hasScale = false;
+
+            if (lastColon > lastSep) {
+                path = spec.Substring(0, lastColon);
+                string scaleText = spec.Substring(lastColon + 1);
+                if (!AsciiFloatPattern.IsMatch(scaleText))
+                    throw new ArgumentException("Invalid --lora scale in '" + spec + "'; expected an ASCII decimal float.", nameof(spec));
+
+                int expIdx = scaleText.IndexOfAny(new[] { 'e', 'E' });
+                string mantissa = expIdx >= 0 ? scaleText.Substring(0, expIdx) : scaleText;
+                bool nonzeroText = mantissa.Any(ch => ch >= '1' && ch <= '9');
+
+                double parsedDouble;
+                if (!double.TryParse(scaleText, NumberStyles.Float, CultureInfo.InvariantCulture, out parsedDouble) ||
+                    double.IsNaN(parsedDouble) || double.IsInfinity(parsedDouble)) {
+                    throw new ArgumentException("Invalid --lora scale in '" + spec + "'; scale must be a finite float32 value.", nameof(spec));
+                }
+
+                float scaleF32 = (float)parsedDouble;
+                if (float.IsNaN(scaleF32) || float.IsInfinity(scaleF32) || (nonzeroText && scaleF32 == 0.0f)) {
+                    throw new ArgumentException("Invalid --lora scale in '" + spec + "'; scale must be a finite non-underflowing float32 value.", nameof(spec));
+                }
+
+                scale = scaleF32;
+                hasScale = true;
+            }
+
+            if (string.IsNullOrEmpty(path))
+                throw new ArgumentException("--lora path must not be empty in '" + spec + "'.", nameof(spec));
+            if (path.StartsWith("-", StringComparison.Ordinal))
+                throw new ArgumentException("--lora path must not start with '-' (use ./ or an absolute path): '" + path + "'.", nameof(spec));
+            if (path.Any(ch => ch < 32 || ch == 127))
+                throw new ArgumentException("--lora path must not contain control characters: '" + spec + "'.", nameof(spec));
+
+            return new LoraAdapterSpec(path, scale, hasScale, spec);
+        }
+
+        internal static string Format(string path, float? scale = null)
+        {
+            string spec = scale.HasValue
+                ? path + ":" + scale.Value.ToString("R", CultureInfo.InvariantCulture)
+                : path;
+            return Parse(spec).ToCliValue();
+        }
+
+        internal string ToCliValue() =>
+            HasExplicitScale
+                ? Path + ":" + Scale.ToString("R", CultureInfo.InvariantCulture)
+                : Path;
+    }
+
     internal sealed class CatalogArtifact
     {
         internal readonly string FileName;
@@ -19,7 +101,7 @@ namespace ArcaneDesktop
         internal readonly string LocalSubdir;
         internal readonly long SizeBytes;
         internal readonly string Sha256;
-        internal readonly string Role; // "main" | "shard" | "engram" | "drafter" | "dflash" | "vision" | "audio" | "tts" | "token2wav" | "metadata"
+        internal readonly string Role; // "main" | "shard" | "engram" | "drafter" | "dflash" | "lora" | "vision" | "audio" | "tts" | "token2wav" | "metadata"
         internal readonly bool Required;
         internal readonly string[] LocalAliases;
 
@@ -91,7 +173,7 @@ namespace ArcaneDesktop
         internal readonly string Tier, Arch, Quant, RecommendedKv, MinEngineRelease, HardwareNote;
         internal readonly int MinB70Cards, RecommendedB70Cards, MaxB70Cards;
         internal readonly int MinVramGiB, FullVramGiB, MinHostRamGiB, RecommendedHostCacheMiB, RecommendedInkSnapMaxMiB, RecommendedContext;
-        internal readonly bool SupportsDFlash, SupportsOmni, SupportsVision, SupportsTools, SupportsThinking;
+        internal readonly bool SupportsDFlash, SupportsOmni, SupportsVision, SupportsTools, SupportsThinking, SupportsLora;
         internal readonly CatalogArtifact[] BundleFiles;
 
         internal bool HasVerifiedHash => !string.IsNullOrEmpty(Hash) && Hash.Length == 64;
@@ -157,7 +239,8 @@ namespace ArcaneDesktop
             string minEngineRelease,
             string hardwareNote,
             int recommendedInkSnapMaxMiB = 0,
-            CatalogArtifact[] bundleFiles = null)
+            CatalogArtifact[] bundleFiles = null,
+            bool supportsLora = false)
         {
             Id = id;
             Name = name;
@@ -183,6 +266,7 @@ namespace ArcaneDesktop
             SupportsVision = supportsVision;
             SupportsTools = supportsTools;
             SupportsThinking = supportsThinking;
+            SupportsLora = supportsLora;
             MinEngineRelease = minEngineRelease ?? ArcaneReleaseVersion.RecommendedEngineRelease;
             HardwareNote = hardwareNote ?? "";
             BundleFiles = (bundleFiles != null && bundleFiles.Length > 0)
@@ -644,6 +728,51 @@ namespace ArcaneDesktop
                 }),
 
             new Catalog(
+                id: "ajax-9b",
+                name: "Ajax-9B (PewDiePie) · Q4_K_M + LoRA",
+                file: "ajax-base-Q4_K_M.gguf",
+                source: "pewdsiepie/Ajax-9B-GGUF",
+                size: 5798205850L,
+                hash: "",
+                tier: Tier1,
+                arch: "qwen35",
+                quant: "Q4_K_M",
+                minB70Cards: 1,
+                recommendedB70Cards: 1,
+                maxB70Cards: 1,
+                minVramGiB: 8,
+                fullVramGiB: 8,
+                minHostRamGiB: 16,
+                recommendedHostCacheMiB: 1024,
+                recommendedKv: "q8_0",
+                recommendedContext: 32768,
+                supportsDFlash: false,
+                supportsOmni: false,
+                supportsVision: true,
+                supportsTools: true,
+                supportsThinking: true,
+                minEngineRelease: ArcaneReleaseVersion.V212EngineRelease,
+                hardwareNote: "Day-1 Ajax-9B (qwen35) with native GGUF --lora <path>[:scale] runtime low-rank adapter support (base 84.08 tok/s, LoRA :0.0 bit-exact 84.46 tok/s, LoRA :1.0 61.17 tok/s on 1x B70; requires v2.12+).",
+                bundleFiles: new[] {
+                    new CatalogArtifact(
+                        "ajax-base-Q4_K_M.gguf",
+                        "pewdsiepie/Ajax-9B-GGUF",
+                        role: "main",
+                        required: true),
+                    new CatalogArtifact(
+                        "mmproj-ajax-f16.gguf",
+                        "pewdsiepie/Ajax-9B-GGUF",
+                        role: "vision",
+                        required: false),
+                    new CatalogArtifact(
+                        "ajax-adapter-f32.gguf",
+                        "pewdsiepie/Ajax-9B-GGUF",
+                        role: "lora",
+                        required: false)
+                },
+                supportsLora: true),
+
+            new Catalog(
                 id: "mistral-5-nano-nemochonk-95b",
                 name: "Mistral 5 Nano (NemoChonk 95B) · UD-Q4_K_XL",
                 file: "Mistral-5-Nano-NemoChonk-95B-UD-Q4_K_XL.gguf",
@@ -668,7 +797,7 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "Mistral 5 Nano (NemoChonk 95B): runs on 1x B70 + >=48 GiB host RAM (hybrid offload) or fully in VRAM on 2x-4x B70.",
+                hardwareNote: "Mistral 5 Nano (NemoChonk 95B): runs on 1x B70 + >=48 GiB host RAM (hybrid offload) or 100% VRAM-resident on 2x-4x B70 EP2/EP4 (with optional MTP k=3).",
                 bundleFiles: new[] {
                     new CatalogArtifact(
                         "Mistral-5-Nano-NemoChonk-95B-UD-Q4_K_XL-00001-of-00002.gguf",

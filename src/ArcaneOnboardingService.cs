@@ -5,9 +5,56 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Management;
+using System.Runtime.InteropServices;
 
 namespace ArcaneDesktop
 {
+    // Windows physical RAM + virtual memory commit-limit snapshot (from Win32 GlobalMemoryStatusEx).
+    internal sealed class WindowsMemoryCommitSnapshot
+    {
+        internal double TotalPhysicalGiB { get; set; }
+        internal double AvailablePhysicalGiB { get; set; }
+        internal double CommitLimitGiB { get; set; }     // ullTotalPageFile (Physical RAM + Pagefile)
+        internal double CommitAvailableGiB { get; set; } // ullAvailPageFile (remaining commit charge headroom)
+        internal bool Measured { get; set; }
+
+        internal double EstimatedPagefileGiB => Math.Max(0.0, CommitLimitGiB - TotalPhysicalGiB);
+        internal double CommittedGiB => Math.Max(0.0, CommitLimitGiB - CommitAvailableGiB);
+    }
+
+    // Preflight guardrail for Windows 11 WDDM commit charge / pagefile sizing,
+    // especially on 16 GB RAM hosts paired with a 32 GB VRAM Intel Arc Pro B70.
+    internal sealed class WddmCommitGuardrailResult
+    {
+        internal string Severity { get; set; } // "ok" | "warning" | "critical"
+        internal bool IsLowRamWithLargeVram { get; set; }
+        internal double TotalPhysicalGiB { get; set; }
+        internal double TotalVramGiB { get; set; }
+        internal double CommitLimitGiB { get; set; }
+        internal double CommitAvailableGiB { get; set; }
+        internal double EstimatedPagefileGiB { get; set; }
+        internal double RequiredCommitGiB { get; set; }
+        internal int? SuggestedHostCacheMiB { get; set; }
+        internal string Message { get; set; }
+        internal string Remediation { get; set; }
+
+        internal object ToPublicJsonObject()
+        {
+            return new {
+                severity = Severity,
+                is_low_ram_with_large_vram = IsLowRamWithLargeVram,
+                total_physical_gib = Math.Round(TotalPhysicalGiB, 1),
+                total_vram_gib = Math.Round(TotalVramGiB, 1),
+                commit_limit_gib = Math.Round(CommitLimitGiB, 1),
+                commit_available_gib = Math.Round(CommitAvailableGiB, 1),
+                estimated_pagefile_gib = Math.Round(EstimatedPagefileGiB, 1),
+                required_commit_gib = Math.Round(RequiredCommitGiB, 1),
+                suggested_host_cache_mb = SuggestedHostCacheMiB,
+                message = Message,
+                remediation = Remediation
+            };
+        }
+    }
     internal sealed class InstalledEngineBundleStatus
     {
         internal string BundleDirectory { get; set; }
@@ -41,13 +88,17 @@ namespace ArcaneDesktop
         internal bool SupportsOmni { get; set; }
         internal bool SupportsVision { get; set; }
         internal bool SupportsTools { get; set; }
+        internal bool SupportsLora { get; set; }
         internal CatalogHardwareFit HardwareFit { get; set; }
+        internal WddmCommitGuardrailResult WddmCommitGuardrail { get; set; }
         internal bool IsPrimaryReady { get; set; }
         internal bool HasDrafter { get; set; }
+        internal bool HasLora { get; set; }
         internal bool HasVision { get; set; }
         internal bool IsOmni4TowerReady { get; set; }
         internal string PrimaryModelPath { get; set; }
         internal string DrafterPath { get; set; }
+        internal string[] LoraPaths { get; set; } = Array.Empty<string>();
         internal string VisionPath { get; set; }
         internal string AudioPath { get; set; }
         internal string[] TtsPaths { get; set; } = Array.Empty<string>();
@@ -69,6 +120,8 @@ namespace ArcaneDesktop
         internal int EstimatedB70Cards { get; set; }
         internal double EstimatedVramGiB { get; set; }
         internal double EstimatedHostRamGiB { get; set; }
+        internal WindowsMemoryCommitSnapshot MemoryCommit { get; set; }
+        internal WddmCommitGuardrailResult WddmCommitGuardrail { get; set; }
         internal InstalledEngineBundleStatus[] Engines { get; set; } = Array.Empty<InstalledEngineBundleStatus>();
         internal InstalledEngineBundleStatus PreferredEngine { get; set; }
         internal bool HasValidEngine => PreferredEngine != null && PreferredEngine.Valid;
@@ -140,8 +193,10 @@ namespace ArcaneDesktop
                         recommended_context = m.RecommendedContext,
                         recommended_host_cache_mb = m.RecommendedHostCacheMiB,
                         recommended_ink_snap_max_mb = m.RecommendedInkSnapMaxMiB,
+                        supports_lora = m.SupportsLora,
                         is_primary_ready = m.IsPrimaryReady,
                         has_drafter = m.HasDrafter,
+                        has_lora = m.HasLora,
                         has_vision = m.HasVision,
                         is_omni_4tower_ready = m.IsOmni4TowerReady,
                         missing_required_count = m.MissingRequiredFiles.Length,
@@ -152,7 +207,8 @@ namespace ArcaneDesktop
                             effective_host_cache_mb = m.HardwareFit.EffectiveHostCacheMiB,
                             effective_ink_snap_max_mb = m.HardwareFit.EffectiveInkSnapMaxMiB,
                             warning = m.HardwareFit.Warning
-                        }
+                        },
+                        wddm_guardrail = m.WddmCommitGuardrail?.ToPublicJsonObject()
                     }).ToArray(),
                     imported = ImportedLocalModels.Select(im => new {
                         file_name = im.FileName,
@@ -163,9 +219,20 @@ namespace ArcaneDesktop
                         shard_count = im.ShardPaths.Length,
                         expected_shard_count = im.ExpectedShardCount,
                         has_drafter = im.HasDrafter,
+                        has_lora = im.HasLora,
                         has_vision = im.HasVision,
                         is_omni_4tower_ready = im.IsOmni4TowerReady
                     }).ToArray()
+                },
+                memory = MemoryCommit == null ? null : new {
+                    total_physical_gib = Math.Round(MemoryCommit.TotalPhysicalGiB, 1),
+                    available_physical_gib = Math.Round(MemoryCommit.AvailablePhysicalGiB, 1),
+                    commit_limit_gib = Math.Round(MemoryCommit.CommitLimitGiB, 1),
+                    commit_available_gib = Math.Round(MemoryCommit.CommitAvailableGiB, 1),
+                    estimated_pagefile_gib = Math.Round(MemoryCommit.EstimatedPagefileGiB, 1),
+                    committed_gib = Math.Round(MemoryCommit.CommittedGiB, 1),
+                    measured = MemoryCommit.Measured,
+                    wddm_guardrail = WddmCommitGuardrail?.ToPublicJsonObject()
                 },
                 coding_agents = new {
                     local_port = LocalPort,
@@ -196,6 +263,7 @@ namespace ArcaneDesktop
         internal string PresetId { get; set; }
         internal string ModelPath { get; set; }
         internal string DrafterPath { get; set; }
+        internal string[] LoraSpecs { get; set; } = Array.Empty<string>();
         internal string VisionPath { get; set; }
         internal string AudioPath { get; set; }
         internal string[] TtsPaths { get; set; } = Array.Empty<string>();
@@ -207,6 +275,9 @@ namespace ArcaneDesktop
         internal int EffectiveInkSnapMaxMiB { get; set; }
         internal string EffectiveKv { get; set; }
         internal bool OmniMode { get; set; }
+        internal WddmCommitGuardrailResult WddmCommitGuardrail { get; set; }
+        internal string WddmCommitWarning { get; set; }
+        internal string[] Warnings { get; set; } = Array.Empty<string>();
         internal string[] ExtraArguments { get; set; } = Array.Empty<string>();
         internal Dictionary<string, string> RecommendedEnv { get; set; } =
             new Dictionary<string, string>(StringComparer.Ordinal);
@@ -218,6 +289,142 @@ namespace ArcaneDesktop
     //   Catalog + ModelBundleFetcher + LocalModelScanner + CodingAgentConfigGenerator.
     internal static class ArcaneOnboardingService
     {
+        internal const double LowHostRamThresholdGiB = 18.0; // Captures 16 GB DIMMs reporting ~15.6-16.0 GiB after firmware/iGPU reserve.
+        internal const double LargeVramThresholdGiB = 24.0;  // 32 GB Arc Pro B70 / large discrete GPUs.
+        internal const double RecommendedMinPagefileGiB = 24.0;
+        internal const double RecommendedCommitLimitGiB = 48.0;
+        internal const double BaselineOsCommitReserveGiB = 4.0;
+        internal const double BaselineLargeGgufCommitGiB = 24.0;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+        struct MEMORYSTATUSEX
+        {
+            public uint dwLength;
+            public uint dwMemoryLoad;
+            public ulong ullTotalPhys;
+            public ulong ullAvailPhys;
+            public ulong ullTotalPageFile;
+            public ulong ullAvailPageFile;
+            public ulong ullTotalVirtual;
+            public ulong ullAvailVirtual;
+            public ulong ullAvailExtendedVirtual;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+        internal static WindowsMemoryCommitSnapshot QueryWindowsMemoryCommit()
+        {
+            try {
+                var status = new MEMORYSTATUSEX();
+                status.dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX));
+                if (GlobalMemoryStatusEx(ref status) && status.ullTotalPhys > 0) {
+                    const double GiB = 1024.0 * 1024.0 * 1024.0;
+                    return new WindowsMemoryCommitSnapshot {
+                        TotalPhysicalGiB = status.ullTotalPhys / GiB,
+                        AvailablePhysicalGiB = status.ullAvailPhys / GiB,
+                        CommitLimitGiB = status.ullTotalPageFile / GiB,
+                        CommitAvailableGiB = status.ullAvailPageFile / GiB,
+                        Measured = true
+                    };
+                }
+            } catch { }
+            return new WindowsMemoryCommitSnapshot {
+                TotalPhysicalGiB = EstimateTotalHostRamGiB(),
+                Measured = false
+            };
+        }
+
+        internal static WddmCommitGuardrailResult EvaluateWddmCommitGuardrail(
+            WindowsMemoryCommitSnapshot mem,
+            double totalVramGiB,
+            Catalog preset = null,
+            double? hostRamGiBOverride = null)
+        {
+            double totalPhys = hostRamGiBOverride ?? (mem?.TotalPhysicalGiB ?? 32.0);
+            double commitLimit = mem?.CommitLimitGiB ?? 0.0;
+            double commitAvail = mem?.CommitAvailableGiB ?? 0.0;
+            double pagefileGiB = (mem != null && mem.Measured) ? Math.Max(0.0, commitLimit - totalPhys) : 0.0;
+            bool measured = mem != null && mem.Measured && commitLimit > 0.0;
+            bool lowRamLargeVram = totalPhys > 0.0 && totalPhys <= LowHostRamThresholdGiB && totalVramGiB >= LargeVramThresholdGiB;
+
+            double requiredCommitGiB = BaselineLargeGgufCommitGiB;
+            string workloadLabel = "large GGUF models";
+            int? suggestedCacheMiB = null;
+            if (preset != null) {
+                long modelBytes = preset.Size > 0 ? preset.Size : preset.RequiredBundleBytes;
+                double modelGiB = Math.Max(0.0, modelBytes / (1024.0 * 1024.0 * 1024.0));
+                double hostCacheGiB = preset.RecommendedHostCacheMiB / 1024.0;
+                double inkSnapGiB = preset.RecommendedInkSnapMaxMiB / 1024.0;
+                requiredCommitGiB = modelGiB + hostCacheGiB + inkSnapGiB + BaselineOsCommitReserveGiB;
+                workloadLabel = preset.Name;
+                if (lowRamLargeVram && preset.RecommendedHostCacheMiB > 512)
+                    suggestedCacheMiB = 512;
+            } else if (lowRamLargeVram) {
+                suggestedCacheMiB = 512;
+            }
+
+            string remediation =
+                "Increase Windows Virtual Memory (pagefile) on a fast NVMe SSD " +
+                "(System Properties -> Advanced -> Performance Settings -> Advanced -> Virtual memory -> Custom size: " +
+                "Initial 32768 MB / Maximum 65536 MB, targeting >=48 GiB total commit limit, then reboot) or upgrade host RAM to >=32 GiB. " +
+                "Close memory-heavy apps before loading large GGUFs, or pick a smaller quant (e.g. Ajax-9B Q4_K_M, Gemma 4 12B Q4_K_M) / lower B70_HOST_CACHE_MB.";
+
+            var result = new WddmCommitGuardrailResult {
+                Severity = "ok",
+                IsLowRamWithLargeVram = lowRamLargeVram,
+                TotalPhysicalGiB = totalPhys,
+                TotalVramGiB = totalVramGiB,
+                CommitLimitGiB = commitLimit,
+                CommitAvailableGiB = commitAvail,
+                EstimatedPagefileGiB = pagefileGiB,
+                RequiredCommitGiB = requiredCommitGiB,
+                SuggestedHostCacheMiB = suggestedCacheMiB
+            };
+
+            if (measured && (requiredCommitGiB > commitLimit || requiredCommitGiB > commitAvail)) {
+                result.Severity = "critical";
+                string hostTag = lowRamLargeVram
+                    ? string.Format(CultureInfo.InvariantCulture,
+                        "16 GB-class RAM ({0:0.0} GiB) + {1:0.0} GiB Arc GPU WDDM commit risk: ", totalPhys, totalVramGiB)
+                    : "Windows WDDM commit headroom insufficient: ";
+                result.Message = hostTag + string.Format(CultureInfo.InvariantCulture,
+                    "{0} needs ~{1:0.0} GiB peak commit charge, exceeding Windows commit limit {2:0.0} GiB / available commit {3:0.0} GiB (est. pagefile {4:0.0} GiB).",
+                    workloadLabel, requiredCommitGiB, commitLimit, commitAvail, pagefileGiB);
+                result.Remediation = remediation;
+                return result;
+            }
+
+            if (lowRamLargeVram && (!measured || commitLimit < RecommendedCommitLimitGiB || pagefileGiB < RecommendedMinPagefileGiB)) {
+                result.Severity = "warning";
+                result.Message = measured
+                    ? string.Format(CultureInfo.InvariantCulture,
+                        "16 GB-class RAM ({0:0.0} GiB) paired with {1:0.0} GiB VRAM GPU has limited Windows WDDM commit headroom " +
+                        "(commit limit {2:0.0} GiB, available {3:0.0} GiB, est. pagefile {4:0.0} GiB; recommended >=48 GiB commit / >=32 GiB pagefile for large GGUFs).",
+                        totalPhys, totalVramGiB, commitLimit, commitAvail, pagefileGiB)
+                    : string.Format(CultureInfo.InvariantCulture,
+                        "16 GB-class RAM ({0:0.0} GiB) paired with {1:0.0} GiB VRAM GPU detected; Windows commit limit could not be verified. " +
+                        "Ensure a >=32 GiB pagefile (>=48 GiB commit limit) before loading large GGUFs.",
+                        totalPhys, totalVramGiB);
+                result.Remediation = remediation;
+                return result;
+            }
+
+            if (measured && commitAvail > 0.0 && requiredCommitGiB > commitAvail * 0.85) {
+                result.Severity = "warning";
+                result.Message = string.Format(CultureInfo.InvariantCulture,
+                    "{0} (~{1:0.0} GiB estimated commit) uses >85% of currently available Windows commit headroom ({2:0.0} GiB of {3:0.0} GiB limit).",
+                    workloadLabel, requiredCommitGiB, commitAvail, commitLimit);
+                result.Remediation = remediation;
+                return result;
+            }
+
+            result.Message = null;
+            result.Remediation = null;
+            return result;
+        }
+
         static string QuoteArg(string value)
         {
             if (string.IsNullOrEmpty(value)) return "\"\"";
@@ -382,7 +589,8 @@ namespace ArcaneDesktop
             string activeModelId = null,
             ArcGpuProbeResult gpuProbeOverride = null,
             double? vramGiBOverride = null,
-            double? hostRamGiBOverride = null)
+            double? hostRamGiBOverride = null,
+            WindowsMemoryCommitSnapshot memoryCommitOverride = null)
         {
             var gpuProbe = gpuProbeOverride ?? IntelArcGpuClassifier.ProbeLocalGpus();
             var adapters = gpuProbe?.Adapters ?? Array.Empty<ArcGpuClassification>();
@@ -391,7 +599,8 @@ namespace ArcaneDesktop
 
             EstimateIntelGpuResources(adapters, out int b70Cards, out double estVram);
             double vramGiB = vramGiBOverride ?? estVram;
-            double hostRamGiB = hostRamGiBOverride ?? EstimateTotalHostRamGiB();
+            var memCommit = memoryCommitOverride ?? QueryWindowsMemoryCommit();
+            double hostRamGiB = hostRamGiBOverride ?? (memCommit.TotalPhysicalGiB > 0 ? memCommit.TotalPhysicalGiB : EstimateTotalHostRamGiB());
 
             var engines = InspectInstalledEngines(installRoot);
             var preferredEngine = engines.FirstOrDefault(e => e.Valid);
@@ -441,6 +650,9 @@ namespace ArcaneDesktop
                     (matchedImported != null && matchedImported.ShardsComplete && !preset.SupportsOmni);
                 string primaryPath = bestReadiness?.PrimaryModelPath ?? matchedImported?.PrimaryPath;
                 string drafterPath = bestReadiness?.DrafterPath ?? matchedImported?.DrafterPath;
+                string[] loraPaths = (bestReadiness?.LoraPaths != null && bestReadiness.LoraPaths.Length > 0)
+                    ? bestReadiness.LoraPaths
+                    : (matchedImported?.LoraPaths ?? Array.Empty<string>());
                 string visionPath = bestReadiness?.VisionPath ?? matchedImported?.VisionPath;
                 string audioPath = bestReadiness?.AudioPath ?? matchedImported?.AudioPath;
                 string[] ttsPaths = (bestReadiness?.TtsPaths != null && bestReadiness.TtsPaths.Length > 0)
@@ -449,6 +661,7 @@ namespace ArcaneDesktop
                 string tok2wavDir = bestReadiness?.Token2WavDirectory ?? matchedImported?.Token2WavDirectory;
                 bool isOmniReady = (bestReadiness != null && bestReadiness.IsOmni4TowerReady) ||
                     (matchedImported != null && matchedImported.IsOmni4TowerReady);
+                var wddmGuardrail = EvaluateWddmCommitGuardrail(memCommit, vramGiB, preset, hostRamGiB);
 
                 catalogItems.Add(new CatalogModelReadinessItem {
                     PresetId = preset.Id,
@@ -464,13 +677,17 @@ namespace ArcaneDesktop
                     SupportsOmni = preset.SupportsOmni,
                     SupportsVision = preset.SupportsVision,
                     SupportsTools = preset.SupportsTools,
+                    SupportsLora = preset.SupportsLora,
                     HardwareFit = fit,
+                    WddmCommitGuardrail = wddmGuardrail,
                     IsPrimaryReady = isPrimaryReady,
                     HasDrafter = !string.IsNullOrEmpty(drafterPath),
+                    HasLora = loraPaths.Length > 0,
                     HasVision = !string.IsNullOrEmpty(visionPath),
                     IsOmni4TowerReady = isOmniReady,
                     PrimaryModelPath = primaryPath,
                     DrafterPath = drafterPath,
+                    LoraPaths = loraPaths,
                     VisionPath = visionPath,
                     AudioPath = audioPath,
                     TtsPaths = ttsPaths,
@@ -490,6 +707,10 @@ namespace ArcaneDesktop
 
             var agentConfigs = CodingAgentConfigGenerator.GenerateAll(safePort, effectiveModel);
 
+            var activePreset = Catalog.FindById(activeModelId)
+                ?? Catalog.FindById(catalogItems.FirstOrDefault(m => m.IsPrimaryReady)?.PresetId);
+            var hostWddmGuardrail = EvaluateWddmCommitGuardrail(memCommit, vramGiB, activePreset, hostRamGiB);
+
             var nextActions = new List<string>();
             if (execMode == "driver_missing_or_error" && recGpu != null) {
                 nextActions.Add(recGpu.DriverRemediation ?? ("Install the Intel Arc Pro Graphics Driver for Windows for PCI " + recGpu.VendorId + ":" + recGpu.DeviceId + "."));
@@ -500,6 +721,9 @@ namespace ArcaneDesktop
             }
             if (catalogItems.All(m => !m.IsPrimaryReady) && importedAll.Count == 0) {
                 nextActions.Add("Download a flagship bundle via ModelBundleFetcher or point LocalModelScanner at an existing local GGUF folder.");
+            }
+            if (hostWddmGuardrail.Severity != "ok" && !string.IsNullOrEmpty(hostWddmGuardrail.Message)) {
+                nextActions.Add(hostWddmGuardrail.Message + " " + hostWddmGuardrail.Remediation);
             }
             if (nextActions.Count == 0) {
                 nextActions.Add("System ready: launch '" + effectiveModel + "' and connect Claude Code, Codex CLI, OpenCode, or Cursor to http://127.0.0.1:" + safePort + ".");
@@ -514,6 +738,8 @@ namespace ArcaneDesktop
                 EstimatedB70Cards = b70Cards,
                 EstimatedVramGiB = vramGiB,
                 EstimatedHostRamGiB = hostRamGiB,
+                MemoryCommit = memCommit,
+                WddmCommitGuardrail = hostWddmGuardrail,
                 Engines = engines,
                 PreferredEngine = preferredEngine,
                 CatalogModels = catalogItems.ToArray(),
@@ -537,7 +763,11 @@ namespace ArcaneDesktop
             bool isolatedMode = true,
             bool preferDrafter = true,
             bool enableOmniIfReady = true,
-            ArcGpuProbeResult gpuProbeOverride = null)
+            ArcGpuProbeResult gpuProbeOverride = null,
+            IEnumerable<string> loraSpecs = null,
+            bool preferLora = false,
+            WindowsMemoryCommitSnapshot memoryCommitOverride = null,
+            bool failOnCriticalWddmCommit = false)
         {
             var plan = new VerifiedLaunchPlan { PresetId = modelId ?? "" };
             var preset = Catalog.FindById(modelId);
@@ -551,7 +781,8 @@ namespace ArcaneDesktop
                 modelDirs: modelDirs,
                 localPort: port,
                 activeModelId: preset.Id,
-                gpuProbeOverride: gpuProbeOverride);
+                gpuProbeOverride: gpuProbeOverride,
+                memoryCommitOverride: memoryCommitOverride);
 
             if (snapshot.ExecutionMode == "driver_missing_or_error" && snapshot.RecommendedGpu != null) {
                 plan.Error = snapshot.RecommendedGpu.DriverRemediation ??
@@ -565,7 +796,7 @@ namespace ArcaneDesktop
                     ? " (" + snapshot.Engines[0].Error + ")"
                     : "";
                 plan.Error = "No valid installed Arcane Windows engine found under '" + (installRoot ?? "") +
-                    "'. Install a verified arcane-v2.11-universal portable ZIP first" + detail + ".";
+                    "'. Install a verified arcane-v2.12-universal (or v2.11+) portable ZIP first" + detail + ".";
                 return plan;
             }
             if (string.IsNullOrEmpty(engine.UniversalServerScript) || !File.Exists(engine.UniversalServerScript)) {
@@ -580,6 +811,52 @@ namespace ArcaneDesktop
                     ? string.Join(", ", modelItem.MissingRequiredFiles)
                     : preset.FileName;
                 plan.Error = "Model bundle '" + preset.Name + "' is incomplete or not installed. Missing required file(s): " + missing + ".";
+                return plan;
+            }
+
+            var warnings = new List<string>();
+            var wddm = modelItem.WddmCommitGuardrail ?? EvaluateWddmCommitGuardrail(
+                snapshot.MemoryCommit, snapshot.EstimatedVramGiB, preset, snapshot.EstimatedHostRamGiB);
+            plan.WddmCommitGuardrail = wddm;
+            if (wddm != null && wddm.Severity != "ok" && !string.IsNullOrEmpty(wddm.Message)) {
+                string combinedWarn = string.IsNullOrEmpty(wddm.Remediation)
+                    ? wddm.Message
+                    : wddm.Message + " " + wddm.Remediation;
+                plan.WddmCommitWarning = combinedWarn;
+                warnings.Add(combinedWarn);
+                if (failOnCriticalWddmCommit && wddm.Severity == "critical") {
+                    plan.Warnings = warnings.ToArray();
+                    plan.Error = combinedWarn;
+                    return plan;
+                }
+            }
+
+            var effectiveLoras = new List<string>();
+            try {
+                if (loraSpecs != null) {
+                    foreach (string raw in loraSpecs)
+                        effectiveLoras.Add(LoraAdapterSpec.Parse(raw).ToCliValue());
+                } else if (preferLora && preset.SupportsLora && modelItem.HasLora) {
+                    foreach (string path in modelItem.LoraPaths)
+                        effectiveLoras.Add(LoraAdapterSpec.Parse(path).ToCliValue());
+                }
+            } catch (ArgumentException ex) {
+                plan.Warnings = warnings.ToArray();
+                plan.Error = "Invalid --lora adapter specification: " + ex.Message;
+                return plan;
+            }
+
+            if (effectiveLoras.Count > 0 && !preset.SupportsLora && !string.Equals(preset.Arch, "qwen35", StringComparison.OrdinalIgnoreCase)) {
+                plan.Warnings = warnings.ToArray();
+                plan.Error = "Model preset '" + preset.Name + "' (arch '" + preset.Arch + "') does not support GGUF --lora adapters.";
+                return plan;
+            }
+
+            if (!string.IsNullOrEmpty(preset.MinEngineRelease) &&
+                ArcaneReleaseVersion.Compare(engine.ReleaseTag, preset.MinEngineRelease) < 0) {
+                plan.Warnings = warnings.ToArray();
+                plan.Error = "Model preset '" + preset.Name + "' requires engine release '" +
+                    preset.MinEngineRelease + "' or newer (installed: '" + (engine.ReleaseTag ?? "unknown") + "').";
                 return plan;
             }
 
@@ -613,7 +890,8 @@ namespace ArcaneDesktop
                     kvDtype: effectiveKv,
                     preset: preset,
                     isolatedMode: isolatedMode,
-                    validatePaths: true);
+                    validatePaths: true,
+                    loraSpecs: effectiveLoras.Count > 0 ? effectiveLoras : null);
             } catch (Exception ex) {
                 plan.Error = "Failed to build verified launch plan: " + ex.Message;
                 return plan;
@@ -647,6 +925,7 @@ namespace ArcaneDesktop
             plan.Success = true;
             plan.ModelPath = modelItem.PrimaryModelPath;
             plan.DrafterPath = modelItem.DrafterPath;
+            plan.LoraSpecs = effectiveLoras.ToArray();
             plan.VisionPath = modelItem.VisionPath;
             plan.AudioPath = modelItem.AudioPath;
             plan.TtsPaths = modelItem.TtsPaths;
@@ -658,6 +937,7 @@ namespace ArcaneDesktop
             plan.EffectiveInkSnapMaxMiB = preset.RecommendedInkSnapMaxMiB;
             plan.EffectiveKv = effectiveKv;
             plan.OmniMode = omniActive;
+            plan.Warnings = warnings.ToArray();
             plan.ExtraArguments = extraArgs.ToArray();
             plan.RecommendedEnv = recEnv;
             plan.StartInfo = psi;

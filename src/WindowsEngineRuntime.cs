@@ -209,7 +209,8 @@ namespace ArcaneDesktop
             string kvDtype = null,
             Catalog preset = null,
             bool isolatedMode = false,
-            bool validatePaths = true)
+            bool validatePaths = true,
+            IEnumerable<string> loraSpecs = null)
         {
             if (string.IsNullOrWhiteSpace(pythonExecutable))
                 throw new ArgumentException("Python executable is required.", nameof(pythonExecutable));
@@ -263,6 +264,14 @@ namespace ArcaneDesktop
             args.Add(contextLength.ToString(CultureInfo.InvariantCulture));
             args.Add("--kv");
             args.Add(QuoteArg(effectiveKv));
+
+            if (loraSpecs != null) {
+                foreach (string rawSpec in loraSpecs) {
+                    var parsed = LoraAdapterSpec.Parse(rawSpec);
+                    args.Add("--lora");
+                    args.Add(QuoteArg(parsed.ToCliValue()));
+                }
+            }
 
             var psi = new ProcessStartInfo {
                 FileName = pythonExecutable.Trim(),

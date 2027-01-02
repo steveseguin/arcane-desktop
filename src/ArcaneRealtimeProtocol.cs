@@ -467,6 +467,7 @@ namespace ArcaneDesktop
     internal static class ArcaneReleaseVersion
     {
         internal const string RecommendedEngineRelease = "arcane-v2.11-universal";
+        internal const string V212EngineRelease = "arcane-v2.12-universal";
 
         static readonly Regex VersionPattern = new Regex(
             @"(?:^|[^A-Za-z0-9])v?(\d+)\.(\d+)(?:\.(\d+))?(?=[^0-9]|$)",

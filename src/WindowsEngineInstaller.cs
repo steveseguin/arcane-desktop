@@ -332,6 +332,10 @@ namespace ArcaneDesktop
     // leaves any existing working install untouched on failure, and atomically promotes to <installRoot>\<tag>-<arch>.
     internal static class WindowsEngineInstaller
     {
+        internal const string V212ReleaseTag = ArcaneReleaseVersion.V212EngineRelease;
+        internal const string V212Win64BmgG31ZipName = "arcane-v2.12-universal-bmg_g31-win64-x86_64.zip";
+        internal const string V212Win64BmgG21ZipName = "arcane-v2.12-universal-bmg_g21-win64-x86_64.zip";
+
         static readonly Regex Sha256LinePattern = new Regex(
             @"^([0-9a-fA-F]{64})\s+\*?(.+)$",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
@@ -343,6 +347,71 @@ namespace ArcaneDesktop
         static readonly Regex Hex64Pattern = new Regex(
             @"^[0-9a-fA-F]{64}$",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        static readonly Regex PortableZipNamePattern = new Regex(
+            @"^(arcane-v\d+\.\d+(?:\.\d+)?(?:-[A-Za-z0-9._-]+)?)-(bmg_g31|bmg_g21|xelpg|xe_lpg|spir64)-win64-x86_64\.zip$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        static string NormalizeZipTargetName(string targetArch)
+        {
+            if (string.IsNullOrWhiteSpace(targetArch)) return null;
+            string t = targetArch.Trim().ToLowerInvariant();
+            if (t.StartsWith("intel_gpu_", StringComparison.Ordinal))
+                t = t.Substring("intel_gpu_".Length);
+            switch (t) {
+                case "bmg_g31": return "bmg_g31";
+                case "bmg_g21": return "bmg_g21";
+                case "xe_lpg":
+                case "xelpg": return "xelpg";
+                case "spir64":
+                case "xe1": return "spir64";
+                default: return null;
+            }
+        }
+
+        internal static string GetPortableZipFileName(string targetArch, string releaseTag = V212ReleaseTag)
+        {
+            string normTarget = NormalizeZipTargetName(targetArch);
+            if (normTarget == null)
+                throw new ArgumentException("Unsupported Windows portable ZIP target arch: '" + (targetArch ?? "") + "'.", nameof(targetArch));
+
+            string tag = string.IsNullOrWhiteSpace(releaseTag) ? V212ReleaseTag : releaseTag.Trim();
+            if (!tag.StartsWith("arcane-", StringComparison.OrdinalIgnoreCase))
+                tag = tag.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? "arcane-" + tag : "arcane-v" + tag;
+            if (!SafeTokenPattern.IsMatch(tag))
+                throw new ArgumentException("Release tag contains unsafe characters: '" + releaseTag + "'.", nameof(releaseTag));
+
+            return tag + "-" + normTarget + "-win64-x86_64.zip";
+        }
+
+        internal static string SelectPortableZipAssetName(ArcGpuClassification gpu, string releaseTag = V212ReleaseTag)
+        {
+            if (gpu == null || !gpu.Supported) return null;
+            string target = (gpu.Arch == "bmg_g31" || gpu.Arch == "bmg_g21" || gpu.Arch == "xe_lpg")
+                ? gpu.Arch
+                : gpu.SyclTarget;
+            if (NormalizeZipTargetName(target) == null) return null;
+            return GetPortableZipFileName(target, releaseTag);
+        }
+
+        internal static string SelectBestPortableZipForHost(IEnumerable<ArcGpuClassification> adapters, string releaseTag = V212ReleaseTag)
+        {
+            var best = IntelArcGpuClassifier.SelectBestTarget(adapters);
+            return SelectPortableZipAssetName(best, releaseTag);
+        }
+
+        internal static bool IsSupportedPortableZipName(string fileName, out string releaseTag, out string targetArch)
+        {
+            releaseTag = null;
+            targetArch = null;
+            if (string.IsNullOrWhiteSpace(fileName)) return false;
+            string baseName = Path.GetFileName(fileName.Trim());
+            var m = PortableZipNamePattern.Match(baseName);
+            if (!m.Success) return false;
+            releaseTag = m.Groups[1].Value;
+            targetArch = NormalizeZipTargetName(m.Groups[2].Value);
+            return targetArch != null;
+        }
 
         internal static bool IsAllowedDownloadUrl(string url, out Uri parsed, out string error)
         {
