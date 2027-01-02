@@ -144,6 +144,9 @@ namespace ArcaneDesktop
         internal int? CommitLimitMb { get; set; }
         internal int? CommitAvailMb { get; set; }
         internal int? PhysTotalMb { get; set; }
+        internal bool HasPagefileProbe { get; set; }
+        internal long? PagefileBytes { get; set; }
+        internal bool? PagefileSystemManaged { get; set; }
         internal double? VramMb { get; set; }
         internal double VmmReservedVaMb { get; set; }
         internal double HpcBudgetMb { get; set; } = DoctorProbeService.DefaultHpcBudgetMb;
@@ -1428,10 +1431,27 @@ namespace ArcaneDesktop
                 "Create the directory ahead of launch so kernel cache writes succeed (" + path + ").", details);
         }
 
+        internal static string ClassifyPagefileProbeState(bool hasPagefileProbe, long? pagefileBytes, bool? systemManaged)
+        {
+            if (!hasPagefileProbe) return "not_probed";
+            if (systemManaged == true) return "system_managed";
+            if (pagefileBytes.HasValue) {
+                if (pagefileBytes.Value < 0L) return "unavailable";
+                return pagefileBytes.Value == 0L ? "disabled_zero" : "measured";
+            }
+            return "unavailable";
+        }
+
         static DoctorCheckV2 CheckWin11WddmCommitBudget(DoctorProbeInputs inputs, bool isWindows)
         {
             const string calmTightMessage =
                 "Windows memory is tight for big AI models -- close heavy browser tabs or pick a smaller model.";
+            const string pagefileUnavailableMessage =
+                "Windows pagefile size could not be read right now (probe unavailable), so no out-of-memory alarm was raised.";
+            string pfProbeState = ClassifyPagefileProbeState(inputs.HasPagefileProbe, inputs.PagefileBytes, inputs.PagefileSystemManaged);
+            bool pfExplicitNone = inputs.HasPagefileProbe && !inputs.PagefileBytes.HasValue && !inputs.PagefileSystemManaged.HasValue;
+            bool pfDisabledZero = inputs.PagefileBytes.HasValue && inputs.PagefileBytes.Value == 0L;
+
             double totalVramGiB = 0.0;
             foreach (var g in inputs.Gpus ?? Array.Empty<DoctorGpuSummary>()) {
                 if (g == null || g.SharedMemory || g.VramGiB <= 0) continue;
@@ -1451,6 +1471,11 @@ namespace ArcaneDesktop
                         ["formula"] = DellT2CommitFormula,
                         ["vram_mb"] = effVramMb,
                         ["required_commit_mb"] = reqPreview,
+                        ["pagefile_bytes"] = inputs.PagefileBytes,
+                        ["pagefile_system_managed"] = inputs.PagefileSystemManaged,
+                        ["pagefile_probe_status"] = pfProbeState,
+                        ["pagefile_probe_unavailable"] = pfExplicitNone,
+                        ["pagefile_disabled"] = pfDisabledZero,
                         ["display_status"] = "Not Checked",
                         ["non_fatal"] = true
                     });
@@ -1467,10 +1492,20 @@ namespace ArcaneDesktop
                 ["commit_limit_mb"] = inputs.CommitLimitMb,
                 ["commit_avail_mb"] = inputs.CommitAvailMb,
                 ["phys_total_mb"] = inputs.PhysTotalMb,
+                ["pagefile_bytes"] = inputs.PagefileBytes,
+                ["pagefile_system_managed"] = inputs.PagefileSystemManaged,
+                ["pagefile_probe_status"] = pfProbeState,
+                ["pagefile_probe_unavailable"] = pfExplicitNone,
+                ["pagefile_disabled"] = pfDisabledZero,
                 ["non_fatal"] = true
             };
             if (!inputs.HasCommitProbe || !inputs.CommitLimitMb.HasValue) {
                 details["display_status"] = "Not Checked";
+                if (pfExplicitNone) {
+                    details["severity_note"] = "pagefile_probe_unavailable";
+                    details["plain_english_summary"] = pagefileUnavailableMessage;
+                    return MakeCheck("win11_wddm_commit_budget", "skip", pagefileUnavailableMessage, "", details);
+                }
                 return MakeCheck("win11_wddm_commit_budget", "skip",
                     "Windows memory limit could not be checked right now (estimated need: " + reqGiB + " GiB / " + requiredMb + " MiB for " + effVramMb + " MiB video memory).", "", details);
             }
@@ -1481,12 +1516,32 @@ namespace ArcaneDesktop
                 int deficit = requiredMb - limitMb;
                 string deficitGiB = (deficit / 1024.0).ToString("0.0", CultureInfo.InvariantCulture);
                 details["deficit_mb"] = deficit;
+                if (inputs.PagefileSystemManaged == true) {
+                    details["severity_note"] = "auto_grow_expected";
+                    details["display_status"] = "Needs Attention (non-fatal)";
+                    details["plain_english_summary"] =
+                        "Windows system-managed backup memory can grow automatically for big AI models if your main drive has free space.";
+                    return MakeCheck("win11_wddm_commit_budget", "warn",
+                        "Windows can grow its backup memory automatically (currently " + limitGiB + " GiB; large models may want about " + reqGiB + " GiB, " + deficitGiB + " GiB above current starting size).",
+                        FitCheckerService.BuildPagefileRemediation(requiredMb, inputs.PhysTotalMb, deficit, true), details);
+                }
+                if (pfExplicitNone) {
+                    // Explicit-null pagefile probe (r14b v1.1 parity): never treat null as 0 bytes / disabled pagefile.
+                    details["severity_note"] = "pagefile_probe_unavailable";
+                    details["display_status"] = "Not Checked";
+                    details["plain_english_summary"] = pagefileUnavailableMessage;
+                    return MakeCheck("win11_wddm_commit_budget", "skip", pagefileUnavailableMessage, "", details);
+                }
+                details["severity_note"] = pfDisabledZero || inputs.PagefileSystemManaged == false
+                    ? "fixed_or_disabled_pagefile_oom_risk"
+                    : "pagefile_mode_unknown";
                 details["display_status"] = "Action Recommended (non-fatal)";
                 details["plain_english_summary"] = calmTightMessage;
+                string disabledNote = pfDisabledZero ? " (pagefile reports 0 bytes / disabled)" : "";
                 return MakeCheck("win11_wddm_commit_budget", "fail",
-                    "Action Recommended: Windows memory is tight for big AI models (wants about " + reqGiB + " GiB, current limit " + limitGiB + " GiB, short by " + deficitGiB + " GiB). Close heavy browser tabs or pick a smaller model.",
+                    "Action Recommended: Windows memory is tight for big AI models" + disabledNote + " (wants about " + reqGiB + " GiB, current limit " + limitGiB + " GiB, short by " + deficitGiB + " GiB). Close heavy browser tabs or pick a smaller model.",
                     "Close heavy browser tabs or pick a smaller model right away. To add headroom for larger models: " +
-                    FitCheckerService.BuildPagefileRemediation(requiredMb, inputs.PhysTotalMb, deficit), details);
+                    FitCheckerService.BuildPagefileRemediation(requiredMb, inputs.PhysTotalMb, deficit, inputs.PagefileSystemManaged ?? (pfDisabledZero ? (bool?)false : null)), details);
             }
             if (availMb.HasValue && availMb.Value < requiredMb) {
                 int deficit = requiredMb - availMb.Value;
@@ -1497,7 +1552,7 @@ namespace ArcaneDesktop
                 return MakeCheck("win11_wddm_commit_budget", "warn",
                     "Needs Attention (non-fatal): Windows memory is tight right now for big AI models (" + availGiB + " GiB free, wants about " + reqGiB + " GiB; total limit " + limitGiB + " GiB is enough). Close heavy browser tabs or pick a smaller model.",
                     "Close heavy browser tabs or pick a smaller model before loading. " +
-                    FitCheckerService.BuildPagefileRemediation(requiredMb, inputs.PhysTotalMb, deficit),
+                    FitCheckerService.BuildPagefileRemediation(requiredMb, inputs.PhysTotalMb, deficit, inputs.PagefileSystemManaged),
                     details);
             }
             string availSummary = availMb.HasValue

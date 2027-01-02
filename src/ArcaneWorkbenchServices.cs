@@ -331,6 +331,9 @@ namespace ArcaneDesktop
         readonly U9ArcaneEnvRenameService u9EnvRenameService;
         readonly M8M9M10NextGenArchService nextGenArchService;
         readonly IkcIq3sHadamardOracleService iq3sHadamardOracle;
+        readonly K4K5MoeAndPrefillGuardService k4k5GuardService;
+        readonly I4I5I6IkcOraclesService i4i5i6OraclesService;
+        readonly R14HAjaxAndV4HybridAdvisoryService r14hV4AdvisoryService;
         readonly U6PauseWhenBusyGovernor pauseGovernor = new U6PauseWhenBusyGovernor();
         readonly M11Registry m11Registry = M11AudioOmniCompatService.BuildDefaultRegistry();
         readonly bool ownsPeerListService;
@@ -361,6 +364,9 @@ namespace ArcaneDesktop
         internal U9ArcaneEnvRenameService U9EnvRenameService => u9EnvRenameService;
         internal M8M9M10NextGenArchService NextGenArchService => nextGenArchService;
         internal IkcIq3sHadamardOracleService Iq3sHadamardOracle => iq3sHadamardOracle;
+        internal K4K5MoeAndPrefillGuardService K4K5GuardService => k4k5GuardService;
+        internal I4I5I6IkcOraclesService I4I5I6OraclesService => i4i5i6OraclesService;
+        internal R14HAjaxAndV4HybridAdvisoryService R14HV4AdvisoryService => r14hV4AdvisoryService;
 
         internal WorkbenchPreflightSnapshot LastPreflight
         {
@@ -395,7 +401,10 @@ namespace ArcaneDesktop
             H7TwoLaneP2pService h7P2pService = null,
             U9ArcaneEnvRenameService u9EnvRenameService = null,
             M8M9M10NextGenArchService nextGenArchService = null,
-            IkcIq3sHadamardOracleService iq3sHadamardOracle = null)
+            IkcIq3sHadamardOracleService iq3sHadamardOracle = null,
+            K4K5MoeAndPrefillGuardService k4k5GuardService = null,
+            I4I5I6IkcOraclesService i4i5i6OraclesService = null,
+            R14HAjaxAndV4HybridAdvisoryService r14hV4AdvisoryService = null)
         {
             if (string.IsNullOrWhiteSpace(workspaceRoot))
                 throw new ArgumentException("workspaceRoot must not be empty.", nameof(workspaceRoot));
@@ -446,6 +455,9 @@ namespace ArcaneDesktop
             this.u9EnvRenameService = u9EnvRenameService ?? new U9ArcaneEnvRenameService();
             this.nextGenArchService = nextGenArchService ?? new M8M9M10NextGenArchService();
             this.iq3sHadamardOracle = iq3sHadamardOracle ?? new IkcIq3sHadamardOracleService();
+            this.k4k5GuardService = k4k5GuardService ?? new K4K5MoeAndPrefillGuardService();
+            this.i4i5i6OraclesService = i4i5i6OraclesService ?? new I4I5I6IkcOraclesService();
+            this.r14hV4AdvisoryService = r14hV4AdvisoryService ?? new R14HAjaxAndV4HybridAdvisoryService();
             this.turnCoordinator = turnCoordinator ?? new WorkbenchAgentTurnCoordinator(this);
         }
 
@@ -472,7 +484,10 @@ namespace ArcaneDesktop
             H7TwoLaneP2pService h7P2pService = null,
             U9ArcaneEnvRenameService u9EnvRenameService = null,
             M8M9M10NextGenArchService nextGenArchService = null,
-            IkcIq3sHadamardOracleService iq3sHadamardOracle = null)
+            IkcIq3sHadamardOracleService iq3sHadamardOracle = null,
+            K4K5MoeAndPrefillGuardService k4k5GuardService = null,
+            I4I5I6IkcOraclesService i4i5i6OraclesService = null,
+            R14HAjaxAndV4HybridAdvisoryService r14hV4AdvisoryService = null)
         {
             var fitSvc = new FitCheckerService(fitHandler);
             var doctorSvc = new DoctorProbeService();
@@ -519,7 +534,10 @@ namespace ArcaneDesktop
                 h7P2pService: h7P2pService,
                 u9EnvRenameService: u9EnvRenameService,
                 nextGenArchService: nextGenArchService,
-                iq3sHadamardOracle: iq3sHadamardOracle);
+                iq3sHadamardOracle: iq3sHadamardOracle,
+                k4k5GuardService: k4k5GuardService,
+                i4i5i6OraclesService: i4i5i6OraclesService,
+                r14hV4AdvisoryService: r14hV4AdvisoryService);
         }
 
         internal static string RedactSafe(string text)
@@ -2691,6 +2709,107 @@ namespace ArcaneDesktop
         {
             ThrowIfDisposed();
             return iq3sHadamardOracle.ApplyBlockFwhtF64(input, output, nTotal, blockSize, signs, mode, normalize);
+        }
+
+        // =====================================================================
+        // Wave W15: K4/K5 MoE Streaming & Prefill Guard + I4/I5/I6 IKC Oracles
+        //           + R14H Ajax-9B Default + V4 s0_fp16 Hybrid Advisory + r14b
+        // =====================================================================
+
+        internal K4Status ComputeK4CtxAutoPlan(K4CtxAutoConfig cfg, out K4CtxAutoPlan plan)
+        {
+            ThrowIfDisposed();
+            return k4k5GuardService.ComputeCtxAutoPlan(cfg, out plan);
+        }
+
+        internal K4Status EvaluateK4XcpuLinkPolicy(K4LinkPolicyInput input, out K4LinkPolicyDecision decision)
+        {
+            ThrowIfDisposed();
+            return k4k5GuardService.EvaluateXcpuLinkPolicy(input, out decision);
+        }
+
+        internal K4Status ComputeK4HostPinBudgetMib(ulong ramTotalMib, ulong missingExpertMib, ulong wddmDesktopCapMib, out ulong reserveMib, out ulong budgetMib)
+        {
+            ThrowIfDisposed();
+            return k4k5GuardService.ComputeHostPinBudgetMib(ramTotalMib, missingExpertMib, wddmDesktopCapMib, out reserveMib, out budgetMib);
+        }
+
+        internal K4Status CalcK4MoePcieBytes(K4PcieAccountingInput input, out K4PcieAccountingResult result)
+        {
+            ThrowIfDisposed();
+            return k4k5GuardService.CalcMoePcieBytes(input, out result);
+        }
+
+        internal K5Status ValidateK5PrefillKernel(K5KernelDesc desc, uint launchWgs, out K5GuardReport report)
+        {
+            ThrowIfDisposed();
+            return k4k5GuardService.ValidatePrefillKernel(desc, launchWgs, out report);
+        }
+
+        internal K5Status PlanK5L2Strip(uint targetSku, uint nStrip, uint k, out K5L2StripPlan plan)
+        {
+            ThrowIfDisposed();
+            return k4k5GuardService.PlanL2Strip(targetSku, nStrip, k, out plan);
+        }
+
+        internal K5Status MapK5PrefillTile(K5TileMapReq req, out K5TileMapOut outMap)
+        {
+            ThrowIfDisposed();
+            return k4k5GuardService.MapPrefillTile(req, out outMap);
+        }
+
+        internal K5Status VerifyK5PrefillVectorPack(byte[] blob, uint expectedPackId, double[] scratchF64, sbyte[] scratchI8, out K5VecReport report)
+        {
+            ThrowIfDisposed();
+            return k4k5GuardService.VerifyPrefillVectorPack(blob, expectedPackId, scratchF64, scratchI8, out report);
+        }
+
+        internal IkcFopStatus VerifyI4GdnChunkWyParity(IkcFopGdnParams p, double[] q, double[] k, double[] v, double[] gIn, double[] betaIn, double[] initState, double tolAbs, double tolRelRms, out IkcFopCmpMetrics metrics)
+        {
+            ThrowIfDisposed();
+            return i4i5i6OraclesService.VerifyGdnChunkWyParity(p, q, k, v, gIn, betaIn, initState, tolAbs, tolRelRms, out metrics);
+        }
+
+        internal Ikc5Status CheckI5Exl3VerifyParity(Ikc5VerifyParityCfg cfg, uint vocabSize, float[] row1, float[] rowm, out Ikc5VerifyParityReport report)
+        {
+            ThrowIfDisposed();
+            return i4i5i6OraclesService.CheckExl3VerifyParity(cfg, vocabSize, row1, rowm, out report);
+        }
+
+        internal IkcLoStatus DecodeI6OcpMxfp4(uint rows, uint k, byte[] packedE2m1, byte[] scalesUe8m0, IkcLoLayout scaleLayout, uint flags, double[] dstF64)
+        {
+            ThrowIfDisposed();
+            return i4i5i6OraclesService.DecodeOcpMxfp4(rows, k, packedE2m1, scalesUe8m0, scaleLayout, flags, dstF64);
+        }
+
+        internal IkcLoStatus DecodeI6OcpMxfp8(uint rows, uint k, IkcLoDtype elemDtype, byte[] elemsFp8, byte[] scalesUe8m0, IkcLoLayout scaleLayout, uint flags, double[] dstF64)
+        {
+            ThrowIfDisposed();
+            return i4i5i6OraclesService.DecodeOcpMxfp8(rows, k, elemDtype, elemsFp8, scalesUe8m0, scaleLayout, flags, dstF64);
+        }
+
+        internal IkcLoStatus DecodeI6Nvfp4(uint rows, uint k, byte[] packedE2m1, byte[] scalesE4m3fn, IkcLoLayout scaleLayout, float tensorScaleF32, uint flags, double[] dstF64)
+        {
+            ThrowIfDisposed();
+            return i4i5i6OraclesService.DecodeNvfp4(rows, k, packedE2m1, scalesE4m3fn, scaleLayout, tensorScaleF32, flags, dstF64);
+        }
+
+        internal Ajax9bDefaultAdvisory EvaluateAjax9bDefaultAdvisory(string modelOrArch, int slots, string kv = null, string mode = null, bool isWindowsArc = true)
+        {
+            ThrowIfDisposed();
+            return r14hV4AdvisoryService.EvaluateAjax9b(modelOrArch, slots, kv, mode, isWindowsArc);
+        }
+
+        internal V4S0CodecSelection SelectAdaptiveS0BoundaryCodec(ulong chunkBytes, string userOverrideCodec = null)
+        {
+            ThrowIfDisposed();
+            return r14hV4AdvisoryService.SelectS0BoundaryCodec(chunkBytes, userOverrideCodec);
+        }
+
+        internal string ClassifyPagefileProbeState(bool hasPagefileProbe, long? pagefileBytes, bool? systemManaged)
+        {
+            ThrowIfDisposed();
+            return DoctorProbeService.ClassifyPagefileProbeState(hasPagefileProbe, pagefileBytes, systemManaged);
         }
 
         void ThrowIfDisposed()

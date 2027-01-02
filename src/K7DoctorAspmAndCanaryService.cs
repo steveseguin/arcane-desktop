@@ -442,6 +442,8 @@ namespace ArcaneDesktop
             "Windows logged correctable graphics-card bus retries -- your PC is safe, and turning off PCIe Link State Power Management usually fixes it.";
         internal const string WddmCommitCalmExplanation =
             "Windows memory is tight for big AI models -- close heavy browser tabs or pick a smaller model.";
+        internal const string WddmPagefileProbeUnavailableExplanation =
+            "Windows pagefile size could not be read right now (probe unavailable), so no out-of-memory alarm was raised.";
 
         static readonly Regex MachineDebugLeakRegex = new Regex(
             @"\b(?:dell\s*t2|desktop-esdvgjs|ai-5090)\b",
@@ -3527,8 +3529,13 @@ namespace ArcaneDesktop
                 summary = check.Details["plain_english_summary"] as string;
 
             if (string.IsNullOrWhiteSpace(summary)) {
+                bool pfProbeUnavailable = check.Details != null &&
+                                          check.Details.ContainsKey("pagefile_probe_unavailable") &&
+                                          check.Details["pagefile_probe_unavailable"] is bool pfu && pfu;
                 if (id == "whea_17_cold_ramp" && (machineStatus == "warn" || machineStatus == "fail")) {
                     summary = Whea17CalmExplanation;
+                } else if (id == "win11_wddm_commit_budget" && pfProbeUnavailable) {
+                    summary = WddmPagefileProbeUnavailableExplanation;
                 } else if (id == "win11_wddm_commit_budget" && (machineStatus == "warn" || machineStatus == "fail")) {
                     summary = WddmCommitCalmExplanation;
                 } else if (id == "win11_pcie_aspm_ac" && (machineStatus == "warn" || machineStatus == "fail")) {
