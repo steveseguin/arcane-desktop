@@ -2326,6 +2326,86 @@ namespace ArcaneDesktop
             }
         }
 
+        // =====================================================================
+        // Wave W10: K7 Doctor ASPM / WHEA 17 XML UTC / 8x DPAS Canary +
+        //           Seam FP32 Merkle & TensorBridge FP8 / K6 UE8M0 Oracle
+        // =====================================================================
+
+        internal K7DoctorGuardReport EvaluateK7DoctorGuard(K7DoctorGuardRequest request)
+        {
+            ThrowIfDisposed();
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            K7DoctorGuardReport report = K7DoctorAspmAndCanaryService.EvaluateGuard(request);
+            if (report != null) {
+                if (report.Findings != null) {
+                    for (int i = 0; i < report.Findings.Length; i++) {
+                        if (report.Findings[i] == null) continue;
+                        report.Findings[i].Message = RedactSafe(K7DoctorAspmAndCanaryService.RedactSafe(report.Findings[i].Message));
+                        report.Findings[i].Remediation = RedactSafe(K7DoctorAspmAndCanaryService.RedactSafe(report.Findings[i].Remediation));
+                    }
+                }
+                if (report.Errors != null) {
+                    for (int i = 0; i < report.Errors.Length; i++) {
+                        if (report.Errors[i] != null)
+                            report.Errors[i] = RedactSafe(K7DoctorAspmAndCanaryService.RedactSafe(report.Errors[i]));
+                    }
+                }
+                if (report.AspmWhea != null && report.AspmWhea.BeginnerHint != null)
+                    report.AspmWhea.BeginnerHint = RedactSafe(K7DoctorAspmAndCanaryService.RedactSafe(report.AspmWhea.BeginnerHint));
+                if (report.CacheGuard != null && report.CacheGuard.Error != null)
+                    report.CacheGuard.Error = RedactSafe(K7DoctorAspmAndCanaryService.RedactSafe(report.CacheGuard.Error));
+            }
+            return report;
+        }
+
+        internal K7WheaParseResult ParseWhea17XmlUtc(
+            string xmlText,
+            bool requireWheaProvider = true,
+            string targetBdf = null)
+        {
+            ThrowIfDisposed();
+            return K7DoctorAspmAndCanaryService.ParseWheaXml(xmlText, requireWheaProvider, targetBdf);
+        }
+
+        internal K7WheaParseResult ParseWhea17XmlUtc(
+            byte[] xmlBytes,
+            bool requireWheaProvider = true,
+            string targetBdf = null)
+        {
+            ThrowIfDisposed();
+            return K7DoctorAspmAndCanaryService.ParseWheaXml(xmlBytes, requireWheaProvider, targetBdf);
+        }
+
+        internal SeamStatus VerifySeamMerkleProof(
+            byte[] leafHash,
+            int leafIndex,
+            int leafCount,
+            SeamMerkleProof proof,
+            byte[] expectedRoot)
+        {
+            ThrowIfDisposed();
+            return SeamTensorBridgeOracleService.VerifyProof(leafHash, leafIndex, leafCount, proof, expectedRoot);
+        }
+
+        internal TbFp8ConvertResult ConvertTensorBridgeFp8(
+            byte srcCode,
+            TbDtype srcFmt,
+            TbDtype dstFmt,
+            TbConvMode mode = TbConvMode.Saturate,
+            uint flags = TbConvFlags.None)
+        {
+            ThrowIfDisposed();
+            return SeamTensorBridgeOracleService.ConvertFp8Element(srcCode, srcFmt, dstFmt, mode, flags);
+        }
+
+        internal TbFoldedScaleResult SplitK6Ue8m0Scale(
+            byte e8m0,
+            byte biasFold = SeamTensorBridgeOracleService.Ue8m0E2m1Fp32BiasFold)
+        {
+            ThrowIfDisposed();
+            return SeamTensorBridgeOracleService.CheckUe8m0SplitScale(e8m0, biasFold);
+        }
+
         void ThrowIfDisposed()
         {
             if (disposed) throw new ObjectDisposedException(nameof(ArcaneWorkbenchServices));
