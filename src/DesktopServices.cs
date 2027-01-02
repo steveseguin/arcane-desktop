@@ -131,12 +131,15 @@ namespace ArcaneDesktop
             foreach (var pack in speech.Cohere.Values) pack.Expire(cutoff);
         }
 
+        internal IDesktopReadinessService ReadinessService { get; set; } = new DesktopReadinessService();
+
         internal SystemReadinessSnapshot BuildCurrentReadinessSnapshot()
         {
             var upstream = server;
             string selectedLocalModel = upstream == null ? model : null;
             string activeModelId = upstream?.Model ?? (selectedLocalModel != null ? Path.GetFileNameWithoutExtension(selectedLocalModel) : null);
-            return ArcaneOnboardingService.BuildProductionReadinessSnapshot(
+            var readiness = ReadinessService ?? new DesktopReadinessService();
+            return readiness.BuildProductionReadinessSnapshot(
                 configuredEngineExe: settings?.Engine,
                 installedEngineExe: settings?.Installed,
                 selectedLocalModelPath: selectedLocalModel,

@@ -6,6 +6,8 @@ using System.IO;
 using System.Linq;
 using System.Management;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace ArcaneDesktop
 {
@@ -124,6 +126,281 @@ namespace ArcaneDesktop
         internal string[] MissingOptionalFiles { get; set; } = Array.Empty<string>();
     }
 
+    internal sealed class ReadinessDiagnosticItem
+    {
+        internal string Source { get; set; } // "doctor" | "fit"
+        internal string Code { get; set; }
+        internal string Severity { get; set; } // "fail" | "warn" | "info"
+        internal string Summary { get; set; } = "";
+        internal string Remediation { get; set; } = "";
+
+        internal object ToPublicJsonObject()
+        {
+            return new {
+                source = Source,
+                code = Code,
+                severity = Severity,
+                summary = Summary,
+                remediation = Remediation
+            };
+        }
+    }
+
+    internal sealed class ReadinessDiagnosticsSummary
+    {
+        internal string Status { get; set; } = "not_evaluated"; // "ready" | "ready_with_warnings" | "blocked" | "not_evaluated"
+        internal bool IsBlocked { get; set; }
+        internal bool HasWarnings { get; set; }
+        internal string DoctorEvaluationState { get; set; } = "not_evaluated"; // "evaluated" | "not_evaluated" | "error"
+        internal string DoctorError { get; set; }
+        internal DoctorReportV2 DoctorReport { get; set; }
+        internal DoctorCheckV2[] DoctorChecks { get; set; } = Array.Empty<DoctorCheckV2>();
+        internal DoctorFindingsSummary DoctorFindings { get; set; }
+        internal string FitEvaluationState { get; set; } = "not_evaluated"; // "evaluated" | "not_evaluated" | "error"
+        internal string FitError { get; set; }
+        internal FitCheckResult FitResult { get; set; }
+        internal ReadinessDiagnosticItem[] BlockingIssues { get; set; } = Array.Empty<ReadinessDiagnosticItem>();
+        internal ReadinessDiagnosticItem[] Warnings { get; set; } = Array.Empty<ReadinessDiagnosticItem>();
+        internal string[] Remediations { get; set; } = Array.Empty<string>();
+
+        static object ProjectDoctorCheck(DoctorCheckV2 c)
+        {
+            if (c == null) return null;
+            return new {
+                id = c.Id,
+                status = c.Status,
+                summary = c.Summary,
+                remediation = c.Remediation
+            };
+        }
+
+        internal object ToPublicJsonObject()
+        {
+            var findings = DoctorFindings;
+            return new {
+                status = Status,
+                is_blocked = IsBlocked,
+                has_warnings = HasWarnings,
+                doctor = new {
+                    evaluation_state = DoctorEvaluationState,
+                    error = DoctorError,
+                    pass_count = findings != null ? findings.PassCount : 0,
+                    warn_count = findings != null ? findings.WarnCount : 0,
+                    fail_count = findings != null ? findings.FailCount : 0,
+                    skip_count = findings != null ? findings.SkipCount : 0,
+                    key_checks = new {
+                        win11_b70_driver = ProjectDoctorCheck(findings?.Win11B70Driver),
+                        ze_loader_conflict = ProjectDoctorCheck(findings?.ZeLoaderConflict),
+                        win11_pcie_aspm_ac = ProjectDoctorCheck(findings?.Win11PcieAspmAc),
+                        whea_17_cold_ramp = ProjectDoctorCheck(findings?.Whea17),
+                        win11_wddm_commit_budget = ProjectDoctorCheck(findings?.Win11WddmCommitBudget),
+                        amd_opencl_pal_subgroup_canary = ProjectDoctorCheck(findings?.AmdOpenClPalSubgroupCanary)
+                    },
+                    checks = (DoctorChecks ?? Array.Empty<DoctorCheckV2>()).Where(c => c != null).Select(ProjectDoctorCheck).ToArray()
+                },
+                fit = FitResult == null ? new {
+                    evaluation_state = FitEvaluationState,
+                    error = FitError,
+                    fits = (bool?)null,
+                    fit = (string)null,
+                    source = (string)null,
+                    model = (string)null,
+                    gpu_vram_mb = (int?)null,
+                    required_vram_mb = (int?)null,
+                    required_commit_mb = (int?)null,
+                    commit_limit_mb = (int?)null,
+                    commit_avail_mb = (int?)null,
+                    formula = (string)null,
+                    slots = (int?)null,
+                    ctx = (int?)null,
+                    kv = (string)null,
+                    mode = (string)null,
+                    advisories = Array.Empty<object>(),
+                    warnings = Array.Empty<string>(),
+                    remediation = Array.Empty<string>()
+                } : new {
+                    evaluation_state = FitEvaluationState,
+                    error = FitError,
+                    fits = (bool?)FitResult.Fits,
+                    fit = FitResult.Fit,
+                    source = FitResult.Source,
+                    model = FitResult.Model,
+                    gpu_vram_mb = (int?)FitResult.GpuVramMb,
+                    required_vram_mb = (int?)FitResult.RequiredVramMb,
+                    required_commit_mb = (int?)FitResult.RequiredCommitMb,
+                    commit_limit_mb = FitResult.CommitLimitMb,
+                    commit_avail_mb = FitResult.CommitAvailMb,
+                    formula = FitResult.Formula,
+                    slots = (int?)FitResult.Slots,
+                    ctx = (int?)FitResult.Ctx,
+                    kv = FitResult.Kv,
+                    mode = FitResult.Mode,
+                    advisories = (FitResult.Advisories ?? Array.Empty<FitAdvisory>()).Where(a => a != null).Select(a => (object)new {
+                        severity = a.Severity,
+                        code = a.Code,
+                        message = a.Message,
+                        remediation = a.Remediation
+                    }).ToArray(),
+                    warnings = FitResult.Warnings ?? Array.Empty<string>(),
+                    remediation = FitResult.Remediation ?? Array.Empty<string>()
+                },
+                blocking_issues = (BlockingIssues ?? Array.Empty<ReadinessDiagnosticItem>()).Select(i => i.ToPublicJsonObject()).ToArray(),
+                warnings = (Warnings ?? Array.Empty<ReadinessDiagnosticItem>()).Select(i => i.ToPublicJsonObject()).ToArray(),
+                remediations = Remediations ?? Array.Empty<string>()
+            };
+        }
+    }
+
+    internal interface IDesktopReadinessService
+    {
+        SystemReadinessSnapshot BuildProductionReadinessSnapshot(
+            string configuredEngineExe,
+            string installedEngineExe,
+            string selectedLocalModelPath,
+            IEnumerable<string> libraryRoots,
+            int localPort = 8001,
+            string activeModelId = null,
+            ArcGpuProbeResult gpuProbeOverride = null,
+            double? vramGiBOverride = null,
+            double? hostRamGiBOverride = null,
+            WindowsMemoryCommitSnapshot memoryCommitOverride = null,
+            FitCheckRequest fitCheckRequest = null,
+            DoctorReportV2 doctorReportOverride = null,
+            DoctorProbeInputs doctorInputsOverride = null);
+
+        Task<SystemReadinessSnapshot> EvaluateAsync(
+            string installRoot = null,
+            IEnumerable<string> modelDirs = null,
+            int localPort = 8001,
+            string activeModelId = null,
+            ArcGpuProbeResult gpuProbeOverride = null,
+            double? vramGiBOverride = null,
+            double? hostRamGiBOverride = null,
+            WindowsMemoryCommitSnapshot memoryCommitOverride = null,
+            IEnumerable<string> extraEngineRoots = null,
+            FitCheckRequest fitCheckRequest = null,
+            Uri fitServerBaseUri = null,
+            string b70Executable = "b70",
+            TimeSpan? doctorTimeout = null,
+            CancellationToken cancellationToken = default);
+    }
+
+    // Injectable readiness evaluator wiring IFitCheckerService and IDoctorProbeService into Desktop readiness.
+    internal sealed class DesktopReadinessService : IDesktopReadinessService
+    {
+        readonly IFitCheckerService fitChecker;
+        readonly IDoctorProbeService doctorProbe;
+
+        internal DesktopReadinessService()
+            : this(new FitCheckerService(), new DoctorProbeService())
+        {
+        }
+
+        internal DesktopReadinessService(IFitCheckerService fitChecker, IDoctorProbeService doctorProbe)
+        {
+            this.fitChecker = fitChecker ?? new FitCheckerService();
+            this.doctorProbe = doctorProbe ?? new DoctorProbeService();
+        }
+
+        public SystemReadinessSnapshot BuildProductionReadinessSnapshot(
+            string configuredEngineExe,
+            string installedEngineExe,
+            string selectedLocalModelPath,
+            IEnumerable<string> libraryRoots,
+            int localPort = 8001,
+            string activeModelId = null,
+            ArcGpuProbeResult gpuProbeOverride = null,
+            double? vramGiBOverride = null,
+            double? hostRamGiBOverride = null,
+            WindowsMemoryCommitSnapshot memoryCommitOverride = null,
+            FitCheckRequest fitCheckRequest = null,
+            DoctorReportV2 doctorReportOverride = null,
+            DoctorProbeInputs doctorInputsOverride = null)
+        {
+            return ArcaneOnboardingService.BuildProductionReadinessSnapshot(
+                configuredEngineExe: configuredEngineExe,
+                installedEngineExe: installedEngineExe,
+                selectedLocalModelPath: selectedLocalModelPath,
+                libraryRoots: libraryRoots,
+                localPort: localPort,
+                activeModelId: activeModelId,
+                gpuProbeOverride: gpuProbeOverride,
+                vramGiBOverride: vramGiBOverride,
+                hostRamGiBOverride: hostRamGiBOverride,
+                memoryCommitOverride: memoryCommitOverride,
+                fitCheckerService: fitChecker,
+                doctorProbeService: doctorProbe,
+                fitCheckRequest: fitCheckRequest,
+                doctorReportOverride: doctorReportOverride,
+                doctorInputsOverride: doctorInputsOverride);
+        }
+
+        public async Task<SystemReadinessSnapshot> EvaluateAsync(
+            string installRoot = null,
+            IEnumerable<string> modelDirs = null,
+            int localPort = 8001,
+            string activeModelId = null,
+            ArcGpuProbeResult gpuProbeOverride = null,
+            double? vramGiBOverride = null,
+            double? hostRamGiBOverride = null,
+            WindowsMemoryCommitSnapshot memoryCommitOverride = null,
+            IEnumerable<string> extraEngineRoots = null,
+            FitCheckRequest fitCheckRequest = null,
+            Uri fitServerBaseUri = null,
+            string b70Executable = "b70",
+            TimeSpan? doctorTimeout = null,
+            CancellationToken cancellationToken = default)
+        {
+            var baseSnapshot = ArcaneOnboardingService.ProbeSystem(
+                installRoot: installRoot,
+                modelDirs: modelDirs,
+                localPort: localPort,
+                activeModelId: activeModelId,
+                gpuProbeOverride: gpuProbeOverride,
+                vramGiBOverride: vramGiBOverride,
+                hostRamGiBOverride: hostRamGiBOverride,
+                memoryCommitOverride: memoryCommitOverride,
+                extraEngineRoots: extraEngineRoots);
+
+            var effFitRequest = ArcaneOnboardingService.BuildDefaultFitCheckRequest(
+                fitCheckRequest, baseSnapshot.ActiveModelId, baseSnapshot.EstimatedVramGiB, baseSnapshot.MemoryCommit);
+
+            FitCheckResult fitResult = null;
+            string fitErr = null;
+            string fitState = "not_evaluated";
+            if (effFitRequest != null) {
+                try {
+                    fitResult = await fitChecker.CheckFitWithFallbackAsync(
+                        fitServerBaseUri, effFitRequest, baseSnapshot.MemoryCommit, cancellationToken).ConfigureAwait(false);
+                    fitState = fitResult != null ? "evaluated" : "not_evaluated";
+                } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+                    throw;
+                } catch (Exception ex) {
+                    fitState = "error";
+                    fitErr = ex.Message;
+                }
+            }
+
+            DoctorReportV2 doctorReport = null;
+            string doctorErr = null;
+            string doctorState = "not_evaluated";
+            try {
+                doctorReport = await doctorProbe.RunDoctorProbeAsync(
+                    b70Executable, doctorTimeout, cancellationToken).ConfigureAwait(false);
+                doctorState = doctorReport != null ? "evaluated" : "not_evaluated";
+            } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+                throw;
+            } catch (Exception ex) {
+                doctorState = "error";
+                doctorErr = ex.Message;
+            }
+
+            ArcaneOnboardingService.ApplyDiagnosticsToSnapshot(
+                baseSnapshot, doctorReport, doctorState, doctorErr, fitResult, fitState, fitErr);
+            return baseSnapshot;
+        }
+    }
+
     internal sealed class SystemReadinessSnapshot
     {
         internal const string SchemaVersion = "arcane.desktop.readiness.v1";
@@ -131,6 +408,8 @@ namespace ArcaneDesktop
         internal string Schema { get; set; } = SchemaVersion;
         internal string EvaluatedAtUtc { get; set; }
         internal string ExecutionMode { get; set; } // "local_bmg_gpu" | "local_xe1_gpu" | "experimental_igpu" | "driver_missing_or_error" | "remote_fleet_fallback"
+        internal string ReadinessStatus { get; set; } = "ready"; // "ready" | "ready_with_warnings" | "blocked"
+        internal ReadinessDiagnosticsSummary Diagnostics { get; set; }
         internal ArcGpuClassification RecommendedGpu { get; set; }
         internal ArcGpuClassification[] Adapters { get; set; } = Array.Empty<ArcGpuClassification>();
         internal string GpuDiagnostic { get; set; }
@@ -161,6 +440,8 @@ namespace ArcaneDesktop
                 schema = Schema,
                 evaluated_at_utc = EvaluatedAtUtc,
                 execution_mode = ExecutionMode,
+                readiness_status = ReadinessStatus,
+                diagnostics = Diagnostics?.ToPublicJsonObject(),
                 gpu = new {
                     recommended = RecommendedGpu == null ? null : new {
                         vendor_id = RecommendedGpu.VendorId,
@@ -654,7 +935,12 @@ namespace ArcaneDesktop
             ArcGpuProbeResult gpuProbeOverride = null,
             double? vramGiBOverride = null,
             double? hostRamGiBOverride = null,
-            WindowsMemoryCommitSnapshot memoryCommitOverride = null)
+            WindowsMemoryCommitSnapshot memoryCommitOverride = null,
+            IFitCheckerService fitCheckerService = null,
+            IDoctorProbeService doctorProbeService = null,
+            FitCheckRequest fitCheckRequest = null,
+            DoctorReportV2 doctorReportOverride = null,
+            DoctorProbeInputs doctorInputsOverride = null)
         {
             var ctx = ResolveProductionReadinessContext(
                 configuredEngineExe, installedEngineExe, selectedLocalModelPath, libraryRoots);
@@ -667,7 +953,12 @@ namespace ArcaneDesktop
                 vramGiBOverride: vramGiBOverride,
                 hostRamGiBOverride: hostRamGiBOverride,
                 memoryCommitOverride: memoryCommitOverride,
-                extraEngineRoots: ctx.EngineBundleDirs.Length > 1 ? ctx.EngineBundleDirs.Skip(1) : null);
+                extraEngineRoots: ctx.EngineBundleDirs.Length > 1 ? ctx.EngineBundleDirs.Skip(1) : null,
+                fitCheckerService: fitCheckerService,
+                doctorProbeService: doctorProbeService,
+                fitCheckRequest: fitCheckRequest,
+                doctorReportOverride: doctorReportOverride,
+                doctorInputsOverride: doctorInputsOverride);
         }
 
         internal static InstalledEngineBundleStatus SelectCompatibleEngine(
@@ -922,6 +1213,240 @@ namespace ArcaneDesktop
                 .ToArray();
         }
 
+        internal static FitCheckRequest BuildDefaultFitCheckRequest(
+            FitCheckRequest supplied,
+            string activeModelId,
+            double estimatedVramGiB,
+            WindowsMemoryCommitSnapshot memCommit)
+        {
+            if (supplied != null) {
+                var req = new FitCheckRequest {
+                    Model = !string.IsNullOrWhiteSpace(supplied.Model) ? supplied.Model : activeModelId,
+                    ModelGb = supplied.ModelGb,
+                    VramMb = supplied.VramMb,
+                    VmmReservedVaMb = supplied.VmmReservedVaMb,
+                    HpcBudgetMb = supplied.HpcBudgetMb,
+                    Slots = supplied.Slots,
+                    Ctx = supplied.Ctx,
+                    Kv = supplied.Kv,
+                    Mode = supplied.Mode,
+                    Quality = supplied.Quality,
+                    GpuVramMb = supplied.GpuVramMb ?? (estimatedVramGiB > 0.0 ? (double?)(estimatedVramGiB * 1024.0) : null),
+                    CommitLimitMb = supplied.CommitLimitMb ?? (memCommit != null && memCommit.Measured ? (double?)(memCommit.CommitLimitGiB * 1024.0) : null),
+                    CommitAvailMb = supplied.CommitAvailMb ?? (memCommit != null && memCommit.Measured ? (double?)(memCommit.CommitAvailableGiB * 1024.0) : null),
+                    PhysTotalMb = supplied.PhysTotalMb ?? (memCommit != null && memCommit.TotalPhysicalGiB > 0.0 ? (double?)(memCommit.TotalPhysicalGiB * 1024.0) : null)
+                };
+                return req;
+            }
+            var preset = Catalog.FindById(activeModelId);
+            if (preset == null) return null;
+            return new FitCheckRequest {
+                Model = preset.Id,
+                Slots = 1,
+                Ctx = Math.Max(1, preset.RecommendedContext),
+                Kv = string.IsNullOrWhiteSpace(preset.RecommendedKv) ? "q8_0" : preset.RecommendedKv,
+                HpcBudgetMb = Math.Max(0, preset.RecommendedHostCacheMiB + preset.RecommendedInkSnapMaxMiB),
+                GpuVramMb = estimatedVramGiB > 0.0 ? (double?)(estimatedVramGiB * 1024.0) : null,
+                CommitLimitMb = memCommit != null && memCommit.Measured ? (double?)(memCommit.CommitLimitGiB * 1024.0) : null,
+                CommitAvailMb = memCommit != null && memCommit.Measured ? (double?)(memCommit.CommitAvailableGiB * 1024.0) : null,
+                PhysTotalMb = memCommit != null && memCommit.TotalPhysicalGiB > 0.0 ? (double?)(memCommit.TotalPhysicalGiB * 1024.0) : null
+            };
+        }
+
+        internal static void ApplyDiagnosticsToSnapshot(
+            SystemReadinessSnapshot snapshot,
+            DoctorReportV2 doctorReport,
+            string doctorEvaluationState,
+            string doctorError,
+            FitCheckResult fitResult,
+            string fitEvaluationState,
+            string fitError)
+        {
+            if (snapshot == null) return;
+            var blocking = new List<ReadinessDiagnosticItem>();
+            var warnings = new List<ReadinessDiagnosticItem>();
+            var remediations = new List<string>();
+
+            void AddRem(string text)
+            {
+                if (!string.IsNullOrWhiteSpace(text) && !remediations.Contains(text, StringComparer.Ordinal))
+                    remediations.Add(text);
+            }
+
+            DoctorCheckV2[] doctorChecks = doctorReport?.ChecksV2 ?? Array.Empty<DoctorCheckV2>();
+            DoctorFindingsSummary doctorFindings = doctorReport?.ClassifyKeyFindings();
+            if (doctorEvaluationState == "error" && !string.IsNullOrWhiteSpace(doctorError)) {
+                warnings.Add(new ReadinessDiagnosticItem {
+                    Source = "doctor",
+                    Code = "DOCTOR_PROBE_ERROR",
+                    Severity = "warn",
+                    Summary = "Doctor probe unavailable: " + doctorError,
+                    Remediation = "Verify the b70 CLI is installed or run diagnostics manually."
+                });
+                AddRem("Verify the b70 CLI is installed or run diagnostics manually.");
+            }
+            foreach (var chk in doctorChecks) {
+                if (chk == null) continue;
+                if (string.Equals(chk.Status, "fail", StringComparison.OrdinalIgnoreCase)) {
+                    blocking.Add(new ReadinessDiagnosticItem {
+                        Source = "doctor",
+                        Code = chk.Id,
+                        Severity = "fail",
+                        Summary = chk.Summary ?? ("Doctor check '" + chk.Id + "' failed."),
+                        Remediation = chk.Remediation ?? ""
+                    });
+                    AddRem(chk.Remediation);
+                } else if (string.Equals(chk.Status, "warn", StringComparison.OrdinalIgnoreCase)) {
+                    warnings.Add(new ReadinessDiagnosticItem {
+                        Source = "doctor",
+                        Code = chk.Id,
+                        Severity = "warn",
+                        Summary = chk.Summary ?? ("Doctor check '" + chk.Id + "' reported a warning."),
+                        Remediation = chk.Remediation ?? ""
+                    });
+                    AddRem(chk.Remediation);
+                }
+            }
+            if (doctorReport != null && doctorReport.Warnings != null) {
+                foreach (string w in doctorReport.Warnings) {
+                    if (string.IsNullOrWhiteSpace(w)) continue;
+                    if (warnings.Any(x => string.Equals(x.Summary, w, StringComparison.Ordinal))) continue;
+                    warnings.Add(new ReadinessDiagnosticItem {
+                        Source = "doctor",
+                        Code = "DOCTOR_WARNING",
+                        Severity = "warn",
+                        Summary = w,
+                        Remediation = ""
+                    });
+                }
+            }
+
+            if (fitEvaluationState == "error" && !string.IsNullOrWhiteSpace(fitError)) {
+                warnings.Add(new ReadinessDiagnosticItem {
+                    Source = "fit",
+                    Code = "FIT_CHECK_ERROR",
+                    Severity = "warn",
+                    Summary = "Hardware fit check unavailable: " + fitError,
+                    Remediation = "Confirm /v1/fit endpoint or local memory parameters."
+                });
+                AddRem("Confirm /v1/fit endpoint or local memory parameters.");
+            }
+            if (fitResult != null) {
+                bool addedCriticalFit = false;
+                bool addedWarnFit = false;
+                if (fitResult.Advisories != null) {
+                    foreach (var adv in fitResult.Advisories) {
+                        if (adv == null) continue;
+                        if (string.Equals(adv.Severity, "critical", StringComparison.OrdinalIgnoreCase)) {
+                            blocking.Add(new ReadinessDiagnosticItem {
+                                Source = "fit",
+                                Code = adv.Code ?? "FIT_CRITICAL",
+                                Severity = "fail",
+                                Summary = adv.Message ?? "Hardware fit check failed.",
+                                Remediation = adv.Remediation ?? ""
+                            });
+                            AddRem(adv.Remediation);
+                            addedCriticalFit = true;
+                        } else if (string.Equals(adv.Severity, "warn", StringComparison.OrdinalIgnoreCase)) {
+                            warnings.Add(new ReadinessDiagnosticItem {
+                                Source = "fit",
+                                Code = adv.Code ?? "FIT_WARNING",
+                                Severity = "warn",
+                                Summary = adv.Message ?? "Hardware fit advisory.",
+                                Remediation = adv.Remediation ?? ""
+                            });
+                            AddRem(adv.Remediation);
+                            addedWarnFit = true;
+                        }
+                    }
+                }
+                if (!fitResult.Fits && !addedCriticalFit) {
+                    string summary = fitResult.Warnings != null && fitResult.Warnings.Length > 0
+                        ? string.Join(" ", fitResult.Warnings)
+                        : "Model does not fit within detected GPU VRAM / OS commit budget.";
+                    string rem = fitResult.Remediation != null && fitResult.Remediation.Length > 0
+                        ? string.Join(" ", fitResult.Remediation)
+                        : "";
+                    blocking.Add(new ReadinessDiagnosticItem {
+                        Source = "fit",
+                        Code = "FIT_NO_FIT",
+                        Severity = "fail",
+                        Summary = summary,
+                        Remediation = rem
+                    });
+                    AddRem(rem);
+                } else if (fitResult.Fits && string.Equals(fitResult.Fit, "warn", StringComparison.OrdinalIgnoreCase) && !addedWarnFit) {
+                    string summary = fitResult.Warnings != null && fitResult.Warnings.Length > 0
+                        ? string.Join(" ", fitResult.Warnings)
+                        : "Hardware fit check reported warnings.";
+                    string rem = fitResult.Remediation != null && fitResult.Remediation.Length > 0
+                        ? string.Join(" ", fitResult.Remediation)
+                        : "";
+                    warnings.Add(new ReadinessDiagnosticItem {
+                        Source = "fit",
+                        Code = "FIT_WARNING",
+                        Severity = "warn",
+                        Summary = summary,
+                        Remediation = rem
+                    });
+                    AddRem(rem);
+                }
+            }
+
+            bool diagBlocked = blocking.Count > 0;
+            bool diagWarn = warnings.Count > 0;
+            bool anyEvaluated = doctorEvaluationState == "evaluated" || doctorEvaluationState == "error" ||
+                fitEvaluationState == "evaluated" || fitEvaluationState == "error";
+            string diagStatus = !anyEvaluated ? "not_evaluated"
+                : diagBlocked ? "blocked"
+                : diagWarn ? "ready_with_warnings"
+                : "ready";
+
+            snapshot.Diagnostics = new ReadinessDiagnosticsSummary {
+                Status = diagStatus,
+                IsBlocked = diagBlocked,
+                HasWarnings = diagWarn,
+                DoctorEvaluationState = doctorEvaluationState ?? "not_evaluated",
+                DoctorError = doctorError,
+                DoctorReport = doctorReport,
+                DoctorChecks = doctorChecks,
+                DoctorFindings = doctorFindings,
+                FitEvaluationState = fitEvaluationState ?? "not_evaluated",
+                FitError = fitError,
+                FitResult = fitResult,
+                BlockingIssues = blocking.ToArray(),
+                Warnings = warnings.ToArray(),
+                Remediations = remediations.ToArray()
+            };
+
+            bool baseBlocked = string.Equals(snapshot.ExecutionMode, "driver_missing_or_error", StringComparison.OrdinalIgnoreCase) ||
+                (string.Equals(snapshot.EngineEvaluationState, "evaluated", StringComparison.OrdinalIgnoreCase) && !snapshot.HasValidEngine) ||
+                (snapshot.WddmCommitGuardrail != null && string.Equals(snapshot.WddmCommitGuardrail.Severity, "critical", StringComparison.OrdinalIgnoreCase));
+            bool baseWarn = snapshot.WddmCommitGuardrail != null && string.Equals(snapshot.WddmCommitGuardrail.Severity, "warning", StringComparison.OrdinalIgnoreCase);
+
+            snapshot.ReadinessStatus = (diagBlocked || baseBlocked) ? "blocked"
+                : (diagWarn || baseWarn) ? "ready_with_warnings"
+                : "ready";
+
+            if (blocking.Count > 0 || warnings.Count > 0) {
+                var actions = new List<string>(snapshot.NextActions ?? Array.Empty<string>());
+                // Drop generic "System ready: ..." line when diagnostics surfaced blockers or warnings.
+                if (blocking.Count > 0)
+                    actions.RemoveAll(a => a != null && a.StartsWith("System ready:", StringComparison.Ordinal));
+                foreach (var b in blocking) {
+                    string msg = string.IsNullOrWhiteSpace(b.Remediation) ? b.Summary : (b.Summary + " " + b.Remediation);
+                    if (!actions.Contains(msg, StringComparer.Ordinal))
+                        actions.Add(msg);
+                }
+                foreach (var w in warnings) {
+                    string msg = string.IsNullOrWhiteSpace(w.Remediation) ? w.Summary : (w.Summary + " " + w.Remediation);
+                    if (!actions.Contains(msg, StringComparer.Ordinal))
+                        actions.Add(msg);
+                }
+                snapshot.NextActions = actions.ToArray();
+            }
+        }
+
         internal static SystemReadinessSnapshot ProbeSystem(
             string installRoot = null,
             IEnumerable<string> modelDirs = null,
@@ -931,7 +1456,12 @@ namespace ArcaneDesktop
             double? vramGiBOverride = null,
             double? hostRamGiBOverride = null,
             WindowsMemoryCommitSnapshot memoryCommitOverride = null,
-            IEnumerable<string> extraEngineRoots = null)
+            IEnumerable<string> extraEngineRoots = null,
+            IFitCheckerService fitCheckerService = null,
+            IDoctorProbeService doctorProbeService = null,
+            FitCheckRequest fitCheckRequest = null,
+            DoctorReportV2 doctorReportOverride = null,
+            DoctorProbeInputs doctorInputsOverride = null)
         {
             var gpuProbe = gpuProbeOverride ?? IntelArcGpuClassifier.ProbeLocalGpus();
             var adapters = gpuProbe?.Adapters ?? Array.Empty<ArcGpuClassification>();
@@ -1158,9 +1688,14 @@ namespace ArcaneDesktop
                 nextActions.Add("System ready: launch '" + effectiveModel + "' and connect Claude Code, Codex CLI, OpenCode, or Cursor to http://127.0.0.1:" + safePort + ".");
             }
 
-            return new SystemReadinessSnapshot {
+            var snapshot = new SystemReadinessSnapshot {
                 EvaluatedAtUtc = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
                 ExecutionMode = execMode,
+                ReadinessStatus = (execMode == "driver_missing_or_error" ||
+                    (engineCtxEvaluated && preferredEngine == null) ||
+                    (hostWddmGuardrail != null && hostWddmGuardrail.Severity == "critical")) ? "blocked"
+                    : (hostWddmGuardrail != null && hostWddmGuardrail.Severity == "warning") ? "ready_with_warnings"
+                    : "ready",
                 RecommendedGpu = recGpu,
                 Adapters = adapters,
                 GpuDiagnostic = gpuProbe?.Diagnostic,
@@ -1181,6 +1716,52 @@ namespace ArcaneDesktop
                 CodingAgentConfigs = agentConfigs,
                 NextActions = nextActions.ToArray()
             };
+
+            bool shouldRunDiagnostics = fitCheckerService != null ||
+                doctorProbeService != null ||
+                fitCheckRequest != null ||
+                doctorReportOverride != null ||
+                doctorInputsOverride != null;
+            if (shouldRunDiagnostics) {
+                DoctorReportV2 docReport = doctorReportOverride;
+                string docState = docReport != null ? "evaluated" : "not_evaluated";
+                string docErr = null;
+                if (docReport == null && doctorInputsOverride != null) {
+                    var docSvc = doctorProbeService ?? new DoctorProbeService();
+                    try {
+                        var evaluatedChecks = docSvc.EvaluateLocalChecks(doctorInputsOverride) ?? Array.Empty<DoctorCheckV2>();
+                        docReport = new DoctorReportV2 {
+                            SchemaVersion = DoctorProbeService.SchemaVersion,
+                            Os = doctorInputsOverride.IsWindows ? "windows" : "posix",
+                            Gpus = doctorInputsOverride.Gpus ?? Array.Empty<DoctorGpuSummary>(),
+                            ChecksV2 = evaluatedChecks
+                        };
+                        docState = "evaluated";
+                    } catch (Exception ex) {
+                        docState = "error";
+                        docErr = ex.Message;
+                    }
+                }
+
+                FitCheckResult fitResult = null;
+                string fitState = "not_evaluated";
+                string fitErr = null;
+                var effFitReq = BuildDefaultFitCheckRequest(fitCheckRequest, effectiveModel, vramGiB, memCommit);
+                if (effFitReq != null && (fitCheckerService != null || fitCheckRequest != null)) {
+                    var fitSvc = fitCheckerService ?? new FitCheckerService();
+                    try {
+                        fitResult = fitSvc.EvaluateLocal(effFitReq, memCommit);
+                        fitState = fitResult != null ? "evaluated" : "not_evaluated";
+                    } catch (Exception ex) {
+                        fitState = "error";
+                        fitErr = ex.Message;
+                    }
+                }
+
+                ApplyDiagnosticsToSnapshot(snapshot, docReport, docState, docErr, fitResult, fitState, fitErr);
+            }
+
+            return snapshot;
         }
 
         internal static VerifiedLaunchPlan BuildVerifiedLaunchPlan(
