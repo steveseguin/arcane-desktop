@@ -684,6 +684,69 @@ internal static partial class Smoke
             bool allSstiBlocked = sstiPayloads.All(p => secGate.AnalyzeJinjaTemplate(p).Any(f => f.Severity == "ERROR"));
             Check(allSstiBlocked, "E2 SecurityGate: Jinja AST scanner blocks all 12 SSTI/DoS/obfuscation payloads");
 
+            string[] extraBlockedPayloads = {
+                "{{ x['__globals__'] }}",
+                "{{ x['func_globals'] }}",
+                "{% macro bomb() %}{{ bomb() }}{% endmacro %}",
+                "{% macro format_argument() %}{{ format_argument() }}{% endmacro %}",
+                "{% macro format_argument(arg) %}{{ format_argument(arg) }}{% endmacro %}",
+                "{% macro evil(x) %}{% if x %}{{ evil(x) }}{% endif %}{% endmacro %}"
+            };
+            Check(extraBlockedPayloads.All(p => secGate.AnalyzeJinjaTemplate(p).Any(f => f.Severity == "ERROR")),
+                "E2 SecurityGate: still blocks dunder/runtime subscript, bomb(), unguarded format_argument, and non-allowlisted recursion");
+
+            // Gemma-4-style chat_template regression (literal dict subscripting + bounded schema-formatting macros)
+            string gemma4Template =
+                "{%- macro format_argument(argument, escape_keys=True) -%}" +
+                "{%- if argument['type'] | upper == 'OBJECT' -%}" +
+                "{{- '{' -}}{{- format_parameters(argument['properties'], argument['required']) -}}{{- '}' -}}" +
+                "{%- elif argument['type'] | upper == 'ARRAY' -%}" +
+                "{{- '[' -}}{%- if argument['items'] -%}{{- format_argument(argument['items'], escape_keys=False) -}}{%- endif -}}{{- ']' -}}" +
+                "{%- else -%}" +
+                "{{- argument['type'] | upper -}}" +
+                "{%- if argument['description'] -%}: {{ argument['description'] }}{%- endif -}}" +
+                "{%- endif -%}" +
+                "{%- endmacro -%}" +
+                "{%- macro format_parameters(properties, required) -%}" +
+                "{%- for key, prop in properties | dictsort -%}" +
+                "{{ key }}:{{ prop['type'] }}:{{ prop['description'] }}:{{ prop['object'] }}:{{ prop['input'] }}:{{ format_argument(prop) }}" +
+                "{%- endfor -%}" +
+                "{%- endmacro -%}" +
+                "{%- for tool in tools -%}{{ format_parameters(tool['function']['parameters']['properties'], tool['function']['parameters']['required']) }}{%- endfor -%}" +
+                "{%- for m in messages -%}<|turn>{{ m['role'] }}\n{{ m['content'] }}<turn|>\n{%- endfor -%}";
+            var gemma4Findings = secGate.AnalyzeJinjaTemplate(gemma4Template);
+            byte[] gemma4Gguf = BuildSyntheticGguf(
+                kvCount: 2,
+                writeKvs: ms => {
+                    WriteKvString(ms, "general.architecture", "gemma4");
+                    WriteKvString(ms, "tokenizer.chat_template", gemma4Template);
+                });
+            var gemma4Report = secGate.ScanGgufBytes(gemma4Gguf, strict: true);
+            Check(gemma4Findings.Length == 0 && gemma4Report.Ok && gemma4Report.ErrorCount == 0 && gemma4Report.WarnCount == 0,
+                "E2 SecurityGate: allows Gemma-4-style prop['type'] and bounded format_parameters/format_argument macros with 0 errors");
+
+            // BPE merges ("../ ../", "/../") + multilingual RTL/bidi tokens in tokenizer.ggml.tokens / merges
+            byte[] bpeVocabGguf = BuildSyntheticGguf(
+                kvCount: 3,
+                writeKvs: ms => {
+                    WriteKvString(ms, "general.architecture", "qwen3");
+                    WriteKvStringArray(ms, "tokenizer.ggml.tokens", new[] {
+                        "<bos>", "../", "/../", "hello\u202Eworld", "marhaba\u061C", "isol\u2066ate\u2069"
+                    });
+                    WriteKvStringArray(ms, "tokenizer.ggml.merges", new[] {
+                        ".. /", "../ ../", "/../ ..", "a\u061C b\u202E"
+                    });
+                });
+            var bpeReport = secGate.ScanGgufBytes(bpeVocabGguf, strict: true);
+            byte[] nonVocabBidiGguf = BuildSyntheticGguf(
+                kvCount: 1, writeKvs: ms => WriteKvString(ms, "general.description", "bad \u202Edesc"));
+            byte[] nonVocabTravGguf = BuildSyntheticGguf(
+                kvCount: 1, writeKvs: ms => WriteKvString(ms, "split.path", "../escape.gguf"));
+            Check(bpeReport.Ok && bpeReport.ErrorCount == 0 && bpeReport.WarnCount == 0 &&
+                !secGate.ScanGgufBytes(nonVocabBidiGguf).Ok && secGate.ScanGgufBytes(nonVocabBidiGguf).HasFindingCode("UNICODE_BIDI_OVERRIDE") &&
+                !secGate.ScanGgufBytes(nonVocabTravGguf).Ok && secGate.ScanGgufBytes(nonVocabTravGguf).HasFindingCode("PATH_TRAVERSAL"),
+                "E2 SecurityGate: allows BPE ../ ../ merges and multilingual RTL/bidi vocab tokens while blocking bidi/traversal in non-vocab metadata");
+
             // Unicode bidi overrides & marks
             var bidiErrFindings = secGate.AnalyzeJinjaTemplate("hello \u202Eworld\u2066\u061C");
             var bidiWarnFindings = secGate.AnalyzeJinjaTemplate("hello \u200Eworld");

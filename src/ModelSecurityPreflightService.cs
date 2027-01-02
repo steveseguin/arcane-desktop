@@ -604,6 +604,18 @@ namespace ArcaneDesktop
             "map", "selectattr", "rejectattr", "groupby", "sort", "unique", "min", "max"
         };
 
+        static readonly HashSet<string> DangerousRuntimeAttrs = new HashSet<string>(StringComparer.Ordinal) {
+            "func_globals", "func_code", "func_closure", "func_defaults", "func_dict",
+            "gi_frame", "gi_code", "gi_yieldfrom",
+            "cr_frame", "cr_code", "cr_await",
+            "ag_frame", "ag_code", "ag_await",
+            "f_globals", "f_locals", "f_builtins", "f_back", "f_code"
+        };
+
+        static readonly HashSet<string> AllowedBoundedRecursiveSchemaMacros = new HashSet<string>(StringComparer.Ordinal) {
+            "format_parameters", "format_argument"
+        };
+
         static readonly HashSet<string> UnsafeBlockKeywords = new HashSet<string>(StringComparer.Ordinal) {
             "include", "import", "from", "extends"
         };
@@ -1583,6 +1595,13 @@ namespace ArcaneDesktop
             return Undef;
         }
 
+        sealed class MacroFrame
+        {
+            internal string Name;
+            internal int BaseIfDepth;
+            internal int BaseLoopDepth;
+        }
+
         static bool IsDangerousDunder(object val)
         {
             return val is string s && (ForbiddenDunders.Contains(s) || DunderRegex.IsMatch(s));
@@ -1607,9 +1626,11 @@ namespace ArcaneDesktop
 
             var segments = SplitJinjaSegments(template, findings, key);
             var env = new Dictionary<string, object>(StringComparer.Ordinal);
-            var macroStack = new Stack<string>();
-            var macroCalls = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            var macroStack = new Stack<MacroFrame>();
+            var macroHasParams = new Dictionary<string, bool>(StringComparer.Ordinal);
+            var macroEdges = new Dictionary<string, Dictionary<string, bool>>(StringComparer.Ordinal);
             int loopDepth = 0;
+            int ifDepth = 0;
             int totalTokens = 0;
             var seen = new HashSet<string>(StringComparer.Ordinal);
 
@@ -1620,7 +1641,22 @@ namespace ArcaneDesktop
                 findings.Add(new SecurityFinding { Severity = sev, Code = code, Message = msg, Detail = new Dictionary<string, object> { ["key"] = key } });
             }
 
-            void Walk(AstNode node, bool inDefaultContext)
+            void RecordMacroCall(string callee, bool inCondExpr)
+            {
+                if (macroStack.Count == 0) return;
+                var frame = macroStack.Peek();
+                bool guarded = inCondExpr || ifDepth > frame.BaseIfDepth || loopDepth > frame.BaseLoopDepth;
+                if (!macroEdges.TryGetValue(frame.Name, out var edges)) {
+                    edges = new Dictionary<string, bool>(StringComparer.Ordinal);
+                    macroEdges[frame.Name] = edges;
+                }
+                if (!edges.TryGetValue(callee, out bool prevGuarded))
+                    edges[callee] = guarded;
+                else
+                    edges[callee] = prevGuarded && guarded;
+            }
+
+            void Walk(AstNode node, bool inDefaultContext, bool inCondExpr = false)
             {
                 if (node == null) return;
                 if (node is ConstNode cn) {
@@ -1633,7 +1669,7 @@ namespace ArcaneDesktop
                     return;
                 }
                 if (node is NameNode nn) {
-                    if (macroStack.Count > 0) macroCalls[macroStack.Peek()].Add(nn.Name);
+                    RecordMacroCall(nn.Name, inCondExpr);
                     if (ForbiddenGlobals.Contains(nn.Name))
                         Add("ERROR", "JINJA_FORBIDDEN_GLOBAL", "Forbidden global '" + nn.Name + "' referenced in " + key);
                     else if (CodecModules.Contains(nn.Name))
@@ -1643,7 +1679,7 @@ namespace ArcaneDesktop
                     return;
                 }
                 if (node is AttrNode an) {
-                    if (IsDangerousDunder(an.Attr))
+                    if (IsDangerousDunder(an.Attr) || DangerousRuntimeAttrs.Contains(an.Attr))
                         Add("ERROR", "JINJA_DUNDER_ACCESS", "Forbidden dunder attribute '." + an.Attr + "' in " + key);
                     if (an.Obj is NameNode on && on.Name == "namespace" && an.Attr.StartsWith("_", StringComparison.Ordinal))
                         Add("ERROR", "JINJA_FORBIDDEN_GLOBAL", "Forbidden attribute access on namespace: '." + an.Attr + "' in " + key);
@@ -1654,17 +1690,17 @@ namespace ArcaneDesktop
                         else if (ReferenceEquals(bv, Undef))
                             Add("WARN", "JINJA_FORMAT_ABUSE", "Dynamic '." + an.Attr + "()' call in " + key);
                     }
-                    Walk(an.Obj, inDefaultContext);
+                    Walk(an.Obj, inDefaultContext, inCondExpr);
                     return;
                 }
                 if (node is SubscriptNode sn) {
                     object kv = FoldConst(sn.Key, env);
                     if (IsDangerousDunder(kv))
                         Add("ERROR", "JINJA_DUNDER_ACCESS", "Forbidden dunder subscript ['" + kv + "'] in " + key);
-                    else if (kv is string ks && ForbiddenGlobals.Contains(ks))
-                        Add("ERROR", "JINJA_FORBIDDEN_GLOBAL", "Forbidden global key subscript ['" + ks + "'] in " + key);
-                    Walk(sn.Obj, inDefaultContext);
-                    Walk(sn.Key, inDefaultContext);
+                    else if (kv is string ks && DangerousRuntimeAttrs.Contains(ks))
+                        Add("ERROR", "JINJA_DUNDER_ACCESS", "Forbidden dangerous attribute subscript ['" + ks + "'] in " + key);
+                    Walk(sn.Obj, inDefaultContext, inCondExpr);
+                    Walk(sn.Key, inDefaultContext, inCondExpr);
                     return;
                 }
                 if (node is FilterNode fn) {
@@ -1694,14 +1730,14 @@ namespace ArcaneDesktop
                     if (fn.Name == "eval" || fn.Name == "exec" || CodecModules.Contains(fn.Name))
                         Add("ERROR", "JINJA_DANGEROUS_CODEC", "Forbidden filter '|" + fn.Name + "' in " + key);
                     bool childDef = inDefaultContext || fn.Name == "default" || fn.Name == "d";
-                    Walk(fn.Expr, inDefaultContext);
-                    foreach (var a in fn.Args) Walk(a, childDef);
-                    foreach (var v in fn.Kwargs.Values) Walk(v, childDef);
+                    Walk(fn.Expr, inDefaultContext, inCondExpr);
+                    foreach (var a in fn.Args) Walk(a, childDef, inCondExpr);
+                    foreach (var v in fn.Kwargs.Values) Walk(v, childDef, inCondExpr);
                     return;
                 }
                 if (node is CallNode call) {
                     if (call.Func is NameNode cfn) {
-                        if (macroStack.Count > 0) macroCalls[macroStack.Peek()].Add(cfn.Name);
+                        RecordMacroCall(cfn.Name, inCondExpr);
                         if (cfn.Name == "range" && call.Args.Count > 0) {
                             var vals = call.Args.Select(a => FoldConst(a, env)).ToArray();
                             if (vals.All(v => v is long)) {
@@ -1732,9 +1768,9 @@ namespace ArcaneDesktop
                             }
                         }
                     }
-                    Walk(call.Func, inDefaultContext);
-                    foreach (var a in call.Args) Walk(a, inDefaultContext);
-                    foreach (var v in call.Kwargs.Values) Walk(v, inDefaultContext);
+                    Walk(call.Func, inDefaultContext, inCondExpr);
+                    foreach (var a in call.Args) Walk(a, inDefaultContext, inCondExpr);
+                    foreach (var v in call.Kwargs.Values) Walk(v, inDefaultContext, inCondExpr);
                     return;
                 }
                 if (node is BinOpNode bo) {
@@ -1752,14 +1788,14 @@ namespace ArcaneDesktop
                         else if (bo.Op == "~" && folded is string fs && (ForbiddenGlobals.Contains(fs) || CodecModules.Contains(fs)))
                             Add("ERROR", "JINJA_FORBIDDEN_GLOBAL", "Obfuscated forbidden symbol via concat '" + fs + "' in " + key);
                     }
-                    Walk(bo.Left, inDefaultContext);
-                    Walk(bo.Right, inDefaultContext);
+                    Walk(bo.Left, inDefaultContext, inCondExpr);
+                    Walk(bo.Right, inDefaultContext, inCondExpr);
                     return;
                 }
-                if (node is UnaryOpNode uo) { Walk(uo.Operand, inDefaultContext); return; }
-                if (node is SeqNode sq) { foreach (var x in sq.Items) Walk(x, inDefaultContext); return; }
-                if (node is DictNode dn) { foreach (var kv in dn.Items) { Walk(kv.Item1, inDefaultContext); Walk(kv.Item2, inDefaultContext); } return; }
-                if (node is CondNode cd) { Walk(cd.Body, inDefaultContext); Walk(cd.Test, inDefaultContext); Walk(cd.OrElse, inDefaultContext); }
+                if (node is UnaryOpNode uo) { Walk(uo.Operand, inDefaultContext, inCondExpr); return; }
+                if (node is SeqNode sq) { foreach (var x in sq.Items) Walk(x, inDefaultContext, inCondExpr); return; }
+                if (node is DictNode dn) { foreach (var kv in dn.Items) { Walk(kv.Item1, inDefaultContext, inCondExpr); Walk(kv.Item2, inDefaultContext, inCondExpr); } return; }
+                if (node is CondNode cd) { Walk(cd.Test, inDefaultContext, inCondExpr); Walk(cd.Body, inDefaultContext, true); Walk(cd.OrElse, inDefaultContext, true); }
             }
 
             AstNode ParseAndWalk(string exprSrc, bool inDefaultContext)
@@ -1806,45 +1842,81 @@ namespace ArcaneDesktop
                             }
                         } else if (rest.Length > 0) ParseAndWalk(rest, false);
                     } else if (kw == "for") {
+                        var fm = Regex.Match(rest, @"^[\s\S]+?\bin\s+([\s\S]+)$");
+                        ParseAndWalk(fm.Success ? fm.Groups[1].Value : rest, false);
                         loopDepth++;
                         if (loopDepth > lim.MaxLoopDepth)
                             Add("ERROR", "JINJA_DOS_NESTING", "Excessive loop nesting depth (" + loopDepth + " > " + lim.MaxLoopDepth + ") in " + key);
-                        var fm = Regex.Match(rest, @"^[\s\S]+?\bin\s+([\s\S]+)$");
-                        ParseAndWalk(fm.Success ? fm.Groups[1].Value : rest, false);
                     } else if (kw == "endfor") {
                         loopDepth = Math.Max(0, loopDepth - 1);
+                    } else if (kw == "if") {
+                        if (rest.Length > 0) ParseAndWalk(rest, false);
+                        ifDepth++;
+                    } else if (kw == "elif") {
+                        if (rest.Length > 0) ParseAndWalk(rest, false);
+                    } else if (kw == "endif") {
+                        ifDepth = Math.Max(0, ifDepth - 1);
                     } else if (kw == "macro") {
-                        var mm = Regex.Match(rest, @"^([A-Za-z_][A-Za-z0-9_]*)\s*\(");
+                        var mm = Regex.Match(rest, @"^([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*)\)");
+                        if (!mm.Success)
+                            mm = Regex.Match(rest, @"^([A-Za-z_][A-Za-z0-9_]*)\s*\(");
                         if (mm.Success) {
                             string mname = mm.Groups[1].Value;
-                            macroStack.Push(mname);
-                            if (!macroCalls.ContainsKey(mname)) macroCalls[mname] = new HashSet<string>(StringComparer.Ordinal);
+                            bool hasParams = mm.Groups.Count > 2 && !string.IsNullOrWhiteSpace(mm.Groups[2].Value);
+                            macroHasParams[mname] = hasParams;
+                            macroStack.Push(new MacroFrame {
+                                Name = mname,
+                                BaseIfDepth = ifDepth,
+                                BaseLoopDepth = loopDepth
+                            });
+                            if (!macroEdges.ContainsKey(mname))
+                                macroEdges[mname] = new Dictionary<string, bool>(StringComparer.Ordinal);
                         }
                     } else if (kw == "endmacro") {
                         if (macroStack.Count > 0) macroStack.Pop();
-                    } else if ((kw == "if" || kw == "elif" || kw == "with" || kw == "filter" || kw == "call") && rest.Length > 0) {
+                    } else if ((kw == "with" || kw == "filter" || kw == "call") && rest.Length > 0) {
                         ParseAndWalk(rest, false);
                     }
                 }
             }
 
-            // Detect macro recursion
+            // Detect macro recursion (allowlisting bounded schema-formatting macros format_parameters / format_argument)
             var visiting = new HashSet<string>(StringComparer.Ordinal);
             var visited = new HashSet<string>(StringComparer.Ordinal);
+            var callPath = new List<string>();
             var cycles = new List<string>();
+            bool IsAllowlistedBoundedCycle(int startIdx, string targetNode)
+            {
+                for (int idx = startIdx; idx < callPath.Count; idx++) {
+                    string nodeName = callPath[idx];
+                    if (!AllowedBoundedRecursiveSchemaMacros.Contains(nodeName)) return false;
+                    if (!macroHasParams.TryGetValue(nodeName, out bool hasParams) || !hasParams) return false;
+                    string nextNode = (idx + 1 < callPath.Count) ? callPath[idx + 1] : targetNode;
+                    if (!macroEdges.TryGetValue(nodeName, out var edges) || !edges.TryGetValue(nextNode, out bool guarded) || !guarded)
+                        return false;
+                }
+                return true;
+            }
             void Dfs(string name)
             {
                 visiting.Add(name);
-                if (macroCalls.TryGetValue(name, out var targets)) {
-                    foreach (string tgt in targets) {
-                        if (visiting.Contains(tgt)) cycles.Add(name + "->" + tgt);
-                        else if (macroCalls.ContainsKey(tgt) && !visited.Contains(tgt)) Dfs(tgt);
+                callPath.Add(name);
+                if (macroEdges.TryGetValue(name, out var targets)) {
+                    foreach (string tgt in targets.Keys) {
+                        if (visiting.Contains(tgt)) {
+                            int startIdx = callPath.IndexOf(tgt);
+                            if (startIdx < 0 || !IsAllowlistedBoundedCycle(startIdx, tgt))
+                                cycles.Add(name + "->" + tgt);
+                        } else if (macroEdges.ContainsKey(tgt) && !visited.Contains(tgt)) {
+                            Dfs(tgt);
+                        }
                     }
                 }
+                callPath.RemoveAt(callPath.Count - 1);
                 visiting.Remove(name);
                 visited.Add(name);
             }
-            foreach (string mname in macroCalls.Keys)
+            foreach (string mname in macroEdges.Keys)
                 if (!visited.Contains(mname)) Dfs(mname);
             if (cycles.Count > 0)
                 Add("ERROR", "JINJA_MACRO_RECURSION", "Macro recursion detected in " + key + ": " + string.Join(", ", cycles));
@@ -2252,6 +2324,8 @@ namespace ArcaneDesktop
                         if (atype == GgufTypeString) {
                             if (count * 8UL > (ulong)Remaining()) throw new InvalidDataException("ARRAY_OOB:" + key);
                             bool isVocab = key == "tokenizer.ggml.tokens";
+                            bool isMerges = key == "tokenizer.ggml.merges";
+                            bool isVocabOrMerges = isVocab || isMerges;
                             bool isAdded = key == "tokenizer.ggml.added_tokens" || key == "tokenizer.ggml.special_tokens";
                             bool collect = (isVocab || isAdded) && count <= (ulong)lim.MaxStoredVocabTokens;
                             bool isPathK = PathKeyRegex.IsMatch(key);
@@ -2269,12 +2343,12 @@ namespace ArcaneDesktop
                                     string sval;
                                     try { sval = strictUtf8.GetString(raw); }
                                     catch (DecoderFallbackException) {
-                                        if (!isVocab) findings.Add(new SecurityFinding { Severity = "ERROR", Code = "INVALID_UTF8", Message = "Invalid UTF-8 in " + key + "[" + idx + "]" });
+                                        if (!isVocabOrMerges) findings.Add(new SecurityFinding { Severity = "ERROR", Code = "INVALID_UTF8", Message = "Invalid UTF-8 in " + key + "[" + idx + "]" });
                                         sval = Encoding.UTF8.GetString(raw);
                                     }
-                                    if (sval.Any(c => BidiErrorChars.Contains(c)))
-                                        findings.Add(new SecurityFinding { Severity = "ERROR", Code = "UNICODE_BIDI_OVERRIDE", Message = "Unicode bidi override detected in " + key + "[" + idx + "]" });
-                                    if (!isVocab) ScanTextHygiene(sval, "metadata[" + key + "[" + idx + "]]", findings, isTemplate: false, isPathKey: isPathK);
+                                    // BPE vocab/merges legitimately contain RTL/bidi codepoints and "../" merge sequences;
+                                    // only scan non-vocab metadata strings and chat_template for bidi/path-traversal.
+                                    if (!isVocabOrMerges) ScanTextHygiene(sval, "metadata[" + key + "[" + idx + "]]", findings, isTemplate: false, isPathKey: isPathK);
                                     if (isAdded) {
                                         string trimmed = sval.Trim();
                                         if (trimmed.StartsWith("{", StringComparison.Ordinal)) {
