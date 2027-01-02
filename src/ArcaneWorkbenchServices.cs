@@ -264,7 +264,8 @@ namespace ArcaneDesktop
     // sessions, and Wave S4/T2/U1/U2/V1/V2/W1 services (IKC, turn coordinator, H1 hop advisor,
     // support bundle exporter, K2 Never-OOM, H4 MoE planner, M2 GGUF oracle, H6 sticky router,
     // K15 KVQSA routing, K11 LoomKV TileStream/FragPack, K2b/K12b BigRabbit/Coda,
-    // H8 LAN PP Waterfill Scheduler & Trust Tiers 0/1/2, and K8 PlateauTree GDN).
+    // H8 LAN PP Waterfill Scheduler & Trust Tiers 0/1/2, K8 PlateauTree GDN,
+    // H5 Cross-Vendor 4-Gate Parity Suite, and I7 Black-Box Conformance Kit).
     internal sealed class ArcaneWorkbenchServices : IDisposable
     {
         internal static readonly string[] DefaultInspectedEnvKeys = {
@@ -1814,6 +1815,85 @@ namespace ArcaneDesktop
             if (eval != null && eval.Diagnostic != null)
                 eval.Diagnostic = RedactSafe(eval.Diagnostic);
             return eval;
+        }
+
+        internal H5SuiteReceipt EvaluateCrossVendorFourGate(
+            H5SuiteRequest request,
+            H5SuiteOptions options = null)
+        {
+            ThrowIfDisposed();
+            H5SuiteReceipt receipt = H5CrossVendorFourGateService.EvaluateSuite(request, options);
+            ScrubH5Receipt(receipt);
+            return receipt;
+        }
+
+        internal H5SuiteReceipt EvaluateCrossVendorFourGateJson(
+            string rawJson,
+            string baseDir = null,
+            H5SuiteOptions options = null)
+        {
+            ThrowIfDisposed();
+            H5SuiteReceipt receipt = H5CrossVendorFourGateService.EvaluateSuiteJson(rawJson, baseDir, options);
+            ScrubH5Receipt(receipt);
+            return receipt;
+        }
+
+        static void ScrubH5Receipt(H5SuiteReceipt receipt)
+        {
+            if (receipt == null) return;
+            if (receipt.Warnings != null) {
+                for (int i = 0; i < receipt.Warnings.Length; i++) {
+                    if (receipt.Warnings[i] != null && receipt.Warnings[i].Message != null)
+                        receipt.Warnings[i].Message = RedactSafe(receipt.Warnings[i].Message);
+                }
+            }
+            if (receipt.Findings != null) {
+                for (int i = 0; i < receipt.Findings.Length; i++) {
+                    if (receipt.Findings[i] != null && receipt.Findings[i].Message != null)
+                        receipt.Findings[i].Message = RedactSafe(receipt.Findings[i].Message);
+                }
+            }
+        }
+
+        internal I7ConformanceReceipt EvaluateBlackBoxConformance(I7ConformanceRequest request)
+        {
+            ThrowIfDisposed();
+            I7ConformanceReceipt receipt = I7BlackBoxConformanceService.Evaluate(request);
+            ScrubI7Receipt(receipt);
+            return receipt;
+        }
+
+        internal async Task<I7ConformanceReceipt> EvaluateBlackBoxConformanceAsync(
+            I7ConformanceRequest request,
+            CancellationToken cancellationToken = default(CancellationToken))
+        {
+            ThrowIfDisposed();
+            I7ConformanceReceipt receipt = await I7BlackBoxConformanceService
+                .EvaluateAsync(request, cancellationToken)
+                .ConfigureAwait(false);
+            ScrubI7Receipt(receipt);
+            return receipt;
+        }
+
+        static void ScrubI7Receipt(I7ConformanceReceipt receipt)
+        {
+            if (receipt == null) return;
+            if (receipt.ErrorMessage != null)
+                receipt.ErrorMessage = RedactSafe(receipt.ErrorMessage);
+            if (receipt.Warnings != null) {
+                for (int i = 0; i < receipt.Warnings.Length; i++)
+                    receipt.Warnings[i] = RedactSafe(receipt.Warnings[i]);
+            }
+            if (receipt.ValidationErrors != null) {
+                for (int i = 0; i < receipt.ValidationErrors.Length; i++)
+                    receipt.ValidationErrors[i] = RedactSafe(receipt.ValidationErrors[i]);
+            }
+            if (receipt.Checks != null) {
+                for (int i = 0; i < receipt.Checks.Length; i++) {
+                    if (receipt.Checks[i] != null && receipt.Checks[i].Summary != null)
+                        receipt.Checks[i].Summary = RedactSafe(receipt.Checks[i].Summary);
+                }
+            }
         }
 
         void ThrowIfDisposed()
