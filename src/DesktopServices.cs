@@ -134,6 +134,7 @@ namespace ArcaneDesktop
         internal IDesktopReadinessService ReadinessService { get; set; } = new DesktopReadinessService();
         internal IZeroDupImportPlanService ZeroDupImportPlanService { get; set; } = new ZeroDupImportPlanService();
         internal IConnectExporterService ConnectExporterService { get; set; } = new ConnectExporterService();
+        internal IMiniCpmOmniSessionService MiniCpmOmniSessionService { get; set; } = new MiniCpmOmniSessionService();
 
         internal ZeroDupImportPlan BuildCurrentZeroDupImportPlan(
             LocalModelCacheScanOptions scanOptions = null,
@@ -504,6 +505,7 @@ namespace ArcaneDesktop
             idleTimer.Stop();
             ConfigureMcp(false);
             StopApi();
+            MiniCpmOmniSessionService?.Dispose();
             playback?.Cancel();
             RemoveTray();
             _ = Task.Run(speech.Dispose);

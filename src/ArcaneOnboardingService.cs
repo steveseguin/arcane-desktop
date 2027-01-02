@@ -1262,7 +1262,8 @@ namespace ArcaneDesktop
                     GpuVramMb = supplied.GpuVramMb ?? (estimatedVramGiB > 0.0 ? (double?)(estimatedVramGiB * 1024.0) : null),
                     CommitLimitMb = supplied.CommitLimitMb ?? (memCommit != null && memCommit.Measured ? (double?)(memCommit.CommitLimitGiB * 1024.0) : null),
                     CommitAvailMb = supplied.CommitAvailMb ?? (memCommit != null && memCommit.Measured ? (double?)(memCommit.CommitAvailableGiB * 1024.0) : null),
-                    PhysTotalMb = supplied.PhysTotalMb ?? (memCommit != null && memCommit.TotalPhysicalGiB > 0.0 ? (double?)(memCommit.TotalPhysicalGiB * 1024.0) : null)
+                    PhysTotalMb = supplied.PhysTotalMb ?? (memCommit != null && memCommit.TotalPhysicalGiB > 0.0 ? (double?)(memCommit.TotalPhysicalGiB * 1024.0) : null),
+                    PagefileSystemManaged = supplied.PagefileSystemManaged
                 };
                 return req;
             }

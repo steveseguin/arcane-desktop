@@ -204,6 +204,8 @@ namespace ArcaneDesktop
         internal bool? PreserveThinking { get; set; }
         internal bool? ZeroArchive { get; set; }
         internal RealtimeVideoSessionOptions Video { get; set; }
+        internal Dictionary<string, object> ExtraSessionFields { get; set; }
+        internal Dictionary<string, object> ExtraVideoFields { get; set; }
 
         static readonly HashSet<string> AllowedAudioFormats = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             "pcm16", "pcm24", "g711_ulaw", "g711_alaw"
@@ -251,7 +253,9 @@ namespace ArcaneDesktop
                 KeyframeIntervalFrames = Video.KeyframeIntervalFrames,
                 KeyframeIntervalMs = Video.KeyframeIntervalMs,
                 MaxPendingFrames = Video.MaxPendingFrames
-            }
+            },
+            ExtraSessionFields = ExtraSessionFields == null ? null : new Dictionary<string, object>(ExtraSessionFields, StringComparer.Ordinal),
+            ExtraVideoFields = ExtraVideoFields == null ? null : new Dictionary<string, object>(ExtraVideoFields, StringComparer.Ordinal)
         };
 
         internal Dictionary<string, object> ToSessionMap()
@@ -267,14 +271,26 @@ namespace ArcaneDesktop
             if (TurnDetection != null) session["turn_detection"] = TurnDetection.ToMap();
             if (PreserveThinking.HasValue) session["preserve_thinking"] = PreserveThinking.Value;
             if (ZeroArchive.HasValue) session["zero_archive"] = ZeroArchive.Value;
-            if (Video != null) {
-                var videoMap = new Dictionary<string, object> {
-                    ["policy"] = Video.Policy
-                };
-                if (Video.KeyframeIntervalFrames.HasValue) videoMap["keyframe_interval_frames"] = Video.KeyframeIntervalFrames.Value;
-                if (Video.KeyframeIntervalMs.HasValue) videoMap["keyframe_interval_ms"] = Video.KeyframeIntervalMs.Value;
-                if (Video.MaxPendingFrames.HasValue) videoMap["max_pending_frames"] = Video.MaxPendingFrames.Value;
+            if (Video != null || (ExtraVideoFields != null && ExtraVideoFields.Count > 0)) {
+                var videoMap = new Dictionary<string, object>(StringComparer.Ordinal);
+                if (Video != null) {
+                    videoMap["policy"] = Video.Policy;
+                    if (Video.KeyframeIntervalFrames.HasValue) videoMap["keyframe_interval_frames"] = Video.KeyframeIntervalFrames.Value;
+                    if (Video.KeyframeIntervalMs.HasValue) videoMap["keyframe_interval_ms"] = Video.KeyframeIntervalMs.Value;
+                    if (Video.MaxPendingFrames.HasValue) videoMap["max_pending_frames"] = Video.MaxPendingFrames.Value;
+                }
+                if (ExtraVideoFields != null) {
+                    foreach (var kv in ExtraVideoFields) {
+                        if (!string.IsNullOrWhiteSpace(kv.Key)) videoMap[kv.Key] = kv.Value;
+                    }
+                }
                 session["video"] = videoMap;
+            }
+            if (ExtraSessionFields != null) {
+                foreach (var kv in ExtraSessionFields) {
+                    if (!string.IsNullOrWhiteSpace(kv.Key) && !session.ContainsKey(kv.Key))
+                        session[kv.Key] = kv.Value;
+                }
             }
             return session;
         }
@@ -607,12 +623,22 @@ namespace ArcaneDesktop
             return Json.Write(msg);
         }
 
-        internal static string SerializeResponseCancel(string responseId = null, string promptId = null, string eventId = null)
+        internal static string SerializeResponseCancel(
+            string responseId = null,
+            string promptId = null,
+            string eventId = null,
+            IDictionary<string, object> extraFields = null)
         {
-            var msg = new Dictionary<string, object> { ["type"] = "response.cancel" };
+            var msg = new Dictionary<string, object>(StringComparer.Ordinal) { ["type"] = "response.cancel" };
             if (!string.IsNullOrWhiteSpace(responseId)) msg["response_id"] = responseId.Trim();
             if (!string.IsNullOrWhiteSpace(promptId)) msg["prompt_id"] = promptId.Trim();
             if (!string.IsNullOrWhiteSpace(eventId)) msg["event_id"] = eventId.Trim();
+            if (extraFields != null) {
+                foreach (var kv in extraFields) {
+                    if (!string.IsNullOrWhiteSpace(kv.Key) && !msg.ContainsKey(kv.Key))
+                        msg[kv.Key] = kv.Value;
+                }
+            }
             return Json.Write(msg);
         }
 
@@ -1077,7 +1103,12 @@ namespace ArcaneDesktop
             return id;
         }
 
-        public async Task CancelResponseAsync(CancellationToken cancellationToken = default(CancellationToken))
+        public Task CancelResponseAsync(CancellationToken cancellationToken = default(CancellationToken)) =>
+            CancelResponseAsync(null, cancellationToken);
+
+        internal async Task CancelResponseAsync(
+            IDictionary<string, object> extraFields,
+            CancellationToken cancellationToken = default(CancellationToken))
         {
             ThrowIfDisposed();
             string cancelledPrompt;
@@ -1091,9 +1122,12 @@ namespace ArcaneDesktop
                 ActiveResponseId = null;
                 suppressUnscopedDeltas = true;
             }
-            string payload = OmniRealtimeProtocol.SerializeResponseCancel(cancelledResp, cancelledPrompt);
+            string payload = OmniRealtimeProtocol.SerializeResponseCancel(cancelledResp, cancelledPrompt, null, extraFields);
             await SendJsonAsync(payload, cancellationToken).ConfigureAwait(false);
         }
+
+        internal Task SendRawJsonAsync(string json, CancellationToken cancellationToken = default(CancellationToken)) =>
+            SendJsonAsync(json, cancellationToken);
 
         public async Task CloseAsync(CancellationToken cancellationToken = default(CancellationToken))
         {
