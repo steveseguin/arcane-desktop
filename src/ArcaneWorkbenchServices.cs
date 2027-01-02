@@ -335,6 +335,7 @@ namespace ArcaneDesktop
         readonly I4I5I6IkcOraclesService i4i5i6OraclesService;
         readonly R14HAjaxAndV4HybridAdvisoryService r14hV4AdvisoryService;
         readonly W16ParityAndGuardsService w16ParityService;
+        readonly W17V5CalibrationAndResilienceService w17ResilienceService;
         readonly U6PauseWhenBusyGovernor pauseGovernor = new U6PauseWhenBusyGovernor();
         readonly M11Registry m11Registry = M11AudioOmniCompatService.BuildDefaultRegistry();
         readonly bool ownsPeerListService;
@@ -369,6 +370,7 @@ namespace ArcaneDesktop
         internal I4I5I6IkcOraclesService I4I5I6OraclesService => i4i5i6OraclesService;
         internal R14HAjaxAndV4HybridAdvisoryService R14HV4AdvisoryService => r14hV4AdvisoryService;
         internal W16ParityAndGuardsService W16ParityService => w16ParityService;
+        internal W17V5CalibrationAndResilienceService W17ResilienceService => w17ResilienceService;
 
         internal WorkbenchPreflightSnapshot LastPreflight
         {
@@ -407,7 +409,8 @@ namespace ArcaneDesktop
             K4K5MoeAndPrefillGuardService k4k5GuardService = null,
             I4I5I6IkcOraclesService i4i5i6OraclesService = null,
             R14HAjaxAndV4HybridAdvisoryService r14hV4AdvisoryService = null,
-            W16ParityAndGuardsService w16ParityService = null)
+            W16ParityAndGuardsService w16ParityService = null,
+            W17V5CalibrationAndResilienceService w17ResilienceService = null)
         {
             if (string.IsNullOrWhiteSpace(workspaceRoot))
                 throw new ArgumentException("workspaceRoot must not be empty.", nameof(workspaceRoot));
@@ -462,6 +465,7 @@ namespace ArcaneDesktop
             this.i4i5i6OraclesService = i4i5i6OraclesService ?? new I4I5I6IkcOraclesService();
             this.r14hV4AdvisoryService = r14hV4AdvisoryService ?? new R14HAjaxAndV4HybridAdvisoryService();
             this.w16ParityService = w16ParityService ?? new W16ParityAndGuardsService();
+            this.w17ResilienceService = w17ResilienceService ?? new W17V5CalibrationAndResilienceService();
             this.turnCoordinator = turnCoordinator ?? new WorkbenchAgentTurnCoordinator(this);
         }
 
@@ -492,7 +496,8 @@ namespace ArcaneDesktop
             K4K5MoeAndPrefillGuardService k4k5GuardService = null,
             I4I5I6IkcOraclesService i4i5i6OraclesService = null,
             R14HAjaxAndV4HybridAdvisoryService r14hV4AdvisoryService = null,
-            W16ParityAndGuardsService w16ParityService = null)
+            W16ParityAndGuardsService w16ParityService = null,
+            W17V5CalibrationAndResilienceService w17ResilienceService = null)
         {
             var fitSvc = new FitCheckerService(fitHandler);
             var doctorSvc = new DoctorProbeService();
@@ -543,7 +548,8 @@ namespace ArcaneDesktop
                 k4k5GuardService: k4k5GuardService,
                 i4i5i6OraclesService: i4i5i6OraclesService,
                 r14hV4AdvisoryService: r14hV4AdvisoryService,
-                w16ParityService: w16ParityService);
+                w16ParityService: w16ParityService,
+                w17ResilienceService: w17ResilienceService);
         }
 
         internal static string RedactSafe(string text)
@@ -2857,6 +2863,85 @@ namespace ArcaneDesktop
         {
             ThrowIfDisposed();
             return w16ParityService.GetWave15CalibrationSummary();
+        }
+
+        // =====================================================================
+        // Wave W17: V5-Hybrid-GPU adaptive s0 ring + qwen4exp calibration
+        //           + cli_r14f v1.2 ASCII pipe fallback + Win32 atomic retry
+        // =====================================================================
+
+        internal V5BoundaryDecisionResult ResolveV5BoundaryDecision(
+            string requestedMode,
+            long rawChunkBytes,
+            int rows,
+            long thresholdBytes = W17V5CalibrationAndResilienceService.V5DefaultAutoThresholdBytes)
+        {
+            ThrowIfDisposed();
+            return w17ResilienceService.ResolveBoundaryDecision(requestedMode, rawChunkBytes, rows, thresholdBytes);
+        }
+
+        internal V5BndPolicyTelemetry ParseV5BndPolicyLine(string stdoutLine)
+        {
+            ThrowIfDisposed();
+            return w17ResilienceService.ParseBndPolicyLine(stdoutLine);
+        }
+
+        internal CoResidentS1VramGuardResult EvaluateCoResidentS1VramGuard(
+            double freeVramMiB,
+            double hardCapMiB,
+            double analyticalS1MiB,
+            double palOverheadMarginMiB = W17V5CalibrationAndResilienceService.V5DefaultPalOverheadMarginMiB)
+        {
+            ThrowIfDisposed();
+            return w17ResilienceService.EvaluateS1VramGuard(freeVramMiB, hardCapMiB, analyticalS1MiB, palOverheadMarginMiB);
+        }
+
+        internal Qwen4RuntimeCalibrationResult ComputeQwen4VramCalibration(Qwen4CalibrationInput input)
+        {
+            ThrowIfDisposed();
+            return w17ResilienceService.CalibrateQwen4Runtime(input);
+        }
+
+        internal EffectivePipelineLayersResult ComputeEffectivePipelineLayers(
+            int totalLayers,
+            int nextnHeads,
+            int rankCount)
+        {
+            ThrowIfDisposed();
+            return w17ResilienceService.EffectivePipelineLayers(totalLayers, nextnHeads, rankCount);
+        }
+
+        internal string FormatConsoleSafeText(string text, bool utf8Supported)
+        {
+            ThrowIfDisposed();
+            return w17ResilienceService.FormatConsoleSafe(text, utf8Supported);
+        }
+
+        internal string FormatPlatformExampleModelPath(
+            bool isWindows,
+            string fileName = W17V5CalibrationAndResilienceService.DefaultExampleModelFileName)
+        {
+            ThrowIfDisposed();
+            return w17ResilienceService.FormatExampleModelPath(isWindows, fileName);
+        }
+
+        internal Win32AtomicRetryDecision ClassifyWin32RenameError(string errorCode, int? win32ErrorCode = null)
+        {
+            ThrowIfDisposed();
+            return w17ResilienceService.ClassifyRenameError(errorCode, win32ErrorCode);
+        }
+
+        internal int[] GetWin32AtomicBackoffScheduleMs()
+        {
+            ThrowIfDisposed();
+            return w17ResilienceService.GetBackoffScheduleMs();
+        }
+
+        internal PeersSnapshotDirtyTracker CreatePeersSnapshotDirtyTracker(
+            long warningRateLimitMs = Win32AtomicStatePolicy.DefaultWarningRateLimitMs)
+        {
+            ThrowIfDisposed();
+            return w17ResilienceService.CreateDirtyTracker(warningRateLimitMs);
         }
 
         void ThrowIfDisposed()
