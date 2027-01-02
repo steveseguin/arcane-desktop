@@ -40,11 +40,27 @@ final class Voice: ObservableObject {
         listening = false
     }
 
-    func dictate(update: @escaping (String) -> Void) async {
+    private func prepareDictation() -> UUID {
         stop()
-        let id = epoch
         error = ""
         listening = true
+        return epoch
+    }
+
+    func beginManualDictation(update: @escaping (String) -> Void) {
+        let id = prepareDictation()
+        Task { [weak self] in
+            guard let self, id == self.epoch else { return }
+            await self.startDictation(id: id, update: update)
+        }
+    }
+
+    func dictate(update: @escaping (String) -> Void) async {
+        let id = prepareDictation()
+        await startDictation(id: id, update: update)
+    }
+
+    private func startDictation(id: UUID, update: @escaping (String) -> Void) async {
         let permission = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning:$0) }
         }
