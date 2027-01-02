@@ -1063,6 +1063,13 @@ namespace ArcaneDesktop
 
             int FindTagEnd(int start, string closer)
             {
+                if (closer == "#}") {
+                    // Jinja2 comments do not parse string literals; apostrophes like {#- processor's -#} must not swallow #}.
+                    int pos = template.IndexOf("#}", start, StringComparison.Ordinal);
+                    if (pos < 0) return -1;
+                    if (pos > start && template[pos - 1] == '-') return pos - 1;
+                    return pos;
+                }
                 int j = start;
                 string quote = null;
                 while (j < n) {
