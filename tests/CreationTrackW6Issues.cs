@@ -557,11 +557,11 @@ internal static partial class Smoke
 
         // Invalid explicit card overrides fail closed with StartInfo == null.
         var badIdx = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
-            "gemma-4-26b-a4b", engRoot, new[] { gemmaQ8Dir }, gpuProbeOverride: oneB70, cards: new[] { 0, 1 });
+            "gemma-4-26b-a4b", engRoot, new[] { gemmaQ8Dir }, gpuProbeOverride: oneB70, cards: new[] { 0, 1 }, hostRamGiBOverride: 64.0);
         var overMax = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
-            "gemma-4-26b-a4b", engRoot, new[] { gemmaQ8Dir }, gpuProbeOverride: sixB70, cards: new[] { 0, 1, 2 });
+            "gemma-4-26b-a4b", engRoot, new[] { gemmaQ8Dir }, gpuProbeOverride: sixB70, cards: new[] { 0, 1, 2 }, hostRamGiBOverride: 64.0);
         var dupCard = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
-            "gemma-4-26b-a4b", engRoot, new[] { gemmaQ8Dir }, gpuProbeOverride: twoB70, cards: new[] { 0, 0 });
+            "gemma-4-26b-a4b", engRoot, new[] { gemmaQ8Dir }, gpuProbeOverride: twoB70, cards: new[] { 0, 0 }, hostRamGiBOverride: 64.0);
         Check(!badIdx.Success && badIdx.StartInfo == null &&
             !overMax.Success && overMax.StartInfo == null &&
             !dupCard.Success && dupCard.StartInfo == null,

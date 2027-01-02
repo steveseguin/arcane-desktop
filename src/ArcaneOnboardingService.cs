@@ -2146,7 +2146,7 @@ namespace ArcaneDesktop
             }
 
             if (!string.IsNullOrEmpty(preset.MinEngineRelease) &&
-                ArcaneReleaseVersion.Compare(engine.ReleaseTag, preset.MinEngineRelease) < 0) {
+                !ArcaneReleaseVersion.IsAtLeast(engine.ReleaseTag, preset.MinEngineRelease)) {
                 plan.Warnings = warnings.ToArray();
                 plan.Error = "Model preset '" + preset.Name + "' requires engine release '" +
                     preset.MinEngineRelease + "' or newer (installed: '" + (engine.ReleaseTag ?? "unknown") + "').";

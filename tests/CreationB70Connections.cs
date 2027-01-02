@@ -1922,11 +1922,12 @@ internal static partial class Smoke
                 rt.ResponseDone += (_, pid) => doneEv.TrySetResult(pid);
 
                 await rt.ConnectAsync(wsUri, "secret-token-hc", opts, CancellationToken.None);
-                Check(rt.IsConnected && rt.ActiveVideoPolicy == ArcaneVideoPolicy.ExactSliceCache &&
+                Check(rt.IsConnected && rt.RequestedVideoPolicy == ArcaneVideoPolicy.ExactSliceCache &&
+                    rt.ActiveVideoPolicy == null && !rt.IsVideoPolicyConfirmed &&
                     wsMock.LastAuthorization == "Bearer secret-token-hc" &&
                     wsMock.LastRequestPath.Contains("video_policy=exact_slice_cache") &&
                     wsMock.LastRequestPath.Contains("model=MiniCPM-o-5.5"),
-                    "ArcaneRealtimeClient connects with bearer auth, query params, and opt-in exact_slice_cache");
+                    "ArcaneRealtimeClient connects with bearer auth, query params, and unconfirmed opt-in exact_slice_cache");
 
                 var policyUpdatedEv = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
                 rt.VideoPolicyUpdated += p => policyUpdatedEv.TrySetResult(p);
@@ -1937,6 +1938,7 @@ internal static partial class Smoke
                 Check(policyUpdatedEv.Task.IsCompleted &&
                     rt.RequestedVideoPolicy == ArcaneVideoPolicy.AdaptiveOverview &&
                     rt.ActiveVideoPolicy == ArcaneVideoPolicy.Adaptive &&
+                    rt.IsVideoPolicyConfirmed &&
                     ArcaneVideoPolicy.AreEquivalent(rt.RequestedVideoPolicy, rt.ActiveVideoPolicy),
                     "ArcaneRealtimeClient cleanly accepts server-normalized policy='adaptive' when requesting 'adaptive_overview'");
 
@@ -2252,6 +2254,7 @@ internal static partial class Smoke
         CheckTrackW4Backend();
         CheckTrackW5Backend();
         await CheckTrackW6Issues();
+        await CheckTrackW7Issues();
     }
 
     sealed class SyncProgress<T> : IProgress<T>

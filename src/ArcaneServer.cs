@@ -50,9 +50,22 @@ namespace ArcaneDesktop
         internal bool? HostCacheExplicitOverride;
         internal int? LiveMemAvailableMiB, HostCachePerReplicaCapMiB, HostCacheAggregateCapMiB, HostCacheHeadroomAfterCapMiB;
         internal HostCacheBudgetSnapshot HostCacheBudget;
-        internal string ServerVersion;
-        internal bool IsAtLeastV211 => ArcaneReleaseVersion.IsAtLeast(ServerVersion);
-        internal bool SupportsResponsesApi => !Compatible && (IsAtLeastV211 || !string.IsNullOrEmpty(Arch));
+        internal string ApiVersion;
+        internal string ReleaseVersion;
+        internal string ServerVersion {
+            get => ReleaseVersion;
+            set => ReleaseVersion = value;
+        }
+        internal bool? IsV211Compatible {
+            get {
+                if (!ArcaneReleaseVersion.TryParse(ReleaseVersion, out _, out _, out _)) return null;
+                return ArcaneReleaseVersion.IsAtLeast(ReleaseVersion);
+            }
+        }
+        internal bool IsAtLeastV211 => IsV211Compatible == true;
+        internal bool SupportsResponsesApi => !Compatible && (IsV211Compatible == true || (IsV211Compatible == null && !string.IsNullOrEmpty(Arch)));
+        internal TimeSpan? GenerationTimeoutOverride { get; set; }
+        internal int LastStreamCancelRegistrations { get; private set; }
         internal int HotSwapMaxRetries = 0;
         internal int ProxyHotSwapMaxRetries = 3;
         internal int HotSwapMaxSingleDelaySeconds = 10;
@@ -94,6 +107,8 @@ namespace ArcaneDesktop
 
         internal TimeSpan GenerationTimeout()
         {
+            if (GenerationTimeoutOverride.HasValue && GenerationTimeoutOverride.Value > TimeSpan.Zero)
+                return GenerationTimeoutOverride.Value;
             double seconds = 600.0;
             if (PrefillStallTimeoutSeconds is double advertised && advertised > 0) {
                 double needed = Math.Min(4 * 3600.0, advertised + 60.0);
@@ -120,12 +135,15 @@ namespace ArcaneDesktop
             return null;
         }
 
-        void ReadV211Health(object health)
+        void ReadV211Health(object health, HttpResponseMessage response = null)
         {
-            ServerVersion = Json.Str(health, "arcane_version")
+            ApiVersion = Json.Str(health, "api_version")
+                ?? Json.Str(health, "version")
+                ?? (response != null && response.Headers.TryGetValues("X-Arcane-Version", out var hdrVers)
+                    ? hdrVers.FirstOrDefault() : null);
+            ReleaseVersion = Json.Str(health, "arcane_version")
                 ?? Json.Str(health, "release_version")
-                ?? Json.Str(health, "engine_version")
-                ?? Json.Str(health, "version");
+                ?? Json.Str(health, "engine_version");
             NativeOmni = Json.Flag(health, "native_omni");
             OmniVideoStreaming = Json.Flag(health, "omni_video_streaming");
             ThinkingControl = ParseOptionalFlag(Json.Get(health, "client_capabilities"), "thinking_control")
@@ -219,7 +237,8 @@ namespace ArcaneDesktop
             HostCacheExplicitOverride=null;
             LiveMemAvailableMiB=HostCachePerReplicaCapMiB=HostCacheAggregateCapMiB=HostCacheHeadroomAfterCapMiB=null;
             HostCacheBudget=null;
-            ServerVersion=null;
+            ApiVersion=null;
+            ReleaseVersion=null;
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token)) {
                 deadline.CancelAfter(12000);
                 if (Compatible) {
@@ -277,7 +296,7 @@ namespace ArcaneDesktop
                         Arch="studio";
                         var studioCaps = Json.Get(health,"capabilities");
                         var studioClientCaps = Json.Get(health,"client_capabilities");
-                        ReadV211Health(health);
+                        ReadV211Health(health, response);
                         var studioCtx = NonNegInt(Json.Get(entry,"context_length") ?? Json.Get(entry,"max_context") ?? Json.Get(health,"max_context"));
                         if (studioCtx > 0) Caps.Context = studioCtx.Value;
                         bool entryOmni = Json.Flag(entry,"native_omni");
@@ -328,7 +347,7 @@ namespace ArcaneDesktop
                         await ConnectSingleModel(deadline.Token);
                         return;
                     }
-                    ReadV211Health(health);
+                    ReadV211Health(health, routed ? null : response);
                     Caps.Sampling = Json.Flag(caps,"sampling");
                     Caps.Json = Json.Flag(caps,"json_schema");
                     bool omniVision = NativeOmni || OmniVideoStreaming ||
@@ -422,7 +441,7 @@ namespace ArcaneDesktop
                     if (Json.Str(health,"status")=="idle") throw ServerAdvice.Idle();
                     if (health==null) throw ServerAdvice.Changed();
                     route.Verify(response,health);
-                    ReadV211Health(health);
+                    ReadV211Health(health, response);
                     snapshot=B70Route.Snapshot(response,health);
                 }
             }
@@ -468,10 +487,17 @@ namespace ArcaneDesktop
                 request.Remove("messages");
                 request["prompt"] = history.Last().Text;
             }
-            if (!openAIChat && (opt.Thinking != "Auto" || opt.Structured)) {
-                bool enableThinking = !opt.Structured && opt.Thinking == "On";
+            if (!openAIChat && (opt.Thinking != "Auto" || opt.ReasoningEffort != null || opt.Structured)) {
+                bool enableThinking = !opt.Structured && (opt.Thinking == "On" ||
+                    (opt.Thinking == "Auto" && !string.IsNullOrEmpty(opt.ReasoningEffort) &&
+                     !string.Equals(opt.ReasoningEffort, "off", StringComparison.OrdinalIgnoreCase) &&
+                     !string.Equals(opt.ReasoningEffort, "none", StringComparison.OrdinalIgnoreCase)));
                 request["enable_thinking"] = enableThinking;
-                if (!opt.Raw && !enableThinking) request["reasoning_effort"] = "none";
+                if (!opt.Raw) {
+                    if (!enableThinking) request["reasoning_effort"] = "none";
+                    else if (!string.IsNullOrEmpty(opt.ReasoningEffort))
+                        request["reasoning_effort"] = ToWireReasoningEffort(opt.ReasoningEffort);
+                }
             }
             if (opt.Sampling) {
                 request["temperature"] = opt.Temperature;
@@ -740,29 +766,91 @@ namespace ArcaneDesktop
             }
         }
 
-        static async Task<string> ReadStreamLineAsync(StreamReader reader, CancellationToken timeoutToken, CancellationToken userToken)
+        static object ToWireReasoningEffort(string effort)
         {
-            timeoutToken.ThrowIfCancellationRequested();
-            Task<string> readTask;
-            try {
-                readTask = reader.ReadLineAsync();
-            } catch (Exception) when (timeoutToken.IsCancellationRequested) {
-                userToken.ThrowIfCancellationRequested();
-                throw new TimeoutException("Generation timed out.");
+            if (int.TryParse(effort, NumberStyles.None, CultureInfo.InvariantCulture, out int iv))
+                return iv;
+            if (double.TryParse(effort, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double dv) &&
+                !double.IsNaN(dv) && !double.IsInfinity(dv))
+                return dv;
+            return effort;
+        }
+
+        internal sealed class StreamLineCancelWaiter : IDisposable
+        {
+            readonly CancellationToken timeoutToken;
+            readonly CancellationToken userToken;
+            readonly CancellationTokenRegistration registration;
+            TaskCompletionSource<string> active;
+            int registrationCount;
+            internal int RegistrationCount => Volatile.Read(ref registrationCount);
+            internal bool HasActiveWaiter => Volatile.Read(ref active) != null;
+
+            internal StreamLineCancelWaiter(CancellationToken timeoutToken, CancellationToken userToken)
+            {
+                this.timeoutToken = timeoutToken;
+                this.userToken = userToken;
+                registration = timeoutToken.Register(OnCanceled);
+                registrationCount = 1;
             }
-            if (!readTask.IsCompleted) {
-                var cancelDelay = Task.Delay(Timeout.Infinite, timeoutToken);
-                if (await Task.WhenAny(readTask, cancelDelay).ConfigureAwait(false) != readTask) {
-                    _ = readTask.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+
+            void OnCanceled()
+            {
+                var tcs = Volatile.Read(ref active);
+                if (tcs != null) tcs.TrySetCanceled();
+            }
+
+            internal async Task<string> ReadLineAsync(StreamReader reader)
+            {
+                if (timeoutToken.IsCancellationRequested) {
                     userToken.ThrowIfCancellationRequested();
                     throw new TimeoutException("Generation timed out.");
                 }
+                Task<string> readTask;
+                try {
+                    readTask = reader.ReadLineAsync();
+                } catch (Exception) when (timeoutToken.IsCancellationRequested) {
+                    userToken.ThrowIfCancellationRequested();
+                    throw new TimeoutException("Generation timed out.");
+                }
+                if (readTask.IsCompleted) {
+                    try {
+                        return await readTask.ConfigureAwait(false);
+                    } catch (Exception) when (timeoutToken.IsCancellationRequested) {
+                        userToken.ThrowIfCancellationRequested();
+                        throw new TimeoutException("Generation timed out.");
+                    }
+                }
+                var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Volatile.Write(ref active, tcs);
+                if (timeoutToken.IsCancellationRequested)
+                    tcs.TrySetCanceled();
+                _ = readTask.ContinueWith(t => {
+                    if (t.IsCanceled) {
+                        tcs.TrySetCanceled();
+                    } else if (t.IsFaulted) {
+                        var ex = t.Exception;
+                        if (ex != null) tcs.TrySetException(ex.InnerExceptions);
+                        else tcs.TrySetCanceled();
+                    } else {
+                        tcs.TrySetResult(t.Result);
+                    }
+                }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                try {
+                    return await tcs.Task.ConfigureAwait(false);
+                } catch (Exception) when (timeoutToken.IsCancellationRequested) {
+                    userToken.ThrowIfCancellationRequested();
+                    throw new TimeoutException("Generation timed out.");
+                } finally {
+                    Interlocked.CompareExchange(ref active, null, tcs);
+                }
             }
-            try {
-                return await readTask.ConfigureAwait(false);
-            } catch (Exception) when (timeoutToken.IsCancellationRequested) {
-                userToken.ThrowIfCancellationRequested();
-                throw new TimeoutException("Generation timed out.");
+
+            public void Dispose()
+            {
+                Volatile.Write(ref active, null);
+                registration.Dispose();
+                Volatile.Write(ref registrationCount, 0);
             }
         }
 
@@ -883,11 +971,13 @@ namespace ArcaneDesktop
                     ReadVisionHeaders(response);
                     using (var body = await response.Content.ReadAsStreamAsync())
                     using (timeout.Token.Register(body.Dispose))
-                    using (var reader = new StreamReader(body, Encoding.UTF8)) {
+                    using (var reader = new StreamReader(body, Encoding.UTF8))
+                    using (var lineWaiter = new StreamLineCancelWaiter(timeout.Token, token)) {
+                        LastStreamCancelRegistrations = lineWaiter.RegistrationCount;
                         int tokens = 0, size = 0;
                         var progressTracker = new PromptProgressTracker();
                         while (true) {
-                            var line = await ReadStreamLineAsync(reader, timeout.Token, token);
+                            var line = await lineWaiter.ReadLineAsync(reader);
                             if (line == null) throw new IOException("The server closed the stream before completion.");
                             if ((size += line.Length) > 32 * 1024 * 1024) throw new IOException("Response too large.");
                             if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;

@@ -475,8 +475,13 @@ namespace ArcaneDesktop
 
         internal static bool IsAtLeast(string version, string minimum = RecommendedEngineRelease)
         {
-            if (!TryParse(version, out _, out _, out _)) return false;
-            return Compare(version, minimum ?? RecommendedEngineRelease) >= 0;
+            if (!TryParse(version, out int aMaj, out int aMin, out int aPat)) return false;
+            if (!TryParse(minimum ?? RecommendedEngineRelease, out int bMaj, out int bMin, out int bPat)) return false;
+            int c = aMaj.CompareTo(bMaj);
+            if (c != 0) return c > 0;
+            c = aMin.CompareTo(bMin);
+            if (c != 0) return c > 0;
+            return aPat.CompareTo(bPat) >= 0;
         }
 
         internal static bool VerifyReleaseManifestFile(
@@ -510,7 +515,7 @@ namespace ArcaneDesktop
                 error = "Release manifest is missing a valid semver version/release tag.";
                 return false;
             }
-            if (!string.IsNullOrWhiteSpace(minimumRelease) && Compare(releaseTag, minimumRelease) < 0) {
+            if (!string.IsNullOrWhiteSpace(minimumRelease) && !IsAtLeast(releaseTag, minimumRelease)) {
                 error = "Release '" + releaseTag + "' is older than required minimum '" + minimumRelease + "'.";
                 return false;
             }

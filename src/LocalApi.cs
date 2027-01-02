@@ -67,6 +67,26 @@ namespace ArcaneDesktop
             throw new ServiceError(400,key + " must be a finite number.");
         }
 
+        static object PickRawReasoningEffort(object ctk, object body)
+        {
+            var fromCtk = Json.Get(ctk,"reasoning_effort");
+            if (fromCtk != null && (!(fromCtk is string cs) || !string.IsNullOrWhiteSpace(cs))) return fromCtk;
+            var fromBody = Json.Get(body,"reasoning_effort");
+            if (fromBody != null && (!(fromBody is string bs) || !string.IsNullOrWhiteSpace(bs))) return fromBody;
+            var fromReasoning = Json.Get(Json.Get(body,"reasoning"),"effort");
+            if (fromReasoning != null && (!(fromReasoning is string rs) || !string.IsNullOrWhiteSpace(rs))) return fromReasoning;
+            return null;
+        }
+
+        static bool IsAsciiDigits1To3(string value)
+        {
+            if (value.Length < 1 || value.Length > 3) return false;
+            for (int i = 0; i < value.Length; i++) {
+                if (value[i] < '0' || value[i] > '9') return false;
+            }
+            return true;
+        }
+
         internal ChatRequest(object body, BrowserModel model)
         {
             if (model == null) throw new ServiceError(503,"Load a local chat model in Desktop first.","model_not_found");
@@ -103,41 +123,126 @@ namespace ArcaneDesktop
             if (Options.Sampling && !model.Sampling)
                 throw Unsupported("This model uses greedy decoding. Omit sampling options.");
             var ctk = Json.Get(body,"chat_template_kwargs");
-            bool? resolvedThinking = null;
+            bool? explicitThinking = null;
             var rawEnable = Json.Get(ctk,"enable_thinking") ?? Json.Get(body,"enable_thinking");
             if (rawEnable != null) {
                 if (!(rawEnable is bool enabled)) throw new ServiceError(400,"enable_thinking must be true or false.");
-                resolvedThinking = enabled;
+                explicitThinking = enabled;
             }
-            if (!resolvedThinking.HasValue) {
+            if (!explicitThinking.HasValue) {
                 var rawThinking = Json.Get(ctk,"thinking") ?? Json.Get(body,"thinking");
                 if (rawThinking != null) {
-                    if (rawThinking is bool tb) resolvedThinking = tb;
+                    if (rawThinking is bool tb) explicitThinking = tb;
                     else if (rawThinking is IDictionary<string,object>) {
                         var ttype = Json.Str(rawThinking,"type")?.Trim().ToLowerInvariant();
-                        if (ttype == "disabled") resolvedThinking = false;
-                        else if (ttype == "enabled" || ttype == "adaptive") resolvedThinking = true;
+                        if (ttype == "disabled") explicitThinking = false;
+                        else if (ttype == "enabled" || ttype == "adaptive") explicitThinking = true;
                         else throw new ServiceError(400,"thinking.type must be enabled, disabled or adaptive.");
                     } else throw new ServiceError(400,"thinking must be a boolean or an object with type.");
                 }
             }
-            if (!resolvedThinking.HasValue) {
-                var rawEffort = Json.Get(ctk,"reasoning_effort") ?? Json.Get(body,"reasoning_effort") ??
-                    Json.Get(Json.Get(body,"reasoning"),"effort");
-                if (rawEffort != null) {
-                    if (!(rawEffort is string effortStr))
-                        throw new ServiceError(400,"reasoning_effort must be a string.");
+            object rawEffort = PickRawReasoningEffort(ctk, body);
+            string arch = model.Arch?.Trim().ToLowerInvariant() ?? "";
+            bool isQwen4 = arch == "qwen4exp";
+            bool isMuse = arch == "muse-glimmer";
+            bool isInkling = arch == "inkling2" || arch == "inkling2_loop";
+            bool isDeepSeek = arch == "deepseek41";
+            bool supportsFineEffort = isQwen4 || isMuse || isInkling || isDeepSeek;
+
+            bool effortIsOff = false;
+            bool hasPositiveEffort = false;
+            string normalizedEffort = null;
+            bool isFineOnlyEffort = false;
+            if (rawEffort != null) {
+                if (rawEffort is bool) {
+                    throw new ServiceError(400,"reasoning_effort must be a string or supported numeric budget.");
+                } else if (rawEffort is int || rawEffort is long || rawEffort is decimal || rawEffort is double) {
+                    double num = Convert.ToDouble(rawEffort);
+                    if (double.IsNaN(num) || double.IsInfinity(num))
+                        throw new ServiceError(400,"reasoning_effort must be a finite number.");
+                    if (isInkling) {
+                        if (num < 0.0 || num > 0.99)
+                            throw new ServiceError(400,"reasoning_effort for Inkling-2 must be in [0.0, 0.99].");
+                        if (num == 0.0) effortIsOff = true;
+                        else {
+                            hasPositiveEffort = true;
+                            normalizedEffort = num.ToString("0.####",System.Globalization.CultureInfo.InvariantCulture);
+                        }
+                    } else if (isDeepSeek) {
+                        if (!(rawEffort is int || rawEffort is long))
+                            throw new ServiceError(400,"reasoning_effort budget for DeepSeek-V4.1 must be an integer 1..100.");
+                        long iv = Convert.ToInt64(rawEffort);
+                        if (iv < 1 || iv > 100)
+                            throw new ServiceError(400,"reasoning_effort budget for DeepSeek-V4.1 must be an integer 1..100.");
+                        hasPositiveEffort = true;
+                        normalizedEffort = iv.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    } else {
+                        throw Unsupported("Numeric reasoning_effort budgets are not supported for this model.");
+                    }
+                } else if (rawEffort is string effortStr) {
                     var eff = effortStr.Trim().ToLowerInvariant();
-                    if (eff == "none" || eff == "off" || eff == "disabled") resolvedThinking = false;
-                    else if (eff == "minimal" || eff == "low" || eff == "medium" || eff == "high" || eff == "xhigh" || eff == "max")
-                        resolvedThinking = true;
-                    else if (eff.Length > 0)
-                        throw new ServiceError(400,"Unsupported reasoning_effort: " + effortStr);
+                    if (eff.Length > 0) {
+                        if (eff == "none" || eff == "off" || eff == "disabled") {
+                            effortIsOff = true;
+                        } else if (isDeepSeek && IsAsciiDigits1To3(eff)) {
+                            int iv = int.Parse(eff,System.Globalization.CultureInfo.InvariantCulture);
+                            if (iv < 1 || iv > 100)
+                                throw new ServiceError(400,"reasoning_effort budget for DeepSeek-V4.1 must be an integer 1..100.");
+                            hasPositiveEffort = true;
+                            normalizedEffort = iv.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        } else if (eff == "minimal" || eff == "low" || eff == "medium" || eff == "high" || eff == "xhigh" || eff == "max" || eff == "ultra") {
+                            hasPositiveEffort = true;
+                            if (isQwen4) {
+                                normalizedEffort = eff == "minimal" ? "low"
+                                    : eff == "medium" ? "high"
+                                    : (eff == "max" || eff == "ultra") ? "xhigh" : eff;
+                            } else if (isMuse) {
+                                normalizedEffort = eff == "minimal" ? "low"
+                                    : (eff == "max" || eff == "ultra") ? "xhigh" : eff;
+                            } else if (isDeepSeek || isInkling) {
+                                if (eff == "ultra") throw new ServiceError(400,"Unsupported reasoning_effort: " + effortStr);
+                                normalizedEffort = eff;
+                            } else {
+                                // Boolean-only thinking model: "high" maps to On; other fine levels cannot be preserved.
+                                isFineOnlyEffort = eff != "high";
+                                normalizedEffort = eff;
+                            }
+                        } else {
+                            throw new ServiceError(400,"Unsupported reasoning_effort: " + effortStr);
+                        }
+                    }
+                } else {
+                    throw new ServiceError(400,"reasoning_effort must be a string or supported numeric budget.");
                 }
             }
+
+            bool? resolvedThinking = explicitThinking;
+            if (!resolvedThinking.HasValue) {
+                if (effortIsOff) resolvedThinking = false;
+                else if (hasPositiveEffort) resolvedThinking = true;
+            }
             if (resolvedThinking.HasValue) {
-                if (resolvedThinking.Value && !model.Thinking) throw Unsupported("Thinking control is unavailable for this model.");
-                if (model.Thinking) Options.Thinking = resolvedThinking.Value ? "On" : "Off";
+                if (resolvedThinking.Value && !model.Thinking)
+                    throw Unsupported("Thinking control is unavailable for this model.");
+                if (model.Thinking) {
+                    if (!resolvedThinking.Value) {
+                        // Explicit enable_thinking/thinking=false wins over positive reasoning_effort (engine precedence).
+                        Options.Thinking = "Off";
+                        Options.ReasoningEffort = null;
+                    } else {
+                        if (isFineOnlyEffort && !supportsFineEffort)
+                            throw Unsupported("Fine-grained reasoning_effort '" + normalizedEffort + "' is not supported for this model.");
+                        Options.Thinking = "On";
+                        if (explicitThinking == true && effortIsOff) {
+                            // Engine precedence: enable_thinking=true overrides reasoning_effort=off -> high.
+                            Options.ReasoningEffort = supportsFineEffort ? "high" : null;
+                        } else if (supportsFineEffort && normalizedEffort != null) {
+                            Options.ReasoningEffort = normalizedEffort;
+                        } else {
+                            Options.ReasoningEffort = null;
+                        }
+                    }
+                }
             }
             var format = Json.Get(body,"response_format");
             if (format != null && Json.Str(format,"type") != "text") {
@@ -381,8 +486,11 @@ namespace ArcaneDesktop
                                     endpoints = upstream != null
                                         ? new[] { "/v1/chat/completions", "/v1/messages", "/v1/responses" }
                                         : new[] { "/v1/chat/completions" },
-                                    server_version = upstream?.ServerVersion,
-                                    v211_compatible = upstream != null && upstream.IsAtLeastV211,
+                                    api_version = upstream?.ApiVersion,
+                                    release_version = upstream?.ReleaseVersion,
+                                    release_known = upstream != null && upstream.IsV211Compatible.HasValue,
+                                    server_version = upstream?.ReleaseVersion,
+                                    v211_compatible = upstream == null ? (bool?)false : upstream.IsV211Compatible,
                                     model,
                                     arch = upstream?.Arch ?? selected?.Arch,
                                     max_context = upstream != null ? upstream.Caps.Context : (selected?.Context ?? 0),

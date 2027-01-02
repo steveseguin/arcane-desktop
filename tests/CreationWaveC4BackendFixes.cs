@@ -127,7 +127,7 @@ internal static partial class Smoke
             WriteMinimalGgufFile(Path.Combine(models23, "Qwen3-0.6B-Q4_K_M.gguf"), "qwen3");
 
             var snapG31OnG21 = ArcaneOnboardingService.ProbeSystem(inst23G21Only, new[] { models23 }, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
-            var planG31OnG21 = ArcaneOnboardingService.BuildVerifiedLaunchPlan("qwen3-0.6b-compact", inst23G21Only, new[] { models23 }, gpuProbeOverride: b70Probe);
+            var planG31OnG21 = ArcaneOnboardingService.BuildVerifiedLaunchPlan("qwen3-0.6b-compact", inst23G21Only, new[] { models23 }, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
             Check(!snapG31OnG21.HasValidEngine &&
                 snapG31OnG21.EngineCompatibilityError != null &&
                 snapG31OnG21.EngineCompatibilityError.Contains("bmg_g31") &&
@@ -200,7 +200,7 @@ internal static partial class Smoke
             WriteMinimalGgufFile(Path.Combine(omniSpaceDir, "dflash-stray.gguf"), "minicpm5");
 
             var omniSpacePlan = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
-                "minicpm-o-5.5-omni", mixRoot, new[] { omniSpaceDir }, gpuProbeOverride: b70Probe);
+                "minicpm-o-5.5-omni", mixRoot, new[] { omniSpaceDir }, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
             Check(omniSpacePlan.Success && omniSpacePlan.OmniMode && omniSpacePlan.EffectiveKv == "f16" &&
                 !omniSpacePlan.StartInfo.Arguments.Contains("--omni") &&
                 !omniSpacePlan.StartInfo.Arguments.Contains("--draft") &&
@@ -218,7 +218,7 @@ internal static partial class Smoke
                 "C4 #22: ResolveMiniCpmTalkerPath always picks talker file over projector regardless of array order");
 
             var omniDisabledPlan = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
-                "minicpm-o-5.5-omni", mixRoot, new[] { omniSpaceDir }, enableOmniIfReady: false, gpuProbeOverride: b70Probe);
+                "minicpm-o-5.5-omni", mixRoot, new[] { omniSpaceDir }, enableOmniIfReady: false, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
             Check(omniDisabledPlan.Success && !omniDisabledPlan.OmniMode &&
                 !omniDisabledPlan.StartInfo.Arguments.Contains("--omni") &&
                 !omniDisabledPlan.StartInfo.Arguments.Contains("--audio") &&
@@ -232,7 +232,7 @@ internal static partial class Smoke
             foreach (var art in omniPreset.BundleFiles.Where(a => a.FileName != "MiniCPM-o-5_5-tts-F16.gguf"))
                 WriteMinimalGgufFile(Path.Combine(omniNoTalker, art.RelativeLocalPath), art.Role == "main" ? "minicpm5" : "minicpmo5");
             var noTalkerPlan = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
-                "minicpm-o-5.5-omni", mixRoot, new[] { omniNoTalker }, gpuProbeOverride: b70Probe);
+                "minicpm-o-5.5-omni", mixRoot, new[] { omniNoTalker }, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
             Check(!noTalkerPlan.Success && noTalkerPlan.Error.Contains("MiniCPM-o-5_5-tts-F16.gguf"),
                 "C4 #22: MiniCPM Omni fails closed when talker file is missing");
 
@@ -251,11 +251,11 @@ internal static partial class Smoke
             WriteMinimalGgufFile(Path.Combine(nemoDir, "Mistral-5-Nano-NemoChonk-95B-UD-Q4_K_XL-00001-of-00002.gguf"), "nemochonk");
             WriteMinimalGgufFile(Path.Combine(nemoDir, "Mistral-5-Nano-NemoChonk-95B-UD-Q4_K_XL-00002-of-00002.gguf"), "nemochonk");
 
-            var nemoDefPlan = ArcaneOnboardingService.BuildVerifiedLaunchPlan("mistral-5-nano-nemochonk-95b", mixRoot, new[] { nemoDir }, gpuProbeOverride: b70Probe);
-            var nemoF16Trim = ArcaneOnboardingService.BuildVerifiedLaunchPlan("mistral-5-nano-nemochonk-95b", mixRoot, new[] { nemoDir }, kvDtype: " F16 ", gpuProbeOverride: b70Probe);
-            var nemoQ8 = ArcaneOnboardingService.BuildVerifiedLaunchPlan("mistral-5-nano-nemochonk-95b", mixRoot, new[] { nemoDir }, kvDtype: "q8", gpuProbeOverride: b70Probe);
-            var nemoQ80 = ArcaneOnboardingService.BuildVerifiedLaunchPlan("mistral-5-nano-nemochonk-95b", mixRoot, new[] { nemoDir }, kvDtype: "q8_0", gpuProbeOverride: b70Probe);
-            var nemoFp4 = ArcaneOnboardingService.BuildVerifiedLaunchPlan("mistral-5-nano-nemochonk-95b", mixRoot, new[] { nemoDir }, kvDtype: "fp4", gpuProbeOverride: b70Probe);
+            var nemoDefPlan = ArcaneOnboardingService.BuildVerifiedLaunchPlan("mistral-5-nano-nemochonk-95b", mixRoot, new[] { nemoDir }, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
+            var nemoF16Trim = ArcaneOnboardingService.BuildVerifiedLaunchPlan("mistral-5-nano-nemochonk-95b", mixRoot, new[] { nemoDir }, kvDtype: " F16 ", gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
+            var nemoQ8 = ArcaneOnboardingService.BuildVerifiedLaunchPlan("mistral-5-nano-nemochonk-95b", mixRoot, new[] { nemoDir }, kvDtype: "q8", gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
+            var nemoQ80 = ArcaneOnboardingService.BuildVerifiedLaunchPlan("mistral-5-nano-nemochonk-95b", mixRoot, new[] { nemoDir }, kvDtype: "q8_0", gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
+            var nemoFp4 = ArcaneOnboardingService.BuildVerifiedLaunchPlan("mistral-5-nano-nemochonk-95b", mixRoot, new[] { nemoDir }, kvDtype: "fp4", gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
             Check(nemoDefPlan.Success && nemoDefPlan.EffectiveKv == "f16" &&
                 nemoDefPlan.EffectiveHostCacheMiB == 0 &&
                 nemoDefPlan.StartInfo.Arguments.Contains("--kv f16") &&
@@ -322,25 +322,25 @@ internal static partial class Smoke
                 WriteMinimalGgufFile(Path.Combine(dirBWronArch, $"DeepSeek-V4.1-Flash-wrong-0000{i}-of-00006.gguf"), "qwen3");
 
             // A only -> incomplete
-            var dsA = ArcaneOnboardingService.ProbeSystem(mixRoot, new[] { dirA }, gpuProbeOverride: b70Probe).CatalogModels.First(m => m.PresetId == "deepseek-v4.1-flash-1214");
+            var dsA = ArcaneOnboardingService.ProbeSystem(mixRoot, new[] { dirA }, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0).CatalogModels.First(m => m.PresetId == "deepseek-v4.1-flash-1214");
             // B only -> ready from B
-            var dsB = ArcaneOnboardingService.ProbeSystem(mixRoot, new[] { dirB }, gpuProbeOverride: b70Probe).CatalogModels.First(m => m.PresetId == "deepseek-v4.1-flash-1214");
+            var dsB = ArcaneOnboardingService.ProbeSystem(mixRoot, new[] { dirB }, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0).CatalogModels.First(m => m.PresetId == "deepseek-v4.1-flash-1214");
             // A + B in BOTH orders -> MUST pick B coherently (path in B, MissingRequiredFiles empty, NEVER A!)
-            var dsAB = ArcaneOnboardingService.ProbeSystem(mixRoot, new[] { dirA, dirB }, gpuProbeOverride: b70Probe).CatalogModels.First(m => m.PresetId == "deepseek-v4.1-flash-1214");
-            var dsBA = ArcaneOnboardingService.ProbeSystem(mixRoot, new[] { dirB, dirA }, gpuProbeOverride: b70Probe).CatalogModels.First(m => m.PresetId == "deepseek-v4.1-flash-1214");
+            var dsAB = ArcaneOnboardingService.ProbeSystem(mixRoot, new[] { dirA, dirB }, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0).CatalogModels.First(m => m.PresetId == "deepseek-v4.1-flash-1214");
+            var dsBA = ArcaneOnboardingService.ProbeSystem(mixRoot, new[] { dirB, dirA }, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0).CatalogModels.First(m => m.PresetId == "deepseek-v4.1-flash-1214");
             var sixB70Probe = new ArcGpuProbeResult {
                 Adapters = Enumerable.Range(0, 6).Select(i => IntelArcGpuClassifier.Classify(
                     @"PCI\VEN_8086&DEV_E223&SUBSYS_17018086&REV_00\6&B70" + i + @"&0&0008003" + i,
                     "Intel Arc Pro B70", "32.0.101.9261", "OK", 0)).ToArray(),
                 Recommended = b70Healthy
             };
-            var dsPlanAB = ArcaneOnboardingService.BuildVerifiedLaunchPlan("deepseek-v4.1-flash-1214", mixRoot, new[] { dirA, dirB }, gpuProbeOverride: sixB70Probe);
+            var dsPlanAB = ArcaneOnboardingService.BuildVerifiedLaunchPlan("deepseek-v4.1-flash-1214", mixRoot, new[] { dirA, dirB }, gpuProbeOverride: sixB70Probe, hostRamGiBOverride: 64.0);
             var dsPlanInsufficient = ArcaneOnboardingService.BuildVerifiedLaunchPlan("deepseek-v4.1-flash-1214", mixRoot, new[] { dirA, dirB }, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
             // A + malformed B (1-5,7 of 6) -> MUST NOT report ready, MUST refuse launch!
-            var dsAMal = ArcaneOnboardingService.ProbeSystem(mixRoot, new[] { dirA, dirBMalformed }, gpuProbeOverride: b70Probe).CatalogModels.First(m => m.PresetId == "deepseek-v4.1-flash-1214");
-            var dsPlanAMal = ArcaneOnboardingService.BuildVerifiedLaunchPlan("deepseek-v4.1-flash-1214", mixRoot, new[] { dirA, dirBMalformed }, gpuProbeOverride: sixB70Probe);
+            var dsAMal = ArcaneOnboardingService.ProbeSystem(mixRoot, new[] { dirA, dirBMalformed }, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0).CatalogModels.First(m => m.PresetId == "deepseek-v4.1-flash-1214");
+            var dsPlanAMal = ArcaneOnboardingService.BuildVerifiedLaunchPlan("deepseek-v4.1-flash-1214", mixRoot, new[] { dirA, dirBMalformed }, gpuProbeOverride: sixB70Probe, hostRamGiBOverride: 64.0);
             // A + wrong-arch B -> MUST NOT report ready!
-            var dsAWrong = ArcaneOnboardingService.ProbeSystem(mixRoot, new[] { dirA, dirBWronArch }, gpuProbeOverride: b70Probe).CatalogModels.First(m => m.PresetId == "deepseek-v4.1-flash-1214");
+            var dsAWrong = ArcaneOnboardingService.ProbeSystem(mixRoot, new[] { dirA, dirBWronArch }, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0).CatalogModels.First(m => m.PresetId == "deepseek-v4.1-flash-1214");
 
             Check(!dsA.IsPrimaryReady && dsA.MissingRequiredFiles.Length == 5 &&
                 dsB.IsPrimaryReady && dsB.PrimaryModelPath.StartsWith(dirB, StringComparison.OrdinalIgnoreCase) && dsB.MissingRequiredFiles.Length == 0 &&

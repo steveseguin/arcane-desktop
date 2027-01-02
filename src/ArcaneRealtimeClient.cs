@@ -13,6 +13,7 @@ namespace ArcaneDesktop
     internal sealed class RealtimeServerEvent
     {
         internal string Type { get; set; }
+        internal string EventId { get; set; }
         internal string RawJson { get; set; }
         internal string ResponseId { get; set; }
         internal string PromptId { get; set; }
@@ -23,9 +24,12 @@ namespace ArcaneDesktop
         internal string HdRequestedReason { get; set; }
         internal bool HdPending { get; set; }
         internal string SessionVideoPolicy { get; set; }
+        internal string ResponseStatus { get; set; }
         internal string ErrorCode { get; set; }
         internal string ErrorMessage { get; set; }
+        internal string ErrorParam { get; set; }
         internal bool IsStalePrompt { get; set; }
+        internal bool IsServerInitiated { get; set; }
     }
 
     // Async ClientWebSocket client for Arcane's /v1/realtime duplex voice + camera/screen streaming API
@@ -34,16 +38,49 @@ namespace ArcaneDesktop
     {
         const int ReceiveBufferBytes = 16384;
         const int MaxMessageBytes = 16 * 1024 * 1024;
+        const int MaxTrackedResponses = 128;
+
+        sealed class TurnBinding
+        {
+            internal string PromptId;
+            internal string ResponseId;
+            internal string CreateEventId;
+            internal bool Cancelled;
+            internal bool Done;
+            internal bool ServerInitiated;
+        }
 
         readonly SemaphoreSlim sendLock = new SemaphoreSlim(1, 1);
+        readonly SemaphoreSlim sessionUpdateLock = new SemaphoreSlim(1, 1);
+        readonly SemaphoreSlim turnLock = new SemaphoreSlim(1, 1);
         readonly object stateLock = new object();
-        readonly HashSet<string> cancelledPrompts = new HashSet<string>(StringComparer.Ordinal);
-        readonly Queue<string> cancelledOrder = new Queue<string>();
 
+        readonly Queue<TurnBinding> pendingCreates = new Queue<TurnBinding>();
+        readonly Dictionary<string, TurnBinding> responseMap = new Dictionary<string, TurnBinding>(StringComparer.Ordinal);
+        readonly Queue<string> responseOrder = new Queue<string>();
+        readonly Dictionary<string, TurnBinding> promptMap = new Dictionary<string, TurnBinding>(StringComparer.Ordinal);
+        readonly Queue<string> promptOrder = new Queue<string>();
+        readonly Dictionary<string, TurnBinding> pendingCreateEvents = new Dictionary<string, TurnBinding>(StringComparer.Ordinal);
+        readonly Queue<string> pendingCreateEventOrder = new Queue<string>();
+        readonly HashSet<string> pendingCancelEvents = new HashSet<string>(StringComparer.Ordinal);
+        readonly Queue<string> pendingCancelEventOrder = new Queue<string>();
+        readonly HashSet<string> cancelledPrompts = new HashSet<string>(StringComparer.Ordinal);
+        readonly Queue<string> cancelledPromptOrder = new Queue<string>();
+        readonly HashSet<string> cancelledResponses = new HashSet<string>(StringComparer.Ordinal);
+        readonly Queue<string> cancelledResponseOrder = new Queue<string>();
+        readonly Dictionary<string, Tuple<string, long>> pendingSessionUpdates = new Dictionary<string, Tuple<string, long>>(StringComparer.Ordinal);
+        readonly Queue<string> pendingSessionUpdateOrder = new Queue<string>();
+
+        TurnBinding activeTurn;
+        long sessionUpdateSeq;
+        long eventCounter;
         ClientWebSocket socket;
         CancellationTokenSource lifetimeCts;
         Task receiveTask;
         bool disposed;
+
+        // Optional deterministic test seam wrapping the outbound send operation (null in production).
+        internal Func<string, Func<Task>, CancellationToken, Task> SendPipelineForTest { get; set; }
 
         internal bool IsConnected
         {
@@ -56,8 +93,11 @@ namespace ArcaneDesktop
 
         internal Uri ConnectedUri { get; private set; }
         internal string RequestedVideoPolicy { get; private set; } = ArcaneVideoPolicy.Full;
-        internal string ActiveVideoPolicy { get; private set; } = ArcaneVideoPolicy.Full;
+        // Null until confirmed by valid server session.created or session.updated telemetry.
+        internal string ActiveVideoPolicy { get; private set; }
+        internal bool IsVideoPolicyConfirmed { get; private set; }
         internal string ActivePromptId { get; private set; }
+        internal string ActiveResponseId { get; private set; }
         internal string LastCompletedPromptId { get; private set; }
 
         internal event Action<RealtimeServerEvent> EventReceived;
@@ -133,7 +173,8 @@ namespace ArcaneDesktop
                     lifetimeCts = cts;
                     ConnectedUri = uri;
                     RequestedVideoPolicy = opts.Policy;
-                    ActiveVideoPolicy = opts.Policy;
+                    ActiveVideoPolicy = null;
+                    IsVideoPolicyConfirmed = false;
                     receiveTask = Task.Run(() => ReceiveLoopAsync(ws, cts.Token));
                 }
 
@@ -142,7 +183,12 @@ namespace ArcaneDesktop
                      opts.KeyframeIntervalFrames.HasValue ||
                      opts.KeyframeIntervalMs.HasValue ||
                      opts.MaxPendingFrames.HasValue)) {
-                    await SendJsonAsync(opts.SerializeSessionUpdate(), token).ConfigureAwait(false);
+                    await sessionUpdateLock.WaitAsync(token).ConfigureAwait(false);
+                    try {
+                        await SendJsonAsync(opts.SerializeSessionUpdate(), token).ConfigureAwait(false);
+                    } finally {
+                        sessionUpdateLock.Release();
+                    }
                 }
             } catch {
                 lock (stateLock) {
@@ -186,14 +232,41 @@ namespace ArcaneDesktop
             if (!string.IsNullOrWhiteSpace(voice)) session["voice"] = voice.Trim();
             if (modalities != null && modalities.Length > 0) session["modalities"] = modalities;
 
+            string eventId = NextEventId();
             string payload = Json.Write(new Dictionary<string, object> {
+                ["event_id"] = eventId,
                 ["type"] = "session.update",
                 ["session"] = session
             });
-            await SendJsonAsync(payload, token).ConfigureAwait(false);
-            lock (stateLock) {
-                RequestedVideoPolicy = opts.Policy;
-                ActiveVideoPolicy = opts.Policy;
+
+            await sessionUpdateLock.WaitAsync(token).ConfigureAwait(false);
+            string prevRequested;
+            long seq;
+            try {
+                ThrowIfDisposed();
+                lock (stateLock) {
+                    prevRequested = RequestedVideoPolicy;
+                    seq = ++sessionUpdateSeq;
+                    RequestedVideoPolicy = opts.Policy;
+                    pendingSessionUpdates[eventId] = Tuple.Create(prevRequested, seq);
+                    pendingSessionUpdateOrder.Enqueue(eventId);
+                    while (pendingSessionUpdateOrder.Count > MaxTrackedResponses)
+                        pendingSessionUpdates.Remove(pendingSessionUpdateOrder.Dequeue());
+                }
+                try {
+                    await SendJsonAsync(payload, token).ConfigureAwait(false);
+                } catch {
+                    lock (stateLock) {
+                        pendingSessionUpdates.Remove(eventId);
+                        if (sessionUpdateSeq == seq)
+                            RequestedVideoPolicy = prevRequested;
+                    }
+                    throw;
+                }
+                // Confirmed ActiveVideoPolicy is updated strictly by valid server telemetry
+                // (session.created / session.updated), never by the post-send continuation.
+            } finally {
+                sessionUpdateLock.Release();
             }
         }
 
@@ -270,38 +343,103 @@ namespace ArcaneDesktop
             if (id.Length > 128 || id.Any(char.IsControl))
                 throw new ArgumentException("prompt_id must be <= 128 printable characters.", nameof(promptId));
 
-            var responseObj = new Dictionary<string, object> {
-                ["metadata"] = new Dictionary<string, object> { ["prompt_id"] = id }
-            };
+            // Never send unsupported response.metadata to native Arcane /v1/realtime.
+            var responseObj = new Dictionary<string, object>();
             if (!string.IsNullOrWhiteSpace(instructions)) responseObj["instructions"] = instructions;
             if (modalities != null && modalities.Length > 0) responseObj["modalities"] = modalities;
 
-            string payload = Json.Write(new Dictionary<string, object> {
+            string eventId = NextEventId();
+            var envelope = new Dictionary<string, object> {
+                ["event_id"] = eventId,
                 ["type"] = "response.create",
-                ["prompt_id"] = id,
-                ["response"] = responseObj
-            });
-            lock (stateLock) {
-                ActivePromptId = id;
+                ["prompt_id"] = id
+            };
+            if (responseObj.Count > 0) envelope["response"] = responseObj;
+            string payload = Json.Write(envelope);
+
+            var binding = new TurnBinding {
+                PromptId = id,
+                CreateEventId = eventId
+            };
+            await turnLock.WaitAsync(token).ConfigureAwait(false);
+            try {
+                ThrowIfDisposed();
+                lock (stateLock) {
+                    activeTurn = binding;
+                    ActivePromptId = id;
+                    ActiveResponseId = null;
+                    pendingCreates.Enqueue(binding);
+                    while (pendingCreates.Count > MaxTrackedResponses) {
+                        var dropped = pendingCreates.Dequeue();
+                        if (dropped.CreateEventId != null)
+                            pendingCreateEvents.Remove(dropped.CreateEventId);
+                    }
+                    MapPromptLocked(id, binding);
+                    pendingCreateEvents[eventId] = binding;
+                    pendingCreateEventOrder.Enqueue(eventId);
+                    while (pendingCreateEventOrder.Count > MaxTrackedResponses)
+                        pendingCreateEvents.Remove(pendingCreateEventOrder.Dequeue());
+                }
+                try {
+                    await SendJsonAsync(payload, token).ConfigureAwait(false);
+                } catch {
+                    lock (stateLock) {
+                        binding.Done = true;
+                        pendingCreateEvents.Remove(eventId);
+                        RemovePendingCreateLocked(binding);
+                        if (ReferenceEquals(activeTurn, binding)) {
+                            activeTurn = null;
+                            ActivePromptId = null;
+                            ActiveResponseId = null;
+                        }
+                    }
+                    throw;
+                }
+                return id;
+            } finally {
+                turnLock.Release();
             }
-            await SendJsonAsync(payload, token).ConfigureAwait(false);
-            return id;
         }
 
         internal async Task CancelResponseAsync(CancellationToken token = default(CancellationToken))
         {
             ThrowIfDisposed();
-            string cancelledId = null;
-            lock (stateLock) {
-                if (!string.IsNullOrEmpty(ActivePromptId)) {
-                    cancelledId = ActivePromptId;
-                    MarkPromptCancelledLocked(cancelledId);
-                    ActivePromptId = null;
+            string eventId = NextEventId();
+            string cancelledPromptId = null;
+            string cancelledResponseId = null;
+            await turnLock.WaitAsync(token).ConfigureAwait(false);
+            try {
+                ThrowIfDisposed();
+                lock (stateLock) {
+                    if (activeTurn != null) {
+                        activeTurn.Cancelled = true;
+                        cancelledPromptId = activeTurn.PromptId;
+                        cancelledResponseId = activeTurn.ResponseId;
+                        MarkPromptCancelledLocked(cancelledPromptId);
+                        MarkResponseCancelledLocked(cancelledResponseId);
+                        activeTurn = null;
+                        ActivePromptId = null;
+                        ActiveResponseId = null;
+                    } else if (!string.IsNullOrEmpty(ActiveResponseId)) {
+                        cancelledResponseId = ActiveResponseId;
+                        MarkResponseCancelledLocked(cancelledResponseId);
+                        ActiveResponseId = null;
+                    }
+                    pendingCancelEvents.Add(eventId);
+                    pendingCancelEventOrder.Enqueue(eventId);
+                    while (pendingCancelEventOrder.Count > MaxTrackedResponses)
+                        pendingCancelEvents.Remove(pendingCancelEventOrder.Dequeue());
                 }
+                var body = new Dictionary<string, object> {
+                    ["event_id"] = eventId,
+                    ["type"] = "response.cancel"
+                };
+                if (!string.IsNullOrEmpty(cancelledResponseId)) body["response_id"] = cancelledResponseId;
+                if (!string.IsNullOrEmpty(cancelledPromptId)) body["prompt_id"] = cancelledPromptId;
+                await SendJsonAsync(Json.Write(body), token).ConfigureAwait(false);
+            } finally {
+                turnLock.Release();
             }
-            var body = new Dictionary<string, object> { ["type"] = "response.cancel" };
-            if (!string.IsNullOrEmpty(cancelledId)) body["prompt_id"] = cancelledId;
-            await SendJsonAsync(Json.Write(body), token).ConfigureAwait(false);
         }
 
         internal async Task ResetSessionAsync(CancellationToken token = default(CancellationToken))
@@ -360,16 +498,23 @@ namespace ArcaneDesktop
 
             byte[] bytes = Encoding.UTF8.GetBytes(json);
             using (var linked = CancellationTokenSource.CreateLinkedTokenSource(token, cts.Token)) {
-                await sendLock.WaitAsync(linked.Token).ConfigureAwait(false);
-                try {
-                    ThrowIfDisposed();
-                    if (ws.State != WebSocketState.Open)
-                        throw new InvalidOperationException("Realtime WebSocket closed before send.");
-                    await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, linked.Token)
-                        .ConfigureAwait(false);
-                } finally {
-                    sendLock.Release();
-                }
+                Func<Task> sendCore = async () => {
+                    await sendLock.WaitAsync(linked.Token).ConfigureAwait(false);
+                    try {
+                        ThrowIfDisposed();
+                        if (ws.State != WebSocketState.Open)
+                            throw new InvalidOperationException("Realtime WebSocket closed before send.");
+                        await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, linked.Token)
+                            .ConfigureAwait(false);
+                    } finally {
+                        sendLock.Release();
+                    }
+                };
+                var pipeline = SendPipelineForTest;
+                if (pipeline != null)
+                    await pipeline(json, sendCore, linked.Token).ConfigureAwait(false);
+                else
+                    await sendCore().ConfigureAwait(false);
             }
         }
 
@@ -407,22 +552,118 @@ namespace ArcaneDesktop
             }
         }
 
+        string NextEventId() => "evt_" + Interlocked.Increment(ref eventCounter);
+
+        void MapResponseLocked(string responseId, TurnBinding binding)
+        {
+            if (string.IsNullOrEmpty(responseId) || binding == null) return;
+            if (!responseMap.ContainsKey(responseId)) {
+                responseOrder.Enqueue(responseId);
+                while (responseOrder.Count > MaxTrackedResponses)
+                    responseMap.Remove(responseOrder.Dequeue());
+            }
+            responseMap[responseId] = binding;
+        }
+
+        void MapPromptLocked(string promptId, TurnBinding binding)
+        {
+            if (string.IsNullOrEmpty(promptId) || binding == null) return;
+            if (!promptMap.ContainsKey(promptId)) {
+                promptOrder.Enqueue(promptId);
+                while (promptOrder.Count > MaxTrackedResponses)
+                    promptMap.Remove(promptOrder.Dequeue());
+            }
+            promptMap[promptId] = binding;
+        }
+
+        void RemovePendingCreateLocked(TurnBinding target)
+        {
+            if (target == null || pendingCreates.Count == 0) return;
+            int n = pendingCreates.Count;
+            for (int i = 0; i < n; i++) {
+                var item = pendingCreates.Dequeue();
+                if (!ReferenceEquals(item, target))
+                    pendingCreates.Enqueue(item);
+            }
+        }
+
         void MarkPromptCancelledLocked(string promptId)
         {
             if (string.IsNullOrEmpty(promptId)) return;
             if (cancelledPrompts.Add(promptId)) {
-                cancelledOrder.Enqueue(promptId);
-                while (cancelledOrder.Count > 64)
-                    cancelledPrompts.Remove(cancelledOrder.Dequeue());
+                cancelledPromptOrder.Enqueue(promptId);
+                while (cancelledPromptOrder.Count > MaxTrackedResponses)
+                    cancelledPrompts.Remove(cancelledPromptOrder.Dequeue());
             }
         }
 
-        bool IsPromptCancelled(string promptId)
+        void MarkResponseCancelledLocked(string responseId)
         {
-            if (string.IsNullOrEmpty(promptId)) return false;
-            lock (stateLock) {
-                return cancelledPrompts.Contains(promptId);
+            if (string.IsNullOrEmpty(responseId)) return;
+            if (cancelledResponses.Add(responseId)) {
+                cancelledResponseOrder.Enqueue(responseId);
+                while (cancelledResponseOrder.Count > MaxTrackedResponses)
+                    cancelledResponses.Remove(cancelledResponseOrder.Dequeue());
             }
+        }
+
+        TurnBinding CorrelateLocked(string respId, string explicitPromptId, out string promptId, out bool stale, out bool serverInitiated)
+        {
+            TurnBinding binding = null;
+            serverInitiated = false;
+            if (!string.IsNullOrEmpty(respId) && responseMap.TryGetValue(respId, out var byResp)) {
+                binding = byResp;
+                promptId = !string.IsNullOrEmpty(explicitPromptId) ? explicitPromptId : byResp.PromptId;
+                serverInitiated = byResp.ServerInitiated && string.IsNullOrEmpty(promptId);
+                stale = byResp.Cancelled ||
+                    (!string.IsNullOrEmpty(promptId) && cancelledPrompts.Contains(promptId)) ||
+                    cancelledResponses.Contains(respId);
+                return binding;
+            }
+            if (!string.IsNullOrEmpty(explicitPromptId)) {
+                promptMap.TryGetValue(explicitPromptId, out binding);
+                if (binding != null && !string.IsNullOrEmpty(respId) && string.IsNullOrEmpty(binding.ResponseId)) {
+                    binding.ResponseId = respId;
+                    MapResponseLocked(respId, binding);
+                }
+                promptId = explicitPromptId;
+                stale = (binding != null && binding.Cancelled) ||
+                    cancelledPrompts.Contains(explicitPromptId) ||
+                    (!string.IsNullOrEmpty(respId) && cancelledResponses.Contains(respId));
+                return binding;
+            }
+            if (!string.IsNullOrEmpty(respId)) {
+                // Unknown response_id without prompt_id: NEVER reassign to current ActivePromptId.
+                promptId = null;
+                stale = cancelledResponses.Contains(respId);
+                serverInitiated = !stale;
+                return null;
+            }
+            // Neither response_id nor prompt_id: do not fabricate attribution onto ActivePromptId.
+            promptId = null;
+            stale = false;
+            return null;
+        }
+
+        void SendLateCancelIfNeeded(string responseId)
+        {
+            if (string.IsNullOrEmpty(responseId) || disposed) return;
+            string eventId = NextEventId();
+            lock (stateLock) {
+                pendingCancelEvents.Add(eventId);
+                pendingCancelEventOrder.Enqueue(eventId);
+                while (pendingCancelEventOrder.Count > MaxTrackedResponses)
+                    pendingCancelEvents.Remove(pendingCancelEventOrder.Dequeue());
+            }
+            string payload = Json.Write(new Dictionary<string, object> {
+                ["event_id"] = eventId,
+                ["type"] = "response.cancel",
+                ["response_id"] = responseId
+            });
+            _ = Task.Run(async () => {
+                try { await SendJsonAsync(payload, CancellationToken.None).ConfigureAwait(false); }
+                catch { }
+            });
         }
 
         void DispatchMessage(string json)
@@ -433,26 +674,12 @@ namespace ArcaneDesktop
             if (!(obj is IDictionary<string, object>)) return;
 
             string kind = Json.Str(obj, "type") ?? "";
+            string eventId = Json.Str(obj, "event_id");
             var respObj = Json.Get(obj, "response");
             string respId = Json.Str(obj, "response_id") ?? Json.Str(respObj, "id");
-            string promptId = Json.Str(obj, "prompt_id")
+            string explicitPromptId = Json.Str(obj, "prompt_id")
                 ?? Json.Str(Json.Get(respObj, "metadata"), "prompt_id")
                 ?? Json.Str(Json.Get(obj, "metadata"), "prompt_id");
-
-            if (string.IsNullOrEmpty(promptId)) {
-                lock (stateLock) {
-                    promptId = ActivePromptId;
-                }
-            }
-
-            bool stale = IsPromptCancelled(promptId);
-            var ev = new RealtimeServerEvent {
-                Type = kind,
-                RawJson = json,
-                ResponseId = respId,
-                PromptId = promptId,
-                IsStalePrompt = stale
-            };
 
             if (kind == "session.created" || kind == "session.updated") {
                 var sess = Json.Get(obj, "session");
@@ -460,32 +687,212 @@ namespace ArcaneDesktop
                     ?? Json.Str(Json.Get(obj, "video"), "policy")
                     ?? Json.Str(sess, "video_policy");
                 string normPolicy = ArcaneVideoPolicy.NormalizeTelemetry(rawPolicy);
+                var sessEv = new RealtimeServerEvent {
+                    Type = kind,
+                    EventId = eventId,
+                    RawJson = json,
+                    ResponseId = respId,
+                    PromptId = explicitPromptId,
+                    SessionVideoPolicy = normPolicy
+                };
                 if (normPolicy != null) {
-                    ev.SessionVideoPolicy = normPolicy;
                     lock (stateLock) {
                         // Accept server-normalized policies (e.g. requested "adaptive_overview" -> reported "adaptive").
                         ActiveVideoPolicy = normPolicy;
+                        IsVideoPolicyConfirmed = true;
                     }
-                    SafeInvoke(() => EventReceived?.Invoke(ev));
+                    SafeInvoke(() => EventReceived?.Invoke(sessEv));
                     SafeInvoke(() => VideoPolicyUpdated?.Invoke(normPolicy));
                     return;
                 }
+                SafeInvoke(() => EventReceived?.Invoke(sessEv));
+                return;
+            }
+
+            if (kind == "response.created") {
+                string createdPromptId = null;
+                bool createdStale = false;
+                bool createdServerInit = false;
+                string lateCancelRespId = null;
+                lock (stateLock) {
+                    TurnBinding binding = null;
+                    if (!string.IsNullOrEmpty(respId) && responseMap.TryGetValue(respId, out var existing)) {
+                        binding = existing;
+                    } else if (!string.IsNullOrEmpty(explicitPromptId) && promptMap.TryGetValue(explicitPromptId, out var byPrompt)) {
+                        binding = byPrompt;
+                        RemovePendingCreateLocked(binding);
+                    } else if (pendingCreates.Count > 0) {
+                        binding = pendingCreates.Dequeue();
+                        if (binding.CreateEventId != null)
+                            pendingCreateEvents.Remove(binding.CreateEventId);
+                    }
+
+                    if (binding != null) {
+                        if (!string.IsNullOrEmpty(respId)) {
+                            binding.ResponseId = respId;
+                            MapResponseLocked(respId, binding);
+                        }
+                        createdPromptId = binding.PromptId;
+                        createdStale = binding.Cancelled ||
+                            (!string.IsNullOrEmpty(createdPromptId) && cancelledPrompts.Contains(createdPromptId)) ||
+                            (!string.IsNullOrEmpty(respId) && cancelledResponses.Contains(respId));
+                        if (createdStale) {
+                            MarkResponseCancelledLocked(respId);
+                            if (ReferenceEquals(activeTurn, binding)) {
+                                activeTurn = null;
+                                ActivePromptId = null;
+                                ActiveResponseId = null;
+                            }
+                            lateCancelRespId = respId;
+                        } else if (ReferenceEquals(activeTurn, binding)) {
+                            ActiveResponseId = respId;
+                        }
+                    } else {
+                        // Server-initiated response (e.g., VAD turn) with no local pending create.
+                        createdServerInit = true;
+                        if (!string.IsNullOrEmpty(respId)) {
+                            var serverBinding = new TurnBinding {
+                                PromptId = null,
+                                ResponseId = respId,
+                                ServerInitiated = true
+                            };
+                            MapResponseLocked(respId, serverBinding);
+                            if (activeTurn == null)
+                                ActiveResponseId = respId;
+                        }
+                    }
+                }
+                if (lateCancelRespId != null)
+                    SendLateCancelIfNeeded(lateCancelRespId);
+                var createdEv = new RealtimeServerEvent {
+                    Type = kind,
+                    EventId = eventId,
+                    RawJson = json,
+                    ResponseId = respId,
+                    PromptId = createdPromptId,
+                    IsStalePrompt = createdStale,
+                    IsServerInitiated = createdServerInit
+                };
+                SafeInvoke(() => EventReceived?.Invoke(createdEv));
+                return;
+            }
+
+            if (kind == "error") {
+                var err = Json.Get(obj, "error");
+                string errCode = Json.Str(err, "code") ?? Json.Str(obj, "code");
+                string errMsg = Json.Str(err, "message") ?? Json.Str(obj, "message") ?? "Realtime server error";
+                string errParam = Json.Str(err, "param") ?? Json.Str(obj, "param");
+                string errPromptId = explicitPromptId;
+                lock (stateLock) {
+                    if (!string.IsNullOrEmpty(eventId) && pendingCancelEvents.Remove(eventId)) {
+                        // Cancel error (e.g. response_cancel_not_active) must never clear a replacement active turn.
+                    } else if (!string.IsNullOrEmpty(eventId) && pendingSessionUpdates.Remove(eventId)) {
+                        // Rejected session.update preserves prior confirmed ActiveVideoPolicy.
+                    } else if (!string.IsNullOrEmpty(eventId) && pendingCreateEvents.TryGetValue(eventId, out var failedCreate)) {
+                        pendingCreateEvents.Remove(eventId);
+                        failedCreate.Done = true;
+                        RemovePendingCreateLocked(failedCreate);
+                        errPromptId = failedCreate.PromptId;
+                        if (ReferenceEquals(activeTurn, failedCreate)) {
+                            activeTurn = null;
+                            ActivePromptId = null;
+                            ActiveResponseId = null;
+                        }
+                    } else if (errCode != "response_cancel_not_active" &&
+                               (errParam == null || !errParam.StartsWith("session.", StringComparison.Ordinal))) {
+                        if (!string.IsNullOrEmpty(respId) && responseMap.TryGetValue(respId, out var errByResp)) {
+                            errByResp.Done = true;
+                            errPromptId = errByResp.PromptId;
+                            RemovePendingCreateLocked(errByResp);
+                            if (ReferenceEquals(activeTurn, errByResp)) {
+                                activeTurn = null;
+                                ActivePromptId = null;
+                                ActiveResponseId = null;
+                            }
+                        } else if (!string.IsNullOrEmpty(explicitPromptId) && promptMap.TryGetValue(explicitPromptId, out var errByPrompt)) {
+                            errByPrompt.Done = true;
+                            RemovePendingCreateLocked(errByPrompt);
+                            if (ReferenceEquals(activeTurn, errByPrompt)) {
+                                activeTurn = null;
+                                ActivePromptId = null;
+                                ActiveResponseId = null;
+                            }
+                        } else if (string.IsNullOrEmpty(respId) && string.IsNullOrEmpty(explicitPromptId) &&
+                                   activeTurn != null &&
+                                   ((errParam != null && errParam.StartsWith("response.", StringComparison.Ordinal)) ||
+                                    string.IsNullOrEmpty(activeTurn.ResponseId))) {
+                            errPromptId = activeTurn.PromptId;
+                            activeTurn.Done = true;
+                            if (activeTurn.CreateEventId != null)
+                                pendingCreateEvents.Remove(activeTurn.CreateEventId);
+                            RemovePendingCreateLocked(activeTurn);
+                            activeTurn = null;
+                            ActivePromptId = null;
+                            ActiveResponseId = null;
+                        }
+                    }
+                }
+                var errEv = new RealtimeServerEvent {
+                    Type = kind,
+                    EventId = eventId,
+                    RawJson = json,
+                    ResponseId = respId,
+                    PromptId = errPromptId,
+                    ErrorCode = errCode,
+                    ErrorMessage = errMsg,
+                    ErrorParam = errParam
+                };
+                SafeInvoke(() => EventReceived?.Invoke(errEv));
+                SafeInvoke(() => ErrorReceived?.Invoke(errCode, errMsg));
+                return;
             }
 
             if (RealtimeVideoEvents.TryParseProcessedEvent(obj, out var processed)) {
-                ev.VideoProcessed = processed;
-                SafeInvoke(() => EventReceived?.Invoke(ev));
+                var vpEv = new RealtimeServerEvent {
+                    Type = kind,
+                    EventId = eventId,
+                    RawJson = json,
+                    ResponseId = respId,
+                    PromptId = explicitPromptId,
+                    VideoProcessed = processed
+                };
+                SafeInvoke(() => EventReceived?.Invoke(vpEv));
                 SafeInvoke(() => VideoProcessed?.Invoke(processed));
                 return;
             }
 
             if (kind == RealtimeVideoEvents.TypeHdRequested) {
-                ev.HdRequestedReason = Json.Str(obj, "reason");
-                ev.HdPending = Json.Flag(obj, "pending_hd");
-                SafeInvoke(() => EventReceived?.Invoke(ev));
-                SafeInvoke(() => HdRequested?.Invoke(ev.HdRequestedReason, ev.HdPending));
+                var hdEv = new RealtimeServerEvent {
+                    Type = kind,
+                    EventId = eventId,
+                    RawJson = json,
+                    ResponseId = respId,
+                    PromptId = explicitPromptId,
+                    HdRequestedReason = Json.Str(obj, "reason"),
+                    HdPending = Json.Flag(obj, "pending_hd")
+                };
+                SafeInvoke(() => EventReceived?.Invoke(hdEv));
+                SafeInvoke(() => HdRequested?.Invoke(hdEv.HdRequestedReason, hdEv.HdPending));
                 return;
             }
+
+            string promptId;
+            bool stale;
+            bool serverInitiated;
+            TurnBinding correlated;
+            lock (stateLock) {
+                correlated = CorrelateLocked(respId, explicitPromptId, out promptId, out stale, out serverInitiated);
+            }
+
+            var ev = new RealtimeServerEvent {
+                Type = kind,
+                EventId = eventId,
+                RawJson = json,
+                ResponseId = respId,
+                PromptId = promptId,
+                IsStalePrompt = stale,
+                IsServerInitiated = serverInitiated
+            };
 
             if (kind == "response.text.delta" || kind == "response.output_text.delta") {
                 string delta = Json.Str(obj, "delta") ?? "";
@@ -518,25 +925,47 @@ namespace ArcaneDesktop
             }
 
             if (kind == "response.done") {
+                string status = Json.Str(respObj, "status") ?? Json.Str(obj, "status");
+                ev.ResponseStatus = status;
+                bool statusCancelled = string.Equals(status, "cancelled", StringComparison.OrdinalIgnoreCase);
+                bool statusFailed = string.Equals(status, "failed", StringComparison.OrdinalIgnoreCase);
+                if (statusFailed) {
+                    var detailsErr = Json.Get(Json.Get(respObj, "status_details"), "error");
+                    ev.ErrorCode = Json.Str(detailsErr, "code") ?? "response_failed";
+                    ev.ErrorMessage = Json.Str(detailsErr, "message") ?? "Realtime response failed";
+                }
                 lock (stateLock) {
-                    if (!string.IsNullOrEmpty(promptId)) {
-                        LastCompletedPromptId = promptId;
-                        if (string.Equals(ActivePromptId, promptId, StringComparison.Ordinal))
-                            ActivePromptId = null;
+                    if (correlated != null) {
+                        correlated.Done = true;
+                        if (statusCancelled) correlated.Cancelled = true;
+                        if (correlated.CreateEventId != null)
+                            pendingCreateEvents.Remove(correlated.CreateEventId);
+                        RemovePendingCreateLocked(correlated);
                     }
+                    if (statusCancelled) {
+                        MarkPromptCancelledLocked(promptId);
+                        MarkResponseCancelledLocked(respId);
+                    }
+                    bool matchesActiveTurn = activeTurn != null && (
+                        (correlated != null && ReferenceEquals(activeTurn, correlated)) ||
+                        (!string.IsNullOrEmpty(respId) && string.Equals(activeTurn.ResponseId, respId, StringComparison.Ordinal)) ||
+                        (!string.IsNullOrEmpty(promptId) && string.Equals(activeTurn.PromptId, promptId, StringComparison.Ordinal)));
+                    if (matchesActiveTurn) {
+                        activeTurn = null;
+                        ActivePromptId = null;
+                        ActiveResponseId = null;
+                    } else if (activeTurn == null && !string.IsNullOrEmpty(respId) &&
+                               string.Equals(ActiveResponseId, respId, StringComparison.Ordinal)) {
+                        ActiveResponseId = null;
+                    }
+                    if (!stale && !statusCancelled && !statusFailed && !string.IsNullOrEmpty(promptId))
+                        LastCompletedPromptId = promptId;
                 }
                 SafeInvoke(() => EventReceived?.Invoke(ev));
+                if (!stale && statusFailed)
+                    SafeInvoke(() => ErrorReceived?.Invoke(ev.ErrorCode, ev.ErrorMessage));
                 if (!stale)
                     SafeInvoke(() => ResponseDone?.Invoke(respId, promptId));
-                return;
-            }
-
-            if (kind == "error") {
-                var err = Json.Get(obj, "error");
-                ev.ErrorCode = Json.Str(err, "code") ?? Json.Str(obj, "code");
-                ev.ErrorMessage = Json.Str(err, "message") ?? Json.Str(obj, "message") ?? "Realtime server error";
-                SafeInvoke(() => EventReceived?.Invoke(ev));
-                SafeInvoke(() => ErrorReceived?.Invoke(ev.ErrorCode, ev.ErrorMessage));
                 return;
             }
 
@@ -570,6 +999,8 @@ namespace ArcaneDesktop
             try { ws?.Dispose(); } catch { }
             try { cts?.Dispose(); } catch { }
             try { sendLock.Dispose(); } catch { }
+            try { sessionUpdateLock.Dispose(); } catch { }
+            try { turnLock.Dispose(); } catch { }
         }
     }
 }

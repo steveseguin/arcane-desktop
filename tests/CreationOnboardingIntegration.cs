@@ -91,7 +91,7 @@ internal static partial class Smoke
             // 4. BuildVerifiedLaunchPlan: Qwen4 (+ --dflash + --vision), Inkling (+ INK_SNAP_MAX_MB=1536 + --draft), MiniCPM-o 5.5 (+ --omni + --kv f16)
             var q4Plan = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
                 "qwen4-35b-a3b", installRoot, new[] { modelsRoot },
-                port: apiPort, isolatedMode: true, gpuProbeOverride: b70Probe);
+                port: apiPort, isolatedMode: true, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
             Check(q4Plan.Success &&
                 q4Plan.StartInfo != null &&
                 q4Plan.StartInfo.Arguments.StartsWith("-I -B ") &&
@@ -102,7 +102,7 @@ internal static partial class Smoke
 
             var inkPlan = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
                 "inkling-2-mini", installRoot, new[] { modelsRoot },
-                port: apiPort, isolatedMode: true, gpuProbeOverride: b70Probe);
+                port: apiPort, isolatedMode: true, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
             Check(inkPlan.Success &&
                 inkPlan.StartInfo.Arguments.Contains("--draft") &&
                 inkPlan.StartInfo.EnvironmentVariables["INK_SNAP_MAX_MB"] == "1536" &&
@@ -111,7 +111,7 @@ internal static partial class Smoke
 
             var omniPlan = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
                 "minicpm-o-5.5-omni", installRoot, new[] { modelsRoot },
-                port: apiPort, isolatedMode: true, gpuProbeOverride: b70Probe);
+                port: apiPort, isolatedMode: true, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
             Check(omniPlan.Success &&
                 omniPlan.OmniMode &&
                 omniPlan.EffectiveKv == "f16" &&
@@ -127,11 +127,11 @@ internal static partial class Smoke
 
             // 5. Fail-closed launch plan checks (missing engine, incomplete model, incomplete 4-tower omni, unknown ID)
             var noEngine = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
-                "qwen4-35b-a3b", Path.Combine(tmpRoot, "no_engine_dir"), new[] { modelsRoot }, gpuProbeOverride: b70Probe);
+                "qwen4-35b-a3b", Path.Combine(tmpRoot, "no_engine_dir"), new[] { modelsRoot }, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
             var missingModel = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
-                "deepseek-v4.1-flash-1214", installRoot, new[] { modelsRoot }, gpuProbeOverride: b70Probe);
+                "deepseek-v4.1-flash-1214", installRoot, new[] { modelsRoot }, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
             var unknownModel = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
-                "does-not-exist", installRoot, new[] { modelsRoot }, gpuProbeOverride: b70Probe);
+                "does-not-exist", installRoot, new[] { modelsRoot }, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
             Check(!noEngine.Success && noEngine.Error.Contains("No valid installed Arcane Windows engine") &&
                 !missingModel.Success && missingModel.Error.Contains("incomplete or not installed") &&
                 !unknownModel.Success && unknownModel.Error.Contains("Unknown Arcane catalog model ID"),
@@ -141,7 +141,7 @@ internal static partial class Smoke
             foreach (var art in omniPreset.BundleFiles.Take(9))
                 WriteMinimalGgufFile(Path.Combine(partialOmniDir, art.RelativeLocalPath), art.Role == "main" ? "qwen35moe" : "minicpmo5");
             var partialOmniPlan = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
-                "minicpm-o-5.5-omni", installRoot, new[] { partialOmniDir }, gpuProbeOverride: b70Probe);
+                "minicpm-o-5.5-omni", installRoot, new[] { partialOmniDir }, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
             Check(!partialOmniPlan.Success && partialOmniPlan.Error.Contains("prompt_cache.gguf"),
                 "BuildVerifiedLaunchPlan fails closed on incomplete 9/10 MiniCPM-o 5.5 4-tower bundle");
 
@@ -244,7 +244,7 @@ internal static partial class Smoke
                 "ArcaneOnboardingService reports driver_missing_or_error with exact PCI ID and remediation in both snapshot and public readiness JSON");
 
             var blockedPlan = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
-                "qwen4-35b-a3b", installRoot, new[] { modelsRoot }, gpuProbeOverride: b70DriverErrProbe);
+                "qwen4-35b-a3b", installRoot, new[] { modelsRoot }, gpuProbeOverride: b70DriverErrProbe, hostRamGiBOverride: 64.0);
             Check(!blockedPlan.Success &&
                 blockedPlan.Error.Contains("8086:E223") &&
                 blockedPlan.Error.Contains("Intel Arc Pro Graphics Driver"),

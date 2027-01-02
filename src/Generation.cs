@@ -65,6 +65,7 @@ namespace ArcaneDesktop
     {
         internal string SystemPrompt = "", SchemaText = "", ToolText = "";
         internal string Thinking = "Auto", Format = "Text";
+        internal string ReasoningEffort;
         internal string Input = "Chat";
         internal bool Resume, LineSchema;
         internal bool ReturnProgress { get; set; }
@@ -105,14 +106,14 @@ namespace ArcaneDesktop
         }
         internal void Validate(Features caps,bool compatible=false)
         {
-            if (Raw && (SystemPrompt.Length > 0 || Thinking != "Auto" || ToolText.Length > 0))
+            if (Raw && (SystemPrompt.Length > 0 || Thinking != "Auto" || ReasoningEffort != null || ToolText.Length > 0))
                 throw new ArgumentException("Raw input uses one prompt. Clear the system prompt and tools, and choose Auto thinking.");
             if (Sampling && !caps.Sampling) throw new ArgumentException("This worker does not support sampling. Reset Chat options.");
             // Compatible servers do not advertise capabilities. An explicit
             // request for line edits uses the standard response_format field.
             if (Structured && !caps.Json && !(compatible && LineSchema))
                 throw new ArgumentException("This worker does not support JSON mode.");
-            if (Thinking != "Auto" && !caps.Thinking) throw new ArgumentException("Use Auto thinking with this model.");
+            if ((Thinking != "Auto" || ReasoningEffort != null) && !caps.Thinking) throw new ArgumentException("Use Auto thinking with this model.");
             if (Structured && Thinking == "On") throw new ArgumentException("Choose Auto or Off for JSON output.");
             if (!(Temperature>=0 && Temperature<=100)) throw new InvalidSampling(nameof(Temperature),"Enter a temperature from 0 to 100.");
             if (!(TopP>0 && TopP<=1)) throw new InvalidSampling(nameof(TopP),"Top P must be greater than 0 and at most 1.");

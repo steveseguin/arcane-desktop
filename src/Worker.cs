@@ -269,8 +269,16 @@ namespace ArcaneDesktop
                 }
                 // Muse has no disabled reasoning mode. TC 0 selects the template's
                 // highest effort, so use its lowest setting for ordinary local chats.
-                string effort = arch == "muse-glimmer" ? (opt.Thinking == "On" ? "high " : "low ")
-                    : opt.Thinking == "On" ? "1 " : "0 ";
+                string effort;
+                if (arch == "muse-glimmer") {
+                    if (opt.Thinking != "On") effort = "low ";
+                    else if (opt.ReasoningEffort == "low" || opt.ReasoningEffort == "medium" ||
+                             opt.ReasoningEffort == "high" || opt.ReasoningEffort == "xhigh")
+                        effort = opt.ReasoningEffort + " ";
+                    else if (opt.ReasoningEffort == "minimal") effort = "low ";
+                    else if (opt.ReasoningEffort == "max" || opt.ReasoningEffort == "ultra") effort = "xhigh ";
+                    else effort = "high ";
+                } else effort = opt.Thinking == "On" ? "1 " : "0 ";
                 var result = Ask("TC " + effort +
                     string.Join(" ", turns.Select(FormatTurn)), "@@CHAT");
                 int split = result.IndexOf(' ');
@@ -320,8 +328,12 @@ namespace ArcaneDesktop
             var fields = new List<string>();
             bool q4 = arch == "qwen4exp";
             if (q4) {
+                string q4Effort = opt.Thinking != "On" ? "off"
+                    : (opt.ReasoningEffort == "low" || opt.ReasoningEffort == "minimal") ? "low"
+                    : (opt.ReasoningEffort == "xhigh" || opt.ReasoningEffort == "max" || opt.ReasoningEffort == "ultra") ? "xhigh"
+                    : "high";
                 fields.Add(chatStart);
-                fields.Add(Encode("system\nReasoning effort is set to " + (opt.Thinking == "On" ? "high." : "off."), false));
+                fields.Add(Encode("system\nReasoning effort is set to " + q4Effort + ".", false));
                 fields.Add(chatEnd);
                 fields.Add(newline);
             }

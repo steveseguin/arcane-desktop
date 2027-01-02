@@ -141,7 +141,7 @@ internal static partial class Smoke
             // Ajax-9B on v2.11 engine must fail closed (needs v2.12+).
             var b70Probe = new ArcGpuProbeResult { Adapters = new[] { b70Gpu }, Recommended = b70Gpu };
             var ajaxNeedsV212 = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
-                "ajax-9b", installRoot, new[] { modelsRoot }, gpuProbeOverride: b70Probe);
+                "ajax-9b", installRoot, new[] { modelsRoot }, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
             Check(!ajaxNeedsV212.Success && ajaxNeedsV212.Error.Contains("arcane-v2.12-universal"),
                 "BuildVerifiedLaunchPlan rejects Ajax-9B when only v2.11 engine is installed");
 
@@ -166,15 +166,18 @@ internal static partial class Smoke
             var ajaxExplicit = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
                 "ajax-9b", installRoot, new[] { modelsRoot },
                 gpuProbeOverride: b70Probe,
-                loraSpecs: new[] { ajaxLora + ":0.5", ajaxLora + ":0.0" });
+                loraSpecs: new[] { ajaxLora + ":0.5", ajaxLora + ":0.0" },
+                hostRamGiBOverride: 64.0);
             var ajaxAutoLora = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
                 "ajax-9b", installRoot, new[] { modelsRoot },
                 gpuProbeOverride: b70Probe,
-                preferLora: true);
+                preferLora: true,
+                hostRamGiBOverride: 64.0);
             var ajaxBadLora = ArcaneOnboardingService.BuildVerifiedLaunchPlan(
                 "ajax-9b", installRoot, new[] { modelsRoot },
                 gpuProbeOverride: b70Probe,
-                loraSpecs: new[] { "-bad.gguf" });
+                loraSpecs: new[] { "-bad.gguf" },
+                hostRamGiBOverride: 64.0);
             Check(ajaxExplicit.Success &&
                 ajaxExplicit.LoraSpecs.Length == 2 &&
                 ajaxExplicit.StartInfo.Arguments.Contains("--lora") &&
