@@ -43,6 +43,8 @@ namespace ArcaneDesktop
         internal int? VisionEffectiveMaxSliceNums, VisionSliceHits, VisionSliceMisses;
         internal double? VisionSliceCacheMs;
         internal VisionTelemetry LastVisionTelemetry;
+        internal PromptProgressEvent LastPromptProgress { get; private set; }
+        internal Action<PromptProgressEvent> OnPromptProgress { get; set; }
         internal double? PrefillStallTimeoutSeconds;
         internal string HostCacheStatus, HostCacheWarning, HostCacheCapSource, HostCacheBudgetScope, HostCacheEvaluatedAtUtc;
         internal bool? HostCacheExplicitOverride;
@@ -459,6 +461,7 @@ namespace ArcaneDesktop
                 [openAIChat ? "max_completion_tokens" : "max_tokens"] = limit
             };
             if (!Compatible || openAIChat) request["stream_options"]=new { include_usage = true };
+            if (opt.ReturnProgress) request["return_progress"] = true;
             if (opt.Raw) {
                 if (opt.Input != "Raw prompt") throw new ArgumentException("Token IDs require a local worker.");
                 if (routed && UsesKeeper) request["model"]=Model.Substring(0,Model.Length-4);
@@ -720,6 +723,7 @@ namespace ArcaneDesktop
             VisionSliceMisses = null;
             VisionSliceCacheMs = null;
             LastVisionTelemetry = null;
+            LastPromptProgress = null;
             Caps.PromptTokens = 0;
             bool resume=CanResume && opt.Resume && !UsesKeeper && !opt.Raw && !opt.Structured && Session!=null &&
                 opt.Tools==null && history.All(t=>t.Files.Count==0 && t.Calls.Count==0);
@@ -881,6 +885,7 @@ namespace ArcaneDesktop
                     using (timeout.Token.Register(body.Dispose))
                     using (var reader = new StreamReader(body, Encoding.UTF8)) {
                         int tokens = 0, size = 0;
+                        var progressTracker = new PromptProgressTracker();
                         while (true) {
                             var line = await ReadStreamLineAsync(reader, timeout.Token, token);
                             if (line == null) throw new IOException("The server closed the stream before completion.");
@@ -905,6 +910,19 @@ namespace ArcaneDesktop
                             if (Json.Get(usage,"prompt_tokens") is int prompt) Caps.PromptTokens = prompt;
                             var visionMeta = Json.Get(item,"vision_meta");
                             if (visionMeta != null) ReadVisionMeta(visionMeta);
+                            bool hasProgress;
+                            PromptProgressEvent progressEvent;
+                            string progressError;
+                            if (!PromptProgressSseParser.TryExtractFromObject(item, out hasProgress, out progressEvent, out progressError))
+                                throw new IOException("Malformed prompt_progress event: " + progressError);
+                            if (hasProgress) {
+                                if (ArcaneP2PBridgeClient.HasInvalidBareJsonToken(json) || CatalogV2Validator.TryFindDuplicateJsonKey(json, out _))
+                                    throw new IOException("Malformed prompt_progress event: invalid token or duplicate key.");
+                                if (!progressTracker.TryUpdate(progressEvent, out string trackError))
+                                    throw new IOException("Non-monotonic prompt_progress event: " + trackError);
+                                LastPromptProgress = progressEvent;
+                                OnPromptProgress?.Invoke(progressEvent);
+                            }
                             var choices = Json.Get(item,"choices") as object[];
                             if (choices == null || choices.Length == 0) continue;
                             if (Json.Str(choices[0],"finish_reason") == "length") Status = "Reply limit reached";

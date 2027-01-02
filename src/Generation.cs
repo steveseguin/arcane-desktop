@@ -67,6 +67,7 @@ namespace ArcaneDesktop
         internal string Thinking = "Auto", Format = "Text";
         internal string Input = "Chat";
         internal bool Resume, LineSchema;
+        internal bool ReturnProgress { get; set; }
         internal bool Raw => Input != "Chat";
         internal double Temperature, TopP = 1, MinP, Penalty = 1;
         internal int TopK;
