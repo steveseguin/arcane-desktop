@@ -701,6 +701,96 @@ internal static partial class Smoke
                 syncInjectedSnap.ReadinessStatus == "blocked" &&
                 syncInjectedSnap.Diagnostics.BlockingIssues.Any(b => b.Code == "win11_wddm_commit_budget"),
                 "G2 Readiness: sync BuildProductionReadinessSnapshot invokes injected IFitCheckerService + IDoctorProbeService.EvaluateLocalChecks");
+
+            // 5. Ajax-9B first-class catalog pin verification (HF LFS + SHA256SUMS, mandatory LoRA, lossless f16 KV, CatalogV2Validator & Store())
+            const string ajaxRev = "9b5d7f1e836ebf8c3d1061264aedfb482ced73ed";
+            const string ajaxBaseSha = "0484bdb9ce47c5ffc3f2bdee86c1a7a6a91ae3b31a1563baf73d707160b63723";
+            const string ajaxLoraSha = "9829109f27c7cd01a9ab11e3e9a1a4d8ed1b000d776d373aad05aec43428184f";
+            const string ajaxVisionSha = "c8cdf77cfff9640da21570a7cd9a520eba6385d38f4fd825a3b1a9c6dde16ec9";
+            const long ajaxBaseBytes = 5780098720L;
+            const long ajaxLoraBytes = 346260896L;
+            const long ajaxVisionBytes = 918165440L;
+            var hex64 = new System.Text.RegularExpressions.Regex("^[0-9a-f]{64}$");
+
+            var ajaxEntry = Catalog.FindById("ajax-9b");
+            var ajaxMain = ajaxEntry?.BundleFiles?.FirstOrDefault(f => f.Role == "main");
+            var ajaxLora = ajaxEntry?.BundleFiles?.FirstOrDefault(f => f.Role == "lora");
+            var ajaxVision = ajaxEntry?.BundleFiles?.FirstOrDefault(f => f.Role == "vision");
+            Check(ajaxEntry != null &&
+                ajaxEntry.Size == ajaxBaseBytes &&
+                ajaxEntry.HasVerifiedHash &&
+                hex64.IsMatch(ajaxEntry.Hash) &&
+                ajaxEntry.Hash == ajaxBaseSha &&
+                ajaxEntry.RecommendedKv == "f16" &&
+                ajaxEntry.SupportsLora &&
+                ajaxEntry.SupportsVision &&
+                ajaxEntry.BundleFiles.Length == 3 &&
+                ajaxEntry.BundleFiles.All(f => f.Revision == ajaxRev && f.SizeBytes > 0 && f.HasPinnedSha256 && hex64.IsMatch(f.Sha256) &&
+                    f.ResolveDownloadUrl().Contains("/resolve/" + ajaxRev + "/")) &&
+                ajaxMain != null && ajaxMain.FileName == "ajax-base-Q4_K_M.gguf" && ajaxMain.Required &&
+                    ajaxMain.SizeBytes == ajaxBaseBytes && ajaxMain.Sha256 == ajaxBaseSha &&
+                ajaxLora != null && ajaxLora.FileName == "ajax-adapter-f32.gguf" && ajaxLora.Required &&
+                    ajaxLora.SizeBytes == ajaxLoraBytes && ajaxLora.Sha256 == ajaxLoraSha &&
+                ajaxVision != null && ajaxVision.FileName == "mmproj-ajax-f16.gguf" && !ajaxVision.Required &&
+                    ajaxVision.SizeBytes == ajaxVisionBytes && ajaxVision.Sha256 == ajaxVisionSha &&
+                ajaxEntry.RequiredBundleBytes == ajaxBaseBytes + ajaxLoraBytes,
+                "G2 Catalog ajax-9b: exact HF byte sizes, pinned revision, 64-hex SHA-256 on all 3 artifacts, mandatory LoRA, and lossless f16 KV");
+
+            string ajaxV2Json = Json.Write(new {
+                schema_version = 2,
+                models = new object[] {
+                    new {
+                        id = ajaxEntry.Id,
+                        name = ajaxEntry.Name,
+                        architecture = ajaxEntry.Arch,
+                        url = ajaxMain.ResolveDownloadUrl(),
+                        sha256 = ajaxEntry.Hash,
+                        quantization = ajaxEntry.Quant,
+                        vram_mb = ajaxEntry.FullVramGiB * 1024,
+                        context_length = ajaxEntry.RecommendedContext,
+                        size_bytes = ajaxEntry.Size,
+                        lora_compatible = ajaxEntry.SupportsLora,
+                        files = ajaxEntry.BundleFiles.Select(f => new {
+                            path = f.RelativeLocalPath,
+                            url = f.ResolveDownloadUrl(),
+                            sha256 = f.Sha256,
+                            size_bytes = f.SizeBytes,
+                            role = f.Role
+                        }).ToArray()
+                    }
+                }
+            });
+            var ajaxV2Result = new CatalogV2Validator().Validate(ajaxV2Json);
+            Check(ajaxV2Result.Valid &&
+                ajaxV2Result.ModelCount == 1 &&
+                ajaxV2Result.Issues.All(i => i.Severity != "ERROR") &&
+                ajaxV2Result.Models[0].Files.Length == 3 &&
+                ajaxV2Result.Models[0].SizeBytes == ajaxBaseBytes,
+                "G2 Catalog ajax-9b: projected arcane.catalog.v2 entry passes CatalogV2Validator with zero errors");
+
+            string ajaxStoreDir = Path.Combine(tmpDir, "ajax_store");
+            Directory.CreateDirectory(ajaxStoreDir);
+            bool ajaxStoreRejectedMismatch = false;
+            try {
+                await ajaxEntry.Store(new MemoryStream(new byte[] { 0x47 }), ajaxStoreDir, null, CancellationToken.None);
+            } catch (InvalidDataException ex) {
+                ajaxStoreRejectedMismatch = ex.Message.Contains("Model verification failed");
+            }
+            bool ajaxSingleFetchBlocked = false;
+            try {
+                await ajaxEntry.Fetch(ajaxStoreDir, null, CancellationToken.None);
+            } catch (InvalidOperationException ex) {
+                ajaxSingleFetchBlocked = ex.Message.Contains("ajax-adapter-f32.gguf");
+            }
+            string ajaxBaseOnlyDir = Path.Combine(tmpDir, "ajax_base_only");
+            Directory.CreateDirectory(ajaxBaseOnlyDir);
+            File.WriteAllBytes(Path.Combine(ajaxBaseOnlyDir, "ajax-base-Q4_K_M.gguf"), new byte[] { 0x47 });
+            var ajaxReadiness = ModelBundleFetcher.InspectBundleReadiness(ajaxEntry, ajaxBaseOnlyDir);
+            Check(ajaxStoreRejectedMismatch &&
+                !Directory.EnumerateFiles(ajaxStoreDir).Any() &&
+                ajaxSingleFetchBlocked &&
+                ajaxReadiness.MissingRequiredFiles.Contains("ajax-adapter-f32.gguf"),
+                "G2 Catalog ajax-9b: Store() verifies pinned digest, single-file Fetch() blocks missing LoRA, and readiness flags missing mandatory adapter");
         } finally {
             try { Directory.Delete(tmpDir, true); } catch { }
         }

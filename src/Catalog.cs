@@ -732,8 +732,8 @@ namespace ArcaneDesktop
                 name: "Ajax-9B (PewDiePie) · Q4_K_M + LoRA",
                 file: "ajax-base-Q4_K_M.gguf",
                 source: "pewdsiepie/Ajax-9B-GGUF",
-                size: 5798205850L,
-                hash: "",
+                size: 5780098720L,
+                hash: "0484bdb9ce47c5ffc3f2bdee86c1a7a6a91ae3b31a1563baf73d707160b63723",
                 tier: Tier1,
                 arch: "qwen35",
                 quant: "Q4_K_M",
@@ -744,7 +744,7 @@ namespace ArcaneDesktop
                 fullVramGiB: 8,
                 minHostRamGiB: 16,
                 recommendedHostCacheMiB: 1024,
-                recommendedKv: "q8_0",
+                recommendedKv: "f16",
                 recommendedContext: 32768,
                 supportsDFlash: false,
                 supportsOmni: false,
@@ -752,23 +752,32 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.V212EngineRelease,
-                hardwareNote: "Day-1 Ajax-9B (qwen35) with native GGUF --lora <path>[:scale] runtime low-rank adapter support (base 84.08 tok/s, LoRA :0.0 bit-exact 84.46 tok/s, LoRA :1.0 61.17 tok/s on 1x B70; requires v2.12+).",
+                hardwareNote: "Day-1 Ajax-9B (qwen35) with native GGUF --lora <path>[:scale] runtime low-rank adapter support (base 84.08 tok/s, LoRA :0.0 bit-exact 84.46 tok/s, LoRA :1.0 61.17 tok/s on 1x B70; requires v2.12+ and lossless --kv f16; mandatory ajax-adapter-f32.gguf).",
                 bundleFiles: new[] {
                     new CatalogArtifact(
                         "ajax-base-Q4_K_M.gguf",
                         "pewdsiepie/Ajax-9B-GGUF",
+                        revision: "9b5d7f1e836ebf8c3d1061264aedfb482ced73ed",
+                        sizeBytes: 5780098720L,
+                        sha256: "0484bdb9ce47c5ffc3f2bdee86c1a7a6a91ae3b31a1563baf73d707160b63723",
                         role: "main",
                         required: true),
                     new CatalogArtifact(
                         "mmproj-ajax-f16.gguf",
                         "pewdsiepie/Ajax-9B-GGUF",
+                        revision: "9b5d7f1e836ebf8c3d1061264aedfb482ced73ed",
+                        sizeBytes: 918165440L,
+                        sha256: "c8cdf77cfff9640da21570a7cd9a520eba6385d38f4fd825a3b1a9c6dde16ec9",
                         role: "vision",
                         required: false),
                     new CatalogArtifact(
                         "ajax-adapter-f32.gguf",
                         "pewdsiepie/Ajax-9B-GGUF",
+                        revision: "9b5d7f1e836ebf8c3d1061264aedfb482ced73ed",
+                        sizeBytes: 346260896L,
+                        sha256: "9829109f27c7cd01a9ab11e3e9a1a4d8ed1b000d776d373aad05aec43428184f",
                         role: "lora",
-                        required: false)
+                        required: true)
                 },
                 supportsLora: true),
 
@@ -1080,6 +1089,14 @@ namespace ArcaneDesktop
                 throw new InvalidOperationException(
                     "Direct single-file download requires a pinned SHA-256 digest. Load " + Name +
                     " from a verified Arcane release bundle or connect to a 1x-6x B70 Arcane server.");
+            var extraRequired = BundleFiles?
+                .Where(f => f.Required && !string.Equals(f.Role, "main", StringComparison.OrdinalIgnoreCase))
+                .Select(f => f.FileName)
+                .ToArray();
+            if (extraRequired != null && extraRequired.Length > 0)
+                throw new InvalidOperationException(
+                    Name + " requires companion artifact(s) (" + string.Join(", ", extraRequired) +
+                    "); use multi-file bundle download (ModelBundleFetcher.FetchBundleAsync) instead of single-file Fetch.");
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             Directory.CreateDirectory(directory);
             if (new DriveInfo(Path.GetPathRoot(directory)).AvailableFreeSpace < Size)
@@ -1087,7 +1104,10 @@ namespace ArcaneDesktop
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token))
             using (var client = new HttpClient()) {
                 timeout.CancelAfter(TimeSpan.FromMinutes(30));
-                var url = "https://huggingface.co/" + Source + "/" + FileName;
+                var mainArtifact = BundleFiles?.FirstOrDefault(f => string.Equals(f.Role, "main", StringComparison.OrdinalIgnoreCase));
+                var url = (mainArtifact != null && Source.IndexOf("/resolve/", StringComparison.OrdinalIgnoreCase) < 0 && !string.IsNullOrEmpty(mainArtifact.HfRepo))
+                    ? mainArtifact.ResolveDownloadUrl()
+                    : "https://huggingface.co/" + Source + "/" + FileName;
                 using (var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token)) {
                     response.EnsureSuccessStatusCode();
                     if (response.RequestMessage.RequestUri.Scheme != "https")
