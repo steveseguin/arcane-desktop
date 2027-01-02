@@ -670,7 +670,7 @@ namespace ArcaneDesktop
         internal string Label { get; set; } = H5CrossVendorFourGateService.ModelAssumptionTag;
         internal bool IsHardwareMeasurement { get; set; }
         internal string Disclaimer { get; set; } =
-            "Analytical overlap simulation only — NOT a real GPU speedup receipt. Verify on TurinD8 2x B70 silicon.";
+            "Analytical overlap simulation only -- NOT a real GPU speedup receipt. Verify on your target 2x B70 hardware.";
         internal double SerialMakespanUs { get; set; }
         internal double OverlappedMakespanUs { get; set; }
         internal double SimulatedThroughputGainPct { get; set; }
@@ -1491,7 +1491,7 @@ namespace ArcaneDesktop
         }
 
         // -------------------------------------------------------------------
-        // Gate 1 — FP64 Unit Kernel Oracle
+        // Gate 1 -- FP64 Unit Kernel Oracle
         // -------------------------------------------------------------------
 
         internal static H5Gate1Report RunGate1(H5Gate1Request g1)
@@ -1763,7 +1763,7 @@ namespace ArcaneDesktop
         }
 
         // -------------------------------------------------------------------
-        // Gate 2 — SHA-256 Ring Echo, Q8_0 SQNR, sm_75 Promotion & Wave U Advisor
+        // Gate 2 -- SHA-256 Ring Echo, Q8_0 SQNR, sm_75 Promotion & Wave U Advisor
         // -------------------------------------------------------------------
 
         internal static H5Gate2Report RunGate2(H5Gate2Request g2, bool enforceS0RingOwner = false)
@@ -2077,7 +2077,7 @@ namespace ArcaneDesktop
         }
 
         // -------------------------------------------------------------------
-        // Gate 3 — Exact N=1022 Logit / Log-Prob Parity
+        // Gate 3 -- Exact N=1022 Logit / Log-Prob Parity
         // -------------------------------------------------------------------
 
         internal static H5Gate3Report RunGate3(H5Gate3Request g3, bool allowNon1022 = false)
@@ -2290,7 +2290,7 @@ namespace ArcaneDesktop
         }
 
         // -------------------------------------------------------------------
-        // Gate 4 — Exact ndiff=0 Speculative Verification (T=0 Greedy Only)
+        // Gate 4 -- Exact ndiff=0 Speculative Verification (T=0 Greedy Only)
         // -------------------------------------------------------------------
 
         internal static H5Gate4Report RunGate4(H5Gate4Request g4)

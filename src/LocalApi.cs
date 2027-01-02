@@ -143,11 +143,19 @@ namespace ArcaneDesktop
             }
             object rawEffort = PickRawReasoningEffort(ctk, body);
             string arch = model.Arch?.Trim().ToLowerInvariant() ?? "";
+            string modelKey = model.Name?.Trim().ToLowerInvariant() ?? "";
             bool isQwen4 = arch == "qwen4exp";
             bool isMuse = arch == "muse-glimmer";
             bool isInkling = arch == "inkling2" || arch == "inkling2_loop";
             bool isDeepSeek = arch == "deepseek41";
-            bool supportsFineEffort = isQwen4 || isMuse || isInkling || isDeepSeek;
+            bool isQwen38 = arch == "qwen3.8" || arch == "qwen38" ||
+                ((modelKey.Contains("qwen3.8") || modelKey.Contains("qwen3-8") || modelKey.Contains("qwen-3-8")) &&
+                 !modelKey.Contains("flash"));
+            bool isNemochonk = arch == "nemochonk" ||
+                modelKey.Contains("nemochonk") ||
+                modelKey.Contains("mistral-5-nano") ||
+                modelKey.Contains("mistral5-nano");
+            bool supportsFineEffort = isQwen4 || isMuse || isInkling || isDeepSeek || isQwen38 || isNemochonk;
 
             bool effortIsOff = false;
             bool hasPositiveEffort = false;
@@ -202,6 +210,13 @@ namespace ArcaneDesktop
                             } else if (isDeepSeek || isInkling) {
                                 if (eff == "ultra") throw new ServiceError(400,"Unsupported reasoning_effort: " + effortStr);
                                 normalizedEffort = eff;
+                            } else if (isQwen38) {
+                                normalizedEffort = eff == "minimal" ? "low"
+                                    : (eff == "high" || eff == "max" || eff == "ultra") ? "xhigh" : eff;
+                            } else if (isNemochonk) {
+                                normalizedEffort = eff == "minimal" ? "low"
+                                    : eff == "medium" ? "high"
+                                    : (eff == "xhigh" || eff == "ultra") ? "max" : eff;
                             } else {
                                 // Boolean-only thinking model: "high" maps to On; other fine levels cannot be preserved.
                                 isFineOnlyEffort = eff != "high";
@@ -338,7 +353,7 @@ namespace ArcaneDesktop
             if (ContentDispositionHeaderValue.TryParse(value,out var disposition))
                 return string.Equals(disposition.DispositionType,"form-data",StringComparison.OrdinalIgnoreCase)
                     ? disposition.Name?.Trim('"') : null;
-            // Browsers send raw UTF-8 bytes in filename="café.wav" which fail .NET's strict ASCII parser.
+            // Browsers send raw UTF-8 bytes in filename="cafe.wav" (with non-ASCII accents) which fail .NET's strict ASCII parser.
             // Recording() only needs the ASCII form-data name parameter.
             int semi = value.IndexOf(';');
             string kind = (semi < 0 ? value : value.Substring(0,semi)).Trim();

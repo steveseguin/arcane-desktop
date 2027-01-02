@@ -133,7 +133,7 @@ internal static partial class Smoke
             new200 && !resumed200 && newExp200 == canonicalQ8Bytes &&
             new206 && resumed206 && newExp206 == canonicalQ8Bytes &&
             !newPlus1 && !newMinus1 && !newOldPlaceholder,
-            "W6 #21: All 5 Content-Length / Content-Range header cases pass (old 16 GiB rejects 27.6 GB, canonical accepts 200/206, rejects ±1 and old placeholder)");
+            "W6 #21: All 5 Content-Length / Content-Range header cases pass (old 16 GiB rejects 27.6 GB, canonical accepts 200/206, rejects +/-1 and old placeholder)");
 
         // Disk preflight rejects 20 GiB free (old 16 GiB placeholder falsely passed this!)
         string gemmaDlDir = Path.Combine(tmpRoot, "gemma_dl");
@@ -214,7 +214,7 @@ internal static partial class Smoke
         var q4ReadyBundle = ModelBundleFetcher.InspectBundleReadiness(gemma, q4Dir);
         var q4SnapItem = ArcaneOnboardingService.ProbeSystem(null, new[] { q4Dir }, gpuProbeOverride: new ArcGpuProbeResult {
             Adapters = new[] { MakeHealthyB70(0) }, Recommended = MakeHealthyB70(0)
-        }).CatalogModels.First(m => m.PresetId == "gemma-4-26b-a4b");
+        }, hostRamGiBOverride: 64.0).CatalogModels.First(m => m.PresetId == "gemma-4-26b-a4b");
         Check(!q4ReadyBundle.IsPrimaryReady &&
             q4SnapItem.IsPrimaryReady &&
             !q4SnapItem.IsCanonicalArtifactMatch &&

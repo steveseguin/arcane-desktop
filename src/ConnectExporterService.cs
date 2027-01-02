@@ -218,7 +218,7 @@ namespace ArcaneDesktop
     // Supports all 6 active apps (codex, claude_code, opencode, cline, odysseus, ssn),
     // explicitly excludes dead apps (roo_code, continue), enforces wildcard/secret audits,
     // and supports live GET /v1/connect/exporters with automatic offline fallback.
-    internal sealed class ConnectExporterService : IConnectExporterService
+    internal sealed class ConnectExporterService : IConnectExporterService, IDisposable
     {
         internal const string ExportersEndpointPath = "/v1/connect/exporters";
         internal const string LocalPlaceholderToken = "arcane-local";
@@ -291,6 +291,7 @@ namespace ArcaneDesktop
         readonly HttpClient httpClient;
         readonly bool ownsClient;
         readonly TimeSpan requestTimeout;
+        int disposed;
 
         internal ConnectExporterService(HttpMessageHandler handler = null, TimeSpan? timeout = null)
         {
@@ -1217,6 +1218,8 @@ namespace ArcaneDesktop
             string appId = null,
             CancellationToken cancellationToken = default)
         {
+            if (Volatile.Read(ref disposed) != 0)
+                throw new ObjectDisposedException(nameof(ConnectExporterService));
             if (target == null) throw new ArgumentNullException(nameof(target));
             Uri uri = BuildLiveExportersUri(serverBaseUri, target, appId);
 
@@ -1290,6 +1293,14 @@ namespace ArcaneDesktop
                 };
             }
             return offline;
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+            if (ownsClient) {
+                try { httpClient.Dispose(); } catch { }
+            }
         }
     }
 }

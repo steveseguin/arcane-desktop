@@ -81,11 +81,13 @@ namespace ArcaneDesktop
     // Client and offline heuristic fallback for Arcane / b70 GET /v1/fit.
     // Mirrors b70-optimization-lab/cli/b70_cli/doctor.py:evaluate_hardware_fit and
     // reuses ArcaneOnboardingService.ComputeDellT2RequiredCommitMiB.
-    internal sealed class FitCheckerService : IFitCheckerService
+    internal sealed class FitCheckerService : IFitCheckerService, IDisposable
     {
         internal const string FitEndpointPath = "/v1/fit";
         internal const string DellT2CommitFormula = "ceil(1.011*(vram+vmm_reserved_va)+hpc_budget+1000)";
         internal const double DefaultHpcBudgetMb = 1024.0;
+        internal const double MaxSafeMb = 1000000000.0;
+        internal const double MaxSafeModelGb = 1000000.0;
         internal const string DefaultPleVramMode = "host";
         internal const double DefaultPartialPleHostRatio = 0.5;
         // Live Dell T2 R8C-2 Agent-Venus-35BA3B measurement: 32.77 GiB file with 9.3 GiB host-mapped PLE
@@ -117,6 +119,7 @@ namespace ArcaneDesktop
         readonly bool ownsClient;
         readonly TimeSpan requestTimeout;
         readonly Func<bool?> pagefileSystemManagedProbe;
+        int disposed;
 
         internal FitCheckerService(HttpMessageHandler handler = null, TimeSpan? timeout = null, Func<bool?> pagefileSystemManagedProbe = null)
         {
@@ -158,20 +161,48 @@ namespace ArcaneDesktop
             return FitEndpointPath + "?" + string.Join("&", pairs);
         }
 
+        static void ValidateFiniteRange(double value, double maxVal, string fieldName)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value) || value < 0.0 || value > maxVal)
+                throw new ArgumentException(fieldName + " must be a finite number in [0, " + maxVal.ToString("G", CultureInfo.InvariantCulture) + "].", "request");
+        }
+
+        static int CeilClampNonNegToInt(double value)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value))
+                throw new ArgumentOutOfRangeException(nameof(value), "Value must be finite.");
+            if (value <= 0.0) return 0;
+            if (value >= int.MaxValue) return int.MaxValue;
+            return (int)Math.Ceiling(value);
+        }
+
+        static int RoundClampNonNegToInt(double value)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value))
+                throw new ArgumentOutOfRangeException(nameof(value), "Value must be finite.");
+            if (value <= 0.0) return 0;
+            if (value >= int.MaxValue) return int.MaxValue;
+            return (int)Math.Round(value);
+        }
+
         static void NormalizeAndValidate(FitCheckRequest request, out string kvNorm, out string modeNorm, out string pleVramNorm)
         {
-            if (double.IsNaN(request.VmmReservedVaMb) || double.IsInfinity(request.VmmReservedVaMb) || request.VmmReservedVaMb < 0.0)
-                throw new ArgumentException("vmm_reserved_va_mb must be a non-negative finite number.", nameof(request));
-            if (double.IsNaN(request.HpcBudgetMb) || double.IsInfinity(request.HpcBudgetMb) || request.HpcBudgetMb < 0.0)
-                throw new ArgumentException("hpc_budget_mb must be a non-negative finite number.", nameof(request));
-            if (request.VramMb.HasValue && (double.IsNaN(request.VramMb.Value) || double.IsInfinity(request.VramMb.Value) || request.VramMb.Value < 0.0))
-                throw new ArgumentException("vram_mb must be a non-negative finite number.", nameof(request));
-            if (request.ModelGb.HasValue && (double.IsNaN(request.ModelGb.Value) || double.IsInfinity(request.ModelGb.Value) || request.ModelGb.Value < 0.0))
-                throw new ArgumentException("model_gb must be a non-negative finite number.", nameof(request));
-            if (request.HostMappedPleMiB.HasValue && (double.IsNaN(request.HostMappedPleMiB.Value) || double.IsInfinity(request.HostMappedPleMiB.Value) || request.HostMappedPleMiB.Value < 0.0))
-                throw new ArgumentException("host_mapped_ple_mib must be a non-negative finite number.", nameof(request));
-            if (request.GpuVramMb.HasValue && (double.IsNaN(request.GpuVramMb.Value) || double.IsInfinity(request.GpuVramMb.Value) || request.GpuVramMb.Value < 0.0))
-                throw new ArgumentException("gpu_vram_mb must be a non-negative finite number.", nameof(request));
+            ValidateFiniteRange(request.VmmReservedVaMb, MaxSafeMb, "vmm_reserved_va_mb");
+            ValidateFiniteRange(request.HpcBudgetMb, MaxSafeMb, "hpc_budget_mb");
+            if (request.VramMb.HasValue)
+                ValidateFiniteRange(request.VramMb.Value, MaxSafeMb, "vram_mb");
+            if (request.ModelGb.HasValue)
+                ValidateFiniteRange(request.ModelGb.Value, MaxSafeModelGb, "model_gb");
+            if (request.HostMappedPleMiB.HasValue)
+                ValidateFiniteRange(request.HostMappedPleMiB.Value, MaxSafeMb, "host_mapped_ple_mib");
+            if (request.GpuVramMb.HasValue)
+                ValidateFiniteRange(request.GpuVramMb.Value, MaxSafeMb, "gpu_vram_mb");
+            if (request.CommitLimitMb.HasValue)
+                ValidateFiniteRange(request.CommitLimitMb.Value, MaxSafeMb, "commit_limit_mb");
+            if (request.CommitAvailMb.HasValue)
+                ValidateFiniteRange(request.CommitAvailMb.Value, MaxSafeMb, "commit_avail_mb");
+            if (request.PhysTotalMb.HasValue)
+                ValidateFiniteRange(request.PhysTotalMb.Value, MaxSafeMb, "phys_total_mb");
             if (request.Slots < 1)
                 throw new ArgumentException("slots must be >= 1.", nameof(request));
             if (request.Ctx < 1)
@@ -249,10 +280,8 @@ namespace ArcaneDesktop
         internal static bool? ParsePagingFilesSystemManaged(IEnumerable<string> entries)
         {
             if (entries == null) return null;
-            bool sawNonEmpty = false;
             foreach (string raw in entries) {
                 if (string.IsNullOrWhiteSpace(raw)) continue;
-                sawNonEmpty = true;
                 string entry = raw.Trim();
                 if (entry.StartsWith("?:", StringComparison.OrdinalIgnoreCase))
                     return true;
@@ -263,7 +292,7 @@ namespace ArcaneDesktop
                     return true;
                 }
             }
-            return sawNonEmpty ? false : false;
+            return false;
         }
 
         internal static bool? ReadWindowsPagefileSystemManaged()
@@ -292,13 +321,15 @@ namespace ArcaneDesktop
 
         internal static string BuildPagefileRemediation(int requiredCommitMb, int? physTotalMb, int deficitMb, bool? systemManaged)
         {
-            int minPfMb = physTotalMb.HasValue
-                ? Math.Max(deficitMb + 4096, Math.Max(0, requiredCommitMb - physTotalMb.Value) + 4096)
-                : deficitMb + 4096;
-            int minPfGiB = (int)Math.Ceiling(minPfMb / 1024.0);
+            long safeDeficit = Math.Max(0L, (long)deficitMb);
+            long minPfMbL = physTotalMb.HasValue
+                ? Math.Max(safeDeficit + 4096L, Math.Max(0L, (long)requiredCommitMb - physTotalMb.Value) + 4096L)
+                : safeDeficit + 4096L;
+            if (minPfMbL > int.MaxValue) minPfMbL = int.MaxValue;
+            long minPfGiBL = (long)Math.Ceiling(minPfMbL / 1024.0);
             string msg = "Increase the Windows NVMe pagefile in System Properties -> Advanced -> Performance -> Virtual Memory to at least " +
-                         minPfMb.ToString(CultureInfo.InvariantCulture) + " MiB (~" +
-                         minPfGiB.ToString(CultureInfo.InvariantCulture) + " GiB initial/max) so OS commit limit >= " +
+                         minPfMbL.ToString(CultureInfo.InvariantCulture) + " MiB (~" +
+                         minPfGiBL.ToString(CultureInfo.InvariantCulture) + " GiB initial/max) so OS commit limit >= " +
                          requiredCommitMb.ToString(CultureInfo.InvariantCulture) + " MiB.";
             if (systemManaged == true) {
                 msg += " (Windows system-managed pagefile will typically auto-grow on demand up to available disk / OS cap.)";
@@ -355,14 +386,15 @@ namespace ArcaneDesktop
                     Severity = "warn",
                     Code = "MULTISLOT_LONG_CTX",
                     Message = "Filled long-context multi-slot regime (" + regimeLabel +
-                              "; ~" + ((int)Math.Ceiling(approxKvMb)).ToString(CultureInfo.InvariantCulture) +
+                              "; ~" + CeilClampNonNegToInt(approxKvMb).ToString(CultureInfo.InvariantCulture) +
                               " MiB heuristic KV) may experience multi-slot slowdown and elevated memory pressure until the upstream multi-slot kernel fix lands.",
                     Remediation = "Reduce concurrent --slots or --ctx if latency spikes or VRAM/commit headroom tightens."
                 });
             }
 
             if (gpuVramMb > 0 && reqVramMb > gpuVramMb) {
-                int deficit = reqVramMb - gpuVramMb;
+                long deficitL = Math.Max(0L, (long)reqVramMb - gpuVramMb);
+                int deficit = deficitL > int.MaxValue ? int.MaxValue : (int)deficitL;
                 advisories.Add(new FitAdvisory {
                     Severity = "critical",
                     Code = "VRAM_NO_FIT",
@@ -371,7 +403,7 @@ namespace ArcaneDesktop
                               " MiB by " + deficit.ToString(CultureInfo.InvariantCulture) + " MiB.",
                     Remediation = "Use a smaller quantization, reduce --ctx/--slots, switch --kv q8_0/fp4, or add another GPU."
                 });
-            } else if (gpuVramMb > 0 && reqVramMb > (int)(gpuVramMb * 0.90)) {
+            } else if (gpuVramMb > 0 && reqVramMb > gpuVramMb * 0.90) {
                 advisories.Add(new FitAdvisory {
                     Severity = "warn",
                     Code = "VRAM_TIGHT_HEADROOM",
@@ -389,7 +421,8 @@ namespace ArcaneDesktop
             }
 
             if (commitLimitMb.HasValue && requiredCommitMb > commitLimitMb.Value) {
-                int deficit = requiredCommitMb - commitLimitMb.Value;
+                long deficitL = Math.Max(0L, (long)requiredCommitMb - commitLimitMb.Value);
+                int deficit = deficitL > int.MaxValue ? int.MaxValue : (int)deficitL;
                 if (pagefileSystemManaged == true) {
                     advisories.Add(new FitAdvisory {
                         Severity = "warn",
@@ -411,7 +444,8 @@ namespace ArcaneDesktop
                     });
                 }
             } else if (commitAvailMb.HasValue && requiredCommitMb > commitAvailMb.Value) {
-                int deficit = requiredCommitMb - commitAvailMb.Value;
+                long deficitL = Math.Max(0L, (long)requiredCommitMb - commitAvailMb.Value);
+                int deficit = deficitL > int.MaxValue ? int.MaxValue : (int)deficitL;
                 advisories.Add(new FitAdvisory {
                     Severity = "warn",
                     Code = "WDDM_COMMIT_EXCEEDS_AVAIL",
@@ -420,7 +454,7 @@ namespace ArcaneDesktop
                               " MiB by " + deficit.ToString(CultureInfo.InvariantCulture) + " MiB.",
                     Remediation = BuildPagefileRemediation(requiredCommitMb, physTotalMb, deficit, systemManaged: pagefileSystemManaged) + " Or close memory-heavy apps before loading."
                 });
-            } else if (commitAvailMb.HasValue && commitAvailMb.Value > 0 && requiredCommitMb > (int)(commitAvailMb.Value * 0.85)) {
+            } else if (commitAvailMb.HasValue && commitAvailMb.Value > 0 && requiredCommitMb > commitAvailMb.Value * 0.85) {
                 advisories.Add(new FitAdvisory {
                     Severity = "warn",
                     Code = "WDDM_COMMIT_HEADROOM_TIGHT",
@@ -471,7 +505,7 @@ namespace ArcaneDesktop
                 effectiveHostMappedPleMiB = Math.Min(baseWeightsMb, declaredPleMiB * GetPleHostRatio(pleVramNorm));
             }
             int reqVramMb = hasEstimate
-                ? (int)Math.Ceiling(Math.Max(0.0, baseWeightsMb - effectiveHostMappedPleMiB) + extraMb)
+                ? CeilClampNonNegToInt(Math.Max(0.0, baseWeightsMb - effectiveHostMappedPleMiB) + extraMb)
                 : 0;
 
             double? reportedHostMappedPleMiB = (declaredPleMiB > 0.0 || request.HostMappedPleMiB.HasValue)
@@ -479,17 +513,17 @@ namespace ArcaneDesktop
                 : null;
 
             int gpuVramMb = request.GpuVramMb.HasValue
-                ? (int)Math.Round(request.GpuVramMb.Value)
+                ? RoundClampNonNegToInt(request.GpuVramMb.Value)
                 : 0;
 
-            int? commitLimitMb = request.CommitLimitMb.HasValue ? (int?)Math.Round(request.CommitLimitMb.Value) : null;
-            int? commitAvailMb = request.CommitAvailMb.HasValue ? (int?)Math.Round(request.CommitAvailMb.Value) : null;
-            int? physTotalMb = request.PhysTotalMb.HasValue ? (int?)Math.Round(request.PhysTotalMb.Value) : null;
+            int? commitLimitMb = request.CommitLimitMb.HasValue ? (int?)RoundClampNonNegToInt(request.CommitLimitMb.Value) : null;
+            int? commitAvailMb = request.CommitAvailMb.HasValue ? (int?)RoundClampNonNegToInt(request.CommitAvailMb.Value) : null;
+            int? physTotalMb = request.PhysTotalMb.HasValue ? (int?)RoundClampNonNegToInt(request.PhysTotalMb.Value) : null;
 
             if (!commitLimitMb.HasValue && commitOverride != null && commitOverride.Measured) {
-                commitLimitMb = (int)Math.Round(commitOverride.CommitLimitGiB * 1024.0);
-                commitAvailMb = (int)Math.Round(commitOverride.CommitAvailableGiB * 1024.0);
-                physTotalMb = (int)Math.Round(commitOverride.TotalPhysicalGiB * 1024.0);
+                commitLimitMb = RoundClampNonNegToInt(commitOverride.CommitLimitGiB * 1024.0);
+                commitAvailMb = RoundClampNonNegToInt(commitOverride.CommitAvailableGiB * 1024.0);
+                physTotalMb = RoundClampNonNegToInt(commitOverride.TotalPhysicalGiB * 1024.0);
             }
 
             bool hasExplicitCommitInput = request.CommitLimitMb.HasValue || (commitOverride != null && commitOverride.Measured);
@@ -506,8 +540,8 @@ namespace ArcaneDesktop
             // R8C-2 calibration: pass GPU-resident VRAM (post host-mapped PLE separation) so Win11 WDDM commit
             // tracks Dell T2's live Agent-Venus-35BA3B measurement (~23.50 GiB VRAM, ~26.3 GiB commit delta
             // vs 32.77 GiB file size with 9.3 GiB host-mapped PLE).
-            int requiredCommitMb = (int)ArcaneOnboardingService.ComputeDellT2RequiredCommitMiB(
-                reqVramMb, request.VmmReservedVaMb, request.HpcBudgetMb);
+            int requiredCommitMb = CeilClampNonNegToInt(ArcaneOnboardingService.ComputeDellT2RequiredCommitMiB(
+                reqVramMb, request.VmmReservedVaMb, request.HpcBudgetMb));
 
             var advisories = new List<FitAdvisory>();
             if (effectiveHostMappedPleMiB > 0.0) {
@@ -546,8 +580,8 @@ namespace ArcaneDesktop
                 Fit = fit,
                 GpuVramMb = gpuVramMb,
                 RequiredVramMb = reqVramMb,
-                VmmReservedVaMb = (int)Math.Ceiling(request.VmmReservedVaMb),
-                HpcBudgetMb = (int)Math.Ceiling(request.HpcBudgetMb),
+                VmmReservedVaMb = CeilClampNonNegToInt(request.VmmReservedVaMb),
+                HpcBudgetMb = CeilClampNonNegToInt(request.HpcBudgetMb),
                 RequiredCommitMb = requiredCommitMb,
                 CommitLimitMb = commitLimitMb,
                 CommitAvailMb = commitAvailMb,
@@ -697,7 +731,12 @@ namespace ArcaneDesktop
             string[] remediation = ReadStringArray(root, "remediation");
             int effSlots = slots ?? request?.Slots ?? 1;
             int effCtx = ctx ?? request?.Ctx ?? 4096;
-            int? physTotalMb = request?.PhysTotalMb.HasValue == true ? (int?)Math.Round(request.PhysTotalMb.Value) : null;
+            int? physTotalMb = (request?.PhysTotalMb.HasValue == true &&
+                                !double.IsNaN(request.PhysTotalMb.Value) &&
+                                !double.IsInfinity(request.PhysTotalMb.Value) &&
+                                request.PhysTotalMb.Value >= 0.0)
+                ? (int?)RoundClampNonNegToInt(request.PhysTotalMb.Value)
+                : null;
 
             var advisories = new List<FitAdvisory>();
             AppendSharedAdvisories(
@@ -710,8 +749,8 @@ namespace ArcaneDesktop
                 Fit = fit,
                 GpuVramMb = gpuVramMb.Value,
                 RequiredVramMb = reqVramMb.Value,
-                VmmReservedVaMb = vmmMb ?? (request != null ? (int)Math.Ceiling(request.VmmReservedVaMb) : 0),
-                HpcBudgetMb = hpcMb ?? (request != null ? (int)Math.Ceiling(request.HpcBudgetMb) : (int)DefaultHpcBudgetMb),
+                VmmReservedVaMb = vmmMb ?? (request != null ? CeilClampNonNegToInt(request.VmmReservedVaMb) : 0),
+                HpcBudgetMb = hpcMb ?? (request != null ? CeilClampNonNegToInt(request.HpcBudgetMb) : (int)DefaultHpcBudgetMb),
                 RequiredCommitMb = reqCommitMb.Value,
                 CommitLimitMb = commitLimitMb,
                 CommitAvailMb = commitAvailMb,
@@ -745,6 +784,8 @@ namespace ArcaneDesktop
 
         public async Task<FitCheckResult> CheckFitAsync(Uri serverBaseUri, FitCheckRequest request, CancellationToken cancellationToken = default)
         {
+            if (Volatile.Read(ref disposed) != 0)
+                throw new ObjectDisposedException(nameof(FitCheckerService));
             Uri origin = ValidateBaseUri(serverBaseUri);
             string relPath = BuildFitQueryPath(request);
             var target = new Uri(origin, relPath);
@@ -801,6 +842,14 @@ namespace ArcaneDesktop
                     ms.Write(buf, 0, n);
                 }
                 return Encoding.UTF8.GetString(ms.ToArray());
+            }
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+            if (ownsClient) {
+                try { httpClient.Dispose(); } catch { }
             }
         }
     }

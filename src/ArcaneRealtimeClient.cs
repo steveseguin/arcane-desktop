@@ -77,7 +77,8 @@ namespace ArcaneDesktop
         ClientWebSocket socket;
         CancellationTokenSource lifetimeCts;
         Task receiveTask;
-        bool disposed;
+        int lockRefCount = 1;
+        volatile bool disposed;
 
         // Optional deterministic test seam wrapping the outbound send operation (null in production).
         internal Func<string, Func<Task>, CancellationToken, Task> SendPipelineForTest { get; set; }
@@ -183,11 +184,17 @@ namespace ArcaneDesktop
                      opts.KeyframeIntervalFrames.HasValue ||
                      opts.KeyframeIntervalMs.HasValue ||
                      opts.MaxPendingFrames.HasValue)) {
-                    await sessionUpdateLock.WaitAsync(token).ConfigureAwait(false);
+                    if (!TryEnterLockOp())
+                        throw new ObjectDisposedException(nameof(ArcaneRealtimeClient));
+                    bool acquired = false;
                     try {
+                        await sessionUpdateLock.WaitAsync(token).ConfigureAwait(false);
+                        acquired = true;
+                        ThrowIfDisposed();
                         await SendJsonAsync(opts.SerializeSessionUpdate(), token).ConfigureAwait(false);
                     } finally {
-                        sessionUpdateLock.Release();
+                        if (acquired) sessionUpdateLock.Release();
+                        ExitLockOp();
                     }
                 }
             } catch {
@@ -195,6 +202,11 @@ namespace ArcaneDesktop
                     if (ReferenceEquals(socket, ws)) {
                         socket = null;
                         lifetimeCts = null;
+                        ConnectedUri = null;
+                        RequestedVideoPolicy = ArcaneVideoPolicy.Full;
+                        ActiveVideoPolicy = null;
+                        IsVideoPolicyConfirmed = false;
+                        receiveTask = null;
                     }
                 }
                 try { cts.Cancel(); } catch { }
@@ -239,10 +251,14 @@ namespace ArcaneDesktop
                 ["session"] = session
             });
 
-            await sessionUpdateLock.WaitAsync(token).ConfigureAwait(false);
+            if (!TryEnterLockOp())
+                throw new ObjectDisposedException(nameof(ArcaneRealtimeClient));
+            bool acquired = false;
             string prevRequested;
             long seq;
             try {
+                await sessionUpdateLock.WaitAsync(token).ConfigureAwait(false);
+                acquired = true;
                 ThrowIfDisposed();
                 lock (stateLock) {
                     prevRequested = RequestedVideoPolicy;
@@ -266,7 +282,8 @@ namespace ArcaneDesktop
                 // Confirmed ActiveVideoPolicy is updated strictly by valid server telemetry
                 // (session.created / session.updated), never by the post-send continuation.
             } finally {
-                sessionUpdateLock.Release();
+                if (acquired) sessionUpdateLock.Release();
+                ExitLockOp();
             }
         }
 
@@ -361,8 +378,12 @@ namespace ArcaneDesktop
                 PromptId = id,
                 CreateEventId = eventId
             };
-            await turnLock.WaitAsync(token).ConfigureAwait(false);
+            if (!TryEnterLockOp())
+                throw new ObjectDisposedException(nameof(ArcaneRealtimeClient));
+            bool acquired = false;
             try {
+                await turnLock.WaitAsync(token).ConfigureAwait(false);
+                acquired = true;
                 ThrowIfDisposed();
                 lock (stateLock) {
                     activeTurn = binding;
@@ -397,7 +418,8 @@ namespace ArcaneDesktop
                 }
                 return id;
             } finally {
-                turnLock.Release();
+                if (acquired) turnLock.Release();
+                ExitLockOp();
             }
         }
 
@@ -407,8 +429,12 @@ namespace ArcaneDesktop
             string eventId = NextEventId();
             string cancelledPromptId = null;
             string cancelledResponseId = null;
-            await turnLock.WaitAsync(token).ConfigureAwait(false);
+            if (!TryEnterLockOp())
+                throw new ObjectDisposedException(nameof(ArcaneRealtimeClient));
+            bool acquired = false;
             try {
+                await turnLock.WaitAsync(token).ConfigureAwait(false);
+                acquired = true;
                 ThrowIfDisposed();
                 lock (stateLock) {
                     if (activeTurn != null) {
@@ -438,7 +464,8 @@ namespace ArcaneDesktop
                 if (!string.IsNullOrEmpty(cancelledPromptId)) body["prompt_id"] = cancelledPromptId;
                 await SendJsonAsync(Json.Write(body), token).ConfigureAwait(false);
             } finally {
-                turnLock.Release();
+                if (acquired) turnLock.Release();
+                ExitLockOp();
             }
         }
 
@@ -462,15 +489,19 @@ namespace ArcaneDesktop
             if (ws == null) return;
             try {
                 if (ws.State == WebSocketState.Open || ws.State == WebSocketState.CloseReceived) {
-                    using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token)) {
-                        timeout.CancelAfter(TimeSpan.FromSeconds(3));
-                        await sendLock.WaitAsync(timeout.Token).ConfigureAwait(false);
-                        try {
+                    if (!TryEnterLockOp()) return;
+                    bool acquired = false;
+                    try {
+                        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token)) {
+                            timeout.CancelAfter(TimeSpan.FromSeconds(3));
+                            await sendLock.WaitAsync(timeout.Token).ConfigureAwait(false);
+                            acquired = true;
                             if (ws.State == WebSocketState.Open || ws.State == WebSocketState.CloseReceived)
                                 await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "client_close", timeout.Token).ConfigureAwait(false);
-                        } finally {
-                            sendLock.Release();
                         }
+                    } finally {
+                        if (acquired) sendLock.Release();
+                        ExitLockOp();
                     }
                 }
             } catch {
@@ -499,15 +530,20 @@ namespace ArcaneDesktop
             byte[] bytes = Encoding.UTF8.GetBytes(json);
             using (var linked = CancellationTokenSource.CreateLinkedTokenSource(token, cts.Token)) {
                 Func<Task> sendCore = async () => {
-                    await sendLock.WaitAsync(linked.Token).ConfigureAwait(false);
+                    if (!TryEnterLockOp())
+                        throw new ObjectDisposedException(nameof(ArcaneRealtimeClient));
+                    bool acquired = false;
                     try {
+                        await sendLock.WaitAsync(linked.Token).ConfigureAwait(false);
+                        acquired = true;
                         ThrowIfDisposed();
                         if (ws.State != WebSocketState.Open)
                             throw new InvalidOperationException("Realtime WebSocket closed before send.");
                         await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, linked.Token)
                             .ConfigureAwait(false);
                     } finally {
-                        sendLock.Release();
+                        if (acquired) sendLock.Release();
+                        ExitLockOp();
                     }
                 };
                 var pipeline = SendPipelineForTest;
@@ -983,6 +1019,25 @@ namespace ArcaneDesktop
             try { action(); } catch { }
         }
 
+        bool TryEnterLockOp()
+        {
+            while (true) {
+                int cur = Volatile.Read(ref lockRefCount);
+                if (cur <= 0) return false;
+                if (Interlocked.CompareExchange(ref lockRefCount, cur + 1, cur) == cur)
+                    return true;
+            }
+        }
+
+        void ExitLockOp()
+        {
+            if (Interlocked.Decrement(ref lockRefCount) == 0) {
+                try { sendLock.Dispose(); } catch { }
+                try { sessionUpdateLock.Dispose(); } catch { }
+                try { turnLock.Dispose(); } catch { }
+            }
+        }
+
         void ThrowIfDisposed()
         {
             if (disposed) throw new ObjectDisposedException(nameof(ArcaneRealtimeClient));
@@ -999,14 +1054,14 @@ namespace ArcaneDesktop
                 cts = lifetimeCts;
                 socket = null;
                 lifetimeCts = null;
+                receiveTask = null;
+                ConnectedUri = null;
             }
             try { cts?.Cancel(); } catch { }
             try { ws?.Abort(); } catch { }
             try { ws?.Dispose(); } catch { }
             try { cts?.Dispose(); } catch { }
-            try { sendLock.Dispose(); } catch { }
-            try { sessionUpdateLock.Dispose(); } catch { }
-            try { turnLock.Dispose(); } catch { }
+            ExitLockOp();
         }
     }
 }

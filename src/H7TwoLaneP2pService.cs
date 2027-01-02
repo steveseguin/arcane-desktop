@@ -1405,13 +1405,14 @@ namespace ArcaneDesktop
             if (maxBytes <= 0)
                 throw new H7ProtocolException("io_bad_max_bytes", "maxBytes must be positive.");
             byte[] raw;
-            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) {
-                int toRead = maxBytes + 1;
-                var ms = new MemoryStream();
-                var chunk = new byte[Math.Min(toRead, 8192)];
-                int total = 0;
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var ms = new MemoryStream()) {
+                long toRead = (long)maxBytes + 1L;
+                var chunk = new byte[(int)Math.Min(toRead, 8192L)];
+                long total = 0L;
                 while (total < toRead) {
-                    int n = fs.Read(chunk, 0, Math.Min(chunk.Length, toRead - total));
+                    int want = (int)Math.Min((long)chunk.Length, toRead - total);
+                    int n = fs.Read(chunk, 0, want);
                     if (n <= 0) break;
                     ms.Write(chunk, 0, n);
                     total += n;

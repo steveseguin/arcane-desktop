@@ -339,12 +339,14 @@ namespace ArcaneDesktop
         readonly W18AutoAttachAndWin11SecurityService w18SecurityService;
         readonly U6PauseWhenBusyGovernor pauseGovernor = new U6PauseWhenBusyGovernor();
         readonly M11Registry m11Registry = M11AudioOmniCompatService.BuildDefaultRegistry();
+        readonly bool ownsFitChecker;
+        readonly bool ownsConnectExporter;
         readonly bool ownsPeerListService;
         readonly bool ownsSpeculativeSession;
         readonly object stateLock = new object();
 
         WorkbenchPreflightSnapshot lastPreflight;
-        bool disposed;
+        volatile bool disposed;
 
         internal string WorkspaceRoot { get; }
         internal string BaseHomeDir => baseHomeDir;
@@ -394,6 +396,8 @@ namespace ArcaneDesktop
             SwanSpeculativeOptions swanOptions = null,
             bool ownsPeerListService = false,
             bool ownsSpeculativeSession = true,
+            bool ownsFitChecker = false,
+            bool ownsConnectExporter = false,
             Func<string, bool> directoryExists = null,
             Func<string, bool> fileExists = null,
             IkcReceiptVerifierService ikcVerifier = null,
@@ -427,11 +431,23 @@ namespace ArcaneDesktop
             this.directoryExists = directoryExists;
             this.fileExists = fileExists;
 
-            this.fitChecker = fitChecker ?? new FitCheckerService();
+            if (fitChecker != null) {
+                this.fitChecker = fitChecker;
+                this.ownsFitChecker = ownsFitChecker;
+            } else {
+                this.fitChecker = new FitCheckerService();
+                this.ownsFitChecker = true;
+            }
             this.doctorProbe = doctorProbe ?? new DoctorProbeService();
             this.cacheScanner = cacheScanner ?? new LocalModelCacheScanner();
             this.zeroDupPlanner = zeroDupPlanner ?? new ZeroDupImportPlanService(this.cacheScanner);
-            this.connectExporter = connectExporter ?? new ConnectExporterService();
+            if (connectExporter != null) {
+                this.connectExporter = connectExporter;
+                this.ownsConnectExporter = ownsConnectExporter;
+            } else {
+                this.connectExporter = new ConnectExporterService();
+                this.ownsConnectExporter = true;
+            }
 
             if (peerListService != null) {
                 this.peerListService = peerListService;
@@ -536,6 +552,8 @@ namespace ArcaneDesktop
                 swanOptions: swanOptions,
                 ownsPeerListService: true,
                 ownsSpeculativeSession: true,
+                ownsFitChecker: true,
+                ownsConnectExporter: true,
                 directoryExists: directoryExists,
                 fileExists: fileExists,
                 ikcVerifier: ikcVerifier,
@@ -3085,6 +3103,12 @@ namespace ArcaneDesktop
             }
             if (ownsPeerListService && peerListService != null) {
                 try { peerListService.Dispose(); } catch { }
+            }
+            if (ownsFitChecker && fitChecker is IDisposable fitDisposable) {
+                try { fitDisposable.Dispose(); } catch { }
+            }
+            if (ownsConnectExporter && connectExporter is IDisposable exportDisposable) {
+                try { exportDisposable.Dispose(); } catch { }
             }
         }
     }

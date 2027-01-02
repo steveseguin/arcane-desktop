@@ -326,7 +326,7 @@ namespace ArcaneDesktop
         internal static readonly Catalog[] Choices = {
             new Catalog(
                 id: "qwen4-35b-a3b",
-                name: "Qwen4 35B-A3B · XeBit4 / UD-Q4_K_XL + DBlaze-V4",
+                name: "Qwen4 35B-A3B \u00b7 XeBit4 / UD-Q4_K_XL + DBlaze-V4",
                 file: "Qwen4-35B-A3B-XeBit4.gguf",
                 source: "steveseguin/arcane-v2.11-flagships",
                 size: 20401094656L,
@@ -349,7 +349,7 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "1x B70 flagship coding agent: XeBit4 receipt 4ed8b483 measures ~19 GiB / 472.5 t/s with DBlaze-V4 DFlash-2 and 8.97x warm 24K prefix cache (B70_HOST_CACHE_MB=1024); downloadable UD-Q4_K_XL 2-shard bundle totals 33.75 GiB (separate representation, estimate only).",
+                hardwareNote: "1x B70 flagship coding agent: XeBit4 receipt 4ed8b483 measures ~19 GiB / 472.5 t/s with DBlaze-V4 DFlash-2 and 8.97x warm 24K prefix cache (ARCANE_HOST_CACHE_MB=1024); downloadable UD-Q4_K_XL 2-shard bundle totals 33.75 GiB (separate representation, estimate only).",
                 bundleFiles: new[] {
                     new CatalogArtifact(
                         "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
@@ -399,7 +399,7 @@ namespace ArcaneDesktop
 
             new Catalog(
                 id: "qwen3.8-27b",
-                name: "Qwen 3.8 27B · Q4_K_M",
+                name: "Qwen 3.8 27B \u00b7 Q4_K_M",
                 file: "Qwen3.8-27B-Q4_K_M.gguf",
                 source: "unsloth/Qwen3.8-27B-GGUF",
                 size: 16564259744L,
@@ -422,7 +422,7 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "Dense 64-layer 27B on 1x B70; 24K q8_0 KV is 3,151.1 MiB so B70_HOST_CACHE_MB>=4096 is required for warm prefix cache.",
+                hardwareNote: "Dense 64-layer 27B on 1x B70; 24K q8_0 KV is 3,151.1 MiB so ARCANE_HOST_CACHE_MB>=4096 is required for warm prefix cache.",
                 bundleFiles: new[] {
                     new CatalogArtifact(
                         "Qwen3.8-27B-UD-Q4_K_M.gguf",
@@ -453,7 +453,7 @@ namespace ArcaneDesktop
 
             new Catalog(
                 id: "inkling-2-mini",
-                name: "Inkling 2 Mini · UD-IQ4_XS + DFlash-2",
+                name: "Inkling 2 Mini \u00b7 UD-IQ4_XS + DFlash-2",
                 file: "Inkling-2-Mini-UD-IQ4_XS.gguf",
                 source: "unsloth/Inkling-2-Mini-GGUF",
                 size: 17179869184L,
@@ -476,7 +476,7 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "1x-6x B70 reasoning & tool flagship with DFlash-2 speculative decoding; requires INK_SNAP_MAX_MB>=1536 (24K snapshot ~981-1,000 MiB) and B70_HOST_CACHE_MB>=1024.",
+                hardwareNote: "1x-6x B70 reasoning & tool flagship with DFlash-2 speculative decoding; requires INK_SNAP_MAX_MB>=1536 (24K snapshot ~981-1,000 MiB) and ARCANE_HOST_CACHE_MB>=1024.",
                 recommendedInkSnapMaxMiB: 1536,
                 bundleFiles: new[] {
                     new CatalogArtifact(
@@ -506,7 +506,7 @@ namespace ArcaneDesktop
 
             new Catalog(
                 id: "muse-glimmer-1.5-30b",
-                name: "Muse Glimmer 1.5 30B · INT4 / UD-Q4_K_XL + DFlash-2",
+                name: "Muse Glimmer 1.5 30B \u00b7 INT4 / UD-Q4_K_XL + DFlash-2",
                 file: "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf",
                 source: "meta-models/Muse-Glimmer-1.5-30B-GGUF",
                 size: 18253611008L,
@@ -529,7 +529,7 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "1x B70 ATEM tool-calling and reasoning flagship with DFlash-2 drafting; set B70_HOST_CACHE_MB>=1024 (2048 recommended for 32K multi-turn).",
+                hardwareNote: "1x B70 ATEM tool-calling and reasoning flagship with DFlash-2 drafting; set ARCANE_HOST_CACHE_MB>=1024 (2048 recommended for 32K multi-turn).",
                 bundleFiles: new[] {
                     new CatalogArtifact(
                         "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
@@ -560,19 +560,19 @@ namespace ArcaneDesktop
 
             new Catalog(
                 id: "minicpm-o-5.5-omni",
-                name: "MiniCPM-o 5.5 Live Omni · Q4_K_M + mmproj + voice",
+                name: "MiniCPM-o 5.5 Live Omni \u00b7 Q4_K_M + mmproj + voice",
                 file: "MiniCPM-o-5_5-Q4_K_M.gguf",
                 source: "openbmb/MiniCPM-o-5_5-gguf",
                 size: 21166323776L,
                 hash: "",
                 tier: Tier1,
-                arch: "minicpm5",
+                arch: "qwen35moe",
                 quant: "Q4_K_M + mmproj + voice",
                 minB70Cards: 1,
                 recommendedB70Cards: 1,
                 maxB70Cards: 1,
-                minVramGiB: 10,
-                fullVramGiB: 10,
+                minVramGiB: 24,
+                fullVramGiB: 24,
                 minHostRamGiB: 16,
                 recommendedHostCacheMiB: 1024,
                 recommendedKv: "f16",
@@ -688,7 +688,7 @@ namespace ArcaneDesktop
 
             new Catalog(
                 id: "gemma-4-26b-a4b",
-                name: "Gemma 4 26B-A4B · Q4_K_M (1x) / UD-Q8_K_XL (2x TP2)",
+                name: "Gemma 4 26B-A4B \u00b7 Q4_K_M (1x) / UD-Q8_K_XL (2x TP2)",
                 file: "gemma-4-26B-A4B-it-UD-Q8_K_XL.gguf",
                 source: "unsloth/gemma-4-26B-A4B-it-GGUF",
                 size: Gemma26BCanonicalQ8Bytes,
@@ -711,7 +711,7 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "Local Q4_K_M fits 1x B70; canonical pinned UD-Q8_K_XL (25.74 GiB, rev c099eb48) is qualified on 2x B70 TP2 (15.25 GiB/card, 29.21x warm 26K cache; B70_HOST_CACHE_MB>=1024, 2048 recommended for 32K multi-turn).",
+                hardwareNote: "Local Q4_K_M fits 1x B70; canonical pinned UD-Q8_K_XL (25.74 GiB, rev c099eb48) is qualified on 2x B70 TP2 (15.25 GiB/card, 29.21x warm 26K cache; ARCANE_HOST_CACHE_MB>=1024, 2048 recommended for 32K multi-turn).",
                 bundleFiles: new[] {
                     new CatalogArtifact(
                         "gemma-4-26B-A4B-it-UD-Q8_K_XL.gguf",
@@ -740,7 +740,7 @@ namespace ArcaneDesktop
 
             new Catalog(
                 id: "gemma-4-12b",
-                name: "Gemma 4 12B · Q4_K_M",
+                name: "Gemma 4 12B \u00b7 Q4_K_M",
                 file: "gemma-4-12b-Q4_K_M.gguf",
                 source: "unsloth/gemma-4-12b-GGUF",
                 size: 7516192768L,
@@ -781,7 +781,7 @@ namespace ArcaneDesktop
 
             new Catalog(
                 id: "ajax-9b",
-                name: "Ajax-9B (PewDiePie) · Q4_K_M + LoRA",
+                name: "Ajax-9B (PewDiePie) \u00b7 Q4_K_M + LoRA",
                 file: "ajax-base-Q4_K_M.gguf",
                 source: "pewdsiepie/Ajax-9B-GGUF",
                 size: 5780098720L,
@@ -835,7 +835,7 @@ namespace ArcaneDesktop
 
             new Catalog(
                 id: "mistral-5-nano-nemochonk-95b",
-                name: "Mistral 5 Nano (NemoChonk 95B) · UD-Q4_K_XL",
+                name: "Mistral 5 Nano (NemoChonk 95B) \u00b7 UD-Q4_K_XL",
                 file: "Mistral-5-Nano-NemoChonk-95B-UD-Q4_K_XL.gguf",
                 source: "unsloth/Mistral-5-Nano-NemoChonk-95B-GGUF",
                 size: 55834574848L,
@@ -879,7 +879,7 @@ namespace ArcaneDesktop
 
             new Catalog(
                 id: "deepseek-v4.1-flash-1214",
-                name: "DeepSeek V4.1 Flash 1214 (748B) · 1-6x B70",
+                name: "DeepSeek V4.1 Flash 1214 (748B) \u00b7 1-6x B70",
                 file: "DeepSeek-V4.1-Flash-1214-UD-IQ2_XXS.gguf",
                 source: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
                 size: 300475475709L,
@@ -894,7 +894,7 @@ namespace ArcaneDesktop
                 fullVramGiB: 180,
                 minHostRamGiB: 192,
                 recommendedHostCacheMiB: 2048,
-                recommendedKv: "q8_0",
+                recommendedKv: "f16",
                 recommendedContext: 32768,
                 supportsDFlash: false,
                 supportsOmni: false,
@@ -971,7 +971,7 @@ namespace ArcaneDesktop
 
             new Catalog(
                 id: "gemma-4-26b-a4b-ud-q4_k_m",
-                name: "Gemma 4 26B-A4B · UD-Q4_K_M (1x B70)",
+                name: "Gemma 4 26B-A4B \u00b7 UD-Q4_K_M (1x B70)",
                 file: Gemma26BPublisherQ4.FileName,
                 source: Gemma26BPublisherQ4.HfRepo,
                 size: Gemma26BPublisherQ4.SizeBytes,
@@ -1009,7 +1009,7 @@ namespace ArcaneDesktop
 
             new Catalog(
                 id: "skycua-27b",
-                name: "SkyCUA-27B · UD-Q4_K_M + LoRA (Silicon: N/A)",
+                name: "SkyCUA-27B \u00b7 UD-Q4_K_M + LoRA (Silicon: N/A)",
                 file: "SkyCUA-27B-UD-Q4_K_M.gguf",
                 source: "local/SkyCUA-27B-GGUF",
                 size: 0L,
@@ -1051,7 +1051,7 @@ namespace ArcaneDesktop
 
             new Catalog(
                 id: "qwen3-0.6b-compact",
-                name: "Qwen3 0.6B · Q4_K_M (Compact / Test)",
+                name: "Qwen3 0.6B \u00b7 Q4_K_M (Compact / Test)",
                 file: "Qwen3-0.6B-Q4_K_M.gguf",
                 source: "unsloth/Qwen3-0.6B-GGUF/resolve/50968a4468ef4233ed78cd7c3de230dd1d61a56b",
                 size: 396705472L,
@@ -1117,7 +1117,7 @@ namespace ArcaneDesktop
                 return isRecommendedStart ? "Download and open" : "Download";
             }
             downloadEnabled = false;
-            subtitleSuffix = "  ·  Use verified bundle, local GGUF, or server";
+            subtitleSuffix = "  \u00b7  Use verified bundle, local GGUF, or server";
             return (option != null && option.HasBundleMetadata) ? "Use bundle / local" : "Local / Server only";
         }
 
@@ -1184,9 +1184,9 @@ namespace ArcaneDesktop
             int effectiveInkSnap = Math.Max(RecommendedInkSnapMaxMiB, requestedInkSnapMaxMiB ?? RecommendedInkSnapMaxMiB);
             var warns = new List<string>();
             if (isNemochonk && requestedHostCacheMiB.HasValue && requestedHostCacheMiB.Value > 0) {
-                warns.Add(Name + " does not support host-prefix cache on the current native engine; leaving B70_HOST_CACHE_MB disabled (0 MiB).");
+                warns.Add(Name + " does not support host-prefix cache on the current native engine; leaving ARCANE_HOST_CACHE_MB disabled (0 MiB).");
             } else if (!isNemochonk && requestedHostCacheMiB.HasValue && requestedHostCacheMiB.Value < RecommendedHostCacheMiB) {
-                warns.Add(Name + " requires B70_HOST_CACHE_MB>=" + RecommendedHostCacheMiB +
+                warns.Add(Name + " requires ARCANE_HOST_CACHE_MB>=" + RecommendedHostCacheMiB +
                     " (requested " + requestedHostCacheMiB.Value + " MiB); raising to " + effectiveCache + " MiB.");
             }
             if (RecommendedInkSnapMaxMiB > 0 && requestedInkSnapMaxMiB.HasValue && requestedInkSnapMaxMiB.Value < RecommendedInkSnapMaxMiB) {

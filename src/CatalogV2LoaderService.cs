@@ -95,7 +95,7 @@ namespace ArcaneDesktop
     }
 
     // Loader, [VERIFY_LIVE] verifier gate, and license/regional policy evaluator for arcane.catalog.v2 documents.
-    internal sealed class CatalogV2LoaderService : ICatalogV2LoaderService
+    internal sealed class CatalogV2LoaderService : ICatalogV2LoaderService, IDisposable
     {
         internal const string VerifyLiveToken = "[VERIFY_LIVE]";
         internal const long DefaultMaxCatalogBytes = 8L * 1024 * 1024;
@@ -130,6 +130,7 @@ namespace ArcaneDesktop
         readonly HttpClient httpClient;
         readonly bool ownsClient;
         readonly TimeSpan requestTimeout;
+        int disposed;
 
         internal CatalogV2LoaderService(
             ICatalogV2Validator validator = null,
@@ -683,6 +684,8 @@ namespace ArcaneDesktop
             long maxBytes = DefaultMaxCatalogBytes,
             CancellationToken cancellationToken = default)
         {
+            if (Volatile.Read(ref disposed) != 0)
+                throw new ObjectDisposedException(nameof(CatalogV2LoaderService));
             string source = uri != null ? uri.ToString() : "<null>";
             if (!IsAllowedCatalogUri(uri, out string uriErr))
                 return FailResult(source, "CATALOG_URI_DISALLOWED", uriErr);
@@ -886,6 +889,14 @@ namespace ArcaneDesktop
                 .Where(e => e != null && EvaluateEntryPolicy(e, options).Allowed)
                 .OrderBy(e => e.Id ?? "", StringComparer.OrdinalIgnoreCase)
                 .ToArray();
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+            if (ownsClient) {
+                try { httpClient.Dispose(); } catch { }
+            }
         }
     }
 }

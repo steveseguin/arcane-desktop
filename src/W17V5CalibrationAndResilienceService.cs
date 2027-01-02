@@ -424,15 +424,20 @@ namespace ArcaneDesktop
             }
 
             if (win32ErrorCode.HasValue &&
-                (win32ErrorCode.Value == Win32ErrorSharingViolation || win32ErrorCode.Value == Win32ErrorLockViolation)) {
+                (win32ErrorCode.Value == Win32ErrorSharingViolation ||
+                 win32ErrorCode.Value == Win32ErrorLockViolation ||
+                 win32ErrorCode.Value == Win32ErrorAccessDenied)) {
                 int w = win32ErrorCode.Value;
+                string fallbackCode = w == Win32ErrorSharingViolation
+                    ? "ERROR_SHARING_VIOLATION"
+                    : (w == Win32ErrorLockViolation ? "ERROR_LOCK_VIOLATION" : "ERROR_ACCESS_DENIED");
                 return new Win32AtomicRetryDecision {
                     IsTransient = true,
                     ShouldRetry = true,
                     ShouldFailFast = false,
-                    NormalizedCode = norm.Length > 0 ? norm : (w == Win32ErrorSharingViolation ? "ERROR_SHARING_VIOLATION" : "ERROR_LOCK_VIOLATION"),
+                    NormalizedCode = norm.Length > 0 ? norm : fallbackCode,
                     Win32ErrorCode = w,
-                    Reason = "Transient Win32 sharing/lock contention (" + w.ToString(CultureInfo.InvariantCulture) + "); retry with backoff."
+                    Reason = "Transient Win32 sharing/lock/access contention (" + w.ToString(CultureInfo.InvariantCulture) + "); retry with backoff."
                 };
             }
 
@@ -538,6 +543,8 @@ namespace ArcaneDesktop
         int lastPersistedLength;
         byte[] lastPersistedHash;
         bool isDirty;
+        long writeGeneration;
+        long lastPersistedGeneration;
         int consecutiveFailures;
         long? firstFailureTimestampMs;
         long? lastWarningTimestampMs;
@@ -621,6 +628,7 @@ namespace ArcaneDesktop
             }
 
             byte[] hash = ComputeUtf8Sha256(serializedJson);
+            long gen;
             lock (gate) {
                 if (!isDirty && hasLastPersisted && serializedJson.Length == lastPersistedLength && BytesEqual(hash, lastPersistedHash)) {
                     return new PeersSnapshotPersistResult {
@@ -637,6 +645,7 @@ namespace ArcaneDesktop
                 }
 
                 isDirty = true;
+                gen = ++writeGeneration;
             }
 
             Win32RetryExecutionResult exec = Win32AtomicStatePolicy.ExecuteWithRetry(
@@ -647,21 +656,28 @@ namespace ArcaneDesktop
 
             lock (gate) {
                 if (exec.Succeeded) {
-                    hasLastPersisted = true;
-                    lastPersistedLength = serializedJson.Length;
-                    lastPersistedHash = hash;
-                    isDirty = false;
-                    consecutiveFailures = 0;
-                    firstFailureTimestampMs = null;
-                    lastWarningTimestampMs = null;
+                    bool isLatestCompletion = gen >= lastPersistedGeneration;
+                    bool isLatestStarted = gen == writeGeneration;
+                    if (isLatestCompletion) {
+                        hasLastPersisted = true;
+                        lastPersistedLength = serializedJson.Length;
+                        lastPersistedHash = hash;
+                        lastPersistedGeneration = gen;
+                        consecutiveFailures = 0;
+                        firstFailureTimestampMs = null;
+                        lastWarningTimestampMs = null;
+                    }
+                    if (isLatestStarted) {
+                        isDirty = false;
+                    }
                     return new PeersSnapshotPersistResult {
                         Valid = true,
                         Succeeded = true,
                         SkippedUnchanged = false,
-                        RetainedDirty = false,
-                        DirtyAfter = false,
+                        RetainedDirty = isDirty,
+                        DirtyAfter = isDirty,
                         WriteAttempts = exec.Attempts,
-                        ConsecutiveFailures = 0,
+                        ConsecutiveFailures = consecutiveFailures,
                         ElapsedFailureMs = 0L,
                         DelaysAppliedMs = exec.DelaysAppliedMs
                     };
@@ -1286,35 +1302,58 @@ namespace ArcaneDesktop
             const long mvMax = 8L;
 
             // Recurrent, PLE, and QSA indexer state buffers.
-            long convSlab = stateSlabs * nRec * convDim * 3L * 4L;
-            long ssmLayer = hV * ssmState * ssmState;
-            long ssmSlab = Math.Max(nRec * ssmLayer, (nRec * ssmLayer) / 2L + ssmLayer) * slots * nStateSlabs * 4L;
-            long replay = mtpDraft > 0 ? (long)nRec * mvMax * (2L * qkDim + vDim + 2L * hV) * 4L : 0L;
-            long pleConv = hasPle ? stateSlabs * hcDim * 9L * 4L : 0L;
-            long idxRing = qsaCanTrigger ? (long)nFull * rawRingCap * idxDim * 4L : 0L;
-            long idxPool = qsaCanTrigger ? (long)nFull * maxBlocks * idxDim * 2L : 0L;
-            long stateBytes = convSlab + ssmSlab + replay + pleConv + idxRing + idxPool;
+            long convSlab;
+            long ssmLayer;
+            long ssmSlab;
+            long replay;
+            long pleConv;
+            long idxRing;
+            long idxPool;
+            long stateBytes;
+            long prefillBytes;
+            long fixedBytes;
+            try {
+                checked {
+                    convSlab = stateSlabs * nRec * convDim * 3L * 4L;
+                    ssmLayer = hV * ssmState * ssmState;
+                    ssmSlab = Math.Max(nRec * ssmLayer, (nRec * ssmLayer) / 2L + ssmLayer) * slots * nStateSlabs * 4L;
+                    replay = mtpDraft > 0 ? (long)nRec * mvMax * (2L * qkDim + vDim + 2L * hV) * 4L : 0L;
+                    pleConv = hasPle ? stateSlabs * hcDim * 9L * 4L : 0L;
+                    idxRing = qsaCanTrigger ? (long)nFull * rawRingCap * idxDim * 4L : 0L;
+                    idxPool = qsaCanTrigger ? (long)nFull * maxBlocks * idxDim * 2L : 0L;
+                    stateBytes = convSlab + ssmSlab + replay + pleConv + idxRing + idxPool;
 
-            // Prefill activation scratch buffers (qwen4_graph.hpp:5030-5122).
-            long prefillBytes = capL * (1L + nEmbd + hcDim + hcDim + (hcLr + hc) + hcLr + hc + hcDim + nEmbd + nEmbd) * 4L;
-            if (hasPle) {
-                prefillBytes += capL * (pleEmbDim + hcDim + nEmbd + hcDim + hcDim) * 4L;
-            }
-            prefillBytes += capL * (2L * qDim + qDim + qDim + kvDim + kvDim + qDim) * 4L;
-            if (qsaCanTrigger) {
-                prefillBytes += capL * (idxNh * idxDim + idxDim + maxBlocks + nTopPool) * 4L;
-            }
-            prefillBytes += capL * ((convDim + vDim) + 2L * hV + hV + hV + qkDim + qkDim + vDim + vDim + vDim) * 4L;
-            prefillBytes += capL * (2L * scratchFf + scratchFf + scratchFf) * 4L;
-            if (expCount > 0L) {
-                prefillBytes += capL * (expCount + expUsed + expUsed + expUsed * moeFf + nEmbd) * 4L;
+                    // Prefill activation scratch buffers (qwen4_graph.hpp:5030-5122).
+                    prefillBytes = capL * (1L + nEmbd + hcDim + hcDim + (hcLr + hc) + hcLr + hc + hcDim + nEmbd + nEmbd) * 4L;
+                    if (hasPle) {
+                        prefillBytes += capL * (pleEmbDim + hcDim + nEmbd + hcDim + hcDim) * 4L;
+                    }
+                    prefillBytes += capL * (2L * qDim + qDim + qDim + kvDim + kvDim + qDim) * 4L;
+                    if (qsaCanTrigger) {
+                        prefillBytes += capL * (idxNh * idxDim + idxDim + maxBlocks + nTopPool) * 4L;
+                    }
+                    prefillBytes += capL * ((convDim + vDim) + 2L * hV + hV + hV + qkDim + qkDim + vDim + vDim + vDim) * 4L;
+                    prefillBytes += capL * (2L * scratchFf + scratchFf + scratchFf) * 4L;
+                    if (expCount > 0L) {
+                        prefillBytes += capL * (expCount + expUsed + expUsed + expUsed * moeFf + nEmbd) * 4L;
+                    }
+
+                    // Logits and MTP staging buffers (qwen4_graph.hpp:5124-5135).
+                    fixedBytes = logitBatchCap * vocab * 4L;
+                    if (mtpDraft > 0) {
+                        fixedBytes += ((long)slots * hcDim + 256L * hcDim + 256L * hc * 2L * nEmbd + 256L * hcDim) * 4L;
+                    }
+                }
+            } catch (OverflowException) {
+                return new Qwen4RuntimeCalibrationResult {
+                    Valid = false,
+                    ErrorCode = ErrQwen4InvalidInput,
+                    ErrorMessage = "Model geometry buffer calculation overflowed safe 64-bit integer bounds."
+                };
             }
 
-            // Logits and MTP staging buffers (qwen4_graph.hpp:5124-5135).
-            long fixedBytes = logitBatchCap * vocab * 4L;
             double shortlistMiB = 0.0;
             if (mtpDraft > 0) {
-                fixedBytes += ((long)slots * hcDim + 256L * hcDim + 256L * hc * 2L * nEmbd + 256L * hcDim) * 4L;
                 long slRows = Math.Min((long)Qwen4DefaultMtpShortlist, vocab);
                 if (input.OutputWeightMiB.HasValue && input.OutputWeightMiB.Value > 0.0 && vocab > 0L) {
                     shortlistMiB = input.OutputWeightMiB.Value * (slRows / (double)vocab) + (slRows * 4.0) / (1024.0 * 1024.0);
@@ -1343,7 +1382,15 @@ namespace ArcaneDesktop
                     "boot VRAM may be lower than required_vram_mb until the full context fills.");
             }
 
-            int totalReqMiB = (int)Math.Ceiling(input.WeightsMiB + kvMiB + overheadMiB);
+            double totalReqDouble = Math.Ceiling(input.WeightsMiB + kvMiB + overheadMiB);
+            if (!IsFiniteDouble(totalReqDouble) || totalReqDouble < 0.0 || totalReqDouble > int.MaxValue) {
+                return new Qwen4RuntimeCalibrationResult {
+                    Valid = false,
+                    ErrorCode = ErrQwen4InvalidInput,
+                    ErrorMessage = "Required VRAM calculation exceeded safe 32-bit integer bounds."
+                };
+            }
+            int totalReqMiB = (int)totalReqDouble;
             return new Qwen4RuntimeCalibrationResult {
                 Valid = true,
                 TrunkLayers = trunk,
@@ -1388,13 +1435,15 @@ namespace ArcaneDesktop
 
             int nextnLayerCount = nextnHeads > 0 ? 1 : 0;
             int trunkLayers = Math.Max(0, totalLayers - nextnLayerCount);
-            int trunkLocalHeads = nextnHeads > 0 ? (nextnHeads + rankCount - 1) / rankCount : 0;
+            long trunkLocalHeadsL = nextnHeads > 0 ? ((long)nextnHeads + (long)rankCount - 1L) / (long)rankCount : 0L;
+            int trunkLocalHeads = trunkLocalHeadsL > int.MaxValue ? int.MaxValue : (int)trunkLocalHeadsL;
 
             // Mirror planner.py:4602 -- nextn keeps full kv_heads on each rank, never adding phantom +1 layers.
-            int naiveNextnCount = (nextnHeads > 0 && rankCount > 1 && nextnHeads > trunkLocalHeads)
-                ? (nextnHeads + trunkLocalHeads - 1) / trunkLocalHeads
-                : nextnLayerCount;
-            int naiveTotal = trunkLayers + naiveNextnCount;
+            long naiveNextnCountL = (nextnHeads > 0 && rankCount > 1 && nextnHeads > trunkLocalHeadsL)
+                ? ((long)nextnHeads + trunkLocalHeadsL - 1L) / trunkLocalHeadsL
+                : (long)nextnLayerCount;
+            long naiveTotalL = (long)trunkLayers + naiveNextnCountL;
+            int naiveTotal = naiveTotalL > int.MaxValue ? int.MaxValue : (int)naiveTotalL;
             int avoided = Math.Max(0, naiveTotal - totalLayers);
 
             string summary = "Effective pipeline layers: " + totalLayers.ToString(CultureInfo.InvariantCulture) +

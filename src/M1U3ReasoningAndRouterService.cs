@@ -857,7 +857,7 @@ namespace ArcaneDesktop
     }
 
     // =========================================================================
-    // Part 2B — Bounded Dual-Slot Ajax-Router (0.8B) Tool-Filter Harness (U3)
+    // Part 2B -- Bounded Dual-Slot Ajax-Router (0.8B) Tool-Filter Harness (U3)
     // =========================================================================
 
     internal sealed class AjaxRouterToolEntry
@@ -1428,16 +1428,18 @@ namespace ArcaneDesktop
 
         static async Task<byte[]> ReadBoundedBytesAsync(HttpContent content, int maxBytes, CancellationToken ct)
         {
-            using (Stream stream = await content.ReadAsStreamAsync().ConfigureAwait(false)) {
-                var ms = new MemoryStream();
-                byte[] buf = new byte[Math.Min(8192, maxBytes + 1)];
-                int total = 0;
+            long limit = Math.Max(0L, (long)maxBytes);
+            using (Stream stream = await content.ReadAsStreamAsync().ConfigureAwait(false))
+            using (var ms = new MemoryStream()) {
+                int bufSize = (int)Math.Min(8192L, limit + 1L);
+                byte[] buf = new byte[bufSize];
+                long total = 0L;
                 while (true) {
                     ct.ThrowIfCancellationRequested();
                     int read = await stream.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false);
                     if (read == 0) break;
                     total += read;
-                    if (total > maxBytes)
+                    if (total > limit)
                         throw new InvalidOperationException("router response exceeded " + maxBytes.ToString(CultureInfo.InvariantCulture) + " byte cap");
                     ms.Write(buf, 0, read);
                 }
@@ -1653,7 +1655,7 @@ namespace ArcaneDesktop
     }
 
     // =========================================================================
-    // Part 2C — Odysseus Docker-Bridge Safe-Bind Validator (U3)
+    // Part 2C -- Odysseus Docker-Bridge Safe-Bind Validator (U3)
     // =========================================================================
 
     internal sealed class BridgeValidationFinding

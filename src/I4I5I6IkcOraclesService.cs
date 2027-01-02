@@ -1509,11 +1509,21 @@ namespace ArcaneDesktop
             if (x == null || convW == null || output == null) return IkcFopStatus.ErrNullPtr;
             if (seqLen == 0u || channels == 0u || convKernel == 0u || convKernel > 8u) return IkcFopStatus.ErrBadShape;
             if (convKernel > 1u && ioConvState == null) return IkcFopStatus.ErrNullPtr;
-            int xElems = (int)(seqLen * channels);
-            int wElems = (int)(channels * convKernel);
-            int stElems = convKernel > 1u ? (int)(channels * (convKernel - 1u)) : 0;
+            ulong xElemsU, wElemsU, stElemsU = 0UL;
+            if (MulU64Ovf(seqLen, channels, out xElemsU) || xElemsU > int.MaxValue ||
+                MulU64Ovf(channels, convKernel, out wElemsU) || wElemsU > int.MaxValue ||
+                (convKernel > 1u && (MulU64Ovf(channels, convKernel - 1u, out stElemsU) || stElemsU > int.MaxValue)) ||
+                channels > int.MaxValue)
+                return IkcFopStatus.ErrOverflow;
+            int xElems = (int)xElemsU;
+            int wElems = (int)wElemsU;
+            int stElems = (int)stElemsU;
             if (ReferenceEquals(x, output)) return IkcFopStatus.ErrAliasing;
-            if (output.Length < xElems || !CheckFiniteF64(x, xElems) || !CheckFiniteF64(convW, wElems) ||
+            if (x.Length < xElems || convW.Length < wElems || output.Length < xElems ||
+                (convBiasOpt != null && convBiasOpt.Length < (int)channels) ||
+                (convKernel > 1u && ioConvState.Length < stElems))
+                return IkcFopStatus.ErrBadShape;
+            if (!CheckFiniteF64(x, xElems) || !CheckFiniteF64(convW, wElems) ||
                 (convBiasOpt != null && !CheckFiniteF64(convBiasOpt, (int)channels)) ||
                 (convKernel > 1u && !CheckFiniteF64(ioConvState, stElems)))
                 return IkcFopStatus.ErrNonFinite;

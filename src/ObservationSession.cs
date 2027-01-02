@@ -59,13 +59,14 @@ namespace ArcaneDesktop
     }
 
     // One selected target per child. Only the latest complete scene supplies readable IDs.
-    internal sealed class ObservationSession
+    internal sealed class ObservationSession : IDisposable
     {
         readonly string kind;
         readonly Func<string,CancellationToken,Task<string>> exchange;
         readonly Lazy<Task> close;
         readonly SemaphoreSlim serial=new SemaphoreSlim(1,1);
         readonly CancellationTokenSource lifetime=new CancellationTokenSource();
+        int disposed;
         int sequence,revision;
         string document;
         bool assisted,navigating;
@@ -73,7 +74,7 @@ namespace ArcaneDesktop
         internal bool Browser => kind=="browser";
         internal bool WindowLayers {get;}
         internal string Layer {get; private set;}
-        internal string LayerLabel => Layer=="dialog" ? " · Modal dialog" : Layer=="menu" ? " · Open menu" : "";
+        internal string LayerLabel => Layer=="dialog" ? " \u00b7 Modal dialog" : Layer=="menu" ? " \u00b7 Open menu" : "";
         internal bool Guiding {get; private set;}
         internal string[] ScrollDirections {get; private set;}=Array.Empty<string>();
         IReadOnlyList<ObservedControl> published;
@@ -337,6 +338,14 @@ namespace ArcaneDesktop
                 try { lifetime.Cancel(); }
                 finally { await close.Value.ConfigureAwait(false); }
             } catch (Exception) { throw new IOException("Could not close the observation session."); }
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+            try { lifetime.Cancel(); } catch { }
+            // Keep lifetime/serial undisposed so in-flight linked tokens and finally { serial.Release(); }
+            // never throw ObjectDisposedException (no WaitHandle is accessed).
         }
     }
 }

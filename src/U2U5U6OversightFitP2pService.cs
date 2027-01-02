@@ -972,6 +972,10 @@ namespace ArcaneDesktop
         {
             if (!W9Compat.IsFinite(minHz) || minHz <= 0.0)
                 throw new TelemetryErrorException("INVALID_MIN_HZ", "min_hz must be positive");
+            if (!W9Compat.IsFinite(jitterToleranceS) || jitterToleranceS < 0.0)
+                throw new TelemetryErrorException("INVALID_JITTER_TOLERANCE", "jitter_tolerance_s must be a non-negative finite number");
+            if (totalDurationS.HasValue && (!W9Compat.IsFinite(totalDurationS.Value) || totalDurationS.Value < 0.0))
+                throw new TelemetryErrorException("INVALID_TOTAL_DURATION", "total_duration_s must be a non-negative finite number");
 
             U2ParsedSseStream parsed = ParseSseStream(rawText);
             if (parsed.ProgressEvents.Count == 0) {
@@ -1040,11 +1044,17 @@ namespace ArcaneDesktop
             int eventCount = parsed.ProgressEvents.Count;
             double effectiveHz;
             if (spanS > 0.0) {
-                int minRequired = Math.Max(1, (int)Math.Floor(spanS * minHz));
-                if (eventCount < minRequired) {
+                double rawMinRequired = spanS * minHz;
+                double minRequiredD = (!W9Compat.IsFinite(rawMinRequired) || rawMinRequired > int.MaxValue)
+                    ? double.MaxValue
+                    : Math.Max(1.0, Math.Floor(rawMinRequired));
+                if (eventCount < minRequiredD) {
+                    string reqLabel = minRequiredD >= int.MaxValue
+                        ? "> " + int.MaxValue.ToString(CultureInfo.InvariantCulture)
+                        : ((long)minRequiredD).ToString(CultureInfo.InvariantCulture);
                     throw new TelemetryErrorException(
                         "SSE_RATE_TOO_LOW",
-                        "Only " + eventCount + " real JSON progress event(s) in " + spanS.ToString("F2", CultureInfo.InvariantCulture) + "s (need >= " + minRequired + " for " + minHz + " Hz)");
+                        "Only " + eventCount + " real JSON progress event(s) in " + spanS.ToString("F2", CultureInfo.InvariantCulture) + "s (need >= " + reqLabel + " for " + minHz + " Hz)");
                 }
                 effectiveHz = W9Compat.RoundHalfToEven(eventCount / spanS, 2);
             } else {

@@ -41,7 +41,8 @@ namespace ArcaneDesktop
         internal string XeArch { get; set; } = "";
         internal string Chip { get; set; } = "";
         internal bool SharedMemory { get; set; }
-        internal bool Busy { get; set; }
+        internal bool? Busy { get; set; }
+        internal string BusyStatus => !Busy.HasValue ? "unknown" : (Busy.Value ? "busy" : "free");
         internal int? XeCoreCount { get; set; }
         internal string SubsystemId { get; set; }
         internal int? MaxBoostMhz { get; set; }
@@ -515,7 +516,7 @@ namespace ArcaneDesktop
                         XeArch = Json.Str(gm, "xe_arch") ?? "",
                         Chip = Json.Str(gm, "chip") ?? "",
                         SharedMemory = Equals(Json.Get(gm, "shared_memory"), true),
-                        Busy = Equals(Json.Get(gm, "busy"), true),
+                        Busy = Json.Get(gm, "busy") is bool gpuBusy ? (bool?)gpuBusy : null,
                         XeCoreCount = ReadNullableInt(gm, "xe_core_count") ?? ReadNullableInt(gm, "xe_cores"),
                         SubsystemId = Json.Str(gm, "subsystem_id"),
                         MaxBoostMhz = ReadNullableInt(gm, "max_boost_mhz"),
@@ -1462,6 +1463,25 @@ namespace ArcaneDesktop
             return "unavailable";
         }
 
+        static bool IsFiniteNonNegInRange(double value, double maxVal)
+        {
+            return !double.IsNaN(value) && !double.IsInfinity(value) && value >= 0.0 && value <= maxVal;
+        }
+
+        static int CeilClampNonNegToInt(double value)
+        {
+            if (value <= 0.0) return 0;
+            if (value >= int.MaxValue) return int.MaxValue;
+            return (int)Math.Ceiling(value);
+        }
+
+        static int RoundClampNonNegToInt(double value)
+        {
+            if (value <= 0.0) return 0;
+            if (value >= int.MaxValue) return int.MaxValue;
+            return (int)Math.Round(value);
+        }
+
         static DoctorCheckV2 CheckWin11WddmCommitBudget(DoctorProbeInputs inputs, bool isWindows)
         {
             const string calmTightMessage =
@@ -1472,18 +1492,34 @@ namespace ArcaneDesktop
             bool pfExplicitNone = inputs.HasPagefileProbe && !inputs.PagefileBytes.HasValue && !inputs.PagefileSystemManaged.HasValue;
             bool pfDisabledZero = inputs.PagefileBytes.HasValue && inputs.PagefileBytes.Value == 0L;
 
+            bool invalidNumericInput =
+                (inputs.VramMb.HasValue && !IsFiniteNonNegInRange(inputs.VramMb.Value, FitCheckerService.MaxSafeMb)) ||
+                !IsFiniteNonNegInRange(inputs.VmmReservedVaMb, FitCheckerService.MaxSafeMb) ||
+                !IsFiniteNonNegInRange(inputs.HpcBudgetMb, FitCheckerService.MaxSafeMb);
+            if (invalidNumericInput) {
+                return MakeCheck("win11_wddm_commit_budget", "skip",
+                    "Windows memory limit check skipped because an invalid memory value was supplied.", "",
+                    new Dictionary<string, object> {
+                        ["formula"] = DellT2CommitFormula,
+                        ["severity_note"] = "invalid_memory_input",
+                        ["display_status"] = "Not Checked",
+                        ["plain_english_summary"] = "Windows memory check could not run with the provided numbers.",
+                        ["non_fatal"] = true
+                    });
+            }
+
             double totalVramGiB = 0.0;
             foreach (var g in inputs.Gpus ?? Array.Empty<DoctorGpuSummary>()) {
-                if (g == null || g.SharedMemory || g.VramGiB <= 0) continue;
+                if (g == null || g.SharedMemory || !IsFiniteNonNegInRange(g.VramGiB, FitCheckerService.MaxSafeMb) || g.VramGiB <= 0.0) continue;
                 totalVramGiB += g.VramGiB;
             }
             int effVramMb = inputs.VramMb.HasValue
-                ? (int)Math.Ceiling(inputs.VramMb.Value)
-                : (int)Math.Round(totalVramGiB * 1024.0);
+                ? CeilClampNonNegToInt(inputs.VramMb.Value)
+                : RoundClampNonNegToInt(totalVramGiB * 1024.0);
 
             if (!isWindows && !inputs.HasCommitProbe && !inputs.VramMb.HasValue) {
                 int? reqPreview = effVramMb > 0
-                    ? (int?)ArcaneOnboardingService.ComputeDellT2RequiredCommitMiB(effVramMb, inputs.VmmReservedVaMb, inputs.HpcBudgetMb)
+                    ? (int?)CeilClampNonNegToInt(ArcaneOnboardingService.ComputeDellT2RequiredCommitMiB(effVramMb, inputs.VmmReservedVaMb, inputs.HpcBudgetMb))
                     : null;
                 return MakeCheck("win11_wddm_commit_budget", "skip",
                     "Windows memory commit check skipped on non-Windows OS.", "",
@@ -1501,13 +1537,13 @@ namespace ArcaneDesktop
                     });
             }
             if (effVramMb <= 0) effVramMb = 32768;
-            int requiredMb = (int)ArcaneOnboardingService.ComputeDellT2RequiredCommitMiB(effVramMb, inputs.VmmReservedVaMb, inputs.HpcBudgetMb);
+            int requiredMb = CeilClampNonNegToInt(ArcaneOnboardingService.ComputeDellT2RequiredCommitMiB(effVramMb, inputs.VmmReservedVaMb, inputs.HpcBudgetMb));
             string reqGiB = (requiredMb / 1024.0).ToString("0.0", CultureInfo.InvariantCulture);
             var details = new Dictionary<string, object> {
                 ["formula"] = DellT2CommitFormula,
                 ["vram_mb"] = effVramMb,
-                ["vmm_reserved_va_mb"] = (int)Math.Ceiling(inputs.VmmReservedVaMb),
-                ["hpc_budget_mb"] = (int)Math.Ceiling(inputs.HpcBudgetMb),
+                ["vmm_reserved_va_mb"] = CeilClampNonNegToInt(inputs.VmmReservedVaMb),
+                ["hpc_budget_mb"] = CeilClampNonNegToInt(inputs.HpcBudgetMb),
                 ["required_commit_mb"] = requiredMb,
                 ["commit_limit_mb"] = inputs.CommitLimitMb,
                 ["commit_avail_mb"] = inputs.CommitAvailMb,
@@ -1533,7 +1569,8 @@ namespace ArcaneDesktop
             int? availMb = inputs.CommitAvailMb;
             string limitGiB = (limitMb / 1024.0).ToString("0.0", CultureInfo.InvariantCulture);
             if (limitMb < requiredMb) {
-                int deficit = requiredMb - limitMb;
+                long deficitL = Math.Max(0L, (long)requiredMb - limitMb);
+                int deficit = deficitL > int.MaxValue ? int.MaxValue : (int)deficitL;
                 string deficitGiB = (deficit / 1024.0).ToString("0.0", CultureInfo.InvariantCulture);
                 details["deficit_mb"] = deficit;
                 if (inputs.PagefileSystemManaged == true) {
@@ -1564,7 +1601,8 @@ namespace ArcaneDesktop
                     FitCheckerService.BuildPagefileRemediation(requiredMb, inputs.PhysTotalMb, deficit, inputs.PagefileSystemManaged ?? (pfDisabledZero ? (bool?)false : null)), details);
             }
             if (availMb.HasValue && availMb.Value < requiredMb) {
-                int deficit = requiredMb - availMb.Value;
+                long deficitL = Math.Max(0L, (long)requiredMb - availMb.Value);
+                int deficit = deficitL > int.MaxValue ? int.MaxValue : (int)deficitL;
                 string availGiB = (availMb.Value / 1024.0).ToString("0.0", CultureInfo.InvariantCulture);
                 details["avail_deficit_mb"] = deficit;
                 details["display_status"] = "Needs Attention (non-fatal)";

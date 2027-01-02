@@ -694,16 +694,24 @@ namespace ArcaneDesktop
             };
         }
 
+        internal const double MaxSafeCommitInputMiB = int.MaxValue;
+
         // Exact calibrated Dell T2 R6 Win11 WDDM commit charge formula (MiB).
         internal static double ComputeDellT2RequiredCommitMiB(
             double vramMb,
             double vmmReservedVaMb = 0.0,
             double hpcBudgetMb = 0.0)
         {
-            double safeVram = Math.Max(0.0, vramMb);
-            double safeVmm = Math.Max(0.0, vmmReservedVaMb);
-            double safeHpc = Math.Max(0.0, hpcBudgetMb);
-            return Math.Ceiling(1.011 * (safeVram + safeVmm) + safeHpc + 1000.0);
+            if (double.IsNaN(vramMb) || double.IsInfinity(vramMb) || vramMb < 0.0 || vramMb > MaxSafeCommitInputMiB)
+                throw new ArgumentOutOfRangeException(nameof(vramMb), "vramMb must be a finite number in [0, int.MaxValue].");
+            if (double.IsNaN(vmmReservedVaMb) || double.IsInfinity(vmmReservedVaMb) || vmmReservedVaMb < 0.0 || vmmReservedVaMb > MaxSafeCommitInputMiB)
+                throw new ArgumentOutOfRangeException(nameof(vmmReservedVaMb), "vmmReservedVaMb must be a finite number in [0, int.MaxValue].");
+            if (double.IsNaN(hpcBudgetMb) || double.IsInfinity(hpcBudgetMb) || hpcBudgetMb < 0.0 || hpcBudgetMb > MaxSafeCommitInputMiB)
+                throw new ArgumentOutOfRangeException(nameof(hpcBudgetMb), "hpcBudgetMb must be a finite number in [0, int.MaxValue].");
+            double result = Math.Ceiling(1.011 * (vramMb + vmmReservedVaMb) + hpcBudgetMb + 1000.0);
+            if (double.IsNaN(result) || double.IsInfinity(result))
+                throw new OverflowException("Required commit charge calculation overflowed to a non-finite value.");
+            return result;
         }
 
         internal static WddmCommitGuardrailResult EvaluateWddmCommitGuardrail(
@@ -748,7 +756,7 @@ namespace ArcaneDesktop
                 "Increase Windows Virtual Memory (pagefile) on a fast NVMe SSD " +
                 "(System Properties -> Advanced -> Performance Settings -> Advanced -> Virtual memory -> Custom size: " +
                 "Initial 32768 MB / Maximum 65536 MB, targeting >=48 GiB total commit limit, then reboot) or upgrade host RAM to >=32 GiB. " +
-                "Close memory-heavy apps before loading large GGUFs, or pick a smaller quant (e.g. Ajax-9B Q4_K_M, Gemma 4 12B Q4_K_M) / lower B70_HOST_CACHE_MB.";
+                "Close memory-heavy apps before loading large GGUFs, or pick a smaller quant (e.g. Ajax-9B Q4_K_M, Gemma 4 12B Q4_K_M) / lower ARCANE_HOST_CACHE_MB.";
 
             var result = new WddmCommitGuardrailResult {
                 Severity = "ok",

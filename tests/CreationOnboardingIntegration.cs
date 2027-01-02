@@ -82,7 +82,8 @@ internal static partial class Smoke
                 installRoot: null,
                 modelDirs: null,
                 localPort: apiPort,
-                gpuProbeOverride: new ArcGpuProbeResult { Adapters = new[] { nvGpu }, Recommended = nvGpu, Diagnostic = "No Intel GPU" });
+                gpuProbeOverride: new ArcGpuProbeResult { Adapters = new[] { nvGpu }, Recommended = nvGpu, Diagnostic = "No Intel GPU" },
+                hostRamGiBOverride: 64.0);
             Check(remoteSnap.ExecutionMode == "remote_fleet_fallback" &&
                 !remoteSnap.HasValidEngine &&
                 remoteSnap.NextActions.Any(a => a.IndexOf("ninja-p2p", StringComparison.OrdinalIgnoreCase) >= 0),
@@ -231,7 +232,8 @@ internal static partial class Smoke
                 modelDirs: new[] { modelsRoot },
                 localPort: apiPort,
                 activeModelId: "qwen4-35b-a3b",
-                gpuProbeOverride: b70DriverErrProbe);
+                gpuProbeOverride: b70DriverErrProbe,
+                hostRamGiBOverride: 64.0);
             var driverErrJson = Json.Read(Json.Write(driverErrSnap.ToPublicJsonObject()));
             var recObj = Json.Get(Json.Get(driverErrJson, "gpu"), "recommended");
             Check(driverErrSnap.ExecutionMode == "driver_missing_or_error" &&

@@ -202,6 +202,11 @@ namespace ArcaneDesktop
         internal string DisplayStatusLabel { get; set; } = "Not Checked";
         internal string PlainEnglishSummary { get; set; } = "";
         internal string ReadonlyCheckCommand { get; set; } = K7DoctorAspmAndCanaryService.ReadonlyAspmCheckCommand;
+        /// <summary>
+        /// Raw powercfg remediation command. UI callers must NEVER render this field
+        /// without pairing it with <see cref="K7DoctorAspmAndCanaryService.PowerShellAdminPrefix"/>
+        /// (prefer <see cref="OptionalUserRemediationInstructions"/>).
+        /// </summary>
         internal string OptionalUserRemediationCommand { get; set; } = K7DoctorAspmAndCanaryService.OptionalAspmOffCommand;
         internal string OptionalUserRemediationInstructions { get; set; } =
             K7DoctorAspmAndCanaryService.PowerShellAdminPrefix + ", then run: `" +
@@ -461,7 +466,7 @@ namespace ArcaneDesktop
             "Windows pagefile size could not be read right now (probe unavailable), so no out-of-memory alarm was raised.";
 
         static readonly Regex MachineDebugLeakRegex = new Regex(
-            @"\b(?:dell\s*t2|desktop-esdvgjs|ai-5090)\b",
+            @"\b(?:dell\s*t2|desktop-esdvgjs|ai-5090|turind8|steve-b70s)\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         static readonly Regex InternalDebugJargonRegex = new Regex(
