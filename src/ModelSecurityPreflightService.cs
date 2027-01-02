@@ -601,16 +601,25 @@ namespace ArcaneDesktop
         };
 
         static readonly HashSet<string> AttrSelectingFilters = new HashSet<string>(StringComparer.Ordinal) {
-            "map", "selectattr", "rejectattr", "groupby", "sort", "unique", "min", "max"
+            "map", "selectattr", "rejectattr", "groupby", "sort", "sum", "unique", "min", "max"
+        };
+
+        static readonly HashSet<string> FilterArgFilters = new HashSet<string>(StringComparer.Ordinal) {
+            "map", "select", "reject", "apply"
         };
 
         static readonly HashSet<string> DangerousRuntimeAttrs = new HashSet<string>(StringComparer.Ordinal) {
+            "mro",
             "func_globals", "func_code", "func_closure", "func_defaults", "func_dict",
             "gi_frame", "gi_code", "gi_yieldfrom",
-            "cr_frame", "cr_code", "cr_await",
+            "cr_frame", "cr_code", "cr_await", "cr_origin",
             "ag_frame", "ag_code", "ag_await",
-            "f_globals", "f_locals", "f_builtins", "f_back", "f_code"
+            "f_globals", "f_locals", "f_builtins", "f_back", "f_code",
+            "tb_frame", "tb_next",
+            "im_func", "im_self", "im_class"
         };
+
+        static readonly Regex RawEndRegex = new Regex(@"\{%([-+]?)\s*endraw\s*(-?)%\}", RegexOptions.Compiled);
 
         static readonly HashSet<string> AllowedBoundedRecursiveSchemaMacros = new HashSet<string>(StringComparer.Ordinal) {
             "format_parameters", "format_argument"
@@ -1056,6 +1065,32 @@ namespace ArcaneDesktop
             internal int Pos;
         }
 
+        static string NormalizeJinjaIdent(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return text;
+            try {
+                return text.Normalize(NormalizationForm.FormKC);
+            } catch (ArgumentException) {
+                return text;
+            }
+        }
+
+        static bool IsJinjaIdentPart(string s, int index, bool isStart, out int charLen)
+        {
+            char ch = s[index];
+            charLen = (char.IsHighSurrogate(ch) && index + 1 < s.Length && char.IsLowSurrogate(s[index + 1])) ? 2 : 1;
+            if (charLen == 1 && (ch == '_' || (isStart ? char.IsLetter(ch) : char.IsLetterOrDigit(ch))))
+                return true;
+            string norm = NormalizeJinjaIdent(s.Substring(index, charLen));
+            if (string.IsNullOrEmpty(norm)) return false;
+            for (int k = 0; k < norm.Length; k++) {
+                char nc = norm[k];
+                bool ok = nc == '_' || (isStart && k == 0 ? char.IsLetter(nc) : char.IsLetterOrDigit(nc));
+                if (!ok) return false;
+            }
+            return true;
+        }
+
         static List<Segment> SplitJinjaSegments(string template, List<SecurityFinding> findings, string key)
         {
             var segments = new List<Segment>();
@@ -1064,14 +1099,18 @@ namespace ArcaneDesktop
             int FindTagEnd(int start, string closer)
             {
                 if (closer == "#}") {
-                    // Jinja2 comments do not parse string literals; apostrophes like {#- processor's -#} must not swallow #}.
+                    // Jinja2 comments are flat, non-nesting, and do not parse quotes, escapes, or braces:
+                    // apostrophes like {#- processor's -#} must not swallow #}, and {# "fake #}{{ ... }}
+                    // closes strictly at the first #}.
                     int pos = template.IndexOf("#}", start, StringComparison.Ordinal);
                     if (pos < 0) return -1;
+                    // Guard pos > start so {#-#} treats '-' as opening trim, not closing trim.
                     if (pos > start && template[pos - 1] == '-') return pos - 1;
                     return pos;
                 }
                 int j = start;
                 string quote = null;
+                var stack = new Stack<char>();
                 while (j < n) {
                     char ch = template[j];
                     if (quote != null) {
@@ -1094,12 +1133,25 @@ namespace ArcaneDesktop
                         }
                         continue;
                     }
-                    if (closer != "#}" && ch == '-' && j + 1 + closer.Length <= n &&
-                        string.Compare(template, j + 1, closer, 0, closer.Length, StringComparison.Ordinal) == 0) {
-                        return j;
+                    if (stack.Count == 0) {
+                        if (ch == '-' && j + 1 + closer.Length <= n &&
+                            string.Compare(template, j + 1, closer, 0, closer.Length, StringComparison.Ordinal) == 0) {
+                            return j;
+                        }
+                        if (j + closer.Length <= n && string.Compare(template, j, closer, 0, closer.Length, StringComparison.Ordinal) == 0)
+                            return j;
                     }
-                    if (j + closer.Length <= n && string.Compare(template, j, closer, 0, closer.Length, StringComparison.Ordinal) == 0)
-                        return j;
+                    if (ch == '(' || ch == '[' || ch == '{') {
+                        stack.Push(ch);
+                        j++;
+                        continue;
+                    }
+                    if (ch == ')' || ch == ']' || ch == '}') {
+                        char expected = ch == ')' ? '(' : (ch == ']' ? '[' : '{');
+                        if (stack.Count > 0 && stack.Peek() == expected) stack.Pop();
+                        j++;
+                        continue;
+                    }
                     j++;
                 }
                 return -1;
@@ -1108,26 +1160,52 @@ namespace ArcaneDesktop
             while (i < n) {
                 if (template[i] == '{' && i + 1 < n && (template[i + 1] == '{' || template[i + 1] == '%' || template[i + 1] == '#')) {
                     if (i > bufStart) segments.Add(new Segment { Kind = "text", Value = template.Substring(bufStart, i - bufStart) });
+                    int tagStart = i;
                     char opener = template[i + 1];
                     string kind = opener == '{' ? "expr" : (opener == '%' ? "block" : "comment");
                     string closer = opener == '{' ? "}}" : (opener == '%' ? "%}" : "#}");
                     int innerStart = i + 2;
-                    if (kind != "comment" && innerStart < n && (template[innerStart] == '-' || template[innerStart] == '+'))
+                    if (kind == "comment") {
+                        // Consume optional opening trim marker '-' so {#-#} does not double-count it as closing trim.
+                        if (innerStart < n && template[innerStart] == '-')
+                            innerStart++;
+                    } else if (innerStart < n && (template[innerStart] == '-' || template[innerStart] == '+')) {
                         innerStart++;
+                    }
                     int end = FindTagEnd(innerStart, closer);
                     if (end < 0) {
                         findings.Add(new SecurityFinding {
                             Severity = "ERROR",
                             Code = "JINJA_UNCLOSED_TAG",
-                            Message = "Unclosed Jinja '" + opener + "' tag in " + key + " at offset " + i
+                            Message = "Unclosed Jinja '" + opener + "' tag in " + key + " at offset " + tagStart
                         });
                         segments.Add(new Segment { Kind = kind, Value = template.Substring(innerStart) });
                         return segments;
                     }
-                    segments.Add(new Segment { Kind = kind, Value = template.Substring(innerStart, end - innerStart) });
+                    string segValue = template.Substring(innerStart, end - innerStart);
+                    segments.Add(new Segment { Kind = kind, Value = segValue });
                     int closeSkip = (end < n && template[end] == '-') ? 3 : 2;
                     i = end + closeSkip;
                     bufStart = i;
+
+                    if (kind == "block" && string.Equals(segValue.Trim(), "raw", StringComparison.Ordinal)) {
+                        int rawStart = i;
+                        var rawMatch = RawEndRegex.Match(template, rawStart);
+                        if (!rawMatch.Success) {
+                            findings.Add(new SecurityFinding {
+                                Severity = "ERROR",
+                                Code = "JINJA_UNCLOSED_TAG",
+                                Message = "Unclosed Jinja 'raw' block in " + key + " at offset " + tagStart
+                            });
+                            if (rawStart < n)
+                                segments.Add(new Segment { Kind = "text", Value = template.Substring(rawStart) });
+                            return segments;
+                        }
+                        if (rawMatch.Index > rawStart)
+                            segments.Add(new Segment { Kind = "text", Value = template.Substring(rawStart, rawMatch.Index - rawStart) });
+                        i = rawMatch.Index + rawMatch.Length;
+                        bufStart = i;
+                    }
                     continue;
                 }
                 i++;
@@ -1232,10 +1310,13 @@ namespace ArcaneDesktop
                     i = j;
                     continue;
                 }
-                if (char.IsLetter(ch) || ch == '_') {
-                    int j = i;
-                    while (j < n && (char.IsLetterOrDigit(src[j]) || src[j] == '_')) j++;
-                    string word = src.Substring(i, j - i);
+                if (IsJinjaIdentPart(src, i, isStart: true, out int firstLen)) {
+                    int j = i + firstLen;
+                    while (j < n && IsJinjaIdentPart(src, j, isStart: false, out int nextLen))
+                        j += nextLen;
+                    // PEP 3131: NFKC-normalize identifiers so fullwidth evasions (e.g. \uFF3F\uFF3Fclass\uFF3F\uFF3F)
+                    // collapse to canonical ASCII names before security checks.
+                    string word = NormalizeJinjaIdent(src.Substring(i, j - i));
                     string kind = (word == "and" || word == "or" || word == "not" || word == "in" || word == "is") ? "OP" : "NAME";
                     toks.Add(new JTok { Kind = kind, Value = word, Pos = i });
                     i = j;
@@ -1611,7 +1692,16 @@ namespace ArcaneDesktop
 
         static bool IsDangerousDunder(object val)
         {
-            return val is string s && (ForbiddenDunders.Contains(s) || DunderRegex.IsMatch(s));
+            if (!(val is string raw)) return false;
+            string s = NormalizeJinjaIdent(raw);
+            return ForbiddenDunders.Contains(s) ||
+                   DunderRegex.IsMatch(s) ||
+                   s.StartsWith("_TemplateReference__", StringComparison.Ordinal);
+        }
+
+        static bool IsDangerousRuntimeAttr(object val)
+        {
+            return val is string raw && DangerousRuntimeAttrs.Contains(NormalizeJinjaIdent(raw));
         }
 
         public SecurityFinding[] AnalyzeJinjaTemplate(string template, string key = "tokenizer.chat_template", PreflightLimits limits = null)
@@ -1676,26 +1766,28 @@ namespace ArcaneDesktop
                     return;
                 }
                 if (node is NameNode nn) {
-                    RecordMacroCall(nn.Name, inCondExpr);
-                    if (ForbiddenGlobals.Contains(nn.Name))
-                        Add("ERROR", "JINJA_FORBIDDEN_GLOBAL", "Forbidden global '" + nn.Name + "' referenced in " + key);
-                    else if (CodecModules.Contains(nn.Name))
-                        Add("ERROR", "JINJA_DANGEROUS_CODEC", "Forbidden encoder/codec module '" + nn.Name + "' referenced in " + key);
-                    else if (IsDangerousDunder(nn.Name))
-                        Add("ERROR", "JINJA_DUNDER_ACCESS", "Forbidden dunder identifier '" + nn.Name + "' in " + key);
+                    string nname = NormalizeJinjaIdent(nn.Name);
+                    RecordMacroCall(nname, inCondExpr);
+                    if (ForbiddenGlobals.Contains(nname))
+                        Add("ERROR", "JINJA_FORBIDDEN_GLOBAL", "Forbidden global '" + nname + "' referenced in " + key);
+                    else if (CodecModules.Contains(nname))
+                        Add("ERROR", "JINJA_DANGEROUS_CODEC", "Forbidden encoder/codec module '" + nname + "' referenced in " + key);
+                    else if (IsDangerousDunder(nname))
+                        Add("ERROR", "JINJA_DUNDER_ACCESS", "Forbidden dunder identifier '" + nname + "' in " + key);
                     return;
                 }
                 if (node is AttrNode an) {
-                    if (IsDangerousDunder(an.Attr) || DangerousRuntimeAttrs.Contains(an.Attr))
-                        Add("ERROR", "JINJA_DUNDER_ACCESS", "Forbidden dunder attribute '." + an.Attr + "' in " + key);
-                    if (an.Obj is NameNode on && on.Name == "namespace" && an.Attr.StartsWith("_", StringComparison.Ordinal))
-                        Add("ERROR", "JINJA_FORBIDDEN_GLOBAL", "Forbidden attribute access on namespace: '." + an.Attr + "' in " + key);
-                    if (an.Attr == "format" || an.Attr == "format_map") {
+                    string aname = NormalizeJinjaIdent(an.Attr);
+                    if (IsDangerousDunder(aname) || IsDangerousRuntimeAttr(aname))
+                        Add("ERROR", "JINJA_DUNDER_ACCESS", "Forbidden dunder attribute '." + aname + "' in " + key);
+                    if (an.Obj is NameNode on && NormalizeJinjaIdent(on.Name) == "namespace" && aname.StartsWith("_", StringComparison.Ordinal))
+                        Add("ERROR", "JINJA_FORBIDDEN_GLOBAL", "Forbidden attribute access on namespace: '." + aname + "' in " + key);
+                    if (aname == "format" || aname == "format_map") {
                         object bv = FoldConst(an.Obj, env);
                         if (bv is string bs && FormatTraversalRegex.IsMatch(bs))
-                            Add("ERROR", "JINJA_FORMAT_ABUSE", "Format-string attribute traversal via '." + an.Attr + "()' in " + key);
+                            Add("ERROR", "JINJA_FORMAT_ABUSE", "Format-string attribute traversal via '." + aname + "()' in " + key);
                         else if (ReferenceEquals(bv, Undef))
-                            Add("WARN", "JINJA_FORMAT_ABUSE", "Dynamic '." + an.Attr + "()' call in " + key);
+                            Add("WARN", "JINJA_FORMAT_ABUSE", "Dynamic '." + aname + "()' call in " + key);
                     }
                     Walk(an.Obj, inDefaultContext, inCondExpr);
                     return;
@@ -1703,40 +1795,60 @@ namespace ArcaneDesktop
                 if (node is SubscriptNode sn) {
                     object kv = FoldConst(sn.Key, env);
                     if (IsDangerousDunder(kv))
-                        Add("ERROR", "JINJA_DUNDER_ACCESS", "Forbidden dunder subscript ['" + kv + "'] in " + key);
-                    else if (kv is string ks && DangerousRuntimeAttrs.Contains(ks))
-                        Add("ERROR", "JINJA_DUNDER_ACCESS", "Forbidden dangerous attribute subscript ['" + ks + "'] in " + key);
+                        Add("ERROR", "JINJA_DUNDER_ACCESS", "Forbidden dunder subscript ['" + NormalizeJinjaIdent((string)kv) + "'] in " + key);
+                    else if (IsDangerousRuntimeAttr(kv))
+                        Add("ERROR", "JINJA_DUNDER_ACCESS", "Forbidden dangerous attribute subscript ['" + NormalizeJinjaIdent((string)kv) + "'] in " + key);
                     Walk(sn.Obj, inDefaultContext, inCondExpr);
                     Walk(sn.Key, inDefaultContext, inCondExpr);
                     return;
                 }
                 if (node is FilterNode fn) {
-                    if (fn.Name == "attr") {
+                    string fname = NormalizeJinjaIdent(fn.Name);
+                    if (fname == "attr") {
                         object arg = fn.Args.Count > 0 ? FoldConst(fn.Args[0], env) : Undef;
-                        if (IsDangerousDunder(arg))
-                            Add("ERROR", "JINJA_ATTR_FILTER", "Forbidden '|attr(\"" + arg + "\")' dunder access in " + key);
+                        if (IsDangerousDunder(arg) || IsDangerousRuntimeAttr(arg))
+                            Add("ERROR", "JINJA_ATTR_FILTER", "Forbidden '|attr(\"" + NormalizeJinjaIdent((string)arg) + "\")' dunder access in " + key);
                         else if (ReferenceEquals(arg, Undef))
                             Add("ERROR", "JINJA_ATTR_FILTER", "Dynamic '|attr(...)' filter call in " + key);
-                        else if (arg is string astr && astr.StartsWith("_", StringComparison.Ordinal))
-                            Add("ERROR", "JINJA_ATTR_FILTER", "Private attribute '|attr(\"" + astr + "\")' in " + key);
+                        else if (arg is string astr && NormalizeJinjaIdent(astr).StartsWith("_", StringComparison.Ordinal))
+                            Add("ERROR", "JINJA_ATTR_FILTER", "Private attribute '|attr(\"" + NormalizeJinjaIdent(astr) + "\")' in " + key);
                         else
                             Add("WARN", "JINJA_ATTR_FILTER", "Use of '|attr(...)' filter in " + key);
-                    } else if (AttrSelectingFilters.Contains(fn.Name) && fn.Kwargs.TryGetValue("attribute", out AstNode attrNode)) {
-                        object attrVal = FoldConst(attrNode, env);
-                        if (IsDangerousDunder(attrVal))
-                            Add("ERROR", "JINJA_DUNDER_ACCESS", "Forbidden '|" + fn.Name + "(attribute=\"" + attrVal + "\")' in " + key);
-                        else if (ReferenceEquals(attrVal, Undef))
-                            Add("ERROR", "JINJA_ATTR_FILTER", "Dynamic '|" + fn.Name + "(attribute=...)' in " + key);
-                        else if (attrVal is string astr && astr.StartsWith("_", StringComparison.Ordinal))
-                            Add("ERROR", "JINJA_DUNDER_ACCESS", "Private '|" + fn.Name + "(attribute=\"" + astr + "\")' in " + key);
-                    } else if (fn.Name == "format") {
+                    } else if (AttrSelectingFilters.Contains(fname)) {
+                        foreach (var kw in fn.Kwargs) {
+                            if (NormalizeJinjaIdent(kw.Key) == "attribute") {
+                                object attrVal = FoldConst(kw.Value, env);
+                                if (IsDangerousDunder(attrVal) || IsDangerousRuntimeAttr(attrVal))
+                                    Add("ERROR", "JINJA_DUNDER_ACCESS", "Forbidden '|" + fname + "(attribute=\"" + NormalizeJinjaIdent((string)attrVal) + "\")' in " + key);
+                                else if (ReferenceEquals(attrVal, Undef))
+                                    Add("ERROR", "JINJA_ATTR_FILTER", "Dynamic '|" + fname + "(attribute=...)' in " + key);
+                                else if (attrVal is string astr && NormalizeJinjaIdent(astr).StartsWith("_", StringComparison.Ordinal))
+                                    Add("ERROR", "JINJA_DUNDER_ACCESS", "Private '|" + fname + "(attribute=\"" + NormalizeJinjaIdent(astr) + "\")' in " + key);
+                            }
+                        }
+                        foreach (var a in fn.Args) {
+                            object aval = FoldConst(a, env);
+                            if (IsDangerousDunder(aval) || IsDangerousRuntimeAttr(aval))
+                                Add("ERROR", "JINJA_DUNDER_ACCESS", "Forbidden attribute string '" + NormalizeJinjaIdent((string)aval) + "' passed to '|" + fname + "' in " + key);
+                        }
+                    } else if (fname == "format") {
                         object fmtVal = FoldConst(fn.Expr, env);
                         if (fmtVal is string fstr && FormatTraversalRegex.IsMatch(fstr))
                             Add("ERROR", "JINJA_FORMAT_ABUSE", "Format-string attribute traversal via '|format' in " + key);
                     }
-                    if (fn.Name == "eval" || fn.Name == "exec" || CodecModules.Contains(fn.Name))
-                        Add("ERROR", "JINJA_DANGEROUS_CODEC", "Forbidden filter '|" + fn.Name + "' in " + key);
-                    bool childDef = inDefaultContext || fn.Name == "default" || fn.Name == "d";
+                    if (FilterArgFilters.Contains(fname) && fn.Args.Count > 0) {
+                        object firstArg = FoldConst(fn.Args[0], env);
+                        if (firstArg is string fs) {
+                            string normF = NormalizeJinjaIdent(fs);
+                            if (normF == "attr")
+                                Add("ERROR", "JINJA_ATTR_FILTER", "Disallowed dynamic filter 'attr' passed to '|" + fname + "' in " + key);
+                            else if (normF == "format")
+                                Add("ERROR", "JINJA_FORMAT_ABUSE", "Disallowed dynamic filter 'format' passed to '|" + fname + "' in " + key);
+                        }
+                    }
+                    if (fname == "eval" || fname == "exec" || CodecModules.Contains(fname))
+                        Add("ERROR", "JINJA_DANGEROUS_CODEC", "Forbidden filter '|" + fname + "' in " + key);
+                    bool childDef = inDefaultContext || fname == "default" || fname == "d";
                     Walk(fn.Expr, inDefaultContext, inCondExpr);
                     foreach (var a in fn.Args) Walk(a, childDef, inCondExpr);
                     foreach (var v in fn.Kwargs.Values) Walk(v, childDef, inCondExpr);
@@ -1744,8 +1856,9 @@ namespace ArcaneDesktop
                 }
                 if (node is CallNode call) {
                     if (call.Func is NameNode cfn) {
-                        RecordMacroCall(cfn.Name, inCondExpr);
-                        if (cfn.Name == "range" && call.Args.Count > 0) {
+                        string cname = NormalizeJinjaIdent(cfn.Name);
+                        RecordMacroCall(cname, inCondExpr);
+                        if (cname == "range" && call.Args.Count > 0) {
                             var vals = call.Args.Select(a => FoldConst(a, env)).ToArray();
                             if (vals.All(v => v is long)) {
                                 long start = vals.Length == 1 ? 0 : (long)vals[0];
@@ -1757,19 +1870,19 @@ namespace ArcaneDesktop
                                 if (span > lim.MaxRangeIters)
                                     Add("ERROR", "JINJA_DOS_LOOP", "range() iteration bomb (" + span + " > " + lim.MaxRangeIters + ") in " + key);
                             }
-                        } else if (cfn.Name == "eval" || cfn.Name == "exec" || cfn.Name == "compile" || cfn.Name == "open" || cfn.Name == "__import__") {
-                            Add("ERROR", "JINJA_FORBIDDEN_GLOBAL", "Forbidden call '" + cfn.Name + "()' in " + key);
-                        } else if (CodecModules.Contains(cfn.Name)) {
-                            Add("ERROR", "JINJA_DANGEROUS_CODEC", "Forbidden encoder/codec call '" + cfn.Name + "()' in " + key);
-                        } else if (cfn.Name == "format" || cfn.Name == "format_map") {
-                            Add("ERROR", "JINJA_FORMAT_ABUSE", "Forbidden call '" + cfn.Name + "()' in " + key);
+                        } else if (cname == "eval" || cname == "exec" || cname == "compile" || cname == "open" || cname == "__import__") {
+                            Add("ERROR", "JINJA_FORBIDDEN_GLOBAL", "Forbidden call '" + cname + "()' in " + key);
+                        } else if (CodecModules.Contains(cname)) {
+                            Add("ERROR", "JINJA_DANGEROUS_CODEC", "Forbidden encoder/codec call '" + cname + "()' in " + key);
+                        } else if (cname == "format" || cname == "format_map") {
+                            Add("ERROR", "JINJA_FORMAT_ABUSE", "Forbidden call '" + cname + "()' in " + key);
                         }
                     }
-                    if (call.Func is AttrNode cattr && cattr.Attr == "decode") {
+                    if (call.Func is AttrNode cattr && NormalizeJinjaIdent(cattr.Attr) == "decode") {
                         foreach (var a in call.Args) {
                             object enc = FoldConst(a, env);
                             if (enc is string es) {
-                                string low = es.ToLowerInvariant();
+                                string low = NormalizeJinjaIdent(es).ToLowerInvariant();
                                 if (low == "base64" || low == "rot_13" || low == "rot13" || low == "hex" || low == "zlib" || low == "raw_unicode_escape" || low == "unicode_escape")
                                     Add("ERROR", "JINJA_DANGEROUS_CODEC", "Suspicious codec decode('" + es + "') in " + key);
                             }
@@ -1790,10 +1903,13 @@ namespace ArcaneDesktop
                             Add("ERROR", "JINJA_DOS_ALLOC", "Sequence repetition DoS in " + key);
                     } else if (bo.Op == "~" || bo.Op == "+") {
                         object folded = FoldConst(bo, env);
-                        if (IsDangerousDunder(folded))
-                            Add("ERROR", "JINJA_DUNDER_ACCESS", "Obfuscated dunder via string concat '" + folded + "' in " + key);
-                        else if (bo.Op == "~" && folded is string fs && (ForbiddenGlobals.Contains(fs) || CodecModules.Contains(fs)))
-                            Add("ERROR", "JINJA_FORBIDDEN_GLOBAL", "Obfuscated forbidden symbol via concat '" + fs + "' in " + key);
+                        if (IsDangerousDunder(folded) || IsDangerousRuntimeAttr(folded))
+                            Add("ERROR", "JINJA_DUNDER_ACCESS", "Obfuscated dunder via string concat '" + NormalizeJinjaIdent((string)folded) + "' in " + key);
+                        else if (bo.Op == "~" && folded is string fs) {
+                            string normFs = NormalizeJinjaIdent(fs);
+                            if (ForbiddenGlobals.Contains(normFs) || CodecModules.Contains(normFs))
+                                Add("ERROR", "JINJA_FORBIDDEN_GLOBAL", "Obfuscated forbidden symbol via concat '" + normFs + "' in " + key);
+                        }
                     }
                     Walk(bo.Left, inDefaultContext, inCondExpr);
                     Walk(bo.Right, inDefaultContext, inCondExpr);
@@ -1827,7 +1943,7 @@ namespace ArcaneDesktop
                     string stripped = seg.Value.Trim();
                     if (stripped.Length == 0) continue;
                     var m = Regex.Match(stripped, @"^(\S+)(?:\s+([\s\S]*))?$");
-                    string kw = m.Groups[1].Value;
+                    string kw = NormalizeJinjaIdent(m.Groups[1].Value);
                     string rest = m.Groups[2].Success ? m.Groups[2].Value : "";
                     if (UnsafeBlockKeywords.Contains(kw)) {
                         Add("ERROR", "JINJA_UNSAFE_BLOCK", "Unsafe Jinja directive '{% " + kw + " ... %}' in " + key);

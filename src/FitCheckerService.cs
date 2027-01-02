@@ -30,6 +30,8 @@ namespace ArcaneDesktop
         internal string Kv { get; set; } = "q8_0";
         internal string Mode { get; set; }
         internal string Quality { get; set; }
+        internal string PleVramMode { get; set; } = FitCheckerService.DefaultPleVramMode;
+        internal double? HostMappedPleMiB { get; set; }
         internal double? GpuVramMb { get; set; }
         internal double? CommitLimitMb { get; set; }
         internal double? CommitAvailMb { get; set; }
@@ -61,6 +63,8 @@ namespace ArcaneDesktop
         internal string Kv { get; set; } = "q8_0";
         internal string Mode { get; set; }
         internal string Model { get; set; }
+        internal string PleVramMode { get; set; } = FitCheckerService.DefaultPleVramMode;
+        internal double? HostMappedPleMiB { get; set; }
         internal string[] Warnings { get; set; } = Array.Empty<string>();
         internal string[] Remediation { get; set; } = Array.Empty<string>();
         internal FitAdvisory[] Advisories { get; set; } = Array.Empty<FitAdvisory>();
@@ -80,9 +84,17 @@ namespace ArcaneDesktop
         internal const string FitEndpointPath = "/v1/fit";
         internal const string DellT2CommitFormula = "ceil(1.011*(vram+vmm_reserved_va)+hpc_budget+1000)";
         internal const double DefaultHpcBudgetMb = 1024.0;
+        internal const string DefaultPleVramMode = "host";
+        internal const double DefaultPartialPleHostRatio = 0.5;
+        // Live Dell T2 R8C-2 Agent-Venus-35BA3B measurement: 32.77 GiB file with 9.3 GiB host-mapped PLE
+        // (~23.50 GiB GPU VRAM, ~26.3 GiB Win11 WDDM commit delta).
+        internal const double AgentVenusDefaultPleMiB = 9.3 * 1024.0;
         internal const int MaxResponseBytes = 2 * 1024 * 1024;
         const double DefaultHeuristicOverheadMb = 768.0;
         const double ConservativeKvElemsPerToken = 65536.0; // 32L x 8KVH x 128D x 2 (K+V)
+
+        static readonly HashSet<string> ValidPleVramModes =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "host", "partial", "full" };
 
         static readonly Dictionary<string, double> KvBytesPerElement =
             new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) {
@@ -122,7 +134,7 @@ namespace ArcaneDesktop
         internal static string BuildFitQueryPath(FitCheckRequest request)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
-            NormalizeAndValidate(request, out string kvNorm, out string modeNorm);
+            NormalizeAndValidate(request, out string kvNorm, out string modeNorm, out string pleVramNorm);
 
             var pairs = new List<string>();
             if (!string.IsNullOrWhiteSpace(request.Model))
@@ -138,10 +150,11 @@ namespace ArcaneDesktop
             pairs.Add("kv=" + Uri.EscapeDataString(kvNorm));
             if (!string.IsNullOrEmpty(modeNorm))
                 pairs.Add("mode=" + Uri.EscapeDataString(modeNorm));
+            pairs.Add("ple_vram=" + Uri.EscapeDataString(pleVramNorm));
             return FitEndpointPath + "?" + string.Join("&", pairs);
         }
 
-        static void NormalizeAndValidate(FitCheckRequest request, out string kvNorm, out string modeNorm)
+        static void NormalizeAndValidate(FitCheckRequest request, out string kvNorm, out string modeNorm, out string pleVramNorm)
         {
             if (double.IsNaN(request.VmmReservedVaMb) || double.IsInfinity(request.VmmReservedVaMb) || request.VmmReservedVaMb < 0.0)
                 throw new ArgumentException("vmm_reserved_va_mb must be a non-negative finite number.", nameof(request));
@@ -151,6 +164,8 @@ namespace ArcaneDesktop
                 throw new ArgumentException("vram_mb must be a non-negative finite number.", nameof(request));
             if (request.ModelGb.HasValue && (double.IsNaN(request.ModelGb.Value) || double.IsInfinity(request.ModelGb.Value) || request.ModelGb.Value < 0.0))
                 throw new ArgumentException("model_gb must be a non-negative finite number.", nameof(request));
+            if (request.HostMappedPleMiB.HasValue && (double.IsNaN(request.HostMappedPleMiB.Value) || double.IsInfinity(request.HostMappedPleMiB.Value) || request.HostMappedPleMiB.Value < 0.0))
+                throw new ArgumentException("host_mapped_ple_mib must be a non-negative finite number.", nameof(request));
             if (request.GpuVramMb.HasValue && (double.IsNaN(request.GpuVramMb.Value) || double.IsInfinity(request.GpuVramMb.Value) || request.GpuVramMb.Value < 0.0))
                 throw new ArgumentException("gpu_vram_mb must be a non-negative finite number.", nameof(request));
             if (request.Slots < 1)
@@ -166,6 +181,10 @@ namespace ArcaneDesktop
             modeNorm = string.IsNullOrWhiteSpace(rawMode) ? null : rawMode.Trim().ToLowerInvariant();
             if (modeNorm != null && !ValidModes.Contains(modeNorm))
                 throw new ArgumentException("Unsupported mode/quality '" + rawMode + "'; expected lossless, balanced, or speed.", nameof(request));
+
+            pleVramNorm = string.IsNullOrWhiteSpace(request.PleVramMode) ? DefaultPleVramMode : request.PleVramMode.Trim().ToLowerInvariant();
+            if (!ValidPleVramModes.Contains(pleVramNorm))
+                throw new ArgumentException("Unsupported ple_vram mode '" + request.PleVramMode + "'; expected host, partial, or full.", nameof(request));
         }
 
         internal static string ResolveModelArch(string modelStr)
@@ -179,7 +198,48 @@ namespace ArcaneDesktop
             string low = trimmed.ToLowerInvariant();
             if (low.Contains("qwen3.5") || low.Contains("qwen35") || low.Contains("ajax-9b") || low.Contains("ajax9b"))
                 return "qwen35";
+            if (low.Contains("qwen4exp") || low.Contains("qwen4") || low.Contains("agent-venus") || low.Contains("agent_venus") || low.Contains("agentvenus"))
+                return "qwen4exp";
             return "";
+        }
+
+        static bool HasPleNameHint(string modelStr)
+        {
+            if (string.IsNullOrWhiteSpace(modelStr)) return false;
+            string low = modelStr.ToLowerInvariant();
+            if (low.Contains("agent-venus") || low.Contains("agent_venus") || low.Contains("agentvenus") || low.Contains("engram"))
+                return true;
+            return System.Text.RegularExpressions.Regex.IsMatch(low, @"(?:^|[^a-z0-9])ple(?:[^a-z0-9]|$)");
+        }
+
+        static double ResolveDeclaredPleMiB(FitCheckRequest request, string modelStr, double baseWeightsMb)
+        {
+            if (request.HostMappedPleMiB.HasValue)
+                return Math.Max(0.0, request.HostMappedPleMiB.Value);
+            if (!string.IsNullOrEmpty(modelStr)) {
+                var catalog = Catalog.FindById(modelStr);
+                if (catalog?.BundleFiles != null) {
+                    long engramBytes = 0;
+                    foreach (var art in catalog.BundleFiles) {
+                        if (art != null && string.Equals(art.Role, "engram", StringComparison.OrdinalIgnoreCase) && art.SizeBytes > 0)
+                            engramBytes += art.SizeBytes;
+                    }
+                    if (engramBytes > 0)
+                        return engramBytes / (1024.0 * 1024.0);
+                }
+                if (HasPleNameHint(modelStr) && baseWeightsMb > AgentVenusDefaultPleMiB)
+                    return AgentVenusDefaultPleMiB;
+                if (string.Equals(ResolveModelArch(modelStr), "qwen4exp", StringComparison.OrdinalIgnoreCase) && baseWeightsMb >= 28.0 * 1024.0)
+                    return AgentVenusDefaultPleMiB;
+            }
+            return 0.0;
+        }
+
+        static double GetPleHostRatio(string pleVramNorm)
+        {
+            if (string.Equals(pleVramNorm, "full", StringComparison.OrdinalIgnoreCase)) return 0.0;
+            if (string.Equals(pleVramNorm, "partial", StringComparison.OrdinalIgnoreCase)) return DefaultPartialPleHostRatio;
+            return 1.0;
         }
 
         internal static string BuildPagefileRemediation(int requiredCommitMb, int? physTotalMb, int deficitMb)
@@ -310,35 +370,48 @@ namespace ArcaneDesktop
         public FitCheckResult EvaluateLocal(FitCheckRequest request, WindowsMemoryCommitSnapshot commitOverride = null)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
-            NormalizeAndValidate(request, out string kvNorm, out string modeNorm);
+            NormalizeAndValidate(request, out string kvNorm, out string modeNorm, out string pleVramNorm);
 
             var warnings = new List<string>();
             var remediation = new List<string>();
             string modelStr = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim();
 
-            int reqVramMb;
+            double baseWeightsMb = 0.0;
+            double extraMb = 0.0;
+            bool hasEstimate = false;
             if (request.VramMb.HasValue) {
-                reqVramMb = (int)Math.Ceiling(request.VramMb.Value);
+                baseWeightsMb = request.VramMb.Value;
+                hasEstimate = true;
             } else if (request.ModelGb.HasValue) {
-                double weightsMb = request.ModelGb.Value * 1024.0;
-                double kvMb = EstimateKvCacheMb(request.Slots, request.Ctx, kvNorm);
-                reqVramMb = (int)Math.Ceiling(weightsMb + kvMb + DefaultHeuristicOverheadMb);
+                baseWeightsMb = request.ModelGb.Value * 1024.0;
+                extraMb = EstimateKvCacheMb(request.Slots, request.Ctx, kvNorm) + DefaultHeuristicOverheadMb;
+                hasEstimate = true;
                 warnings.Add("KV cache estimated from model_gb using conservative 32L/8KVH/128D heuristic.");
             } else if (modelStr != null) {
                 var catalog = Catalog.FindById(modelStr);
                 if (catalog != null) {
                     long bytes = catalog.Size > 0 ? catalog.Size : catalog.RequiredBundleBytes;
-                    double weightsMb = bytes / (1024.0 * 1024.0);
-                    double kvMb = EstimateKvCacheMb(request.Slots, request.Ctx, kvNorm);
-                    reqVramMb = (int)Math.Ceiling(weightsMb + kvMb + DefaultHeuristicOverheadMb);
+                    baseWeightsMb = bytes / (1024.0 * 1024.0);
+                    extraMb = EstimateKvCacheMb(request.Slots, request.Ctx, kvNorm) + DefaultHeuristicOverheadMb;
+                    hasEstimate = true;
                     warnings.Add("Model weights estimated from local catalog metadata and KV cache with conservative 32L/8KVH/128D heuristic.");
                 } else {
-                    reqVramMb = 0;
                     warnings.Add("Model '" + modelStr + "' not found in local catalog; pass vram_mb or model_gb for exact memory estimation.");
                 }
-            } else {
-                reqVramMb = 0;
             }
+
+            double declaredPleMiB = hasEstimate ? ResolveDeclaredPleMiB(request, modelStr, baseWeightsMb) : (request.HostMappedPleMiB ?? 0.0);
+            double effectiveHostMappedPleMiB = 0.0;
+            if (hasEstimate && declaredPleMiB > 0.0 && !string.Equals(pleVramNorm, "full", StringComparison.OrdinalIgnoreCase)) {
+                effectiveHostMappedPleMiB = Math.Min(baseWeightsMb, declaredPleMiB * GetPleHostRatio(pleVramNorm));
+            }
+            int reqVramMb = hasEstimate
+                ? (int)Math.Ceiling(Math.Max(0.0, baseWeightsMb - effectiveHostMappedPleMiB) + extraMb)
+                : 0;
+
+            double? reportedHostMappedPleMiB = (declaredPleMiB > 0.0 || request.HostMappedPleMiB.HasValue)
+                ? (double?)effectiveHostMappedPleMiB
+                : null;
 
             int gpuVramMb = request.GpuVramMb.HasValue
                 ? (int)Math.Round(request.GpuVramMb.Value)
@@ -354,10 +427,22 @@ namespace ArcaneDesktop
                 physTotalMb = (int)Math.Round(commitOverride.TotalPhysicalGiB * 1024.0);
             }
 
+            // R8C-2 calibration: pass GPU-resident VRAM (post host-mapped PLE separation) so Win11 WDDM commit
+            // tracks Dell T2's live Agent-Venus-35BA3B measurement (~23.50 GiB VRAM, ~26.3 GiB commit delta
+            // vs 32.77 GiB file size with 9.3 GiB host-mapped PLE).
             int requiredCommitMb = (int)ArcaneOnboardingService.ComputeDellT2RequiredCommitMiB(
                 reqVramMb, request.VmmReservedVaMb, request.HpcBudgetMb);
 
             var advisories = new List<FitAdvisory>();
+            if (effectiveHostMappedPleMiB > 0.0) {
+                advisories.Add(new FitAdvisory {
+                    Severity = "info",
+                    Code = "PLE_HOST_MAPPED",
+                    Message = "Separated " + effectiveHostMappedPleMiB.ToString("0.0", CultureInfo.InvariantCulture) +
+                              " MiB host-mapped PLE/Engram table bytes from GPU VRAM (ple_vram=" + pleVramNorm + ").",
+                    Remediation = ""
+                });
+            }
             AppendSharedAdvisories(
                 modelStr, kvNorm, modeNorm, request.Slots, request.Ctx,
                 gpuVramMb, reqVramMb, requiredCommitMb,
@@ -365,7 +450,8 @@ namespace ArcaneDesktop
 
             string fit = "ok";
             foreach (var adv in advisories) {
-                warnings.Add(adv.Message);
+                if (!string.Equals(adv.Severity, "info", StringComparison.OrdinalIgnoreCase))
+                    warnings.Add(adv.Message);
                 if (!string.IsNullOrEmpty(adv.Remediation) && !remediation.Contains(adv.Remediation))
                     remediation.Add(adv.Remediation);
                 if (adv.Code == "VRAM_NO_FIT" || adv.Code == "WDDM_COMMIT_EXCEEDS_LIMIT")
@@ -390,6 +476,8 @@ namespace ArcaneDesktop
                 Kv = kvNorm,
                 Mode = modeNorm,
                 Model = modelStr,
+                PleVramMode = pleVramNorm,
+                HostMappedPleMiB = reportedHostMappedPleMiB,
                 Warnings = warnings.ToArray(),
                 Remediation = remediation.ToArray(),
                 Advisories = advisories.ToArray(),
@@ -443,6 +531,18 @@ namespace ArcaneDesktop
             return false;
         }
 
+        static bool TryReadDouble(object obj, string key, out double? value)
+        {
+            value = null;
+            object raw = Json.Get(obj, key);
+            if (raw == null) return true;
+            if (raw is int i) { value = i; return true; }
+            if (raw is long l) { value = l; return true; }
+            if (raw is double d && !double.IsNaN(d) && !double.IsInfinity(d)) { value = d; return true; }
+            if (raw is decimal dec) { value = (double)dec; return true; }
+            return false;
+        }
+
         static string[] ReadStringArray(object obj, string key)
         {
             var raw = Json.Get(obj, key) as object[];
@@ -488,6 +588,19 @@ namespace ArcaneDesktop
             string kv = Json.Str(root, "kv") ?? request?.Kv ?? "q8_0";
             string mode = Json.Str(root, "mode") ?? request?.Mode ?? request?.Quality;
             string model = Json.Str(root, "model") ?? request?.Model;
+            string rawPleVram = Json.Str(root, "ple_vram") ?? request?.PleVramMode ?? DefaultPleVramMode;
+            string pleVram = string.IsNullOrWhiteSpace(rawPleVram) ? DefaultPleVramMode : rawPleVram.Trim().ToLowerInvariant();
+            if (!ValidPleVramModes.Contains(pleVram))
+                throw new InvalidDataException("/v1/fit has invalid ple_vram: '" + rawPleVram + "' (expected host, partial, or full).");
+            if (!TryReadDouble(root, "host_mapped_ple_mib", out double? hostPleMib) ||
+                (hostPleMib.HasValue && hostPleMib.Value < 0.0))
+                throw new InvalidDataException("/v1/fit has invalid host_mapped_ple_mib.");
+            if (!hostPleMib.HasValue &&
+                (!TryReadDouble(root, "host_mapped_ple_mb", out hostPleMib) ||
+                 (hostPleMib.HasValue && hostPleMib.Value < 0.0)))
+                throw new InvalidDataException("/v1/fit has invalid host_mapped_ple_mb.");
+            if (!hostPleMib.HasValue && request?.HostMappedPleMiB.HasValue == true)
+                hostPleMib = request.HostMappedPleMiB.Value;
             string formula = Json.Str(root, "formula") ?? DellT2CommitFormula;
             string[] warnings = ReadStringArray(root, "warnings");
             string[] remediation = ReadStringArray(root, "remediation");
@@ -517,6 +630,8 @@ namespace ArcaneDesktop
                 Kv = kv,
                 Mode = mode,
                 Model = model,
+                PleVramMode = pleVram,
+                HostMappedPleMiB = hostPleMib,
                 Warnings = warnings,
                 Remediation = remediation,
                 Advisories = advisories.ToArray(),

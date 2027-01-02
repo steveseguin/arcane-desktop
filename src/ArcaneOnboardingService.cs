@@ -1231,6 +1231,8 @@ namespace ArcaneDesktop
                     Kv = supplied.Kv,
                     Mode = supplied.Mode,
                     Quality = supplied.Quality,
+                    PleVramMode = supplied.PleVramMode,
+                    HostMappedPleMiB = supplied.HostMappedPleMiB,
                     GpuVramMb = supplied.GpuVramMb ?? (estimatedVramGiB > 0.0 ? (double?)(estimatedVramGiB * 1024.0) : null),
                     CommitLimitMb = supplied.CommitLimitMb ?? (memCommit != null && memCommit.Measured ? (double?)(memCommit.CommitLimitGiB * 1024.0) : null),
                     CommitAvailMb = supplied.CommitAvailMb ?? (memCommit != null && memCommit.Measured ? (double?)(memCommit.CommitAvailableGiB * 1024.0) : null),

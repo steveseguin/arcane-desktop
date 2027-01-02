@@ -364,6 +364,68 @@ internal static partial class Smoke
         Check(rejectedNonLoopback && rejectedNan,
             "E2 FitChecker: rejects non-loopback HTTP origin and NaN JSON tokens");
 
+        // Track H3: R8C-2 host-mapped PLE / Engram VRAM separation (Dell T2 Agent-Venus-35BA3B 32.77 GiB / 9.3 GiB PLE)
+        double venusTotalMiB = 32.77 * 1024.0;
+        double venusPleMiB = 9.3 * 1024.0;
+        var venusHost = fitSvc.EvaluateLocal(new FitCheckRequest {
+            Model = "Agent-Venus-35BA3B", VramMb = venusTotalMiB, HostMappedPleMiB = venusPleMiB,
+            PleVramMode = "host", HpcBudgetMb = 1024, GpuVramMb = 32768,
+            CommitLimitMb = 65536, CommitAvailMb = 50000, PhysTotalMb = 65536
+        });
+        var venusPartial = fitSvc.EvaluateLocal(new FitCheckRequest {
+            Model = "Agent-Venus-35BA3B", VramMb = venusTotalMiB, HostMappedPleMiB = venusPleMiB,
+            PleVramMode = "partial", HpcBudgetMb = 1024, GpuVramMb = 32768,
+            CommitLimitMb = 65536, CommitAvailMb = 50000, PhysTotalMb = 65536
+        });
+        var venusFull = fitSvc.EvaluateLocal(new FitCheckRequest {
+            Model = "Agent-Venus-35BA3B", VramMb = venusTotalMiB, HostMappedPleMiB = venusPleMiB,
+            PleVramMode = "full", HpcBudgetMb = 1024, GpuVramMb = 32768,
+            CommitLimitMb = 65536, CommitAvailMb = 50000, PhysTotalMb = 65536
+        });
+        var venusDefaultInferred = fitSvc.EvaluateLocal(new FitCheckRequest {
+            Model = "Agent-Venus-35BA3B-Q4_K_M.gguf", ModelGb = 32.77,
+            HpcBudgetMb = 1024, Slots = 1, Ctx = 4096, Kv = "q8_0", GpuVramMb = 32768,
+            CommitLimitMb = 65536, CommitAvailMb = 50000, PhysTotalMb = 65536
+        });
+        string capturedPleQuery = null;
+        var mockPleFit = new FitCheckerService(new MockHttpHandler((req, ct) => {
+            capturedPleQuery = req.RequestUri.PathAndQuery;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent(Json.Write(new {
+                    @object = "hardware_fit",
+                    fit = "ok",
+                    gpu_vram_mb = 32768,
+                    required_vram_mb = 24064,
+                    vmm_reserved_va_mb = 0,
+                    hpc_budget_mb = 1024,
+                    required_commit_mb = 26353,
+                    commit_limit_mb = 65536,
+                    commit_avail_mb = 50000,
+                    ple_vram = "partial",
+                    host_mapped_ple_mib = 4761.6
+                }), Encoding.UTF8, "application/json")
+            });
+        }));
+        var pleServerRes = await mockPleFit.CheckFitAsync(new Uri("http://127.0.0.1:8001"), new FitCheckRequest {
+            Model = "Agent-Venus-35BA3B", VramMb = venusTotalMiB, HostMappedPleMiB = venusPleMiB, PleVramMode = "partial"
+        });
+        Check(venusHost.Fits && venusHost.Fit == "ok" &&
+            venusHost.PleVramMode == "host" && Math.Abs((venusHost.HostMappedPleMiB ?? 0) - venusPleMiB) < 0.01 &&
+            Math.Abs(venusHost.RequiredVramMb / 1024.0 - 23.47) < 0.1 &&
+            venusHost.RequiredCommitMb == (int)ArcaneOnboardingService.ComputeDellT2RequiredCommitMiB(venusHost.RequiredVramMb, 0, 1024) &&
+            venusHost.RequiredCommitMb / 1024.0 >= 25.5 && venusHost.RequiredCommitMb / 1024.0 <= 26.8 &&
+            venusPartial.Fits && venusPartial.PleVramMode == "partial" &&
+            Math.Abs((venusPartial.HostMappedPleMiB ?? 0) - venusPleMiB * 0.5) < 0.01 &&
+            venusPartial.RequiredVramMb > venusHost.RequiredVramMb && venusPartial.RequiredVramMb < venusFull.RequiredVramMb &&
+            !venusFull.Fits && venusFull.Fit == "no_fit" && venusFull.HasAdvisory("VRAM_NO_FIT") &&
+            venusFull.PleVramMode == "full" && venusFull.HostMappedPleMiB == 0.0 &&
+            venusDefaultInferred.Fits && venusDefaultInferred.PleVramMode == "host" &&
+            Math.Abs((venusDefaultInferred.HostMappedPleMiB ?? 0) - venusPleMiB) < 0.01 &&
+            venusDefaultInferred.RequiredCommitMb / 1024.0 >= 26.0 && venusDefaultInferred.RequiredCommitMb / 1024.0 <= 27.5 &&
+            capturedPleQuery != null && capturedPleQuery.Contains("ple_vram=partial") &&
+            pleServerRes.PleVramMode == "partial" && Math.Abs((pleServerRes.HostMappedPleMiB ?? 0) - 4761.6) < 0.01,
+            "H3 FitChecker: Agent-Venus-35BA3B 32.77 GiB (9.3 GiB PLE) host/partial/full VRAM separation, WDDM commit calibration, and ple_vram query param");
+
         // ===================================================================
         // 2. IDoctorProbeService / DoctorProbeService
         // ===================================================================
@@ -695,16 +757,75 @@ internal static partial class Smoke
             Check(extraBlockedPayloads.All(p => secGate.AnalyzeJinjaTemplate(p).Any(f => f.Severity == "ERROR")),
                 "E2 SecurityGate: still blocks dunder/runtime subscript, bomb(), unguarded format_argument, and non-allowlisted recursion");
 
+            // Track H3: Astra Jinja comment lexing + overlapping delimiter + early-close injection + NFKC fullwidth SSTI evasions
+            string[] h3SafeComments = {
+                "{%- else -%} {#- Do not reorder media independently of the processor's already-collected inputs -#}",
+                "{#-#}",
+                "{##}",
+                "{#--#}",
+                "{#---#}",
+                "{# plain 'comment' #}",
+                "{#- left 'trimmed' #}",
+                "{# right 'trimmed' -#}",
+                "{#- both 'trimmed' -#}",
+                "{# - #}",
+                "{# -#}",
+                "{# a --#}",
+                "{#+#}",
+                "{#+ foo +#}",
+                "{#- Security note: don't allow __class__, cycler.__init__.__globals__, {% import 'os' %}, or {% raw %} -#}{{ message['content'] }}",
+                "{% raw %}{{ ''.__class__ }} {# ' {% set x = \" {% endraw %}",
+                "{{{'a': {'b': 1}}}}",
+                "{{ \"{#- unclosed comment start\" }}"
+            };
+            Check(h3SafeComments.All(t => secGate.AnalyzeJinjaTemplate(t).Length == 0),
+                "H3 SecurityGate: passes Agent-Venus {#- processor's -#}, {#-#} overlapping delimiters, raw blocks, and nested dicts with 0 findings");
+
+            string[] h3BlockedPayloads = {
+                "{# \"fake string #} {{ cycler.__init__.__globals__ }} \" #}",
+                "{# 'fake string #} {{ ''.__class__.__mro__[1].__subclasses__() }} ' #}",
+                "{#- \"unclosed #}{{ lipsum() }}\" -#}",
+                "{#- 'escaped? \\'#}{{ 'x'|attr('__init__') }} -#}",
+                "{# ends here \\#}{{ cycler }}",
+                "{# outer {# inner #}{{ ''.__class__ }}",
+                "{# {% raw %} #}{{ cycler }}",
+                "{% set r = \"{% raw %}\" %}{{ lipsum }}",
+                "{% raw %}{% endraw foo %}",
+                "{% raw %}{{ safe }} never closed",
+                "{#",
+                "{#-",
+                "{#-#",
+                "{#}",
+                "{#- comment closed with wrong delim -%}",
+                "{{ obj.\uFF3F\uFF3Fclass\uFF3F\uFF3F }}",
+                "{{ obj[\"\uFF3F\uFF3Fclass\uFF3F\uFF3F\"] }}",
+                "{{ obj[\"\\uFF3F\\uFF3Fclass\\uFF3F\\uFF3F\"] }}",
+                "{{ obj[\"\uFF3F\uFF3Fglobals\uFF3F\uFF3F\"] }}",
+                "{{ \uFF3F\uFF3Fimport\uFF3F\uFF3F('os') }}",
+                "{{ \uFF43\uFF59\uFF43\uFF4C\uFF45\uFF52 }}",
+                "{{ x|\uFF41\uFF54\uFF54\uFF52('\uFF3F\uFF3Fglobals\uFF3F\uFF3F') }}",
+                "{{ obj.\uFF46\uFF55\uFF4E\uFF43\uFF3F\uFF47\uFF4C\uFF4F\uFF42\uFF41\uFF4C\uFF53 }}",
+                "{{ obj._TemplateReference__context }}",
+                "{{ obj[\"\\x5f\\x5fclass\\x5f\\x5f\"] }}",
+                "{{ obj[\"\\137\\137class\\137\\137\"] }}",
+                "{{ items | map('attr', '__class__') }}",
+                "{{ items | map('\uFF41\uFF54\uFF54\uFF52', 'role') }}",
+                "{{ obj.gi_frame.tb_next }}",
+                "{{ cycler.__init__.__globals__"
+            };
+            Check(h3BlockedPayloads.All(p => secGate.AnalyzeJinjaTemplate(p).Any(f => f.Severity == "ERROR")),
+                "H3 SecurityGate: blocks early-close comment injections, unclosed {#-#}, raw escapes, and NFKC fullwidth/escaped SSTI evasions");
+
             // Gemma-4-style chat_template regression (literal dict subscripting + bounded schema-formatting macros)
             string gemma4Template =
                 "{%- macro format_argument(argument, escape_keys=True) -%}" +
                 "{%- if argument['type'] | upper == 'OBJECT' -%}" +
                 "{{- '{' -}}{{- format_parameters(argument['properties'], argument['required']) -}}{{- '}' -}}" +
                 "{%- elif argument['type'] | upper == 'ARRAY' -%}" +
-                "{{- '[' -}}{%- if argument['items'] -%}{{- format_argument(argument['items'], escape_keys=False) -}}{%- endif -}}{{- ']' -}}" +
+                "{{- '[' -}}{%- if argument['items'] -%}{{- format_argument(argument['items'], escape_keys=False) -}}{%- endif -%}{{- ']' -}}" +
                 "{%- else -%}" +
                 "{{- argument['type'] | upper -}}" +
-                "{%- if argument['description'] -%}: {{ argument['description'] }}{%- endif -}}" +
+                "{%- if argument['description'] -%}: {{ argument['description'] }}{%- endif -%}" +
                 "{%- endif -%}" +
                 "{%- endmacro -%}" +
                 "{%- macro format_parameters(properties, required) -%}" +
