@@ -314,6 +314,8 @@ namespace ArcaneDesktop
         readonly U8UsageTelemetryTracker usageTracker;
         readonly K3WddmBatchAndCacheOracleService wddmOracle;
         readonly M1WatchlistCatalogOracleService watchlistOracle;
+        readonly U6PauseWhenBusyGovernor pauseGovernor = new U6PauseWhenBusyGovernor();
+        readonly M11Registry m11Registry = M11AudioOmniCompatService.BuildDefaultRegistry();
         readonly bool ownsPeerListService;
         readonly bool ownsSpeculativeSession;
         readonly object stateLock = new object();
@@ -2221,6 +2223,106 @@ namespace ArcaneDesktop
             for (int i = 0; i < findings.Length; i++) {
                 if (findings[i] != null && findings[i].Message != null)
                     findings[i].Message = RedactSafe(K13ContribRolloutValidator.ScrubSensitiveText(findings[i].Message));
+            }
+        }
+
+        // =====================================================================
+        // Wave W9: U2+U5+U6 Oversight / Fit-Card / Safe-Trash / LAN PIN / Pause
+        //          + M11 v1.1 Audio / Omni Compat & License-Collision Guard
+        // =====================================================================
+
+        internal Dictionary<string, object> BuildOversightSnapshot(U2OversightSnapshotRequest request)
+        {
+            ThrowIfDisposed();
+            Dictionary<string, object> snap = U2TelemetrySse.BuildOversightSnapshot(request);
+            return (Dictionary<string, object>)U2TelemetrySse.RedactSecrets(snap);
+        }
+
+        internal U5FitCardBundle EvaluateFitCardAndCommit(U5FitCardRequest request)
+        {
+            ThrowIfDisposed();
+            U5FitCardBundle bundle = U5FitAndStorage.BuildFitCard(request);
+            object warningsObj;
+            if (bundle != null && bundle.FitV1 != null &&
+                bundle.FitV1.TryGetValue("warnings", out warningsObj) &&
+                warningsObj is List<object> warnList) {
+                for (int i = 0; i < warnList.Count; i++) {
+                    var w = warnList[i] as Dictionary<string, object>;
+                    object msgObj;
+                    if (w != null && w.TryGetValue("message", out msgObj) && msgObj is string ms)
+                        w["message"] = RedactSafe(U2TelemetrySse.RedactSecretsInText(ms));
+                }
+            }
+            return bundle;
+        }
+
+        internal U6VerifyProofResult VerifyLanPinAttempt(
+            U6PairingSessionManager session,
+            string challengeId,
+            string clientId,
+            string clientNonce,
+            string proofHex,
+            string peerCertFp = null)
+        {
+            ThrowIfDisposed();
+            if (session == null) throw new ArgumentNullException(nameof(session));
+            U6VerifyProofResult res = session.TryVerifyProof(challengeId, clientId, clientNonce, proofHex, peerCertFp);
+            if (res != null && res.ErrorMessage != null)
+                res.ErrorMessage = RedactSafe(U2TelemetrySse.RedactSecretsInText(res.ErrorMessage));
+            return res;
+        }
+
+        internal U6GovernorStatus EvaluatePauseWhenBusy(
+            U6SystemLoadSample sample,
+            U6GovernorConfig configOverride = null)
+        {
+            ThrowIfDisposed();
+            U6PauseWhenBusyGovernor targetGov = configOverride != null
+                ? new U6PauseWhenBusyGovernor(configOverride)
+                : pauseGovernor;
+            U6GovernorStatus status = targetGov.Update(sample);
+            if (status != null && status.DetailReason != null)
+                status.DetailReason = RedactSafe(U2TelemetrySse.RedactSecretsInText(status.DetailReason));
+            return status;
+        }
+
+        internal M11ArtifactValidationResult ValidateAudioOmniArtifact(M11ArtifactValidationRequest request)
+        {
+            ThrowIfDisposed();
+            M11ArtifactValidationResult res = M11AudioOmniCompatService.ValidateArtifact(request, m11Registry);
+            if (res != null) {
+                ScrubW9Strings(res.Warnings);
+                ScrubW9Strings(res.Errors);
+                if (res.RepoCheck != null && res.RepoCheck.Reason != null)
+                    res.RepoCheck.Reason = RedactSafe(M11AudioOmniCompatService.RedactConformanceText(res.RepoCheck.Reason));
+                if (res.FileCheck != null && res.FileCheck.Reason != null)
+                    res.FileCheck.Reason = RedactSafe(M11AudioOmniCompatService.RedactConformanceText(res.FileCheck.Reason));
+                if (res.PolicyCheck != null)
+                    ScrubW9Strings(res.PolicyCheck.Reasons);
+                if (res.CohereCheck != null)
+                    ScrubW9Strings(res.CohereCheck.Errors);
+            }
+            return res;
+        }
+
+        internal M11WavInfo ValidateWavPayload(
+            byte[] wavBytes,
+            int minSampleRate = M11AudioOmniCompatService.MinSampleRate,
+            int maxSampleRate = M11AudioOmniCompatService.MaxSampleRate,
+            double minDurationSec = M11AudioOmniCompatService.MinAudioDurationS,
+            double maxDurationSec = M11AudioOmniCompatService.MaxAudioDurationS)
+        {
+            ThrowIfDisposed();
+            return M11AudioOmniCompatService.ParseAndValidateWav(
+                wavBytes, minSampleRate, maxSampleRate, minDurationSec, maxDurationSec);
+        }
+
+        static void ScrubW9Strings(string[] items)
+        {
+            if (items == null) return;
+            for (int i = 0; i < items.Length; i++) {
+                if (items[i] != null)
+                    items[i] = RedactSafe(M11AudioOmniCompatService.RedactConformanceText(items[i]));
             }
         }
 
