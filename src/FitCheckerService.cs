@@ -340,7 +340,7 @@ namespace ArcaneDesktop
                     Severity = "warn",
                     Code = "QWEN35_BALANCED_SLOWDOWN",
                     Message = "qwen35 " + string.Join(" + ", reasons) +
-                              " triggers the Dell T2 R6B Qwen3.5-9B balanced slowdown: --mode balanced is 2.33x slower on prefill " +
+                              " triggers a known Qwen3.5-9B balanced slowdown: --mode balanced is 2.33x slower on prefill " +
                               "(f16+balanced 8K=775 vs 1805 tok/s, 32K=753 vs 1687 tok/s), and --kv q8_0 --mode lossless silently forces mode=balanced.",
                     Remediation = "Use default --mode lossless --kv f16 on qwen35 (Qwen3.5-9B) until upstream fixes balanced."
                 });

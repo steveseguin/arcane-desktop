@@ -273,7 +273,9 @@ namespace ArcaneDesktop
             "zeMemAllocDevice"
         };
 
-        const string AspmRemediation = "powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 0 && powercfg /setactive SCHEME_CURRENT";
+        internal const string AspmRemediation =
+            "Run PowerShell as Administrator (right-click Start -> Terminal (Admin) / PowerShell (Admin)), then run: " +
+            "powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 0; powercfg /setactive SCHEME_CURRENT";
         const string AmdPalRemediation =
             "(a) Avoid cl_khr_subgroups (sub_group_reduce_add(1..32) returns 136 instead of 528) " +
             "and use pure OpenCL 1.2 wave32 LDS reduction; " +
@@ -1250,34 +1252,56 @@ namespace ArcaneDesktop
 
         static DoctorCheckV2 CheckWhea17(DoctorProbeInputs inputs, bool isWindows)
         {
+            const string calmExplanation =
+                "Windows logged correctable graphics-card bus retries -- your PC is safe, and turning off PCIe Link State Power Management usually fixes it.";
             if (!inputs.HasWheaProbe && !isWindows) {
                 return MakeCheck("whea_17_cold_ramp", "skip",
-                    "Windows Event Log WHEA-Logger Event ID 17 check skipped on non-Windows OS.", "",
-                    new Dictionary<string, object> { ["event_id"] = 17, ["provider"] = "WHEA-Logger" });
+                    "Graphics-card bus retry check skipped on non-Windows OS.", "",
+                    new Dictionary<string, object> {
+                        ["event_id"] = 17,
+                        ["provider"] = "WHEA-Logger",
+                        ["display_status"] = "Not Checked",
+                        ["non_fatal"] = true
+                    });
             }
             if (!inputs.HasWheaProbe || inputs.WheaSkipped) {
                 return MakeCheck("whea_17_cold_ramp", "skip",
-                    "WHEA-Logger Event ID 17 check skipped (" + (string.IsNullOrWhiteSpace(inputs.WheaReason) ? "unavailable" : inputs.WheaReason) + ").", "",
-                    new Dictionary<string, object> { ["event_id"] = 17, ["provider"] = "WHEA-Logger", ["skipped"] = true });
+                    "Graphics-card bus retry check skipped (" + (string.IsNullOrWhiteSpace(inputs.WheaReason) ? "unavailable" : inputs.WheaReason) + ").", "",
+                    new Dictionary<string, object> {
+                        ["event_id"] = 17,
+                        ["provider"] = "WHEA-Logger",
+                        ["skipped"] = true,
+                        ["display_status"] = "Not Checked",
+                        ["non_fatal"] = true
+                    });
             }
             int count = inputs.Whea17Count ?? 0;
             var details = new Dictionary<string, object> {
                 ["event_id"] = 17,
                 ["provider"] = "WHEA-Logger",
                 ["count"] = count,
-                ["capped_at"] = inputs.Whea17CappedAt
+                ["capped_at"] = inputs.Whea17CappedAt,
+                ["non_fatal"] = true
             };
-            if (count == 0)
-                return MakeCheck("whea_17_cold_ramp", "pass", "No recent WHEA-Logger Event ID 17 PCIe corrected errors detected.", "", details);
+            if (count == 0) {
+                details["display_status"] = "All Clear";
+                details["plain_english_summary"] = "Your graphics card connection looks healthy with no retry notices.";
+                return MakeCheck("whea_17_cold_ramp", "pass",
+                    "No recent graphics-card bus retry notices detected (WHEA Event ID 17: 0). Your PC looks healthy.", "", details);
+            }
             if (count <= 3) {
+                details["display_status"] = "Needs Attention (non-fatal)";
+                details["plain_english_summary"] = calmExplanation;
                 return MakeCheck("whea_17_cold_ramp", "warn",
-                    "Detected " + count + " recent WHEA-Logger Event ID 17 PCIe corrected hardware error(s).",
-                    "Check GPU riser/slot seating, test PCIe Gen4 link speed, and disable ASPM during cold-ramp validation.",
+                    "Needs Attention (non-fatal): Windows logged " + count + " correctable graphics-card bus retry notice(s) (WHEA Event ID 17). Your PC is safe, and turning off PCIe Link State Power Management usually fixes it.",
+                    "Turning off PCIe Link State Power Management usually fixes this. " + AspmRemediation,
                     details);
             }
+            details["display_status"] = "Action Recommended (non-fatal)";
+            details["plain_english_summary"] = calmExplanation;
             return MakeCheck("whea_17_cold_ramp", "fail",
-                "Detected " + count + " recent WHEA-Logger Event ID 17 PCIe corrected hardware errors (cold-ramp instability risk).",
-                "Inspect PCIe slot/riser seating, lock link speed to Gen4 in BIOS, disable PCIe ASPM, and check PSU cables.",
+                "Action Recommended (non-fatal): Windows logged " + count + " correctable graphics-card bus retries (WHEA Event ID 17). Your PC is safe, and turning off PCIe Link State Power Management usually fixes it.",
+                "Turning off PCIe Link State Power Management usually fixes this. " + AspmRemediation + ". If retries continue under steady load, check card seating and power cables.",
                 details);
         }
 
@@ -1295,13 +1319,22 @@ namespace ArcaneDesktop
         {
             if (!inputs.HasAspmProbe && !isWindows) {
                 return MakeCheck("win11_pcie_aspm_ac", "skip",
-                    "Windows PCIe ASPM AC power policy check skipped on non-Windows OS.", "",
-                    new Dictionary<string, object> { ["setting"] = "SUB_PCIEXPRESS ASPM" });
+                    "Windows PCIe power-saving check skipped on non-Windows OS.", "",
+                    new Dictionary<string, object> {
+                        ["setting"] = "SUB_PCIEXPRESS ASPM",
+                        ["display_status"] = "Not Checked",
+                        ["non_fatal"] = true
+                    });
             }
             if (!inputs.HasAspmProbe || inputs.AspmSkipped || !inputs.AspmAcIndex.HasValue) {
                 return MakeCheck("win11_pcie_aspm_ac", "skip",
-                    "Win11 PCIe ASPM AC check skipped (" + (string.IsNullOrWhiteSpace(inputs.AspmReason) ? "unavailable" : inputs.AspmReason) + ").", "",
-                    new Dictionary<string, object> { ["setting"] = "SUB_PCIEXPRESS ASPM", ["skipped"] = true });
+                    "Windows PCIe power-saving check skipped (" + (string.IsNullOrWhiteSpace(inputs.AspmReason) ? "unavailable" : inputs.AspmReason) + ").", "",
+                    new Dictionary<string, object> {
+                        ["setting"] = "SUB_PCIEXPRESS ASPM",
+                        ["skipped"] = true,
+                        ["display_status"] = "Not Checked",
+                        ["non_fatal"] = true
+                    });
             }
             int acIdx = inputs.AspmAcIndex.Value;
             string hex = "0x" + acIdx.ToString("x", CultureInfo.InvariantCulture);
@@ -1310,17 +1343,26 @@ namespace ArcaneDesktop
                 ["setting"] = "SUB_PCIEXPRESS ASPM",
                 ["ac_index"] = acIdx,
                 ["ac_hex"] = hex,
-                ["mode"] = mode
+                ["mode"] = mode,
+                ["non_fatal"] = true
             };
-            if (acIdx == 0)
-                return MakeCheck("win11_pcie_aspm_ac", "pass", "Win11 PCIe ASPM AC setting is 0x0 (Off).", "", details);
+            if (acIdx == 0) {
+                details["display_status"] = "All Clear";
+                details["plain_english_summary"] = "Windows PCIe Link State Power Management is Off for steady AI performance.";
+                return MakeCheck("win11_pcie_aspm_ac", "pass",
+                    "Windows PCIe power saving is Off (0x0) -- recommended for steady AI workloads.", "", details);
+            }
             if (acIdx == 1 || acIdx == 2) {
+                details["display_status"] = "Action Recommended (non-fatal)";
+                details["plain_english_summary"] = "Turning off PCIe Link State Power Management usually prevents harmless graphics-card bus retry notices.";
                 return MakeCheck("win11_pcie_aspm_ac", "warn",
-                    "Win11 PCIe ASPM AC setting is " + hex + " (" + mode + "); Balanced ASPM explains WHEA Event 17 corrected PCIe errors during cold-ramp probes (Dell T2 R6 saw 11,802 WHEA-17 errors on probes vs 0 on sustained 64K/128K runs).",
+                    "Action Recommended (non-fatal): Windows PCIe power saving is set to " + hex + " (" + mode + "). This power-saving setting can cause harmless correctable graphics-card bus retries when waking up; turning it Off usually fixes it.",
                     AspmRemediation, details);
             }
+            details["display_status"] = "Action Recommended (non-fatal)";
+            details["plain_english_summary"] = "Setting PCIe Link State Power Management to Off (0x0) is recommended to avoid correctable bus retry notices.";
             return MakeCheck("win11_pcie_aspm_ac", "warn",
-                "Win11 PCIe ASPM AC setting is " + hex + " (" + mode + "); recommend 0x0 (Off) to avoid cold-ramp WHEA-17 errors.",
+                "Action Recommended (non-fatal): Windows PCIe power saving is set to " + hex + " (" + mode + "). Setting it to Off (0x0) usually avoids correctable graphics-card bus retries.",
                 AspmRemediation, details);
         }
 
@@ -1388,6 +1430,8 @@ namespace ArcaneDesktop
 
         static DoctorCheckV2 CheckWin11WddmCommitBudget(DoctorProbeInputs inputs, bool isWindows)
         {
+            const string calmTightMessage =
+                "Windows memory is tight for big AI models -- close heavy browser tabs or pick a smaller model.";
             double totalVramGiB = 0.0;
             foreach (var g in inputs.Gpus ?? Array.Empty<DoctorGpuSummary>()) {
                 if (g == null || g.SharedMemory || g.VramGiB <= 0) continue;
@@ -1402,15 +1446,18 @@ namespace ArcaneDesktop
                     ? (int?)ArcaneOnboardingService.ComputeDellT2RequiredCommitMiB(effVramMb, inputs.VmmReservedVaMb, inputs.HpcBudgetMb)
                     : null;
                 return MakeCheck("win11_wddm_commit_budget", "skip",
-                    "Dell T2 Win11 WDDM commit budget check skipped on non-Windows OS.", "",
+                    "Windows memory commit check skipped on non-Windows OS.", "",
                     new Dictionary<string, object> {
                         ["formula"] = DellT2CommitFormula,
                         ["vram_mb"] = effVramMb,
-                        ["required_commit_mb"] = reqPreview
+                        ["required_commit_mb"] = reqPreview,
+                        ["display_status"] = "Not Checked",
+                        ["non_fatal"] = true
                     });
             }
             if (effVramMb <= 0) effVramMb = 32768;
             int requiredMb = (int)ArcaneOnboardingService.ComputeDellT2RequiredCommitMiB(effVramMb, inputs.VmmReservedVaMb, inputs.HpcBudgetMb);
+            string reqGiB = (requiredMb / 1024.0).ToString("0.0", CultureInfo.InvariantCulture);
             var details = new Dictionary<string, object> {
                 ["formula"] = DellT2CommitFormula,
                 ["vram_mb"] = effVramMb,
@@ -1419,31 +1466,47 @@ namespace ArcaneDesktop
                 ["required_commit_mb"] = requiredMb,
                 ["commit_limit_mb"] = inputs.CommitLimitMb,
                 ["commit_avail_mb"] = inputs.CommitAvailMb,
-                ["phys_total_mb"] = inputs.PhysTotalMb
+                ["phys_total_mb"] = inputs.PhysTotalMb,
+                ["non_fatal"] = true
             };
             if (!inputs.HasCommitProbe || !inputs.CommitLimitMb.HasValue) {
+                details["display_status"] = "Not Checked";
                 return MakeCheck("win11_wddm_commit_budget", "skip",
-                    "OS commit limit unavailable (Dell T2 formula requires " + requiredMb + " MiB for " + effVramMb + " MiB VRAM).", "", details);
+                    "Windows memory limit could not be checked right now (estimated need: " + reqGiB + " GiB / " + requiredMb + " MiB for " + effVramMb + " MiB video memory).", "", details);
             }
             int limitMb = inputs.CommitLimitMb.Value;
             int? availMb = inputs.CommitAvailMb;
+            string limitGiB = (limitMb / 1024.0).ToString("0.0", CultureInfo.InvariantCulture);
             if (limitMb < requiredMb) {
                 int deficit = requiredMb - limitMb;
+                string deficitGiB = (deficit / 1024.0).ToString("0.0", CultureInfo.InvariantCulture);
                 details["deficit_mb"] = deficit;
+                details["display_status"] = "Action Recommended (non-fatal)";
+                details["plain_english_summary"] = calmTightMessage;
                 return MakeCheck("win11_wddm_commit_budget", "fail",
-                    "OS commit limit " + limitMb + " MiB < required " + requiredMb + " MiB (short by " + deficit + " MiB).",
+                    "Action Recommended: Windows memory is tight for big AI models (wants about " + reqGiB + " GiB, current limit " + limitGiB + " GiB, short by " + deficitGiB + " GiB). Close heavy browser tabs or pick a smaller model.",
+                    "Close heavy browser tabs or pick a smaller model right away. To add headroom for larger models: " +
                     FitCheckerService.BuildPagefileRemediation(requiredMb, inputs.PhysTotalMb, deficit), details);
             }
             if (availMb.HasValue && availMb.Value < requiredMb) {
                 int deficit = requiredMb - availMb.Value;
+                string availGiB = (availMb.Value / 1024.0).ToString("0.0", CultureInfo.InvariantCulture);
                 details["avail_deficit_mb"] = deficit;
+                details["display_status"] = "Needs Attention (non-fatal)";
+                details["plain_english_summary"] = calmTightMessage;
                 return MakeCheck("win11_wddm_commit_budget", "warn",
-                    "Available commit " + availMb.Value + " MiB < required " + requiredMb + " MiB (commit limit " + limitMb + " MiB is sufficient).",
-                    FitCheckerService.BuildPagefileRemediation(requiredMb, inputs.PhysTotalMb, deficit) + " Or close memory-heavy apps before loading.",
+                    "Needs Attention (non-fatal): Windows memory is tight right now for big AI models (" + availGiB + " GiB free, wants about " + reqGiB + " GiB; total limit " + limitGiB + " GiB is enough). Close heavy browser tabs or pick a smaller model.",
+                    "Close heavy browser tabs or pick a smaller model before loading. " +
+                    FitCheckerService.BuildPagefileRemediation(requiredMb, inputs.PhysTotalMb, deficit),
                     details);
             }
+            string availSummary = availMb.HasValue
+                ? (availMb.Value / 1024.0).ToString("0.0", CultureInfo.InvariantCulture) + " GiB free"
+                : "free amount unavailable";
+            details["display_status"] = "All Clear";
+            details["plain_english_summary"] = "Windows memory has plenty of room for AI models.";
             return MakeCheck("win11_wddm_commit_budget", "pass",
-                "OS commit budget OK: " + limitMb + " MiB limit (" + (availMb.HasValue ? availMb.Value.ToString(CultureInfo.InvariantCulture) : "?") + " MiB avail) >= " + requiredMb + " MiB required.",
+                "Windows memory has enough room for this setup (" + limitGiB + " GiB limit, " + availSummary + "; wants about " + reqGiB + " GiB).",
                 "", details);
         }
 

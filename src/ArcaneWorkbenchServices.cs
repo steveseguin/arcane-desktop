@@ -2263,6 +2263,18 @@ namespace ArcaneDesktop
             return (Dictionary<string, object>)U2TelemetrySse.RedactSecrets(snap);
         }
 
+        internal U2OversightPlainEnglishView FormatOversightPlainEnglish(U2OversightSnapshotRequest request)
+        {
+            ThrowIfDisposed();
+            return U2TelemetrySse.FormatOversightPlainEnglish(request);
+        }
+
+        internal U2OversightPlainEnglishView FormatOversightPlainEnglish(IDictionary<string, object> snapshot)
+        {
+            ThrowIfDisposed();
+            return U2TelemetrySse.FormatOversightPlainEnglish(snapshot);
+        }
+
         internal U5FitCardBundle EvaluateFitCardAndCommit(U5FitCardRequest request)
         {
             ThrowIfDisposed();
@@ -2377,10 +2389,37 @@ namespace ArcaneDesktop
                 }
                 if (report.AspmWhea != null && report.AspmWhea.BeginnerHint != null)
                     report.AspmWhea.BeginnerHint = RedactSafe(K7DoctorAspmAndCanaryService.RedactSafe(report.AspmWhea.BeginnerHint));
+                if (report.AspmWhea != null && report.AspmWhea.PlainEnglishSummary != null)
+                    report.AspmWhea.PlainEnglishSummary = RedactSafe(K7DoctorAspmAndCanaryService.RedactSafe(report.AspmWhea.PlainEnglishSummary));
                 if (report.CacheGuard != null && report.CacheGuard.Error != null)
                     report.CacheGuard.Error = RedactSafe(K7DoctorAspmAndCanaryService.RedactSafe(report.CacheGuard.Error));
+                report.UserFriendlySummary = K7DoctorAspmAndCanaryService.FormatAge10To80DoctorSummary(report);
             }
             return report;
+        }
+
+        internal K7Age10To80DoctorSummary FormatAge10To80DoctorSummary(K7DoctorGuardReport report)
+        {
+            ThrowIfDisposed();
+            return K7DoctorAspmAndCanaryService.FormatAge10To80DoctorSummary(report);
+        }
+
+        internal K7Age10To80DoctorSummary FormatAge10To80DoctorSummary(IEnumerable<DoctorCheckV2> checks)
+        {
+            ThrowIfDisposed();
+            return K7DoctorAspmAndCanaryService.FormatAge10To80DoctorSummary(checks);
+        }
+
+        internal K7UserFacingTextHygieneResult ValidateUserFacingTextHygiene(string text)
+        {
+            ThrowIfDisposed();
+            return K7DoctorAspmAndCanaryService.ValidateUserFacingTextHygiene(text);
+        }
+
+        internal K7UserFacingTextHygieneResult ValidateUserFacingTextHygiene(IEnumerable<string> texts)
+        {
+            ThrowIfDisposed();
+            return K7DoctorAspmAndCanaryService.ValidateUserFacingTextHygiene(texts);
         }
 
         internal K7WheaParseResult ParseWhea17XmlUtc(

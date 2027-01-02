@@ -195,9 +195,13 @@ namespace ArcaneDesktop
         internal int? ActiveMinusIdleDelta { get; set; }
         internal string DeltaStatus { get; set; } = "NOT_MEASURED";
         internal string BeginnerHint { get; set; } = "";
-        internal string ReadonlyCheckCommand { get; set; } = "powercfg /query SCHEME_CURRENT SUB_PCIEXPRESS ASPM";
-        internal string OptionalUserRemediationCommand { get; set; } =
-            "powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 0; powercfg /setactive SCHEME_CURRENT";
+        internal string DisplayStatusLabel { get; set; } = "Not Checked";
+        internal string PlainEnglishSummary { get; set; } = "";
+        internal string ReadonlyCheckCommand { get; set; } = K7DoctorAspmAndCanaryService.ReadonlyAspmCheckCommand;
+        internal string OptionalUserRemediationCommand { get; set; } = K7DoctorAspmAndCanaryService.OptionalAspmOffCommand;
+        internal string OptionalUserRemediationInstructions { get; set; } =
+            K7DoctorAspmAndCanaryService.PowerShellAdminPrefix + ", then run: `" +
+            K7DoctorAspmAndCanaryService.OptionalAspmOffCommand + "`.";
         internal bool MutatedSystem { get; set; }
         internal K7AspmWheaParseStats ParseStats { get; set; } = new K7AspmWheaParseStats();
         internal K7Finding[] Findings { get; set; } = Array.Empty<K7Finding>();
@@ -335,6 +339,82 @@ namespace ArcaneDesktop
         internal string DoctorV2SchemaJson { get; set; }
     }
 
+    internal sealed class K7TextHygieneViolation
+    {
+        internal string Code { get; set; } = "";
+        internal string MatchedToken { get; set; } = "";
+        internal string Message { get; set; } = "";
+
+        internal Dictionary<string, object> ToPublicJsonObject()
+        {
+            return new Dictionary<string, object>(StringComparer.Ordinal) {
+                ["code"] = Code ?? "",
+                ["matched_token"] = MatchedToken ?? "",
+                ["message"] = Message ?? ""
+            };
+        }
+    }
+
+    internal sealed class K7UserFacingTextHygieneResult
+    {
+        internal bool Clean { get; set; } = true;
+        internal K7TextHygieneViolation[] Violations { get; set; } = Array.Empty<K7TextHygieneViolation>();
+
+        internal Dictionary<string, object> ToPublicJsonObject()
+        {
+            return new Dictionary<string, object>(StringComparer.Ordinal) {
+                ["clean"] = Clean,
+                ["violations"] = (Violations ?? Array.Empty<K7TextHygieneViolation>())
+                    .Select(v => v.ToPublicJsonObject()).ToArray()
+            };
+        }
+    }
+
+    internal sealed class K7Age10To80CheckItem
+    {
+        internal string Id { get; set; } = "";
+        internal string MachineStatus { get; set; } = "skip";
+        internal string DisplayStatus { get; set; } = "Not Checked";
+        internal string PlainEnglishSummary { get; set; } = "";
+        internal string ActionStep { get; set; } = "";
+        internal bool NonFatal { get; set; } = true;
+
+        internal Dictionary<string, object> ToPublicJsonObject()
+        {
+            return new Dictionary<string, object>(StringComparer.Ordinal) {
+                ["id"] = Id ?? "",
+                ["machine_status"] = MachineStatus ?? "",
+                ["display_status"] = DisplayStatus ?? "",
+                ["plain_english_summary"] = PlainEnglishSummary ?? "",
+                ["action_step"] = ActionStep ?? "",
+                ["non_fatal"] = NonFatal
+            };
+        }
+    }
+
+    internal sealed class K7Age10To80DoctorSummary
+    {
+        internal string DisplayStatus { get; set; } = "All Clear";
+        internal string Headline { get; set; } = "";
+        internal string Summary { get; set; } = "";
+        internal string AdminHint { get; set; } = "";
+        internal K7Age10To80CheckItem[] Checks { get; set; } = Array.Empty<K7Age10To80CheckItem>();
+        internal bool HygienePassed { get; set; } = true;
+
+        internal Dictionary<string, object> ToPublicJsonObject()
+        {
+            return new Dictionary<string, object>(StringComparer.Ordinal) {
+                ["display_status"] = DisplayStatus ?? "",
+                ["headline"] = Headline ?? "",
+                ["summary"] = Summary ?? "",
+                ["admin_hint"] = AdminHint ?? "",
+                ["hygiene_passed"] = HygienePassed,
+                ["checks"] = (Checks ?? Array.Empty<K7Age10To80CheckItem>())
+                    .Select(c => c.ToPublicJsonObject()).ToArray()
+            };
+        }
+    }
+
     internal sealed class K7DoctorGuardReport
     {
         internal string OverallStatus { get; set; } = "ok"; // "ok" | "warn" | "fail"
@@ -347,10 +427,37 @@ namespace ArcaneDesktop
             Array.Empty<K7TrailingSpaceEnvIssue>();
         internal K7Finding[] Findings { get; set; } = Array.Empty<K7Finding>();
         internal string[] Errors { get; set; } = Array.Empty<string>();
+        internal K7Age10To80DoctorSummary UserFriendlySummary { get; set; }
     }
 
     internal static class K7DoctorAspmAndCanaryService
     {
+        internal const string PowerShellAdminPrefix =
+            "Run PowerShell as Administrator (right-click Start -> Terminal (Admin) / PowerShell (Admin))";
+        internal const string ReadonlyAspmCheckCommand =
+            "powercfg /query SCHEME_CURRENT SUB_PCIEXPRESS ASPM";
+        internal const string OptionalAspmOffCommand =
+            "powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 0; powercfg /setactive SCHEME_CURRENT";
+        internal const string Whea17CalmExplanation =
+            "Windows logged correctable graphics-card bus retries -- your PC is safe, and turning off PCIe Link State Power Management usually fixes it.";
+        internal const string WddmCommitCalmExplanation =
+            "Windows memory is tight for big AI models -- close heavy browser tabs or pick a smaller model.";
+
+        static readonly Regex MachineDebugLeakRegex = new Regex(
+            @"\b(?:dell\s*t2|desktop-esdvgjs|ai-5090)\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static readonly Regex InternalDebugJargonRegex = new Regex(
+            @"\b(?:t2\s+r\d[a-z0-9-]*|r6b|r8c-?2|r9d|round-6|(?:wave|track)\s+w\d{1,2})\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static readonly Regex HarshRawFailBadgeRegex = new Regex(
+            @"(?<![A-Za-z0-9_])\[?\s*FAIL\s*\]?(?![A-Za-z0-9_])",
+            RegexOptions.CultureInvariant);
+
+        static readonly Regex PowerShellChainRegex = new Regex(
+            @"\s*&&\s*",
+            RegexOptions.CultureInvariant);
         static readonly Regex BdfExactRegex = new Regex(
             @"^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$",
             RegexOptions.CultureInvariant);
@@ -1428,7 +1535,13 @@ namespace ArcaneDesktop
                         AspmAcPolicyHex = (aspmOnly.AcPolicyHex == "0x0" || aspmOnly.AcPolicyHex == "0x1" || aspmOnly.AcPolicyHex == "0x2")
                             ? aspmOnly.AcPolicyHex : null
                     },
-                    BeginnerHint = "WHEA event log telemetry unavailable (NOT_MEASURED).",
+                    BeginnerHint = "Graphics-card bus retry history is not available yet (not checked).",
+                    DisplayStatusLabel = "Not Checked",
+                    PlainEnglishSummary = "Graphics-card bus retry history has not been checked yet.",
+                    ReadonlyCheckCommand = ReadonlyAspmCheckCommand,
+                    OptionalUserRemediationCommand = OptionalAspmOffCommand,
+                    OptionalUserRemediationInstructions =
+                        PowerShellAdminPrefix + ", then run: `" + OptionalAspmOffCommand + "`.",
                     MutatedSystem = false
                 };
             }
@@ -1564,19 +1677,24 @@ namespace ArcaneDesktop
             bool win11Risk = acHex == "0x2" && correctedTotal > 0;
             bool coldRampAttrAspm = classification == "cold_ramp_benign" && acHex == "0x2";
 
-            const string readonlyCheckCmd = "powercfg /query SCHEME_CURRENT SUB_PCIEXPRESS ASPM";
-            const string optionalUserCmd =
-                "powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 0; powercfg /setactive SCHEME_CURRENT";
+            const string readonlyCheckCmd = ReadonlyAspmCheckCommand;
+            const string optionalUserCmd = OptionalAspmOffCommand;
+            const string optionalUserInstructions =
+                PowerShellAdminPrefix + ", then run: `" + optionalUserCmd + "`.";
             string validFindingBdf = !string.IsNullOrEmpty(gpuBdf)
                 ? NormalizeBdf(gpuBdf)
                 : (sourceBdfs.Count > 0 ? sourceBdfs[0] : null);
 
             var findings = new List<K7Finding>();
-            string beginnerHint = "No PCIe power-saving or hardware error issues detected.";
+            string beginnerHint = "No PCIe power-saving or graphics-card bus retry issues detected.";
+            string displayStatus = "All Clear";
+            string plainSummary = "Your graphics card connection and power settings look healthy.";
 
             if (classification == "uncorrected_fatal") {
-                beginnerHint = "Your computer logged serious (uncorrected) graphics slot errors. " +
-                    "Check that the card and power cables are seated firmly, update BIOS/drivers, and avoid heavy workloads until this stops.";
+                displayStatus = "Action Needed";
+                beginnerHint = "Your computer logged serious (uncorrected) graphics slot notices. " +
+                    "Check that the card and power cables are seated firmly, update BIOS/drivers, and pause heavy workloads until this stops.";
+                plainSummary = beginnerHint;
                 findings.Add(new K7Finding {
                     Code = "WHEA_UNCORRECTED_FATAL",
                     Severity = "critical",
@@ -1585,60 +1703,70 @@ namespace ArcaneDesktop
                     Message = string.Format(CultureInfo.InvariantCulture,
                         "{0} uncorrected/fatal WHEA event(s) detected (corrected={1}, session_delta={2}, ASPM AC={3}).",
                         uncorrectedTotal, correctedTotal, faultDeltaSession, acHex),
-                    Remediation = "Inspect PCIe seating/riser/PSU, check BIOS PCIe Gen/ASPM settings, and run read-only check `" +
-                        readonlyCheckCmd + "`. Do not ignore uncorrected hardware errors."
+                    Remediation = "Inspect PCIe seating/riser/PSU and check BIOS PCIe Gen/ASPM settings. " +
+                        PowerShellAdminPrefix + " to run read-only check: `" + readonlyCheckCmd +
+                        "`. Do not ignore uncorrected hardware errors."
                 });
             } else if (classification == "sustained_corrected") {
-                beginnerHint = "Your graphics card slot is still logging repeated corrected warnings even while busy. " +
-                    "If Windows is on Maximum Power Savings (ASPM AC=0x2), turning PCIe power saving off in Windows Power Options often calms it down.";
+                displayStatus = "Needs Attention (non-fatal)";
+                beginnerHint = Whea17CalmExplanation;
+                plainSummary = Whea17CalmExplanation;
                 findings.Add(new K7Finding {
                     Code = acHex == "0x2" ? "WIN11_ASPM_AC_0X2_WHEA17_SUSTAINED" : "WHEA17_SUSTAINED_CORRECTED",
                     Severity = "warn",
                     Component = "pcie_aer",
                     GpuBdf = validFindingBdf,
                     Message = string.Format(CultureInfo.InvariantCulture,
-                        "Sustained corrected WHEA 17 rate {0}/s (total={1}, peak={2}/s, session_delta={3}, ASPM AC={4}).",
+                        "Needs Attention (non-fatal): sustained correctable graphics-card bus retries at {0}/s (WHEA Event ID 17; total={1}, peak={2}/s, session_delta={3}, ASPM AC={4}). Your PC is safe.",
                         steadyRate, correctedTotal, peakBurst, faultDeltaSession, acHex),
-                    Remediation = "Read-only check: `" + readonlyCheckCmd + "`. If you choose to test disabling ASPM manually (user action, doctor is read-only): `" +
-                        optionalUserCmd + "`. Also verify GPU seating, riser, and BIOS PCIe link mode."
+                    Remediation = PowerShellAdminPrefix + ". Read-only check: `" + readonlyCheckCmd +
+                        "`. Turning off PCIe Link State Power Management usually fixes it (optional user action, doctor is read-only): `" +
+                        optionalUserCmd + "`. Also verify GPU seating, riser, and BIOS PCIe link mode if retries continue."
                 });
             } else if (classification == "cold_ramp_benign") {
                 if (acHex == "0x2") {
-                    beginnerHint = "Windows is using Maximum Power Savings on the graphics card slot (ASPM AC=0x2), " +
-                        "which commonly causes brief harmless warnings when waking up that settle to 0/s.";
+                    displayStatus = "Action Recommended (non-fatal)";
+                    beginnerHint = Whea17CalmExplanation;
+                    plainSummary = "Windows is using Maximum Power Savings on the graphics card slot (AC=0x2). " + Whea17CalmExplanation;
                     findings.Add(new K7Finding {
                         Code = "WIN11_ASPM_AC_0X2_WHEA17_COLD_RAMP",
                         Severity = "info",
                         Component = "pcie_aer",
                         GpuBdf = validFindingBdf,
                         Message = string.Format(CultureInfo.InvariantCulture,
-                            "Win11 AC ASPM=0x2 correlates with cold-ramp WHEA 17 bursts (total={0}, peak={1}/s -> {2}/s steady, ECRC={3}, 0 uncorr, session_delta={4}).",
+                            "Action Recommended (non-fatal): Win11 AC ASPM=0x2 correlates with brief wake-up WHEA 17 retries (total={0}, peak={1}/s -> {2}/s steady, ECRC={3}, 0 uncorr, session_delta={4}). Your PC is safe.",
                             correctedTotal, peakBurst, steadyRate, ecrcTotal, faultDeltaSession),
-                        Remediation = "Read-only check: `" + readonlyCheckCmd + "`. Usually harmless; only set PCIe Link State Power Management AC=Off (0x0) manually if steady rate exceeds 5/s: `" +
+                        Remediation = PowerShellAdminPrefix + ". Read-only check: `" + readonlyCheckCmd +
+                            "`. Usually harmless; if you want to turn off PCIe Link State Power Management (AC=Off / 0x0): `" +
                             optionalUserCmd + "`."
                     });
                 } else {
-                    beginnerHint = "A small burst of harmless corrected slot warnings occurred earlier and settled to 0/s.";
+                    displayStatus = "All Clear";
+                    beginnerHint = "A small burst of harmless correctable graphics-card bus retries occurred earlier and settled to 0/s -- your PC is safe.";
+                    plainSummary = beginnerHint;
                     findings.Add(new K7Finding {
                         Code = "WHEA17_COLD_RAMP_BENIGN",
                         Severity = "info",
                         Component = "pcie_aer",
                         GpuBdf = validFindingBdf,
                         Message = string.Format(CultureInfo.InvariantCulture,
-                            "{0} historical/cold-ramp WHEA 17 corrected event(s) (ECRC={1}, 0 uncorr, peak={2}/s -> {3}/s steady, ASPM AC={4}).",
+                            "{0} historical/cold-ramp correctable WHEA 17 retry notice(s) (ECRC={1}, 0 uncorr, peak={2}/s -> {3}/s steady, ASPM AC={4}). Your PC is safe.",
                             correctedTotal, ecrcTotal, peakBurst, steadyRate, acHex),
-                        Remediation = "Harmless cold-ramp signature; disable PCIe ASPM L1 in BIOS/power plan only if steady rate exceeds 5/s."
+                        Remediation = "Harmless wake-up signature; turn off PCIe Link State Power Management in BIOS or Windows Power Options only if steady rate exceeds 5/s."
                     });
                 }
             } else if (acHex == "0x2") {
-                beginnerHint = "Your graphics card slot has no warnings right now, though Windows PCIe power saving is set to Maximum Power Savings (AC=0x2).";
+                displayStatus = "Action Recommended (non-fatal)";
+                beginnerHint = "Your graphics card slot has no retry notices right now, though Windows PCIe power saving is set to Maximum Power Savings (AC=0x2).";
+                plainSummary = beginnerHint;
                 findings.Add(new K7Finding {
                     Code = "WIN11_ASPM_AC_0X2_ADVISORY",
                     Severity = "info",
                     Component = "pcie_aer",
                     GpuBdf = validFindingBdf,
-                    Message = "Win11 AC ASPM=0x2 (Maximum Power Savings) active; 0 WHEA 17 events observed.",
-                    Remediation = "No action needed unless WHEA 17 bursts appear. Read-only check: `" + readonlyCheckCmd + "`."
+                    Message = "Win11 AC ASPM=0x2 (Maximum Power Savings) active; 0 WHEA 17 retry notices observed.",
+                    Remediation = PowerShellAdminPrefix + ". No action needed unless bus retry notices appear. Read-only check: `" +
+                        readonlyCheckCmd + "`."
                 });
             }
 
@@ -1660,8 +1788,11 @@ namespace ArcaneDesktop
                     ColdRampAttributedToAspm = coldRampAttrAspm
                 },
                 BeginnerHint = beginnerHint,
+                DisplayStatusLabel = displayStatus,
+                PlainEnglishSummary = plainSummary,
                 ReadonlyCheckCommand = readonlyCheckCmd,
                 OptionalUserRemediationCommand = optionalUserCmd,
+                OptionalUserRemediationInstructions = optionalUserInstructions,
                 MutatedSystem = false,
                 ParseStats = new K7AspmWheaParseStats {
                     MatchedEvents = events.Length,
@@ -2148,7 +2279,7 @@ namespace ArcaneDesktop
                     CanonicalDigest = first,
                     ErrorCode = "DPAS_CANARY_DIGEST_MISMATCH",
                     ErrorMessage = string.Format(CultureInfo.InvariantCulture,
-                        "8x DPAS canary digests diverged ({0} unique digests across {1} runs) — suspected #31828 EU register-accumulator corruption.",
+                        "8x DPAS canary digests diverged ({0} unique digests across {1} runs) -- suspected #31828 EU register-accumulator corruption.",
                         uniq.Count, digests.Count)
                 };
             }
@@ -2409,7 +2540,7 @@ namespace ArcaneDesktop
 
             double coldD, warmD;
             if (TryAsDouble(coldTMs, out coldD) && TryAsDouble(warmTMs, out warmD) && warmD > coldD * 1.25) {
-                errors.Add("xmx_probe: warm_t_ms > 1.25 * cold_t_ms — suspected throttle or swapped timings");
+                errors.Add("xmx_probe: warm_t_ms > 1.25 * cold_t_ms -- suspected throttle or swapped timings");
                 findings.Add(new K7Finding {
                     Code = "XMX_WARM_SLOWER_THAN_COLD",
                     Severity = "warn",
@@ -3221,10 +3352,10 @@ namespace ArcaneDesktop
                 }
             }
 
-            // Redact all findings fail-closed.
+            // Redact all findings fail-closed and enforce PowerShell Admin guidance.
             for (int i = 0; i < findings.Count; i++) {
                 findings[i].Message = RedactSafe(findings[i].Message);
-                findings[i].Remediation = RedactSafe(findings[i].Remediation);
+                findings[i].Remediation = EnsurePowercfgAdminPrompt(RedactSafe(findings[i].Remediation));
             }
 
             bool hasCritical = findings.Any(f => f.Severity == "critical");
@@ -3240,7 +3371,7 @@ namespace ArcaneDesktop
                 overall = "warn";
             }
 
-            return new K7DoctorGuardReport {
+            var report = new K7DoctorGuardReport {
                 OverallStatus = overall,
                 AspmWhea = aspmWhea,
                 CacheGuard = cacheGuard,
@@ -3250,6 +3381,303 @@ namespace ArcaneDesktop
                 TrailingSpaceEnvIssues = trailing,
                 Findings = findings.ToArray(),
                 Errors = errors.ToArray()
+            };
+            report.UserFriendlySummary = FormatAge10To80DoctorSummary(report);
+            return report;
+        }
+
+        // =====================================================================
+        // Age 10-80 Plain-English Doctor Formatter & Text Hygiene Validator
+        // =====================================================================
+
+        internal static string EnsurePowercfgAdminPrompt(string remediation)
+        {
+            if (string.IsNullOrEmpty(remediation)) return "";
+            if (remediation.IndexOf("powercfg", StringComparison.OrdinalIgnoreCase) < 0)
+                return remediation;
+
+            string cleaned = PowerShellChainRegex.Replace(remediation, "; ");
+            bool hasAdmin = cleaned.IndexOf("Administrator", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            cleaned.IndexOf("(Admin)", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (hasAdmin) return cleaned;
+            return PowerShellAdminPrefix + ". " + cleaned;
+        }
+
+        internal static string FormatAge10To80StatusLabel(string machineStatus, bool nonFatal)
+        {
+            string s = (machineStatus ?? "").Trim().ToLowerInvariant();
+            switch (s) {
+                case "pass":
+                case "ok":
+                    return "All Clear";
+                case "skip":
+                case "not_measured":
+                    return "Not Checked";
+                case "info":
+                    return "Good to Know";
+                case "warn":
+                    return nonFatal ? "Needs Attention (non-fatal)" : "Needs Attention";
+                case "fail":
+                    return nonFatal ? "Action Recommended (non-fatal)" : "Action Needed";
+                case "critical":
+                    return nonFatal ? "Action Recommended (non-fatal)" : "Action Needed";
+                default:
+                    return "Not Checked";
+            }
+        }
+
+        internal static K7UserFacingTextHygieneResult ValidateUserFacingTextHygiene(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+                return new K7UserFacingTextHygieneResult { Clean = true };
+            var violations = new List<K7TextHygieneViolation>();
+            CollectHygieneViolations(text, violations);
+            return new K7UserFacingTextHygieneResult {
+                Clean = violations.Count == 0,
+                Violations = violations.ToArray()
+            };
+        }
+
+        internal static K7UserFacingTextHygieneResult ValidateUserFacingTextHygiene(IEnumerable<string> texts)
+        {
+            var violations = new List<K7TextHygieneViolation>();
+            if (texts != null) {
+                foreach (string t in texts) {
+                    if (!string.IsNullOrEmpty(t))
+                        CollectHygieneViolations(t, violations);
+                }
+            }
+            return new K7UserFacingTextHygieneResult {
+                Clean = violations.Count == 0,
+                Violations = violations.ToArray()
+            };
+        }
+
+        static void CollectHygieneViolations(string text, List<K7TextHygieneViolation> violations)
+        {
+            Match mMachine = MachineDebugLeakRegex.Match(text);
+            if (mMachine.Success) {
+                violations.Add(new K7TextHygieneViolation {
+                    Code = "MACHINE_DEBUG_LEAK",
+                    MatchedToken = mMachine.Value,
+                    Message = "User-facing text contains hardcoded machine or lab label '" + mMachine.Value + "'."
+                });
+            }
+
+            Match mInternal = InternalDebugJargonRegex.Match(text);
+            if (mInternal.Success) {
+                violations.Add(new K7TextHygieneViolation {
+                    Code = "INTERNAL_DEBUG_JARGON",
+                    MatchedToken = mInternal.Value,
+                    Message = "User-facing text contains internal debug/wave tag '" + mInternal.Value + "'."
+                });
+            }
+
+            if (text.IndexOf("powercfg", StringComparison.OrdinalIgnoreCase) >= 0) {
+                bool hasAdmin = text.IndexOf("Administrator", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                text.IndexOf("(Admin)", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!hasAdmin) {
+                    violations.Add(new K7TextHygieneViolation {
+                        Code = "POWERCFG_MISSING_ADMIN_PROMPT",
+                        MatchedToken = "powercfg",
+                        Message = "powercfg instruction must tell the user to run PowerShell as Administrator."
+                    });
+                }
+                if (text.IndexOf("&&", StringComparison.Ordinal) >= 0) {
+                    violations.Add(new K7TextHygieneViolation {
+                        Code = "POWERCFG_UNSAFE_PS51_CHAIN",
+                        MatchedToken = "&&",
+                        Message = "powercfg instruction must use PowerShell 5.1 semicolon ';' instead of '&&'."
+                    });
+                }
+            }
+
+            Match mFail = HarshRawFailBadgeRegex.Match(text);
+            if (mFail.Success) {
+                violations.Add(new K7TextHygieneViolation {
+                    Code = "HARSH_RAW_FAIL_LABEL",
+                    MatchedToken = mFail.Value.Trim(),
+                    Message = "User-facing text uses harsh raw FAIL label; prefer calm plain-English status wording."
+                });
+            }
+        }
+
+        internal static K7Age10To80CheckItem FormatAge10To80DoctorCheck(DoctorCheckV2 check)
+        {
+            if (check == null) return new K7Age10To80CheckItem();
+            string id = check.Id ?? "";
+            string machineStatus = (check.Status ?? "skip").Trim().ToLowerInvariant();
+            bool nonFatal = id == "whea_17_cold_ramp" ||
+                            id == "win11_pcie_aspm_ac" ||
+                            id == "win11_wddm_commit_budget" ||
+                            machineStatus == "warn" ||
+                            machineStatus == "skip" ||
+                            machineStatus == "pass";
+            if (check.Details != null && check.Details.ContainsKey("non_fatal") && check.Details["non_fatal"] is bool nf)
+                nonFatal = nf;
+
+            string displayStatus = null;
+            if (check.Details != null && check.Details.ContainsKey("display_status"))
+                displayStatus = check.Details["display_status"] as string;
+            if (string.IsNullOrWhiteSpace(displayStatus))
+                displayStatus = FormatAge10To80StatusLabel(machineStatus, nonFatal);
+
+            string summary = null;
+            if (check.Details != null && check.Details.ContainsKey("plain_english_summary"))
+                summary = check.Details["plain_english_summary"] as string;
+
+            if (string.IsNullOrWhiteSpace(summary)) {
+                if (id == "whea_17_cold_ramp" && (machineStatus == "warn" || machineStatus == "fail")) {
+                    summary = Whea17CalmExplanation;
+                } else if (id == "win11_wddm_commit_budget" && (machineStatus == "warn" || machineStatus == "fail")) {
+                    summary = WddmCommitCalmExplanation;
+                } else if (id == "win11_pcie_aspm_ac" && (machineStatus == "warn" || machineStatus == "fail")) {
+                    summary = "Turning off PCIe Link State Power Management usually prevents harmless graphics-card bus retry notices.";
+                } else {
+                    summary = ScrubPlainEnglishFallback(check.Summary ?? "");
+                }
+            } else {
+                summary = ScrubPlainEnglishFallback(summary);
+            }
+
+            string action = EnsurePowercfgAdminPrompt(ScrubPlainEnglishFallback(check.Remediation ?? ""));
+            return new K7Age10To80CheckItem {
+                Id = id,
+                MachineStatus = machineStatus,
+                DisplayStatus = ScrubPlainEnglishFallback(displayStatus),
+                PlainEnglishSummary = RedactSafe(summary),
+                ActionStep = RedactSafe(action),
+                NonFatal = nonFatal
+            };
+        }
+
+        static string ScrubPlainEnglishFallback(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            string s = MachineDebugLeakRegex.Replace(raw, "this PC");
+            s = InternalDebugJargonRegex.Replace(s, "");
+            s = HarshRawFailBadgeRegex.Replace(s, "Action Recommended");
+            s = Regex.Replace(s, @"\s{2,}", " ").Trim();
+            return s;
+        }
+
+        internal static K7Age10To80DoctorSummary FormatAge10To80DoctorSummary(IEnumerable<DoctorCheckV2> checks)
+        {
+            var items = new List<K7Age10To80CheckItem>();
+            if (checks != null) {
+                foreach (var c in checks) {
+                    if (c != null) items.Add(FormatAge10To80DoctorCheck(c));
+                }
+            }
+            return BuildAge10To80SummaryFromItems(items);
+        }
+
+        internal static K7Age10To80DoctorSummary FormatAge10To80DoctorSummary(K7DoctorGuardReport report)
+        {
+            if (report == null)
+                return BuildAge10To80SummaryFromItems(new List<K7Age10To80CheckItem>());
+
+            var items = new List<K7Age10To80CheckItem>();
+            if (report.AspmWhea != null) {
+                bool isFatal = report.AspmWhea.AerWhea != null &&
+                               report.AspmWhea.AerWhea.Classification == "uncorrected_fatal";
+                string status = isFatal ? "critical"
+                    : report.AspmWhea.AerWhea != null && report.AspmWhea.AerWhea.Classification == "sustained_corrected" ? "warn"
+                    : report.AspmWhea.Measured ? (report.AspmWhea.Win11AspmAcSetting == "0x2" ? "warn" : "pass")
+                    : "skip";
+                string action = report.AspmWhea.Win11AspmAcSetting == "0x2" || isFatal || status == "warn"
+                    ? EnsurePowercfgAdminPrompt(report.AspmWhea.OptionalUserRemediationInstructions)
+                    : "";
+                string summary = !string.IsNullOrWhiteSpace(report.AspmWhea.PlainEnglishSummary)
+                    ? report.AspmWhea.PlainEnglishSummary
+                    : report.AspmWhea.BeginnerHint;
+                items.Add(new K7Age10To80CheckItem {
+                    Id = "whea_17_cold_ramp",
+                    MachineStatus = status,
+                    DisplayStatus = ScrubPlainEnglishFallback(report.AspmWhea.DisplayStatusLabel),
+                    PlainEnglishSummary = RedactSafe(ScrubPlainEnglishFallback(summary)),
+                    ActionStep = RedactSafe(ScrubPlainEnglishFallback(action)),
+                    NonFatal = !isFatal
+                });
+            }
+
+            if (report.Findings != null) {
+                for (int i = 0; i < report.Findings.Length; i++) {
+                    K7Finding f = report.Findings[i];
+                    if (f == null) continue;
+                    if (report.AspmWhea != null && f.Component == "pcie_aer") continue;
+                    bool nonFatal = f.Severity != "critical";
+                    items.Add(new K7Age10To80CheckItem {
+                        Id = f.Code ?? f.Component ?? "finding",
+                        MachineStatus = f.Severity ?? "info",
+                        DisplayStatus = FormatAge10To80StatusLabel(f.Severity, nonFatal),
+                        PlainEnglishSummary = RedactSafe(ScrubPlainEnglishFallback(f.Message)),
+                        ActionStep = RedactSafe(EnsurePowercfgAdminPrompt(ScrubPlainEnglishFallback(f.Remediation))),
+                        NonFatal = nonFatal
+                    });
+                }
+            }
+
+            return BuildAge10To80SummaryFromItems(items);
+        }
+
+        static K7Age10To80DoctorSummary BuildAge10To80SummaryFromItems(List<K7Age10To80CheckItem> items)
+        {
+            bool anyActionNeeded = items.Any(i => !i.NonFatal && (i.MachineStatus == "fail" || i.MachineStatus == "critical"));
+            bool anyActionRec = items.Any(i => i.NonFatal && (
+                i.MachineStatus == "fail" ||
+                i.MachineStatus == "critical" ||
+                string.Equals(i.DisplayStatus, "Action Recommended (non-fatal)", StringComparison.Ordinal)));
+            bool anyWarn = items.Any(i => i.MachineStatus == "warn");
+            bool anyChecked = items.Any(i => i.MachineStatus != "skip" && i.MachineStatus != "not_measured");
+            bool usesPowercfg = items.Any(i =>
+                (i.ActionStep ?? "").IndexOf("powercfg", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                (i.PlainEnglishSummary ?? "").IndexOf("powercfg", StringComparison.OrdinalIgnoreCase) >= 0);
+
+            string displayStatus;
+            string headline;
+            if (anyActionNeeded) {
+                displayStatus = "Action Needed";
+                headline = "A quick check found something that needs your attention.";
+            } else if (anyActionRec) {
+                displayStatus = "Action Recommended (non-fatal)";
+                headline = "Your PC is safe -- a quick optional setting change is recommended.";
+            } else if (anyWarn) {
+                displayStatus = "Needs Attention (non-fatal)";
+                headline = "Everything is running safely, with one or two easy tips to improve it.";
+            } else if (anyChecked) {
+                displayStatus = "All Clear";
+                headline = "Everything looks healthy and ready to use.";
+            } else {
+                displayStatus = "Not Checked";
+                headline = "Health checks have not run yet.";
+            }
+
+            var textPool = new List<string> { displayStatus, headline };
+            for (int i = 0; i < items.Count; i++) {
+                textPool.Add(items[i].DisplayStatus);
+                textPool.Add(items[i].PlainEnglishSummary);
+                textPool.Add(items[i].ActionStep);
+            }
+            string adminHint = usesPowercfg ? PowerShellAdminPrefix + "." : "";
+            if (adminHint.Length > 0) textPool.Add(adminHint);
+
+            K7UserFacingTextHygieneResult hygiene = ValidateUserFacingTextHygiene(textPool);
+            var tipParts = items
+                .Where(i => i.MachineStatus == "warn" || i.MachineStatus == "fail" || i.MachineStatus == "critical")
+                .Select(i => i.PlainEnglishSummary)
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            string summary = tipParts.Length > 0 ? string.Join(" ", tipParts) : headline;
+
+            return new K7Age10To80DoctorSummary {
+                DisplayStatus = displayStatus,
+                Headline = headline,
+                Summary = summary,
+                AdminHint = adminHint,
+                Checks = items.ToArray(),
+                HygienePassed = hygiene.Clean
             };
         }
     }

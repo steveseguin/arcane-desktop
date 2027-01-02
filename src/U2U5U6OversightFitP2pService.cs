@@ -339,7 +339,7 @@ namespace ArcaneDesktop
     }
 
     // =========================================================================
-    // U2 — Real JSON >= 1 Hz SSE Progress & Engine /ui Oversight Snapshot
+    // U2 -- Real JSON >= 1 Hz SSE Progress & Engine /ui Oversight Snapshot
     // =========================================================================
 
     internal sealed class U2ParsedSseEvent
@@ -368,6 +368,41 @@ namespace ArcaneDesktop
         internal long MaxGapMs { get; set; }
         internal double EffectiveHz { get; set; }
         internal bool DoneMarkerSeen { get; set; }
+    }
+
+    internal sealed class U2OversightPlainEnglishView
+    {
+        internal string OverallBadge { get; set; } = "Checking...";
+        internal string SlotsLabel { get; set; } = "Active chats: Not measured";
+        internal string MemoryLabel { get; set; } = "Memory: Not measured";
+        internal string MemoryReuseLabel { get; set; } = "Memory reuse: Not measured";
+        internal string SpeedLabel { get; set; } = "Speed: Not measured";
+        internal string SpeedDetail { get; set; } = "";
+        internal string HealthLabel { get; set; } = "Hardware health: Not checked yet";
+        internal string PcMemoryLabel { get; set; } = "PC memory: Not measured";
+        internal string SharingLabel { get; set; } = "Device sharing: Off";
+        internal Dictionary<string, string> Cards { get; set; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        internal Dictionary<string, object> ToPublicJsonObject()
+        {
+            var cardCopy = new Dictionary<string, object>(StringComparer.Ordinal);
+            if (Cards != null) {
+                foreach (var kv in Cards)
+                    cardCopy[kv.Key] = kv.Value ?? "";
+            }
+            return new Dictionary<string, object>(StringComparer.Ordinal) {
+                ["overall_badge"] = OverallBadge ?? "",
+                ["slots_label"] = SlotsLabel ?? "",
+                ["memory_label"] = MemoryLabel ?? "",
+                ["memory_reuse_label"] = MemoryReuseLabel ?? "",
+                ["speed_label"] = SpeedLabel ?? "",
+                ["speed_detail"] = SpeedDetail ?? "",
+                ["health_label"] = HealthLabel ?? "",
+                ["pc_memory_label"] = PcMemoryLabel ?? "",
+                ["sharing_label"] = SharingLabel ?? "",
+                ["cards"] = cardCopy
+            };
+        }
     }
 
     internal sealed class U2OversightGpuInput
@@ -1124,8 +1159,225 @@ namespace ArcaneDesktop
             };
 
             var redacted = (Dictionary<string, object>)RedactSecrets(snapshot);
+            redacted["plain_english"] = FormatOversightPlainEnglish(redacted).ToPublicJsonObject();
             ValidateOversightSnapshot(redacted);
             return redacted;
+        }
+
+        internal static U2OversightPlainEnglishView FormatOversightPlainEnglish(U2OversightSnapshotRequest request)
+        {
+            return FormatOversightPlainEnglish(BuildOversightSnapshot(request));
+        }
+
+        internal static U2OversightPlainEnglishView FormatOversightPlainEnglish(IDictionary<string, object> snapshot)
+        {
+            var view = new U2OversightPlainEnglishView();
+            if (snapshot == null) {
+                view.Cards = BuildOversightCardMap(view);
+                return view;
+            }
+
+            var tp = snapshot.ContainsKey("throughput") ? snapshot["throughput"] as IDictionary<string, object> : null;
+            var commit = snapshot.ContainsKey("commit") ? snapshot["commit"] as IDictionary<string, object> : null;
+            var p2p = snapshot.ContainsKey("p2p") ? snapshot["p2p"] as IDictionary<string, object> : null;
+            var gpus = snapshot.ContainsKey("gpus") ? snapshot["gpus"] as IList : null;
+
+            // 1. Active chats / slots
+            double activeSlots;
+            double maxSlots;
+            bool hasActive = TryReadOversightNum(tp, "active_slots", out activeSlots);
+            bool hasMax = TryReadOversightNum(tp, "max_slots", out maxSlots) && maxSlots >= 1.0;
+            if (hasActive && hasMax) {
+                long act = (long)Math.Round(activeSlots);
+                long mx = (long)Math.Round(maxSlots);
+                view.SlotsLabel = act == 0
+                    ? "No chats active (" + mx.ToString(CultureInfo.InvariantCulture) + " available)"
+                    : act.ToString(CultureInfo.InvariantCulture) + " of " + mx.ToString(CultureInfo.InvariantCulture) + " chats active";
+            } else if (hasActive) {
+                long act = (long)Math.Round(activeSlots);
+                view.SlotsLabel = act == 0
+                    ? "No chats active"
+                    : act == 1 ? "1 chat active" : act.ToString(CultureInfo.InvariantCulture) + " chats active";
+            } else {
+                view.SlotsLabel = "Active chats: Not measured";
+            }
+
+            // 2. Memory fullness (context fullness first, else first GPU VRAM%)
+            double memPct = 0.0;
+            bool hasMemPct = TryReadOversightNum(tp, "context_fullness_pct", out memPct);
+            if (!hasMemPct && gpus != null) {
+                for (int i = 0; i < gpus.Count; i++) {
+                    var gd = gpus[i] as IDictionary<string, object>;
+                    double used;
+                    double total;
+                    if (TryReadOversightNum(gd, "vram_used_mib", out used) &&
+                        TryReadOversightNum(gd, "vram_total_mib", out total) &&
+                        total > 0.0) {
+                        memPct = Math.Min(100.0, Math.Max(0.0, W9Compat.RoundHalfToEven((used / total) * 100.0, 1)));
+                        hasMemPct = true;
+                        break;
+                    }
+                }
+            }
+            bool memTight = false;
+            if (hasMemPct) {
+                string pctStr = memPct.ToString("0.#", CultureInfo.InvariantCulture);
+                if (memPct >= 95.0) {
+                    view.MemoryLabel = "Memory " + pctStr + "% used (nearly full)";
+                    memTight = true;
+                } else if (memPct >= 85.0) {
+                    view.MemoryLabel = "Memory " + pctStr + "% used (getting full)";
+                    memTight = true;
+                } else {
+                    view.MemoryLabel = "Memory " + pctStr + "% used";
+                }
+            } else {
+                view.MemoryLabel = "Memory: Not measured";
+            }
+
+            // 3. KV reuse hit rate
+            double kvHitPct;
+            if (TryReadOversightNum(tp, "kv_hit_pct", out kvHitPct)) {
+                view.MemoryReuseLabel = "Memory reuse: " + kvHitPct.ToString("0.#", CultureInfo.InvariantCulture) + "% cached";
+            } else {
+                view.MemoryReuseLabel = "Memory reuse: Not measured";
+            }
+
+            // 4. Speed in friendly words/sec
+            double tokS;
+            double wordsS;
+            bool hasTok = TryReadOversightNum(tp, "tok_s", out tokS);
+            bool hasWords = TryReadOversightNum(tp, "words_per_sec_approx", out wordsS);
+            if (hasTok) {
+                if (!hasWords)
+                    wordsS = W9Compat.RoundHalfToEven(tokS * ApproxWordsPerToken, 1);
+                if (tokS <= 0.0) {
+                    view.SpeedLabel = "Speed: Idle";
+                    view.SpeedDetail = "";
+                } else {
+                    string pace = tokS < 10.0 ? "relaxed"
+                        : tokS < 25.0 ? "smooth"
+                        : tokS < 50.0 ? "brisk"
+                        : "fast";
+                    view.SpeedLabel = "Speed: " + wordsS.ToString("0.0", CultureInfo.InvariantCulture) + " words/sec (" + pace + ")";
+                    view.SpeedDetail = "~" + tokS.ToString("0.0", CultureInfo.InvariantCulture) + " tokens/sec";
+                }
+            } else if (hasWords) {
+                if (wordsS <= 0.0) {
+                    view.SpeedLabel = "Speed: Idle";
+                } else {
+                    string pace = wordsS < 7.5 ? "relaxed"
+                        : wordsS < 18.75 ? "smooth"
+                        : wordsS < 37.5 ? "brisk"
+                        : "fast";
+                    view.SpeedLabel = "Speed: " + wordsS.ToString("0.0", CultureInfo.InvariantCulture) + " words/sec (" + pace + ")";
+                }
+            } else {
+                view.SpeedLabel = "Speed: Not measured";
+            }
+
+            // 5. Hardware health (calm age 10-80 wording)
+            object fdObj = snapshot.ContainsKey("fault_delta") ? snapshot["fault_delta"] : NaSentinel;
+            long fdInt;
+            bool hasFault = false;
+            bool healthMeasured = false;
+            if (W9Compat.TryParseRealInt64(fdObj, out fdInt) && fdInt >= 0) {
+                healthMeasured = true;
+                if (fdInt == 0) {
+                    view.HealthLabel = "Hardware health: All clear";
+                } else {
+                    hasFault = true;
+                    view.HealthLabel = "Hardware health: Needs attention (" +
+                        fdInt.ToString(CultureInfo.InvariantCulture) + " correctable notice(s), non-fatal)";
+                }
+            } else {
+                view.HealthLabel = "Hardware health: Not checked yet";
+            }
+
+            // 6. PC memory commit headroom
+            double committedMib;
+            double predictedMib;
+            double limitMib;
+            bool hasCommitted = TryReadOversightNum(commit, "committed_mib", out committedMib);
+            bool hasPredicted = TryReadOversightNum(commit, "predicted_commit_mib", out predictedMib);
+            bool hasLimit = TryReadOversightNum(commit, "commit_limit_mib", out limitMib) && limitMib > 0.0;
+            bool pcMemTight = false;
+            if (hasLimit && (hasCommitted || hasPredicted)) {
+                double activeMib = hasPredicted && predictedMib > committedMib ? predictedMib : committedMib;
+                double pct = W9Compat.RoundHalfToEven(Math.Max(0.0, (activeMib / limitMib) * 100.0), 0);
+                if (activeMib > limitMib || pct >= 95.0) {
+                    view.PcMemoryLabel = "PC memory: Very tight for big AI models -- close heavy apps or pick a smaller model";
+                    pcMemTight = true;
+                } else if (pct >= 80.0) {
+                    view.PcMemoryLabel = "PC memory: Getting tight (" + pct.ToString("0", CultureInfo.InvariantCulture) + "% used) -- close extra tabs if slow";
+                    pcMemTight = true;
+                } else {
+                    view.PcMemoryLabel = "PC memory: Plenty of room (" + pct.ToString("0", CultureInfo.InvariantCulture) + "% used)";
+                }
+            } else {
+                view.PcMemoryLabel = "PC memory: Not measured";
+            }
+
+            // 7. Device sharing (P2P)
+            bool p2pEnabled = p2p != null && p2p.ContainsKey("enabled") && Equals(p2p["enabled"], true);
+            bool p2pPaused = p2p != null && p2p.ContainsKey("paused") && Equals(p2p["paused"], true);
+            long peerCount = 0;
+            long activeJobs = 0;
+            if (p2p != null) {
+                object pcObj;
+                if (p2p.TryGetValue("peer_count", out pcObj)) W9Compat.TryParseRealInt64(pcObj, out peerCount);
+                object ajObj;
+                if (p2p.TryGetValue("active_jobs", out ajObj)) W9Compat.TryParseRealInt64(ajObj, out activeJobs);
+            }
+            if (!p2pEnabled) {
+                view.SharingLabel = "Device sharing: Off";
+            } else if (p2pPaused) {
+                string reason = p2p.ContainsKey("pause_reason") ? RedactSecretsInText(p2p["pause_reason"] as string) : null;
+                view.SharingLabel = string.IsNullOrWhiteSpace(reason)
+                    ? "Device sharing: Paused"
+                    : "Device sharing: Paused (" + reason.Trim() + ")";
+            } else {
+                view.SharingLabel = "Device sharing: Active (" +
+                    Math.Max(0L, peerCount).ToString(CultureInfo.InvariantCulture) + " connected, " +
+                    Math.Max(0L, activeJobs).ToString(CultureInfo.InvariantCulture) + " busy)";
+            }
+
+            // 8. Overall calm badge
+            if (hasFault) {
+                view.OverallBadge = "Action Recommended (non-fatal)";
+            } else if (pcMemTight || memTight) {
+                view.OverallBadge = "Good (memory getting tight)";
+            } else if (healthMeasured || hasMemPct || hasTok || hasActive) {
+                view.OverallBadge = "All clear";
+            } else {
+                view.OverallBadge = "Checking...";
+            }
+
+            view.Cards = BuildOversightCardMap(view);
+            return view;
+        }
+
+        static Dictionary<string, string> BuildOversightCardMap(U2OversightPlainEnglishView view)
+        {
+            return new Dictionary<string, string>(StringComparer.Ordinal) {
+                ["overall"] = view.OverallBadge ?? "",
+                ["slots"] = view.SlotsLabel ?? "",
+                ["memory"] = view.MemoryLabel ?? "",
+                ["memory_reuse"] = view.MemoryReuseLabel ?? "",
+                ["speed"] = view.SpeedLabel ?? "",
+                ["health"] = view.HealthLabel ?? "",
+                ["pc_memory"] = view.PcMemoryLabel ?? "",
+                ["sharing"] = view.SharingLabel ?? ""
+            };
+        }
+
+        static bool TryReadOversightNum(IDictionary<string, object> dict, string key, out double result)
+        {
+            result = 0.0;
+            if (dict == null || !dict.ContainsKey(key)) return false;
+            object val = dict[key];
+            if (val == null || Equals(val, NaSentinel)) return false;
+            return W9Compat.TryParseRealDouble(val, out result);
         }
 
         internal static void ValidateOversightSnapshot(IDictionary<string, object> doc)
@@ -1213,7 +1465,7 @@ namespace ArcaneDesktop
     }
 
     // =========================================================================
-    // U5 — Fit-Card Badges, Exact Integer Win11 Commit, Headless GPU Picker & Safe Trash
+    // U5 -- Fit-Card Badges, Exact Integer Win11 Commit, Headless GPU Picker & Safe Trash
     // =========================================================================
 
     internal sealed class U5FitCardRequest
@@ -2300,7 +2552,7 @@ namespace ArcaneDesktop
     }
 
     // =========================================================================
-    // U6 — 6-Digit LAN PIN (?room=&pswd=true ONLY, HMAC 5-Try Lockout) & PauseWhenBusyGovernor
+    // U6 -- 6-Digit LAN PIN (?room=&pswd=true ONLY, HMAC 5-Try Lockout) & PauseWhenBusyGovernor
     // =========================================================================
 
     internal sealed class U6SealedEnvelope
