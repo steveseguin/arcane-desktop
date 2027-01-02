@@ -261,9 +261,9 @@ namespace ArcaneDesktop
     // zero-duplication import planning, Doctor v2 checks, Fit Checker, Connect exporters,
     // workload presets, arcane-cap-v1 loopback peer discovery, strict tool_choice + SWAN
     // speculative read-only execution, SSE prompt_progress tracking, loopback-locked Omni
-    // sessions, and Wave S4/T2/U1/U2/V1/V2 services (IKC, turn coordinator, H1 hop advisor,
+    // sessions, and Wave S4/T2/U1/U2/V1/V2/W1 services (IKC, turn coordinator, H1 hop advisor,
     // support bundle exporter, K2 Never-OOM, H4 MoE planner, M2 GGUF oracle, H6 sticky router,
-    // and K15 KVQSA routing).
+    // K15 KVQSA routing, K11 LoomKV TileStream/FragPack, and K2b/K12b BigRabbit/Coda).
     internal sealed class ArcaneWorkbenchServices : IDisposable
     {
         internal static readonly string[] DefaultInspectedEnvKeys = {
@@ -1688,6 +1688,65 @@ namespace ArcaneDesktop
                 allowedBaseDirectory,
                 fileStem,
                 request != null ? request.MaxBundleBytes : SupportBundleExporterService.DefaultMaxBundleBytes);
+        }
+
+        internal LoomKvEncodeResult CompressLoomKvTile(
+            ushort[] bf16Data,
+            in LkvTsTileDesc desc,
+            LkvCodebook codebook = null,
+            bool forceRaw = false)
+        {
+            ThrowIfDisposed();
+            return LoomKvTileStreamService.EncodeTile(bf16Data, in desc, codebook, forceRaw);
+        }
+
+        internal LoomKvDecodeResult DecompressLoomKvTile(
+            byte[] wireBytes,
+            LkvTsExpected expected = null,
+            int? wireLengthOverride = null)
+        {
+            ThrowIfDisposed();
+            return LoomKvTileStreamService.DecodeTile(wireBytes, expected, wireLengthOverride);
+        }
+
+        internal LoomKvCompressionEstimate EstimateLoomKvCompression(
+            ushort[] bf16Sample,
+            uint rows,
+            uint cols)
+        {
+            ThrowIfDisposed();
+            LoomKvCompressionEstimate est = LoomKvTileStreamService.EstimateCompression(bf16Sample, rows, cols);
+            if (est != null && est.ProvenanceTag != null)
+                est.ProvenanceTag = RedactSafe(est.ProvenanceTag);
+            return est;
+        }
+
+        internal BigRabbitMoEPlanResult PlanBigRabbitMoEBatch(
+            BrGpuSku sku,
+            uint ctxTokens,
+            uint maxDemandBatch,
+            BrMoeModelConfig? modelOverride = null,
+            double initAlphaMiss = 1.4,
+            double initBetaStep = 5.6,
+            double lambdaForget = 0.95,
+            double initCovDiag = 10.0)
+        {
+            ThrowIfDisposed();
+            BigRabbitMoEPlanResult plan = BigRabbitCodaPlannerService.PlanMoEBatch(
+                sku, ctxTokens, maxDemandBatch, modelOverride,
+                initAlphaMiss, initBetaStep, lambdaForget, initCovDiag);
+            if (plan != null && plan.Note != null)
+                plan.Note = RedactSafe(plan.Note);
+            return plan;
+        }
+
+        internal CodaOffloadSimReport SimulateCodaKvOffload(in CodaSimConfig config)
+        {
+            ThrowIfDisposed();
+            CodaOffloadSimReport report = BigRabbitCodaPlannerService.SimulateCodaOffloadReport(in config);
+            if (report != null && report.Note != null)
+                report.Note = RedactSafe(report.Note);
+            return report;
         }
 
         void ThrowIfDisposed()
