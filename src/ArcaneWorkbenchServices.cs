@@ -265,7 +265,8 @@ namespace ArcaneDesktop
     // support bundle exporter, K2 Never-OOM, H4 MoE planner, M2 GGUF oracle, H6 sticky router,
     // K15 KVQSA routing, K11 LoomKV TileStream/FragPack, K2b/K12b BigRabbit/Coda,
     // H8 LAN PP Waterfill Scheduler & Trust Tiers 0/1/2, K8 PlateauTree GDN,
-    // H5 Cross-Vendor 4-Gate Parity Suite, and I7 Black-Box Conformance Kit).
+    // H5 Cross-Vendor 4-Gate Parity Suite, I7 Black-Box Conformance Kit,
+    // U8 Energy & Agent Usage Telemetry, and M1/U1/U3 Reasoning, Ajax-Router & Odysseus Bridge).
     internal sealed class ArcaneWorkbenchServices : IDisposable
     {
         internal static readonly string[] DefaultInspectedEnvKeys = {
@@ -310,6 +311,7 @@ namespace ArcaneDesktop
         readonly H1HybridHopTransportAdvisor hopAdvisor;
         readonly SupportBundleExporterService supportBundleExporter;
         readonly H6ParallaxStickyRouterService stickyRouter;
+        readonly U8UsageTelemetryTracker usageTracker;
         readonly bool ownsPeerListService;
         readonly bool ownsSpeculativeSession;
         readonly object stateLock = new object();
@@ -331,6 +333,7 @@ namespace ArcaneDesktop
         internal H1HybridHopTransportAdvisor HopAdvisor => hopAdvisor;
         internal SupportBundleExporterService SupportBundleExporter => supportBundleExporter;
         internal H6ParallaxStickyRouterService StickyRouter => stickyRouter;
+        internal U8UsageTelemetryTracker UsageTracker => usageTracker;
 
         internal WorkbenchPreflightSnapshot LastPreflight
         {
@@ -358,7 +361,8 @@ namespace ArcaneDesktop
             WorkbenchAgentTurnCoordinator turnCoordinator = null,
             H1HybridHopTransportAdvisor hopAdvisor = null,
             SupportBundleExporterService supportBundleExporter = null,
-            H6ParallaxStickyRouterService stickyRouter = null)
+            H6ParallaxStickyRouterService stickyRouter = null,
+            U8UsageTelemetryTracker usageTracker = null)
         {
             if (string.IsNullOrWhiteSpace(workspaceRoot))
                 throw new ArgumentException("workspaceRoot must not be empty.", nameof(workspaceRoot));
@@ -402,6 +406,7 @@ namespace ArcaneDesktop
             this.hopAdvisor = hopAdvisor ?? new H1HybridHopTransportAdvisor();
             this.supportBundleExporter = supportBundleExporter ?? new SupportBundleExporterService();
             this.stickyRouter = stickyRouter ?? new H6ParallaxStickyRouterService();
+            this.usageTracker = usageTracker ?? new U8UsageTelemetryTracker();
             this.turnCoordinator = turnCoordinator ?? new WorkbenchAgentTurnCoordinator(this);
         }
 
@@ -421,7 +426,8 @@ namespace ArcaneDesktop
             WorkbenchAgentTurnCoordinator turnCoordinator = null,
             H1HybridHopTransportAdvisor hopAdvisor = null,
             SupportBundleExporterService supportBundleExporter = null,
-            H6ParallaxStickyRouterService stickyRouter = null)
+            H6ParallaxStickyRouterService stickyRouter = null,
+            U8UsageTelemetryTracker usageTracker = null)
         {
             var fitSvc = new FitCheckerService(fitHandler);
             var doctorSvc = new DoctorProbeService();
@@ -461,7 +467,8 @@ namespace ArcaneDesktop
                 turnCoordinator: turnCoordinator,
                 hopAdvisor: hopAdvisor,
                 supportBundleExporter: supportBundleExporter,
-                stickyRouter: stickyRouter);
+                stickyRouter: stickyRouter,
+                usageTracker: usageTracker);
         }
 
         internal static string RedactSafe(string text)
@@ -1894,6 +1901,128 @@ namespace ArcaneDesktop
                         receipt.Checks[i].Summary = RedactSafe(receipt.Checks[i].Summary);
                 }
             }
+        }
+
+        // =====================================================================
+        // Wave W4: U8 Energy & Agent Usage + M1/U1/U3 Reasoning / Router / Bridge
+        // =====================================================================
+
+        internal U8UsageEvent RecordAgentUsageAndEnergy(U8UsageRecordRequest request, bool failSafe = false)
+        {
+            ThrowIfDisposed();
+            return failSafe
+                ? usageTracker.RecordRequestSafe(request)
+                : usageTracker.RecordRequest(request);
+        }
+
+        internal U8ExportResult ExportAgentUsageMetrics(
+            string format = "json",
+            double? nowTs = null,
+            double? windowS = null,
+            int maxAgents = 8,
+            string metricPrefix = "arcane_usage",
+            int indent = 0)
+        {
+            ThrowIfDisposed();
+            string fmt = (format ?? "json").Trim().ToLowerInvariant();
+            switch (fmt) {
+                case "json":
+                    return new U8ExportResult {
+                        Format = "json",
+                        ContentType = "application/json",
+                        Payload = RedactSafe(usageTracker.ExportJson(nowTs, windowS, indent))
+                    };
+                case "ui":
+                case "ui_strip": {
+                    var stripObj = usageTracker.ExportUiStrip(nowTs, windowS, maxAgents);
+                    return new U8ExportResult {
+                        Format = "ui",
+                        ContentType = "application/json",
+                        Payload = RedactSafe(U8JsonWriter.Serialize(stripObj, indent)),
+                        UiStripObject = stripObj
+                    };
+                }
+                case "prometheus":
+                case "prom":
+                    return new U8ExportResult {
+                        Format = "prometheus",
+                        ContentType = "text/plain; version=0.0.4",
+                        Payload = RedactSafe(usageTracker.ExportPrometheus(nowTs, windowS, metricPrefix))
+                    };
+                case "top":
+                case "b70_top":
+                    return new U8ExportResult {
+                        Format = "top",
+                        ContentType = "text/plain; charset=utf-8",
+                        Payload = RedactSafe(usageTracker.FormatB70TopTable(nowTs, windowS))
+                    };
+                default:
+                    throw new ArgumentException("Unknown usage export format '" + RedactSafe(format) + "'.", nameof(format));
+            }
+        }
+
+        internal NormalizedReasoning NormalizeReasoningRequest(ReasoningNormalizeRequest request)
+        {
+            ThrowIfDisposed();
+            NormalizedReasoning res = ReasoningNormalizer.Normalize(request);
+            if (res != null && res.Warnings != null) {
+                for (int i = 0; i < res.Warnings.Length; i++)
+                    res.Warnings[i] = RedactSafe(res.Warnings[i]);
+            }
+            return res;
+        }
+
+        internal AjaxRouterResult FilterToolsWithAjaxRouter(
+            AjaxRouterRequest request,
+            HttpMessageHandler handler = null)
+        {
+            ThrowIfDisposed();
+            AjaxRouterResult res = AjaxRouterHarness.FilterToolsWithRouter(request, handler);
+            ScrubAjaxRouterResult(res);
+            return res;
+        }
+
+        internal async Task<AjaxRouterResult> FilterToolsWithAjaxRouterAsync(
+            AjaxRouterRequest request,
+            HttpMessageHandler handler = null,
+            CancellationToken cancellationToken = default(CancellationToken))
+        {
+            ThrowIfDisposed();
+            AjaxRouterResult res = await AjaxRouterHarness
+                .FilterToolsWithRouterAsync(request, handler, cancellationToken)
+                .ConfigureAwait(false);
+            ScrubAjaxRouterResult(res);
+            return res;
+        }
+
+        static void ScrubAjaxRouterResult(AjaxRouterResult res)
+        {
+            if (res == null) return;
+            if (res.RouterReason != null)
+                res.RouterReason = RedactSafe(AjaxRouterHarness.RedactSecrets(res.RouterReason));
+            if (res.ErrorRedacted != null)
+                res.ErrorRedacted = RedactSafe(AjaxRouterHarness.RedactSecrets(res.ErrorRedacted));
+            if (res.SchemaErrors != null) {
+                for (int i = 0; i < res.SchemaErrors.Length; i++)
+                    res.SchemaErrors[i] = RedactSafe(AjaxRouterHarness.RedactSecrets(res.SchemaErrors[i]));
+            }
+        }
+
+        internal BridgeValidationResult ValidateOdysseusDockerBridge(BridgeValidationRequest request)
+        {
+            ThrowIfDisposed();
+            BridgeValidationResult res = OdysseusBridgeValidator.Validate(request);
+            if (res != null) {
+                if (res.AuthTokenSummary != null && res.AuthTokenSummary.Error != null)
+                    res.AuthTokenSummary.Error = RedactSafe(res.AuthTokenSummary.Error);
+                if (res.Findings != null) {
+                    for (int i = 0; i < res.Findings.Length; i++) {
+                        if (res.Findings[i] != null && res.Findings[i].Message != null)
+                            res.Findings[i].Message = RedactSafe(res.Findings[i].Message);
+                    }
+                }
+            }
+            return res;
         }
 
         void ThrowIfDisposed()
