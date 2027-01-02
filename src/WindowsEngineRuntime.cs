@@ -196,8 +196,27 @@ namespace ArcaneDesktop
             return "\"" + value.Replace("\"", "\\\"") + "\"";
         }
 
+        // Validates and formats 1..8 distinct non-negative GPU indices for universal_server.py --cards.
+        internal static string FormatCardsArg(IEnumerable<int> cards)
+        {
+            if (cards == null)
+                throw new ArgumentNullException(nameof(cards));
+            var list = cards.ToArray();
+            if (list.Length < 1 || list.Length > 8)
+                throw new ArgumentOutOfRangeException(nameof(cards), "Card list must contain between 1 and 8 GPU indices.");
+            var seen = new HashSet<int>();
+            for (int i = 0; i < list.Length; i++) {
+                if (list[i] < 0)
+                    throw new ArgumentOutOfRangeException(nameof(cards), "Card index must be >= 0 (got " + list[i] + ").");
+                if (!seen.Add(list[i]))
+                    throw new ArgumentException("Duplicate GPU card index in --cards list: " + list[i] + ".", nameof(cards));
+            }
+            return string.Join(",", list.Select(c => c.ToString(CultureInfo.InvariantCulture)));
+        }
+
         // Builds a ProcessStartInfo for launching universal_server.py with a native Windows arcane.exe.
         // Defaults to `python -B` (and supports isolated `-I -B` post-Wave HF-1 5df011971e).
+        // Pass `cards` for explicit multi-card TP/EP launches (--cards 0,1,...).
         internal static ProcessStartInfo BuildUniversalServerLaunch(
             string pythonExecutable,
             string universalServerPy,
@@ -210,7 +229,8 @@ namespace ArcaneDesktop
             Catalog preset = null,
             bool isolatedMode = false,
             bool validatePaths = true,
-            IEnumerable<string> loraSpecs = null)
+            IEnumerable<string> loraSpecs = null,
+            IEnumerable<int> cards = null)
         {
             if (string.IsNullOrWhiteSpace(pythonExecutable))
                 throw new ArgumentException("Python executable is required.", nameof(pythonExecutable));
@@ -224,8 +244,14 @@ namespace ArcaneDesktop
                 throw new ArgumentOutOfRangeException(nameof(port), "Port must be in 1..65535.");
             if (contextLength < 256)
                 throw new ArgumentOutOfRangeException(nameof(contextLength), "Context length must be >= 256.");
-            if (card < 0)
-                throw new ArgumentOutOfRangeException(nameof(card), "Card index must be >= 0.");
+            string cardsArg;
+            if (cards != null) {
+                cardsArg = FormatCardsArg(cards);
+            } else {
+                if (card < 0)
+                    throw new ArgumentOutOfRangeException(nameof(card), "Card index must be >= 0.");
+                cardsArg = card.ToString(CultureInfo.InvariantCulture);
+            }
 
             string fullServer = Path.GetFullPath(universalServerPy);
             string fullEngine = Path.GetFullPath(engineExe);
@@ -268,7 +294,7 @@ namespace ArcaneDesktop
             args.Add("--port");
             args.Add(port.ToString(CultureInfo.InvariantCulture));
             args.Add("--cards");
-            args.Add(card.ToString(CultureInfo.InvariantCulture));
+            args.Add(cardsArg);
             args.Add("--ctx");
             args.Add(contextLength.ToString(CultureInfo.InvariantCulture));
             args.Add("--kv");

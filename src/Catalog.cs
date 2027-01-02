@@ -92,6 +92,22 @@ namespace ArcaneDesktop
                 : Path;
     }
 
+    internal sealed class CatalogArtifactRevision
+    {
+        internal readonly string Revision;
+        internal readonly long SizeBytes;
+        internal readonly string Sha256;
+        internal readonly string Note;
+
+        internal CatalogArtifactRevision(string revision, long sizeBytes, string sha256 = "", string note = "")
+        {
+            Revision = (revision ?? "").Trim();
+            SizeBytes = sizeBytes < 0 ? 0 : sizeBytes;
+            Sha256 = (sha256 ?? "").Trim().ToLowerInvariant();
+            Note = note ?? "";
+        }
+    }
+
     internal sealed class CatalogArtifact
     {
         internal readonly string FileName;
@@ -104,6 +120,7 @@ namespace ArcaneDesktop
         internal readonly string Role; // "main" | "shard" | "engram" | "drafter" | "dflash" | "lora" | "vision" | "audio" | "tts" | "token2wav" | "metadata"
         internal readonly bool Required;
         internal readonly string[] LocalAliases;
+        internal readonly CatalogArtifactRevision[] KnownLegacyRevisions;
 
         internal bool HasPinnedSha256 => !string.IsNullOrEmpty(Sha256) && Sha256.Length == 64;
 
@@ -117,7 +134,8 @@ namespace ArcaneDesktop
             string sha256 = "",
             string role = "main",
             bool required = true,
-            string[] localAliases = null)
+            string[] localAliases = null,
+            CatalogArtifactRevision[] knownLegacyRevisions = null)
         {
             FileName = fileName ?? "";
             HfRepo = hfRepo ?? "";
@@ -129,6 +147,7 @@ namespace ArcaneDesktop
             Role = string.IsNullOrWhiteSpace(role) ? "main" : role.Trim().ToLowerInvariant();
             Required = required;
             LocalAliases = localAliases ?? Array.Empty<string>();
+            KnownLegacyRevisions = knownLegacyRevisions ?? Array.Empty<CatalogArtifactRevision>();
         }
 
         internal string RelativeLocalPath =>
@@ -167,6 +186,23 @@ namespace ArcaneDesktop
         internal const string Tier1 = "Tier-1 Flagship";
         internal const string Tier2 = "Tier-2 Multi-Card Flagship";
         internal const string TierCompact = "Compact / Test";
+        internal const string CompactStarterId = "qwen3-0.6b-compact";
+        internal const string Gemma26BCanonicalRevision = "c099eb48e663fd284577b04978a94ffccb261841";
+        internal const long Gemma26BCanonicalQ8Bytes = 27636232928L;
+        internal const string Gemma26BCanonicalQ8Sha256 = "d4bf9791d727d7b88aeea89aba309c68086a4d51cf337047c4e51dde7e243058";
+        internal const string Gemma26BLegacyQ8Revision = "3bb10d594514ef4edb7f3a65d41a7e4eb8c5767a";
+        internal const long Gemma26BLegacyQ8Bytes = 27636230944L;
+        internal const string Gemma26BLegacyQ8Sha256 = "50e180d69641e017d7e08a6f602988effde8232ff6bc0231e839636fdcc03d8f";
+
+        // Publisher-verified UD-Q4_K_M option kept distinct from canonical Q8 and local Q4 aliases (#21).
+        internal static readonly CatalogArtifact Gemma26BPublisherQ4 = new CatalogArtifact(
+            "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+            "unsloth/gemma-4-26B-A4B-it-GGUF",
+            revision: Gemma26BCanonicalRevision,
+            sizeBytes: 16947541728L,
+            sha256: "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f",
+            role: "main",
+            required: true);
 
         internal readonly string Id, Name, FileName, Hash, Source;
         internal readonly long Size;
@@ -179,6 +215,9 @@ namespace ArcaneDesktop
         internal bool HasVerifiedHash => !string.IsNullOrEmpty(Hash) && Hash.Length == 64;
         internal bool IsFlagship => Tier == Tier1 || Tier == Tier2;
         internal bool HasBundleMetadata => BundleFiles != null && BundleFiles.Length > 0;
+        internal bool CanDirectDownload =>
+            HasVerifiedHash &&
+            (BundleFiles == null || !BundleFiles.Any(f => f.Required && !string.Equals(f.Role, "main", StringComparison.OrdinalIgnoreCase)));
         internal long RequiredBundleBytes => BundleFiles == null ? Size : BundleFiles.Where(f => f.Required).Sum(f => f.SizeBytes);
 
         // Backward-compatible 5-arg constructor used by Smoke.cs download verification tests.
@@ -310,7 +349,7 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "1x B70 flagship coding agent: 472.5 t/s decode with DBlaze-V4 DFlash-2 and 8.97x warm 24K prefix cache (B70_HOST_CACHE_MB=1024).",
+                hardwareNote: "1x B70 flagship coding agent: XeBit4 receipt 4ed8b483 measures ~19 GiB / 472.5 t/s with DBlaze-V4 DFlash-2 and 8.97x warm 24K prefix cache (B70_HOST_CACHE_MB=1024); downloadable UD-Q4_K_XL 2-shard bundle totals 33.75 GiB (separate representation, estimate only).",
                 bundleFiles: new[] {
                     new CatalogArtifact(
                         "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
@@ -363,7 +402,7 @@ namespace ArcaneDesktop
                 name: "Qwen 3.8 27B · Q4_K_M",
                 file: "Qwen3.8-27B-Q4_K_M.gguf",
                 source: "unsloth/Qwen3.8-27B-GGUF",
-                size: 19327352832L,
+                size: 16564259744L,
                 hash: "",
                 tier: Tier1,
                 arch: "qwen35",
@@ -379,7 +418,7 @@ namespace ArcaneDesktop
                 recommendedContext: 32768,
                 supportsDFlash: false,
                 supportsOmni: false,
-                supportsVision: false,
+                supportsVision: true,
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
@@ -389,7 +428,8 @@ namespace ArcaneDesktop
                         "Qwen3.8-27B-UD-Q4_K_M.gguf",
                         "unsloth/Qwen3.8-27B-GGUF",
                         revision: "4af51b3542f775b0a8e4b310bfb3f17e01c306c9",
-                        sizeBytes: 19327352832L,
+                        sizeBytes: 16564259744L,
+                        sha256: "1bce504dfecd84153666928a41d8a66706f0158d3a317bc519b672819d7dc529",
                         role: "main",
                         required: true,
                         localAliases: new[] { "Qwen3.8-27B-Q4_K_M.gguf" }),
@@ -406,6 +446,7 @@ namespace ArcaneDesktop
                         "unsloth/Qwen3.8-27B-GGUF",
                         revision: "4af51b3542f775b0a8e4b310bfb3f17e01c306c9",
                         sizeBytes: 931146432L,
+                        sha256: "83ee4f4f205fa514161778c41df1ea14144faa0f713510893b63c2395f5c2d53",
                         role: "vision",
                         required: false)
                 }),
@@ -648,13 +689,13 @@ namespace ArcaneDesktop
             new Catalog(
                 id: "gemma-4-26b-a4b",
                 name: "Gemma 4 26B-A4B · Q4_K_M (1x) / UD-Q8_K_XL (2x TP2)",
-                file: "gemma-4-26b-a4b-Q4_K_M.gguf",
+                file: "gemma-4-26B-A4B-it-UD-Q8_K_XL.gguf",
                 source: "unsloth/gemma-4-26B-A4B-it-GGUF",
-                size: 17179869184L,
+                size: Gemma26BCanonicalQ8Bytes,
                 hash: "",
                 tier: Tier1,
                 arch: "gemma4",
-                quant: "Q4_K_M (1x) / UD-Q8_K_XL (2x TP2)",
+                quant: "UD-Q8_K_XL (2x TP2) / local Q4_K_M (1x)",
                 minB70Cards: 1,
                 recommendedB70Cards: 2,
                 maxB70Cards: 2,
@@ -670,18 +711,29 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "Q4_K_M fits 1x B70; UD-Q8_K_XL runs on 2x B70 TP2 (15.25 GiB/card, 29.21x warm 26K cache; B70_HOST_CACHE_MB>=1024, 2048 recommended for 32K multi-turn).",
+                hardwareNote: "Local Q4_K_M fits 1x B70; canonical pinned UD-Q8_K_XL (25.74 GiB, rev c099eb48) is qualified on 2x B70 TP2 (15.25 GiB/card, 29.21x warm 26K cache; B70_HOST_CACHE_MB>=1024, 2048 recommended for 32K multi-turn).",
                 bundleFiles: new[] {
                     new CatalogArtifact(
                         "gemma-4-26B-A4B-it-UD-Q8_K_XL.gguf",
                         "unsloth/gemma-4-26B-A4B-it-GGUF",
-                        sizeBytes: 17179869184L,
+                        revision: Gemma26BCanonicalRevision,
+                        sizeBytes: Gemma26BCanonicalQ8Bytes,
+                        sha256: Gemma26BCanonicalQ8Sha256,
                         role: "main",
                         required: true,
-                        localAliases: new[] { "gemma-4-26b-a4b-Q4_K_M.gguf", "gemma-4-26B-A4B-it-Q4_K_M.gguf" }),
+                        knownLegacyRevisions: new[] {
+                            new CatalogArtifactRevision(
+                                Gemma26BLegacyQ8Revision,
+                                Gemma26BLegacyQ8Bytes,
+                                Gemma26BLegacyQ8Sha256,
+                                "Earlier Gemma 4 26B-A4B UD-Q8_K_XL revision (1,984 bytes shorter than pinned rev " + Gemma26BCanonicalRevision + ").")
+                        }),
                     new CatalogArtifact(
                         "mmproj-BF16.gguf",
                         "unsloth/gemma-4-26B-A4B-it-GGUF",
+                        revision: Gemma26BCanonicalRevision,
+                        sizeBytes: 1194828256L,
+                        sha256: "41926ed5f1403cf5add23b0684992805ea6f97253096132e769e65646b8cef9d",
                         role: "vision",
                         required: false)
                 }),
@@ -830,7 +882,7 @@ namespace ArcaneDesktop
                 name: "DeepSeek V4.1 Flash 1214 (748B) · 1-6x B70",
                 file: "DeepSeek-V4.1-Flash-1214-UD-IQ2_XXS.gguf",
                 source: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
-                size: 214748364800L,
+                size: 300475475709L,
                 hash: "",
                 tier: Tier2,
                 arch: "deepseek41",
@@ -850,14 +902,15 @@ namespace ArcaneDesktop
                 supportsTools: true,
                 supportsThinking: true,
                 minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
-                hardwareNote: "748B MLA+MoE flagship scaling across 1x-6x Arc Pro B70 (requires >=220 GiB combined VRAM + host RAM).",
+                hardwareNote: "748B MLA+MoE flagship scaling across 1x-6x Arc Pro B70 (requires >=220 GiB combined VRAM + host RAM; verified 6x B70 EP6 receipt a5c5f936).",
                 bundleFiles: new[] {
                     new CatalogArtifact(
                         "DeepSeek-V4.1-Flash-1214-UD-IQ2_XXS-00001-of-00006.gguf",
                         "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
                         revision: "d84dcdef7b153330554f89c54070152486b12b8f",
                         hfSubdir: "UD-IQ2_XXS",
-                        sizeBytes: 5782086L,
+                        sizeBytes: 5782365L,
+                        sha256: "a8c9b1b8f47f2fbc3075988a8018fc18a65bb927c86aad9315143db7c36544d0",
                         role: "main",
                         required: true,
                         localAliases: new[] { "DeepSeek-V4.1-Flash-1214-UD-IQ2_XXS.gguf" }),
@@ -866,6 +919,8 @@ namespace ArcaneDesktop
                         "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
                         revision: "d84dcdef7b153330554f89c54070152486b12b8f",
                         hfSubdir: "UD-IQ2_XXS",
+                        sizeBytes: 49955898528L,
+                        sha256: "65de4f0f898ee8068f0817e8114f999dea63f4e06d51438632f0251a0f5627b0",
                         role: "shard",
                         required: true),
                     new CatalogArtifact(
@@ -873,6 +928,8 @@ namespace ArcaneDesktop
                         "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
                         revision: "d84dcdef7b153330554f89c54070152486b12b8f",
                         hfSubdir: "UD-IQ2_XXS",
+                        sizeBytes: 49950677152L,
+                        sha256: "bc677326ac1815424a424648bba16b00c9af13b1282c3ba9f45067f1265dd993",
                         role: "shard",
                         required: true),
                     new CatalogArtifact(
@@ -880,6 +937,8 @@ namespace ArcaneDesktop
                         "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
                         revision: "d84dcdef7b153330554f89c54070152486b12b8f",
                         hfSubdir: "UD-IQ2_XXS",
+                        sizeBytes: 48971472032L,
+                        sha256: "0ecbbb359fd4a513054055601ecd1b10b45d4fd8919960495f9aadeb7aafedb0",
                         role: "shard",
                         required: true),
                     new CatalogArtifact(
@@ -887,6 +946,8 @@ namespace ArcaneDesktop
                         "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
                         revision: "d84dcdef7b153330554f89c54070152486b12b8f",
                         hfSubdir: "UD-IQ2_XXS",
+                        sizeBytes: 16419623840L,
+                        sha256: "0ad37bcc349a6b025b689431a88cf6c90e60b2e7aa1649ba186225444c588773",
                         role: "shard",
                         required: true),
                     new CatalogArtifact(
@@ -894,6 +955,8 @@ namespace ArcaneDesktop
                         "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
                         revision: "d84dcdef7b153330554f89c54070152486b12b8f",
                         hfSubdir: "UD-IQ2_XXS",
+                        sizeBytes: 135172021792L,
+                        sha256: "f3bc6fdadc2a644899973fe3360753b521cf709faf2cf3b3d6ab8aea2efdc78e",
                         role: "engram",
                         required: true),
                     new CatalogArtifact(
@@ -938,6 +1001,52 @@ namespace ArcaneDesktop
         {
             if (string.IsNullOrWhiteSpace(id)) return null;
             return Choices.FirstOrDefault(c => string.Equals(c.Id, id.Trim(), StringComparison.OrdinalIgnoreCase));
+        }
+
+        // Selects the verified compact first-run starter by stable ID/capability rather than array index (#12).
+        internal static Catalog FindCompactStarter(IEnumerable<Catalog> choices = null)
+        {
+            var list = (choices ?? Choices).Where(c => c != null).ToArray();
+            var byId = list.FirstOrDefault(c =>
+                string.Equals(c.Id, CompactStarterId, StringComparison.OrdinalIgnoreCase) &&
+                c.Tier == TierCompact &&
+                c.CanDirectDownload);
+            if (byId != null) return byId;
+            return list
+                .Where(c => c.Tier == TierCompact && c.CanDirectDownload)
+                .OrderBy(c => c.Size > 0 ? c.Size : long.MaxValue)
+                .ThenBy(c => c.Id, StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault();
+        }
+
+        internal static string DescribeLibraryAction(
+            Catalog option,
+            bool hasLocalMatch,
+            bool isRecommendedStart,
+            out bool downloadEnabled,
+            out string subtitleSuffix)
+        {
+            if (hasLocalMatch) {
+                downloadEnabled = false;
+                subtitleSuffix = "";
+                return "Found locally";
+            }
+            if (option != null && option.CanDirectDownload) {
+                downloadEnabled = true;
+                subtitleSuffix = "";
+                return isRecommendedStart ? "Download and open" : "Download";
+            }
+            downloadEnabled = false;
+            subtitleSuffix = "  ·  Use verified bundle, local GGUF, or server";
+            return (option != null && option.HasBundleMetadata) ? "Use bundle / local" : "Local / Server only";
+        }
+
+        // Guard against double-applying SkyCUA-27B-LoRA-F16.gguf onto a pre-merged SkyCUA-27B-UD-* GGUF.
+        internal static bool IsPreMergedSkyCuaModel(string pathOrFileName)
+        {
+            if (string.IsNullOrWhiteSpace(pathOrFileName)) return false;
+            string name = Path.GetFileName(pathOrFileName).ToLowerInvariant();
+            return name.Contains("skycua") && name.Contains("-ud-") && !name.Contains("-lora");
         }
 
         internal static Catalog[] Flagships => Choices.Where(c => c.IsFlagship).ToArray();
@@ -1065,7 +1174,8 @@ namespace ArcaneDesktop
                 };
             }
 
-            if (hostRamGiB < MinHostRamGiB) {
+            // Allow 0.5 GiB BIOS/iGPU reserve tolerance so 16 GB DIMMs reporting 15.5-15.9 GiB are not falsely rejected.
+            if (hostRamGiB + 0.5 < MinHostRamGiB) {
                 return new CatalogHardwareFit {
                     Fits = false,
                     Mode = "insufficient",

@@ -55,6 +55,9 @@ namespace ArcaneDesktop
         internal bool Success { get; set; }
         internal string PresetId { get; set; }
         internal string TargetDirectory { get; set; }
+        internal string PreflightStatus { get; set; } = ""; // "passed" | "insufficient_space" | "unknown_size" | "existing_mismatch" | "error"
+        internal long EstimatedRemainingBytes { get; set; }
+        internal long RequiredFreeBytesWithMargin { get; set; }
         internal ModelArtifactDownloadResult[] Artifacts { get; set; } = Array.Empty<ModelArtifactDownloadResult>();
         internal ModelBundleReadiness Readiness { get; set; }
         internal string Error { get; set; }
@@ -66,6 +69,8 @@ namespace ArcaneDesktop
         internal bool IncludeOptional { get; set; } = true;
         internal long MinFreeDiskMarginBytes { get; set; } = ModelBundleFetcher.DefaultFreeDiskMarginBytes;
         internal long? AvailableFreeBytesOverride { get; set; }
+        internal Func<long> AvailableFreeBytesProvider { get; set; }
+        internal bool AllowHeadSizeProbe { get; set; } = true;
         internal HttpMessageHandler HttpHandler { get; set; }
     }
 
@@ -321,8 +326,10 @@ namespace ArcaneDesktop
                 r.HasToken2Wav = true;
             }
 
+            // Require ALL required artifacts (incl. mandatory role="lora" / "vision" sidecars),
+            // so callers never silently launch a bare base model missing its required adapter.
             bool allPrimaryPartsPresent = (preset.BundleFiles ?? Array.Empty<CatalogArtifact>())
-                .Where(a => a.Role == "main" || a.Role == "shard" || a.Role == "engram")
+                .Where(a => a.Required)
                 .All(a => ResolveExistingLocalArtifact(r.Directory, a) != null);
 
             r.IsPrimaryReady = !string.IsNullOrEmpty(r.PrimaryModelPath) && allPrimaryPartsPresent;
@@ -365,33 +372,15 @@ namespace ArcaneDesktop
                 .Where(a => a.Required || opts.IncludeOptional)
                 .ToArray();
 
-            // 1. Pre-download free-disk check (remaining bytes + >=2 GiB safety margin).
-            long remainingBytes = 0;
-            foreach (var art in selected) {
-                string dest = SafeArtifactDestPath(result.TargetDirectory, art);
-                if (IsNonEmptyFile(dest)) continue;
-                long existingPart = 0;
-                string part = dest + ".part";
-                if (File.Exists(part)) {
-                    try { existingPart = new FileInfo(part).Length; } catch { }
-                }
-                if (art.SizeBytes > existingPart)
-                    remainingBytes += (art.SizeBytes - existingPart);
-            }
-
             long margin = Math.Max(0L, opts.MinFreeDiskMarginBytes);
-            long freeBytes = opts.AvailableFreeBytesOverride ??
-                new DriveInfo(Path.GetPathRoot(result.TargetDirectory)).AvailableFreeSpace;
-            if (freeBytes < remainingBytes + margin) {
-                result.Error = string.Format(
-                    CultureInfo.InvariantCulture,
-                    "Insufficient free disk space: need {0:0.00} GiB (including {1:0.00} GiB safety margin), only {2:0.00} GiB available.",
-                    (remainingBytes + margin) / (1024.0 * 1024.0 * 1024.0),
-                    margin / (1024.0 * 1024.0 * 1024.0),
-                    freeBytes / (1024.0 * 1024.0 * 1024.0));
-                result.Readiness = InspectBundleReadiness(preset, result.TargetDirectory);
-                return result;
-            }
+            long writtenSoFar = 0;
+            Func<long> getFreeBytes = () => {
+                if (opts.AvailableFreeBytesProvider != null)
+                    return opts.AvailableFreeBytesProvider();
+                if (opts.AvailableFreeBytesOverride.HasValue)
+                    return Math.Max(0L, opts.AvailableFreeBytesOverride.Value - Interlocked.Read(ref writtenSoFar));
+                return new DriveInfo(Path.GetPathRoot(result.TargetDirectory)).AvailableFreeSpace;
+            };
 
             bool disposeClient = opts.HttpHandler == null;
             var client = opts.HttpHandler != null
@@ -403,11 +392,113 @@ namespace ArcaneDesktop
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
                 client.Timeout = TimeSpan.FromMinutes(60);
 
+                // 1. Resolve exact expected lengths (pinned metadata or bodyless HTTP HEAD),
+                //    reject unknown sizes and wrong-sized existing files before downloading any body (#15, #21).
+                var resolvedSizes = new long[selected.Length];
+                var remainingPerArtifact = new long[selected.Length];
+                var unknownSizeArtifacts = new List<string>();
+
                 for (int idx = 0; idx < selected.Length; idx++) {
                     cancellationToken.ThrowIfCancellationRequested();
                     var art = selected[idx];
+                    string dest = SafeArtifactDestPath(result.TargetDirectory, art);
+                    long expectedSize = art.SizeBytes;
+                    bool exists = IsNonEmptyFile(dest);
+                    long existingLen = exists ? new FileInfo(dest).Length : 0;
+
+                    if (expectedSize <= 0) {
+                        if (exists && art.HasPinnedSha256) {
+                            string existingSha = ComputeFileSha256(dest);
+                            if (string.Equals(existingSha, art.Sha256, StringComparison.OrdinalIgnoreCase)) {
+                                resolvedSizes[idx] = existingLen;
+                                remainingPerArtifact[idx] = 0;
+                                continue;
+                            }
+                            result.PreflightStatus = "existing_mismatch";
+                            result.Error = BuildExistingMismatchMessage(art, existingLen, existingSha);
+                            result.Readiness = InspectBundleReadiness(preset, result.TargetDirectory);
+                            return result;
+                        }
+                        if (opts.AllowHeadSizeProbe) {
+                            var probe = await ProbeArtifactLengthAsync(client, art, opts.BaseOrigin, cancellationToken).ConfigureAwait(false);
+                            if (probe.Ok) {
+                                expectedSize = probe.Length;
+                            } else {
+                                unknownSizeArtifacts.Add(art.RelativeLocalPath + " (" + probe.Reason + ")");
+                                continue;
+                            }
+                        } else {
+                            unknownSizeArtifacts.Add(art.RelativeLocalPath + " (unknown size)");
+                            continue;
+                        }
+                    }
+
+                    resolvedSizes[idx] = expectedSize;
+
+                    if (exists) {
+                        if (existingLen != expectedSize) {
+                            result.PreflightStatus = "existing_mismatch";
+                            result.Error = BuildExistingMismatchMessage(art, existingLen, null, expectedSize);
+                            result.Readiness = InspectBundleReadiness(preset, result.TargetDirectory);
+                            return result;
+                        }
+                        remainingPerArtifact[idx] = 0;
+                        continue;
+                    }
+
+                    long existingPart = 0;
+                    string part = dest + ".part";
+                    if (File.Exists(part)) {
+                        try { existingPart = new FileInfo(part).Length; } catch { }
+                    }
+                    // Corrupt oversized .part will be discarded and re-downloaded from byte 0.
+                    remainingPerArtifact[idx] = (existingPart > 0 && existingPart <= expectedSize)
+                        ? (expectedSize - existingPart)
+                        : expectedSize;
+                }
+
+                if (unknownSizeArtifacts.Count > 0) {
+                    result.PreflightStatus = "unknown_size";
+                    result.Error = "Disk preflight refused: unknown artifact size for " +
+                        string.Join(", ", unknownSizeArtifacts) +
+                        ". Refusing to treat missing lengths as 0 bytes.";
+                    result.Readiness = InspectBundleReadiness(preset, result.TargetDirectory);
+                    return result;
+                }
+
+                long remainingBytes = 0;
+                for (int idx = 0; idx < remainingPerArtifact.Length; idx++)
+                    remainingBytes += remainingPerArtifact[idx];
+
+                result.EstimatedRemainingBytes = remainingBytes;
+                result.RequiredFreeBytesWithMargin = remainingBytes + margin;
+
+                long freeBytes = getFreeBytes();
+                if (freeBytes < remainingBytes + margin) {
+                    result.PreflightStatus = "insufficient_space";
+                    result.Error = string.Format(
+                        CultureInfo.InvariantCulture,
+                        "Insufficient free disk space: need {0:0.00} GiB (including {1:0.00} GiB safety margin), only {2:0.00} GiB available.",
+                        (remainingBytes + margin) / (1024.0 * 1024.0 * 1024.0),
+                        margin / (1024.0 * 1024.0 * 1024.0),
+                        freeBytes / (1024.0 * 1024.0 * 1024.0));
+                    result.Readiness = InspectBundleReadiness(preset, result.TargetDirectory);
+                    return result;
+                }
+
+                result.PreflightStatus = "passed";
+
+                for (int idx = 0; idx < selected.Length; idx++) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    long futureRemaining = 0;
+                    for (int j = idx + 1; j < remainingPerArtifact.Length; j++)
+                        futureRemaining += remainingPerArtifact[j];
+                    var art = selected[idx];
                     var artRes = await FetchSingleArtifactAsync(
-                        client, art, result.TargetDirectory, opts.BaseOrigin, cancellationToken).ConfigureAwait(false);
+                        client, art, result.TargetDirectory, opts.BaseOrigin,
+                        resolvedSizes[idx], futureRemaining, margin, getFreeBytes,
+                        bytes => Interlocked.Add(ref writtenSoFar, bytes),
+                        cancellationToken).ConfigureAwait(false);
                     downloaded.Add(artRes);
                     progress?.Report((double)(idx + 1) / selected.Length);
                 }
@@ -426,10 +517,90 @@ namespace ArcaneDesktop
                 result.Artifacts = downloaded.ToArray();
                 result.Readiness = InspectBundleReadiness(preset, result.TargetDirectory);
                 result.Error = ex.Message;
+                if (ex is IOException && ex.Message.StartsWith("Insufficient free disk space", StringComparison.Ordinal))
+                    result.PreflightStatus = "insufficient_space";
+                else if (ex is InvalidDataException && ex.Message.IndexOf("unknown artifact size", StringComparison.OrdinalIgnoreCase) >= 0)
+                    result.PreflightStatus = "unknown_size";
+                else if (ex is InvalidDataException && ex.Message.StartsWith("Existing file '", StringComparison.Ordinal))
+                    result.PreflightStatus = "existing_mismatch";
+                else if (result.PreflightStatus == "passed" || string.IsNullOrEmpty(result.PreflightStatus))
+                    result.PreflightStatus = "error";
                 return result;
             } finally {
                 if (disposeClient) client.Dispose();
             }
+        }
+
+        sealed class SizeProbeResult
+        {
+            internal bool Ok;
+            internal long Length;
+            internal string Reason;
+        }
+
+        static async Task<SizeProbeResult> ProbeArtifactLengthAsync(
+            HttpClient client,
+            CatalogArtifact artifact,
+            string baseOrigin,
+            CancellationToken ct)
+        {
+            string url = artifact.ResolveDownloadUrl(baseOrigin);
+            if (!IsAllowedOrigin(url, out Uri requestUri, out string urlErr))
+                return new SizeProbeResult { Ok = false, Reason = urlErr };
+
+            try {
+                using (var req = new HttpRequestMessage(HttpMethod.Head, requestUri))
+                using (var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false)) {
+                    if (resp.RequestMessage != null && resp.RequestMessage.RequestUri != null) {
+                        var finalUri = resp.RequestMessage.RequestUri;
+                        if (!string.Equals(finalUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+                            !(string.Equals(finalUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && finalUri.IsLoopback)) {
+                            return new SizeProbeResult { Ok = false, Reason = "insecure redirect" };
+                        }
+                    }
+                    if (!resp.IsSuccessStatusCode)
+                        return new SizeProbeResult { Ok = false, Reason = "HEAD HTTP " + (int)resp.StatusCode };
+                    if (resp.Content != null && resp.Content.Headers.ContentLength.HasValue && resp.Content.Headers.ContentLength.Value > 0)
+                        return new SizeProbeResult { Ok = true, Length = resp.Content.Headers.ContentLength.Value };
+                    return new SizeProbeResult { Ok = false, Reason = "missing Content-Length on HEAD" };
+                }
+            } catch (OperationCanceledException) {
+                throw;
+            } catch (Exception ex) {
+                return new SizeProbeResult { Ok = false, Reason = "HEAD failed: " + ex.Message };
+            }
+        }
+
+        static string BuildExistingMismatchMessage(
+            CatalogArtifact artifact,
+            long existingLen,
+            string existingSha256,
+            long expectedSizeOverride = 0)
+        {
+            long expectedLen = expectedSizeOverride > 0 ? expectedSizeOverride : artifact.SizeBytes;
+            var legacyMatch = (artifact.KnownLegacyRevisions ?? Array.Empty<CatalogArtifactRevision>())
+                .FirstOrDefault(r =>
+                    (r.SizeBytes > 0 && r.SizeBytes == existingLen) ||
+                    (!string.IsNullOrEmpty(existingSha256) && !string.IsNullOrEmpty(r.Sha256) &&
+                     string.Equals(r.Sha256, existingSha256, StringComparison.OrdinalIgnoreCase)));
+            var msg = new StringBuilder();
+            msg.Append("Existing file '").Append(artifact.RelativeLocalPath).Append("' ");
+            if (!string.IsNullOrEmpty(existingSha256) && artifact.HasPinnedSha256) {
+                msg.Append("failed pinned SHA-256 check (found ").Append(existingLen).Append(" bytes, SHA-256 ")
+                    .Append(existingSha256).Append("; expected ").Append(expectedLen > 0 ? expectedLen.ToString(CultureInfo.InvariantCulture) : "pinned")
+                    .Append(" bytes, revision ").Append(artifact.Revision).Append(", SHA-256 ").Append(artifact.Sha256).Append(").");
+            } else {
+                msg.Append("has unexpected size ").Append(existingLen).Append(" bytes (expected ")
+                    .Append(expectedLen).Append(" bytes for revision ").Append(artifact.Revision).Append(").");
+            }
+            if (legacyMatch != null) {
+                msg.Append(" Matches known alternate revision ").Append(legacyMatch.Revision);
+                if (!string.IsNullOrEmpty(legacyMatch.Note))
+                    msg.Append(" (").Append(legacyMatch.Note).Append(")");
+                msg.Append(".");
+            }
+            msg.Append(" Existing file was not modified or replaced.");
+            return msg.ToString();
         }
 
         static async Task<ModelArtifactDownloadResult> FetchSingleArtifactAsync(
@@ -437,6 +608,11 @@ namespace ArcaneDesktop
             CatalogArtifact artifact,
             string targetRoot,
             string baseOrigin,
+            long resolvedExpectedSize,
+            long futureRemainingBytes,
+            long marginBytes,
+            Func<long> getFreeBytes,
+            Action<long> onBytesWritten,
             CancellationToken ct)
         {
             string destPath = SafeArtifactDestPath(targetRoot, artifact);
@@ -444,14 +620,18 @@ namespace ArcaneDesktop
             if (!string.IsNullOrEmpty(parentDir))
                 Directory.CreateDirectory(parentDir);
 
-            // Reuse existing verified file without re-downloading.
+            long knownExpectedSize = resolvedExpectedSize > 0 ? resolvedExpectedSize : artifact.SizeBytes;
+
+            // Reuse existing verified file without re-downloading; never silently replace mismatched files.
             if (IsNonEmptyFile(destPath)) {
                 long existingLen = new FileInfo(destPath).Length;
                 if (artifact.HasPinnedSha256) {
                     string existingSha = ComputeFileSha256(destPath);
                     if (!string.Equals(existingSha, artifact.Sha256, StringComparison.OrdinalIgnoreCase)) {
-                        throw new InvalidDataException(
-                            "Existing file '" + artifact.RelativeLocalPath + "' failed pinned SHA-256 check.");
+                        throw new InvalidDataException(BuildExistingMismatchMessage(artifact, existingLen, existingSha, knownExpectedSize));
+                    }
+                    if (knownExpectedSize > 0 && existingLen != knownExpectedSize) {
+                        throw new InvalidDataException(BuildExistingMismatchMessage(artifact, existingLen, existingSha, knownExpectedSize));
                     }
                     return new ModelArtifactDownloadResult {
                         FileName = artifact.FileName,
@@ -463,27 +643,30 @@ namespace ArcaneDesktop
                         SkippedExisting = true
                     };
                 }
-                if (artifact.SizeBytes <= 0 || existingLen == artifact.SizeBytes) {
-                    return new ModelArtifactDownloadResult {
-                        FileName = artifact.FileName,
-                        Role = artifact.Role,
-                        LocalPath = destPath,
-                        Bytes = existingLen,
-                        VerifiedSha256 = "",
-                        VerificationSource = "existing_verified",
-                        SkippedExisting = true
-                    };
+                if (knownExpectedSize > 0 && existingLen != knownExpectedSize) {
+                    throw new InvalidDataException(BuildExistingMismatchMessage(artifact, existingLen, null, knownExpectedSize));
                 }
+                return new ModelArtifactDownloadResult {
+                    FileName = artifact.FileName,
+                    Role = artifact.Role,
+                    LocalPath = destPath,
+                    Bytes = existingLen,
+                    VerifiedSha256 = "",
+                    VerificationSource = "existing_verified",
+                    SkippedExisting = true
+                };
             }
 
             string partPath = destPath + ".part";
             long existingOffset = 0;
+            bool hadOversizedPart = false;
             if (File.Exists(partPath)) {
                 existingOffset = new FileInfo(partPath).Length;
-                if (artifact.SizeBytes > 0 && existingOffset > artifact.SizeBytes) {
+                if (knownExpectedSize > 0 && existingOffset > knownExpectedSize) {
                     // Corrupt oversized .part: discard before requesting.
                     File.Delete(partPath);
                     existingOffset = 0;
+                    hadOversizedPart = true;
                 }
             }
 
@@ -506,33 +689,42 @@ namespace ArcaneDesktop
                     }
 
                     bool resumed = false;
-                    long? expectedTotal = artifact.SizeBytes > 0 ? (long?)artifact.SizeBytes : null;
+                    long? expectedTotal = knownExpectedSize > 0 ? (long?)knownExpectedSize : null;
+                    long priorPartOffset = existingOffset;
 
-                    if (resp.StatusCode == HttpStatusCode.PartialContent) {
-                        if (existingOffset <= 0)
-                            throw new InvalidDataException("Server returned unexpected HTTP 206 without a Range request.");
-                        if (!TryParseContentRange(resp, out long rangeStart, out long rangeEnd, out long? rangeTotal))
-                            throw new InvalidDataException("Server returned HTTP 206 without a valid Content-Range header.");
-                        if (rangeStart != existingOffset)
-                            throw new InvalidDataException("Server Content-Range start " + rangeStart + " did not match requested offset " + existingOffset + ".");
-                        if (rangeTotal.HasValue) {
-                            if (expectedTotal.HasValue && expectedTotal.Value != rangeTotal.Value)
-                                throw new InvalidDataException("Content-Range total " + rangeTotal.Value + " does not match expected size " + expectedTotal.Value + ".");
-                            expectedTotal = rangeTotal.Value;
-                        }
-                        resumed = true;
-                    } else if (resp.StatusCode == HttpStatusCode.OK) {
+                    if (!ValidateResponseLengthAndRangeHeaders(resp, existingOffset, ref expectedTotal, out resumed, out string headerErr)) {
+                        if (resp.StatusCode != HttpStatusCode.PartialContent && resp.StatusCode != HttpStatusCode.OK)
+                            throw new HttpRequestException("Download failed for '" + artifact.RelativeLocalPath + "': " + headerErr);
+                        throw new InvalidDataException(headerErr);
+                    }
+                    if (!resumed)
                         existingOffset = 0;
-                        if (resp.Content.Headers.ContentLength.HasValue) {
-                            long cl = resp.Content.Headers.ContentLength.Value;
-                            if (expectedTotal.HasValue && expectedTotal.Value != cl)
-                                throw new InvalidDataException("Content-Length " + cl + " does not match expected size " + expectedTotal.Value + ".");
-                            expectedTotal = cl;
-                        }
-                    } else {
-                        throw new HttpRequestException(
-                            "Download failed for '" + artifact.RelativeLocalPath + "' with HTTP " +
-                            (int)resp.StatusCode + " " + resp.ReasonPhrase + ".");
+
+                    if (!expectedTotal.HasValue || expectedTotal.Value <= 0) {
+                        throw new InvalidDataException(
+                            "Refusing download due to unknown artifact size for '" + artifact.RelativeLocalPath + "'.");
+                    }
+
+                    // Recheck free space + safety margin right before streaming (#15).
+                    // If Range resume fell back to HTTP 200, conservatively reserve the full artifact length
+                    // without crediting priorPartOffset so existing .part is preserved on low disk!
+                    long neededForThis = resumed
+                        ? Math.Max(0L, expectedTotal.Value - existingOffset)
+                        : expectedTotal.Value;
+                    long totalRequiredNow = neededForThis + Math.Max(0L, futureRemainingBytes) + Math.Max(0L, marginBytes);
+                    long curFree = getFreeBytes != null ? getFreeBytes() : long.MaxValue;
+                    if (curFree < totalRequiredNow) {
+                        string reason = (!resumed && priorPartOffset > 0 && !hadOversizedPart)
+                            ? " (server ignored Range resume and returned HTTP 200; preserving partial file)"
+                            : "";
+                        throw new IOException(string.Format(
+                            CultureInfo.InvariantCulture,
+                            "Insufficient free disk space before streaming '{0}'{1}: need {2:0.00} GiB (including {3:0.00} GiB safety margin), only {4:0.00} GiB available.",
+                            artifact.RelativeLocalPath,
+                            reason,
+                            totalRequiredNow / (1024.0 * 1024.0 * 1024.0),
+                            marginBytes / (1024.0 * 1024.0 * 1024.0),
+                            curFree / (1024.0 * 1024.0 * 1024.0)));
                     }
 
                     // Fail-closed cryptographic verification requirement:
@@ -574,6 +766,7 @@ namespace ArcaneDesktop
                                     "Download for '" + artifact.RelativeLocalPath + "' exceeded expected byte length.");
                             }
                             await dst.WriteAsync(buf, 0, n, ct).ConfigureAwait(false);
+                            onBytesWritten?.Invoke(n);
                         }
                     }
 
@@ -615,6 +808,57 @@ namespace ArcaneDesktop
                     };
                 }
             }
+        }
+
+        internal static bool ValidateResponseLengthAndRangeHeaders(
+            HttpResponseMessage resp,
+            long existingOffset,
+            ref long? expectedTotal,
+            out bool resumed,
+            out string error)
+        {
+            resumed = false;
+            error = null;
+            if (resp == null) {
+                error = "Missing HTTP response.";
+                return false;
+            }
+            if (resp.StatusCode == HttpStatusCode.PartialContent) {
+                if (existingOffset <= 0) {
+                    error = "Server returned unexpected HTTP 206 without a Range request.";
+                    return false;
+                }
+                if (!TryParseContentRange(resp, out long rangeStart, out long rangeEnd, out long? rangeTotal)) {
+                    error = "Server returned HTTP 206 without a valid Content-Range header.";
+                    return false;
+                }
+                if (rangeStart != existingOffset) {
+                    error = "Server Content-Range start " + rangeStart + " did not match requested offset " + existingOffset + ".";
+                    return false;
+                }
+                if (rangeTotal.HasValue) {
+                    if (expectedTotal.HasValue && expectedTotal.Value != rangeTotal.Value) {
+                        error = "Content-Range total " + rangeTotal.Value + " does not match expected size " + expectedTotal.Value + ".";
+                        return false;
+                    }
+                    expectedTotal = rangeTotal.Value;
+                }
+                resumed = true;
+                return true;
+            }
+            if (resp.StatusCode == HttpStatusCode.OK) {
+                if (resp.Content != null && resp.Content.Headers.ContentLength.HasValue) {
+                    long cl = resp.Content.Headers.ContentLength.Value;
+                    if (expectedTotal.HasValue && expectedTotal.Value != cl) {
+                        error = "Content-Length " + cl + " does not match expected size " + expectedTotal.Value + ".";
+                        return false;
+                    }
+                    expectedTotal = cl;
+                }
+                return true;
+            }
+            error = "with HTTP " + (int)resp.StatusCode + " " + resp.ReasonPhrase + ".";
+            return false;
         }
 
         static bool TryParseContentRange(HttpResponseMessage resp, out long start, out long end, out long? total)

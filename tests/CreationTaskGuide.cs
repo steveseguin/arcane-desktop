@@ -20,7 +20,10 @@ internal static partial class Smoke
             TaskAdvice.Suggest(Starter.Calendar,true,false,true).Format!=null,
             "task guide separates project input from output and uses current image and starter availability");
         Check(TaskAdvice.Setup(false,0).Contains("No Intel") && TaskAdvice.Setup(false,1).Contains("install") &&
-            TaskAdvice.Setup(true,1).Contains(Catalog.Choices[0].Name) && TaskAdvice.Setup(true,2).Contains("experimental") &&
+            TaskAdvice.Setup(true,1).Contains(Catalog.FindCompactStarter().Name) &&
+            !TaskAdvice.Setup(true,1).Contains(Catalog.Choices[0].Name) &&
+            TaskAdvice.Setup(true,2).Contains("experimental") &&
+            TaskAdvice.Setup(true,2).Contains(Catalog.FindCompactStarter().Name) &&
             TaskAdvice.Setup(true,3).Contains("unverified") && TaskAdvice.Setup(true,4).Contains("index") &&
             TaskAdvice.Setup(true,1,true).Contains("B70 engine requires"),
             "task guide distinguishes missing engines, known adapters, incompatible engines and unverified hardware");

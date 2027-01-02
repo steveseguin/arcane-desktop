@@ -122,6 +122,7 @@ namespace ArcaneDesktop
                         TextWrapping = TextWrapping.Wrap, Foreground = Brush("Muted") });
                 var suggestion=Hardware.Recommendation(adapters);
                 bool starting=selected==null && (suggestion==1 || suggestion==2);
+                var starter=Catalog.FindCompactStarter(Catalog.Choices);
                 var pick=starting ? Catalog.Choices.FirstOrDefault(c=>local.Any(m=>!m.Warning && m.Match==c)) : null;
                 bool First(Local m)=>pick!=null && !m.Warning && m.Match==pick;
                 foreach (var item in local.OrderByDescending(First)) {
@@ -136,12 +137,13 @@ namespace ArcaneDesktop
                 }
                 foreach (var option in Catalog.Choices) {
                     var match = local.FirstOrDefault(m => m.Match==option);
-                    bool start=installed && starting && match==null && pick==null && option==Catalog.Choices[0];
-                    var action = Row(choices, option.Name, Size(option.Size) + "  ·  " + option.Source.Split('/')[0],
-                        match!=null ? "Found locally" : start ? "Download and open" : "Download", option.FileName, false,start);
+                    bool start=installed && starting && match==null && pick==null && starter!=null && option==starter;
+                    string label = Catalog.DescribeLibraryAction(option, match!=null, start, out bool downloadEnabled, out string suffix);
+                    var action = Row(choices, option.Name, Size(option.Size) + "  ·  " + option.Source.Split('/')[0] + suffix,
+                        label, option.FileName + suffix, false, start);
                     AutomationProperties.SetAutomationId(action, "Fetch-" + option.FileName);
-                    if (match != null) action.IsEnabled = false;
-                    else action.Click += async (_, e) => await Download(option, action,start);
+                    if (!downloadEnabled) action.IsEnabled = false;
+                    else action.Click += async (_, e) => await Download(option, action, start);
                 }
             } catch (Exception ex) {
                 if (!closing && current == scan) Notice("Library scan failed. You can choose a GGUF directly. " + ex.Message);

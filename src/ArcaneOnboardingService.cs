@@ -115,6 +115,9 @@ namespace ArcaneDesktop
         internal bool HasLora { get; set; }
         internal bool HasVision { get; set; }
         internal bool IsOmni4TowerReady { get; set; }
+        internal bool IsCanonicalArtifactMatch { get; set; }
+        internal bool HasVerifiedCanonicalDigest { get; set; }
+        internal string SelectedVariant { get; set; }
         internal string PrimaryModelPath { get; set; }
         internal string DrafterPath { get; set; }
         internal string[] LoraPaths { get; set; } = Array.Empty<string>();
@@ -620,6 +623,12 @@ namespace ArcaneDesktop
         internal string EngineExecutable { get; set; }
         internal string UniversalServerScript { get; set; }
         internal string OneApiLayout { get; set; }
+        internal int[] SelectedCards { get; set; } = Array.Empty<int>();
+        internal string Topology { get; set; } = "";
+        internal string QualificationStatus { get; set; } = "estimate"; // "verified_receipt" | "estimate"
+        internal string ActualVariant { get; set; } = "";
+        internal long ActualModelBytes { get; set; }
+        internal string VariantNote { get; set; } = "";
         internal int EffectiveHostCacheMiB { get; set; }
         internal int EffectiveInkSnapMaxMiB { get; set; }
         internal string EffectiveKv { get; set; }
@@ -1556,12 +1565,15 @@ namespace ArcaneDesktop
                     (!preset.SupportsOmni || bestCatalog.IsOmni4TowerReady);
 
                 LocalImportedModel selectedImported = null;
+                bool requiresLoraArtifact = preset.BundleFiles != null &&
+                    preset.BundleFiles.Any(a => a.Required && string.Equals(a.Role, "lora", StringComparison.OrdinalIgnoreCase));
                 if (!catalogQualified) {
                     selectedImported = importedAll
                         .Where(x =>
                             string.Equals(x.MatchedPresetId, preset.Id, StringComparison.OrdinalIgnoreCase) &&
                             x.ShardsComplete &&
                             (!preset.SupportsOmni || x.IsOmni4TowerReady) &&
+                            (!requiresLoraArtifact || x.HasLora) &&
                             (string.IsNullOrEmpty(x.Architecture) ||
                              string.Equals(x.Architecture, "unknown", StringComparison.OrdinalIgnoreCase) ||
                              string.Equals(x.Architecture, preset.Arch, StringComparison.OrdinalIgnoreCase)))
@@ -1573,6 +1585,8 @@ namespace ArcaneDesktop
 
                 bool isPrimaryReady;
                 bool isOmniReady;
+                bool isCanonicalMatch = false;
+                string selectedVariant;
                 string primaryPath;
                 string drafterPath;
                 string[] loraPaths;
@@ -1587,6 +1601,12 @@ namespace ArcaneDesktop
                     isPrimaryReady = bestCatalog.IsPrimaryReady;
                     isOmniReady = bestCatalog.IsOmni4TowerReady;
                     primaryPath = bestCatalog.PrimaryModelPath;
+                    var mainArt = preset.BundleFiles?.FirstOrDefault(f => string.Equals(f.Role, "main", StringComparison.OrdinalIgnoreCase));
+                    if (mainArt != null && !string.IsNullOrEmpty(primaryPath)) {
+                        string foundName = Path.GetFileName(primaryPath);
+                        isCanonicalMatch = string.Equals(foundName, mainArt.FileName, StringComparison.OrdinalIgnoreCase);
+                    }
+                    selectedVariant = InferModelVariant(preset, primaryPath);
                     drafterPath = bestCatalog.DrafterPath;
                     loraPaths = bestCatalog.LoraPaths ?? Array.Empty<string>();
                     visionPath = bestCatalog.VisionPath;
@@ -1599,6 +1619,7 @@ namespace ArcaneDesktop
                     isPrimaryReady = selectedImported.ShardsComplete;
                     isOmniReady = selectedImported.IsOmni4TowerReady;
                     primaryPath = selectedImported.PrimaryPath;
+                    selectedVariant = InferModelVariant(preset, primaryPath);
                     drafterPath = selectedImported.DrafterPath;
                     loraPaths = selectedImported.LoraPaths ?? Array.Empty<string>();
                     visionPath = selectedImported.VisionPath;
@@ -1611,6 +1632,7 @@ namespace ArcaneDesktop
                     isPrimaryReady = false;
                     isOmniReady = false;
                     primaryPath = bestCatalog.PrimaryModelPath;
+                    selectedVariant = InferModelVariant(preset, primaryPath);
                     drafterPath = bestCatalog.DrafterPath;
                     loraPaths = bestCatalog.LoraPaths ?? Array.Empty<string>();
                     visionPath = bestCatalog.VisionPath;
@@ -1623,6 +1645,7 @@ namespace ArcaneDesktop
                     isPrimaryReady = false;
                     isOmniReady = false;
                     primaryPath = null;
+                    selectedVariant = preset.Quant;
                     drafterPath = null;
                     loraPaths = Array.Empty<string>();
                     visionPath = null;
@@ -1657,6 +1680,9 @@ namespace ArcaneDesktop
                     HasLora = loraPaths.Length > 0,
                     HasVision = !string.IsNullOrEmpty(visionPath),
                     IsOmni4TowerReady = isOmniReady,
+                    IsCanonicalArtifactMatch = isCanonicalMatch,
+                    HasVerifiedCanonicalDigest = false,
+                    SelectedVariant = selectedVariant,
                     PrimaryModelPath = primaryPath,
                     DrafterPath = drafterPath,
                     LoraPaths = loraPaths,
@@ -1793,6 +1819,46 @@ namespace ArcaneDesktop
             return snapshot;
         }
 
+        internal static string InferModelVariant(Catalog preset, string primaryModelPath)
+        {
+            string name = string.IsNullOrEmpty(primaryModelPath) ? "" : Path.GetFileName(primaryModelPath);
+            string lower = name.ToLowerInvariant();
+            if (preset == null) return string.IsNullOrEmpty(name) ? "unknown" : name;
+            if (preset.Id == "gemma-4-26b-a4b") {
+                if (lower.Contains("q8_k_xl") || lower.Contains("q8_0")) return "UD-Q8_K_XL";
+                if (lower.Contains("ud-q4_k_m")) return "UD-Q4_K_M";
+                if (lower.Contains("q4_k_m") || lower.Contains("q4_k") || lower.Contains("iq4")) return "Q4_K_M";
+            } else if (preset.Id == "qwen4-35b-a3b") {
+                if (lower.Contains("xebit4")) return "XeBit4";
+                if (lower.Contains("ud-q4_k_xl")) return "UD-Q4_K_XL";
+            } else if (preset.Id == "deepseek-v4.1-flash-1214") {
+                if (lower.Contains("ud-q4_k_xl")) return "UD-Q4_K_XL";
+                if (lower.Contains("ud-iq2_xxs")) return "UD-IQ2_XXS";
+            }
+            return preset.Quant ?? "unknown";
+        }
+
+        internal static long EstimateActualModelBytes(Catalog preset, string variant, string primaryModelPath)
+        {
+            if (preset != null) {
+                if (preset.Id == "qwen4-35b-a3b" && string.Equals(variant, "UD-Q4_K_XL", StringComparison.OrdinalIgnoreCase))
+                    return 36239364384L; // 24,719,106,144 + 11,520,258,240 B (33.751 GiB)
+                if (preset.Id == "gemma-4-26b-a4b") {
+                    if (string.Equals(variant, "UD-Q8_K_XL", StringComparison.OrdinalIgnoreCase))
+                        return Catalog.Gemma26BCanonicalQ8Bytes;
+                    if (string.Equals(variant, "UD-Q4_K_M", StringComparison.OrdinalIgnoreCase))
+                        return Catalog.Gemma26BPublisherQ4.SizeBytes;
+                }
+            }
+            if (!string.IsNullOrEmpty(primaryModelPath) && File.Exists(primaryModelPath)) {
+                try {
+                    long actual = new FileInfo(primaryModelPath).Length;
+                    if (actual > 0) return actual;
+                } catch { }
+            }
+            return preset != null ? (preset.Size > 0 ? preset.Size : preset.RequiredBundleBytes) : 0L;
+        }
+
         internal static VerifiedLaunchPlan BuildVerifiedLaunchPlan(
             string modelId,
             string installRoot,
@@ -1807,9 +1873,12 @@ namespace ArcaneDesktop
             bool enableOmniIfReady = true,
             ArcGpuProbeResult gpuProbeOverride = null,
             IEnumerable<string> loraSpecs = null,
-            bool preferLora = false,
+            bool? preferLora = null,
             WindowsMemoryCommitSnapshot memoryCommitOverride = null,
-            bool failOnCriticalWddmCommit = false)
+            bool failOnCriticalWddmCommit = false,
+            IEnumerable<int> cards = null,
+            double? hostRamGiBOverride = null,
+            double? vramGiBOverride = null)
         {
             var plan = new VerifiedLaunchPlan { PresetId = modelId ?? "" };
             var preset = Catalog.FindById(modelId);
@@ -1824,6 +1893,8 @@ namespace ArcaneDesktop
                 localPort: port,
                 activeModelId: preset.Id,
                 gpuProbeOverride: gpuProbeOverride,
+                vramGiBOverride: vramGiBOverride,
+                hostRamGiBOverride: hostRamGiBOverride,
                 memoryCommitOverride: memoryCommitOverride);
 
             if (snapshot.ExecutionMode == "driver_missing_or_error" && snapshot.RecommendedGpu != null) {
@@ -1861,6 +1932,173 @@ namespace ArcaneDesktop
             }
 
             var warnings = new List<string>();
+            if (modelItem.HardwareFit == null || !modelItem.HardwareFit.Fits) {
+                plan.Warnings = warnings.ToArray();
+                plan.Error = (modelItem.HardwareFit != null && !string.IsNullOrEmpty(modelItem.HardwareFit.Warning))
+                    ? modelItem.HardwareFit.Warning
+                    : ("Hardware fit check failed for '" + preset.Name + "'.");
+                return plan;
+            }
+
+            // Explicit variant detection, multi-card topology planning, and qualification status (#16).
+            string actualVariant = InferModelVariant(preset, modelItem.PrimaryModelPath);
+            long actualModelBytes = EstimateActualModelBytes(preset, actualVariant, modelItem.PrimaryModelPath);
+            plan.ActualVariant = actualVariant;
+            plan.ActualModelBytes = actualModelBytes;
+
+            var compatibleAdapters = (snapshot.Adapters ?? Array.Empty<ArcGpuClassification>())
+                .Where(a => a != null && a.Supported && !a.DriverNeedsInstall &&
+                    snapshot.RecommendedGpu != null &&
+                    string.Equals(a.Arch, snapshot.RecommendedGpu.Arch, StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            int compatibleCount = compatibleAdapters.Length;
+            int maxAllowedCards = Math.Max(1, preset.MaxB70Cards);
+
+            int[] selectedCards;
+            if (cards != null) {
+                try {
+                    WindowsEngineRuntime.FormatCardsArg(cards); // validates 1..8, >=0, no duplicates
+                    selectedCards = cards.ToArray();
+                } catch (Exception ex) {
+                    plan.Warnings = warnings.ToArray();
+                    plan.Error = "Invalid --cards selection: " + ex.Message;
+                    return plan;
+                }
+                if (selectedCards.Length > maxAllowedCards) {
+                    plan.Warnings = warnings.ToArray();
+                    plan.Error = "Model preset '" + preset.Name + "' supports at most " + maxAllowedCards +
+                        " card(s), but " + selectedCards.Length + " were requested (--cards " +
+                        WindowsEngineRuntime.FormatCardsArg(selectedCards) + ").";
+                    return plan;
+                }
+                if (compatibleCount > 0 && selectedCards.Any(idx => idx >= compatibleCount)) {
+                    plan.Warnings = warnings.ToArray();
+                    plan.Error = "Requested GPU card index exceeds available compatible " +
+                        (snapshot.RecommendedGpu?.Arch ?? "Intel") + " card count (" + compatibleCount + ").";
+                    return plan;
+                }
+            } else {
+                if (card < 0) {
+                    plan.Warnings = warnings.ToArray();
+                    plan.Error = "Card index must be >= 0.";
+                    return plan;
+                }
+                if (compatibleCount > 0 && card >= compatibleCount) {
+                    plan.Warnings = warnings.ToArray();
+                    plan.Error = "Requested GPU card index " + card + " exceeds available compatible " +
+                        (snapshot.RecommendedGpu?.Arch ?? "Intel") + " card count (" + compatibleCount + ").";
+                    return plan;
+                }
+
+                if (preset.Id == "deepseek-v4.1-flash-1214" && snapshot.EstimatedB70Cards >= 6 && compatibleCount >= 6) {
+                    selectedCards = new[] { 0, 1, 2, 3, 4, 5 };
+                } else if (preset.Id == "deepseek-v4.1-flash-1214" && snapshot.EstimatedB70Cards >= 2 && compatibleCount >= 2) {
+                    int n = Math.Min(Math.Min(snapshot.EstimatedB70Cards, compatibleCount), maxAllowedCards);
+                    selectedCards = Enumerable.Range(0, n).ToArray();
+                } else if (preset.Id == "gemma-4-26b-a4b" &&
+                           string.Equals(actualVariant, "UD-Q8_K_XL", StringComparison.OrdinalIgnoreCase) &&
+                           snapshot.EstimatedB70Cards >= 2 && compatibleCount >= 2) {
+                    selectedCards = new[] { 0, 1 };
+                } else if (preset.Id == "mistral-5-nano-nemochonk-95b" &&
+                           snapshot.EstimatedB70Cards >= 2 && compatibleCount >= 2 &&
+                           snapshot.EstimatedVramGiB >= preset.FullVramGiB) {
+                    int n = Math.Min(Math.Min(snapshot.EstimatedB70Cards, compatibleCount), maxAllowedCards);
+                    selectedCards = Enumerable.Range(0, n).ToArray();
+                } else {
+                    selectedCards = new[] { card };
+                }
+            }
+
+            int effectiveCtx = contextLength ?? preset.RecommendedContext;
+            string topology;
+            string qualificationStatus = "estimate";
+            string variantNote = "";
+
+            if (preset.Id == "deepseek-v4.1-flash-1214") {
+                if (selectedCards.Length == 6 && snapshot.EstimatedVramGiB >= preset.FullVramGiB) {
+                    topology = "ep6";
+                    qualificationStatus = "verified_receipt";
+                    variantNote = "Verified 6x B70 EP6 topology (receipt a5c5f936).";
+                } else if (selectedCards.Length == 1) {
+                    topology = "hybrid_host_offload";
+                    qualificationStatus = "estimate";
+                    variantNote = "Estimate only: 1x B70 host-RAM offload; verified receipt a5c5f936 uses 6x B70 EP6.";
+                    warnings.Add(variantNote);
+                } else {
+                    topology = "ep" + selectedCards.Length + "_estimate";
+                    qualificationStatus = "estimate";
+                    variantNote = "Estimate only: " + selectedCards.Length + "-card DeepSeek topology is not receipt-verified (verified receipt a5c5f936 uses 6x B70 EP6).";
+                    warnings.Add(variantNote);
+                }
+            } else if (preset.Id == "gemma-4-26b-a4b") {
+                if (string.Equals(actualVariant, "UD-Q8_K_XL", StringComparison.OrdinalIgnoreCase)) {
+                    if (selectedCards.Length >= 2) {
+                        topology = "tp2";
+                        qualificationStatus = "verified_receipt";
+                        variantNote = "Verified 2x B70 TP2 UD-Q8_K_XL topology (receipt 5e49dea0).";
+                    } else {
+                        if (effectiveCtx > 32768) {
+                            plan.Warnings = warnings.ToArray();
+                            plan.Error = "Gemma 4 26B-A4B UD-Q8_K_XL on 1x B70 at context " + effectiveCtx +
+                                " exceeds verified single-card reserve (receipt 3fc84dced failed at 34K prompt / 65K ctx). Select 2x B70 TP2 (--cards 0,1), use Q4_K_M, or lower context <=32768.";
+                            return plan;
+                        }
+                        topology = "single";
+                        qualificationStatus = "estimate";
+                        variantNote = "Estimate only: UD-Q8_K_XL is receipt-verified on 2x B70 TP2 (5e49dea0); single-card Q8 failed reserve at 34K/65K (3fc84dced).";
+                        warnings.Add(variantNote);
+                    }
+                } else {
+                    topology = selectedCards.Length == 1 ? "single" : ("tp" + selectedCards.Length + "_estimate");
+                    qualificationStatus = "estimate";
+                    variantNote = "Local Gemma 4 26B-A4B " + actualVariant + " artifact (distinct from canonical pinned UD-Q8_K_XL TP2 receipt 5e49dea0).";
+                    warnings.Add(variantNote);
+                }
+            } else if (preset.Id == "qwen4-35b-a3b") {
+                if (string.Equals(actualVariant, "XeBit4", StringComparison.OrdinalIgnoreCase)) {
+                    topology = selectedCards.Length == 1 ? "single" : ("tp" + selectedCards.Length + "_estimate");
+                    qualificationStatus = selectedCards.Length == 1 ? "verified_receipt" : "estimate";
+                    variantNote = "Verified 1x B70 XeBit4 receipt 4ed8b483 (~19 GiB, 472.53 t/s).";
+                } else if (string.Equals(actualVariant, "UD-Q4_K_XL", StringComparison.OrdinalIgnoreCase)) {
+                    double q4GiB = actualModelBytes / (1024.0 * 1024.0 * 1024.0);
+                    double selectedVram = compatibleCount > 0
+                        ? (snapshot.EstimatedVramGiB * selectedCards.Length / compatibleCount)
+                        : snapshot.EstimatedVramGiB;
+                    if (selectedVram < q4GiB && snapshot.EstimatedHostRamGiB + 0.5 < preset.MinHostRamGiB) {
+                        plan.Warnings = warnings.ToArray();
+                        plan.Error = string.Format(CultureInfo.InvariantCulture,
+                            "Qwen4 35B-A3B UD-Q4_K_XL shards total {0:0.00} GiB, exceeding selected GPU VRAM ({1:0.0} GiB) without >= {2} GiB host RAM for offload.",
+                            q4GiB, selectedVram, preset.MinHostRamGiB);
+                        return plan;
+                    }
+                    topology = selectedCards.Length >= 2 ? "tp2" : (selectedVram >= q4GiB ? "single" : "hybrid_host_offload");
+                    qualificationStatus = "estimate";
+                    variantNote = string.Format(CultureInfo.InvariantCulture,
+                        "Estimate only: downloaded UD-Q4_K_XL shards total {0:0.000} GiB (different representation from ~19 GiB XeBit4 receipt 4ed8b483); do not inherit XeBit4 fit or 472.53 t/s throughput.",
+                        q4GiB);
+                    warnings.Add(variantNote);
+                } else {
+                    topology = selectedCards.Length == 1 ? "single" : ("tp" + selectedCards.Length + "_estimate");
+                    qualificationStatus = "estimate";
+                }
+            } else if (preset.Id == "mistral-5-nano-nemochonk-95b") {
+                if (selectedCards.Length >= 2 && snapshot.EstimatedVramGiB >= preset.FullVramGiB) {
+                    topology = "ep" + selectedCards.Length;
+                    qualificationStatus = "estimate";
+                } else {
+                    topology = "hybrid_host_offload";
+                    qualificationStatus = "estimate";
+                }
+            } else {
+                topology = selectedCards.Length == 1 ? "single" : ("tp" + selectedCards.Length + "_estimate");
+                qualificationStatus = "estimate";
+            }
+
+            plan.SelectedCards = selectedCards;
+            plan.Topology = topology;
+            plan.QualificationStatus = qualificationStatus;
+            plan.VariantNote = variantNote;
+
             var wddm = modelItem.WddmCommitGuardrail ?? EvaluateWddmCommitGuardrail(
                 snapshot.MemoryCommit, snapshot.EstimatedVramGiB, preset, snapshot.EstimatedHostRamGiB);
             plan.WddmCommitGuardrail = wddm;
@@ -1878,17 +2116,26 @@ namespace ArcaneDesktop
             }
 
             var effectiveLoras = new List<string>();
+            bool hasRequiredLora = preset.BundleFiles != null &&
+                preset.BundleFiles.Any(a => a.Required && string.Equals(a.Role, "lora", StringComparison.OrdinalIgnoreCase));
             try {
                 if (loraSpecs != null) {
                     foreach (string raw in loraSpecs)
                         effectiveLoras.Add(LoraAdapterSpec.Parse(raw).ToCliValue());
-                } else if (preferLora && preset.SupportsLora && modelItem.HasLora) {
+                } else if (preset.SupportsLora && modelItem.HasLora && (preferLora == true || (!preferLora.HasValue && hasRequiredLora))) {
                     foreach (string path in modelItem.LoraPaths)
                         effectiveLoras.Add(LoraAdapterSpec.Parse(path).ToCliValue());
                 }
             } catch (ArgumentException ex) {
                 plan.Warnings = warnings.ToArray();
                 plan.Error = "Invalid --lora adapter specification: " + ex.Message;
+                return plan;
+            }
+
+            string loraGuardErr = CheckLoraDoubleApplyGuard(modelItem.PrimaryModelPath, effectiveLoras);
+            if (loraGuardErr != null) {
+                plan.Warnings = warnings.ToArray();
+                plan.Error = loraGuardErr;
                 return plan;
             }
 
@@ -1946,7 +2193,6 @@ namespace ArcaneDesktop
             }
 
             bool isNemochonk = string.Equals(preset.Arch, "nemochonk", StringComparison.OrdinalIgnoreCase);
-            int effectiveCtx = contextLength ?? preset.RecommendedContext;
             string effectiveKv = omniActive
                 ? "f16"
                 : (string.IsNullOrWhiteSpace(kvDtype) ? preset.RecommendedKv : kvDtype.Trim());
@@ -1970,12 +2216,13 @@ namespace ArcaneDesktop
                     modelPath: modelItem.PrimaryModelPath,
                     port: port,
                     contextLength: effectiveCtx,
-                    card: card,
+                    card: selectedCards[0],
                     kvDtype: effectiveKv,
                     preset: preset,
                     isolatedMode: isolatedMode,
                     validatePaths: true,
-                    loraSpecs: effectiveLoras.Count > 0 ? effectiveLoras : null);
+                    loraSpecs: effectiveLoras.Count > 0 ? effectiveLoras : null,
+                    cards: selectedCards);
             } catch (Exception ex) {
                 plan.Error = "Failed to build verified launch plan: " + ex.Message;
                 return plan;
@@ -2030,6 +2277,15 @@ namespace ArcaneDesktop
             plan.RecommendedEnv = recEnv;
             plan.StartInfo = psi;
             return plan;
+        }
+
+        internal static string CheckLoraDoubleApplyGuard(string primaryModelPath, IEnumerable<string> effectiveLoras)
+        {
+            if (effectiveLoras == null || !effectiveLoras.Any()) return null;
+            if (!Catalog.IsPreMergedSkyCuaModel(primaryModelPath)) return null;
+            return "Double-apply guard: pre-merged SkyCUA model '" +
+                Path.GetFileName(primaryModelPath) +
+                "' already contains LoRA weights; refusing to pass --lora again.";
         }
 
         internal static string ResolveMiniCpmTalkerPath(IEnumerable<string> ttsPaths)

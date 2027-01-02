@@ -58,7 +58,10 @@ namespace ArcaneDesktop
                 "For a quick answer, start with a small model. Add any important details and specify how long the answer should be.");
         }
 
-        internal static string Setup(bool configured,int? gpu,bool mismatched=false)
+        internal static string Setup(bool configured,int? gpu,bool mismatched=false) =>
+            Setup(configured,gpu,mismatched,Catalog.Choices);
+
+        internal static string Setup(bool configured,int? gpu,bool mismatched,IEnumerable<Catalog> choices)
         {
             if (!gpu.HasValue) return "Checking Intel graphics on this PC…";
             if (gpu==0) return "No Intel graphics detected. Check your driver or connect to a B70 server. Offline starters work on this PC.";
@@ -66,7 +69,10 @@ namespace ArcaneDesktop
             string message=configured ? "" : "Choose or install an engine in Model library. ";
             if (gpu==4) return message+"Multiple Intel GPUs detected. Check your GPU index in Engine settings.";
             if (gpu==3) return message+"This Intel GPU is unverified. Check Graphics details before loading a model.";
-            var choice=Catalog.Choices[0];
+            var choice=Catalog.FindCompactStarter(choices);
+            if (choice==null)
+                return message+(gpu==2 ? "B70 Windows support is experimental. " : "")+
+                    "Choose a local GGUF file, use a verified bundle, or connect to a B70 server in Model library.";
             return message+(gpu==2 ? "B70 Windows support is experimental. " : "")+
                 "Look for Try first in Model library. One small option is "+choice.Name+" ("+
                 Math.Round(choice.Size/1048576.0)+" MiB).";

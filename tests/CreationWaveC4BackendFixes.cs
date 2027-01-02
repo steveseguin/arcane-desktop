@@ -328,10 +328,17 @@ internal static partial class Smoke
             // A + B in BOTH orders -> MUST pick B coherently (path in B, MissingRequiredFiles empty, NEVER A!)
             var dsAB = ArcaneOnboardingService.ProbeSystem(mixRoot, new[] { dirA, dirB }, gpuProbeOverride: b70Probe).CatalogModels.First(m => m.PresetId == "deepseek-v4.1-flash-1214");
             var dsBA = ArcaneOnboardingService.ProbeSystem(mixRoot, new[] { dirB, dirA }, gpuProbeOverride: b70Probe).CatalogModels.First(m => m.PresetId == "deepseek-v4.1-flash-1214");
-            var dsPlanAB = ArcaneOnboardingService.BuildVerifiedLaunchPlan("deepseek-v4.1-flash-1214", mixRoot, new[] { dirA, dirB }, gpuProbeOverride: b70Probe);
+            var sixB70Probe = new ArcGpuProbeResult {
+                Adapters = Enumerable.Range(0, 6).Select(i => IntelArcGpuClassifier.Classify(
+                    @"PCI\VEN_8086&DEV_E223&SUBSYS_17018086&REV_00\6&B70" + i + @"&0&0008003" + i,
+                    "Intel Arc Pro B70", "32.0.101.9261", "OK", 0)).ToArray(),
+                Recommended = b70Healthy
+            };
+            var dsPlanAB = ArcaneOnboardingService.BuildVerifiedLaunchPlan("deepseek-v4.1-flash-1214", mixRoot, new[] { dirA, dirB }, gpuProbeOverride: sixB70Probe);
+            var dsPlanInsufficient = ArcaneOnboardingService.BuildVerifiedLaunchPlan("deepseek-v4.1-flash-1214", mixRoot, new[] { dirA, dirB }, gpuProbeOverride: b70Probe, hostRamGiBOverride: 64.0);
             // A + malformed B (1-5,7 of 6) -> MUST NOT report ready, MUST refuse launch!
             var dsAMal = ArcaneOnboardingService.ProbeSystem(mixRoot, new[] { dirA, dirBMalformed }, gpuProbeOverride: b70Probe).CatalogModels.First(m => m.PresetId == "deepseek-v4.1-flash-1214");
-            var dsPlanAMal = ArcaneOnboardingService.BuildVerifiedLaunchPlan("deepseek-v4.1-flash-1214", mixRoot, new[] { dirA, dirBMalformed }, gpuProbeOverride: b70Probe);
+            var dsPlanAMal = ArcaneOnboardingService.BuildVerifiedLaunchPlan("deepseek-v4.1-flash-1214", mixRoot, new[] { dirA, dirBMalformed }, gpuProbeOverride: sixB70Probe);
             // A + wrong-arch B -> MUST NOT report ready!
             var dsAWrong = ArcaneOnboardingService.ProbeSystem(mixRoot, new[] { dirA, dirBWronArch }, gpuProbeOverride: b70Probe).CatalogModels.First(m => m.PresetId == "deepseek-v4.1-flash-1214");
 
@@ -340,9 +347,11 @@ internal static partial class Smoke
                 dsAB.IsPrimaryReady && dsAB.PrimaryModelPath.StartsWith(dirB, StringComparison.OrdinalIgnoreCase) && dsAB.MissingRequiredFiles.Length == 0 &&
                 dsBA.IsPrimaryReady && dsBA.PrimaryModelPath.StartsWith(dirB, StringComparison.OrdinalIgnoreCase) && dsBA.MissingRequiredFiles.Length == 0 &&
                 dsPlanAB.Success && dsPlanAB.ModelPath.StartsWith(dirB, StringComparison.OrdinalIgnoreCase) &&
+                dsPlanAB.StartInfo.Arguments.Contains("--cards 0,1,2,3,4,5") &&
+                !dsPlanInsufficient.Success && dsPlanInsufficient.Error.Contains("220 GiB") &&
                 !dsAMal.IsPrimaryReady && dsAMal.MissingRequiredFiles.Length == 5 && !dsPlanAMal.Success &&
                 !dsAWrong.IsPrimaryReady,
-                "C4 #17 & #18: Readiness and launch plan always select a single coherent qualified candidate and reject malformed/wrong-arch alternates");
+                "C4 #17 & #18: Readiness and launch plan always select a single coherent qualified candidate, enforce #16 fit/EP6 cards, and reject malformed/wrong-arch alternates");
 
             // --- #24: Production readiness context factory wires actual engine & model paths ---
             string bundleDir24 = Directory.GetDirectories(mixRoot).First();
