@@ -2015,14 +2015,15 @@ internal static partial class Smoke
         // 2. Upgraded Catalog.cs Tier-1/Tier-2 hardware-verified flagships + guardrails
         var requiredIds = new[] {
             "qwen4-35b-a3b", "qwen3.8-27b", "inkling-2-mini", "muse-glimmer-1.5-30b",
-            "minicpm-o-5.5-omni", "gemma-4-26b-a4b", "gemma-4-12b", "ajax-9b",
-            "mistral-5-nano-nemochonk-95b", "deepseek-v4.1-flash-1214", "qwen3-0.6b-compact"
+            "minicpm-o-5.5-omni", "gemma-4-26b-a4b", "gemma-4-26b-a4b-ud-q4_k_m", "gemma-4-12b",
+            "ajax-9b", "skycua-27b", "mistral-5-nano-nemochonk-95b", "deepseek-v4.1-flash-1214",
+            "qwen3-0.6b-compact"
         };
         foreach (var id in requiredIds)
             Check(Catalog.FindById(id) != null, "Catalog contains required entry " + id);
-        Check(Catalog.Flagships.Length == 10 &&
+        Check(Catalog.Flagships.Length == 12 &&
             Catalog.Flagships.All(f => ArcaneReleaseVersion.IsAtLeast(f.MinEngineRelease, ArcaneReleaseVersion.RecommendedEngineRelease)),
-            "Catalog exposes 10 hardware-verified Tier-1/Tier-2 flagships targeting arcane-v2.11+ (incl. Ajax-9B on v2.12+)");
+            "Catalog exposes 12 Tier-1/Tier-2 entries targeting arcane-v2.11+ (incl. Ajax-9B/SkyCUA-27B on v2.12+ and standalone Gemma 26B Q4)");
 
         var q38 = Catalog.FindById("qwen3.8-27b");
         var q38Fit = q38.CheckHardwareFit(1, 32, 32, requestedHostCacheMiB: 1024);
@@ -2258,6 +2259,7 @@ internal static partial class Smoke
         CheckTrackW8Backend();
         CheckTrackW9Backend();
         CheckTrackW10Backend();
+        await CheckTrackW11Issues();
     }
 
     sealed class SyncProgress<T> : IProgress<T>

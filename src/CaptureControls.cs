@@ -266,6 +266,26 @@ namespace ArcaneDesktop
             } catch (Exception ex) { Label("PhotoHint").Text=ex.Message; }
         }
 
+        internal static string VoiceSetupHint(bool talk,bool needsModel,bool ready,bool mic,bool recordingReady,
+            string subject,string share,bool hasServer,bool savedEnabled,bool hasOutput)
+        {
+            bool canImport=!mic && recordingReady;
+            bool recordingOnly=!needsModel && canImport;
+            bool silent=!needsModel && ready && !hasOutput;
+            bool recordingDraft=needsModel && canImport;
+            return recordingDraft ? "No microphone found. Open a recording to make a draft, or choose a model for chat." :
+                needsModel ? (ready && mic ? "Choose a model to talk with, or dictate a draft on this PC." :
+                "Choose a model for chat. You can set up speech after it loads.") :
+                recordingOnly ? "No microphone found. Connect one and reopen Voice, or transcribe a recording on this PC. You can review the draft before sending." :
+                !ready ? "Install or choose a microphone model in Speech settings." :
+                !mic ? "Connect a microphone and reopen Voice. To import a recording, install Whisper Small or select Cohere in Speech settings." :
+                silent && talk ? "Connect speakers or headphones for voice chat. You can still dictate a draft for review." :
+                !talk ? "Speak, then pause. Your words will go into your draft for review. Nothing is sent." :
+                "Pause to send "+subject+" to "+share+". Arcane listens again after each reply. "+
+                (hasServer ? "Microphone audio stays on this PC. " : savedEnabled ? "Text chats may be saved. " : "")+
+                "Dictate adds words to your draft without sending.";
+        }
+
         void OpenVoice()
         {
             if (Busy || Editing || voiceStop!=null || Options.Raw) return;
@@ -285,17 +305,7 @@ namespace ArcaneDesktop
             bool silent=!needsModel && ready && !Microphone.HasOutput;
             dictateOnly=!talk || silent;
             bool recordingDraft=needsModel && canImport;
-            Label("VoiceHint").Text=recordingDraft ? "No microphone found. Open a recording to make a draft, or choose a model for chat." :
-                needsModel ? (ready && mic ? "Choose a model to talk with, or dictate a draft on this PC." :
-                "Choose a model for chat. You can set up speech after it loads.") :
-                recordingOnly ? "No microphone found. Connect one and reopen Voice, or transcribe a recording on this PC. You can review the draft before sending." :
-                !ready ? "Install or choose a microphone model in Speech settings." :
-                !mic ? "Connect a microphone and reopen Voice. To import a recording, install Whisper Small or select Cohere in Speech settings." :
-                silent && talk ? "Connect speakers or headphones for voice chat. You can still dictate a draft for review." :
-                !talk ? "Speak, then pause. Your words will go into your draft for review. Nothing is sent." :
-                "Pause to send "+subject+" to "+share+". Arcane listens again after each reply. "+
-                (server!=null ? "Microphone audio stays on this PC. " : saved.Enabled ? "Text chats may be saved. " : "")+
-                "Dictate adds words to your draft without sending.";
+            Label("VoiceHint").Text=VoiceSetupHint(talk,needsModel,ready,mic,RecordingReady,subject,share,server!=null,saved.Enabled,Microphone.HasOutput);
             Get<ProgressBar>("VoiceLevel").Visibility=Visibility.Collapsed;
             Button("Dictate").Content=recordingDraft ? "Open recording" : "Dictate";
             Button("Dictate").Visibility=recordingDraft || talk && ready && mic && !silent ? Visibility.Visible : Visibility.Collapsed;

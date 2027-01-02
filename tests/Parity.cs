@@ -1014,17 +1014,19 @@ internal static partial class Smoke
         ((Grid)chat.Window.FindName("CameraOverlay")).Visibility=Visibility.Visible;
         frame.Source=TestImage(server.Caps,160).Preview;
         Click("Take");
+        int requestsBeforeVoice=fixture.Requests;
         Click("AskPhoto");
         Snapshot(chat.Window,"voice-photo",844,580);
         Check(((Image)chat.Window.FindName("VoicePhoto")).Source!=null && chat.History.Count==0 &&
-            attachments.Children.Count==1,"voice reviews a photo before sharing");
-        string expectedVoiceHint=!Microphone.HasInput && chat.RecordingReady ? "recording" :
-            !chat.RecognitionReady ? "microphone model" : !Microphone.HasInput ? "microphone" :
-            !Microphone.HasOutput ? "speakers" : server.Address;
-        Check(((TextBlock)chat.Window.FindName("VoiceHint")).Text.Contains(expectedVoiceHint),
+            attachments.Children.Count==1 && fixture.Requests==requestsBeforeVoice,"voice reviews a photo before sharing");
+        string expectedVoiceHint=ChatWindow.VoiceSetupHint(true,false,chat.RecognitionReady,Microphone.HasInput,
+            chat.RecordingReady,"your words and this photo",server.Address,true,false,Microphone.HasOutput);
+        string actualVoiceHint=((TextBlock)chat.Window.FindName("VoiceHint")).Text;
+        Check(actualVoiceHint==expectedVoiceHint,
             "voice photo review shows the active input/output readiness hint");
         Click("EndVoice");
-        Check(attachments.Children.Count==1 && chat.History.Count==0,"cancelling voice keeps the unsent photo");
+        Check(attachments.Children.Count==1 && chat.History.Count==0 && fixture.Requests==requestsBeforeVoice,
+            "cancelling voice keeps the unsent photo");
         Click("Talk");
         string spoken=null;
         chat.ListeningControls(false);

@@ -970,6 +970,86 @@ namespace ArcaneDesktop
                 }),
 
             new Catalog(
+                id: "gemma-4-26b-a4b-ud-q4_k_m",
+                name: "Gemma 4 26B-A4B · UD-Q4_K_M (1x B70)",
+                file: Gemma26BPublisherQ4.FileName,
+                source: Gemma26BPublisherQ4.HfRepo,
+                size: Gemma26BPublisherQ4.SizeBytes,
+                hash: Gemma26BPublisherQ4.Sha256,
+                tier: Tier1,
+                arch: "gemma4",
+                quant: "UD-Q4_K_M",
+                minB70Cards: 1,
+                recommendedB70Cards: 1,
+                maxB70Cards: 2,
+                minVramGiB: 18,
+                fullVramGiB: 18,
+                minHostRamGiB: 16,
+                recommendedHostCacheMiB: 2048,
+                recommendedKv: "q8_0",
+                recommendedContext: 32768,
+                supportsDFlash: false,
+                supportsOmni: false,
+                supportsVision: true,
+                supportsTools: true,
+                supportsThinking: true,
+                minEngineRelease: ArcaneReleaseVersion.RecommendedEngineRelease,
+                hardwareNote: "Standalone publisher-verified UD-Q4_K_M (16,947,541,728 B, rev c099eb48, SHA-256 f2c28b3d...) for 1x B70; distinct from canonical 2x B70 TP2 UD-Q8_K_XL (gemma-4-26b-a4b).",
+                bundleFiles: new[] {
+                    Gemma26BPublisherQ4,
+                    new CatalogArtifact(
+                        "mmproj-BF16.gguf",
+                        "unsloth/gemma-4-26B-A4B-it-GGUF",
+                        revision: Gemma26BCanonicalRevision,
+                        sizeBytes: 1194828256L,
+                        sha256: "41926ed5f1403cf5add23b0684992805ea6f97253096132e769e65646b8cef9d",
+                        role: "vision",
+                        required: false)
+                }),
+
+            new Catalog(
+                id: "skycua-27b",
+                name: "SkyCUA-27B · UD-Q4_K_M + LoRA (Silicon: N/A)",
+                file: "SkyCUA-27B-UD-Q4_K_M.gguf",
+                source: "local/SkyCUA-27B-GGUF",
+                size: 0L,
+                hash: "",
+                tier: Tier1,
+                arch: "qwen35",
+                quant: "UD-Q4_K_M",
+                minB70Cards: 1,
+                recommendedB70Cards: 1,
+                maxB70Cards: 2,
+                minVramGiB: 20,
+                fullVramGiB: 20,
+                minHostRamGiB: 16,
+                recommendedHostCacheMiB: 4096,
+                recommendedKv: "f16",
+                recommendedContext: 32768,
+                supportsDFlash: false,
+                supportsOmni: false,
+                supportsVision: true,
+                supportsTools: true,
+                supportsThinking: true,
+                minEngineRelease: ArcaneReleaseVersion.V212EngineRelease,
+                hardwareNote: "Silicon: N/A (not yet receipt-verified on B70). Computer-use Qwen3.8-27B LoRA (alpha=128/r=64): never double-scale with :2.0 (use default :1.0), and never pass --lora onto a pre-merged SkyCUA-27B-UD-* GGUF. Requires v2.12+ and lossless --kv f16.",
+                bundleFiles: new[] {
+                    new CatalogArtifact(
+                        "SkyCUA-27B-UD-Q4_K_M.gguf",
+                        "local/SkyCUA-27B-GGUF",
+                        sizeBytes: 0L,
+                        role: "main",
+                        required: true),
+                    new CatalogArtifact(
+                        "SkyCUA-27B-LoRA-F16.gguf",
+                        "local/SkyCUA-27B-GGUF",
+                        sizeBytes: 0L,
+                        role: "lora",
+                        required: false)
+                },
+                supportsLora: true),
+
+            new Catalog(
                 id: "qwen3-0.6b-compact",
                 name: "Qwen3 0.6B · Q4_K_M (Compact / Test)",
                 file: "Qwen3-0.6B-Q4_K_M.gguf",
@@ -1041,12 +1121,31 @@ namespace ArcaneDesktop
             return (option != null && option.HasBundleMetadata) ? "Use bundle / local" : "Local / Server only";
         }
 
+        internal const int SkyCuaLoraAlpha = 128;
+        internal const int SkyCuaLoraRank = 64;
+
         // Guard against double-applying SkyCUA-27B-LoRA-F16.gguf onto a pre-merged SkyCUA-27B-UD-* GGUF.
         internal static bool IsPreMergedSkyCuaModel(string pathOrFileName)
         {
             if (string.IsNullOrWhiteSpace(pathOrFileName)) return false;
             string name = Path.GetFileName(pathOrFileName).ToLowerInvariant();
             return name.Contains("skycua") && name.Contains("-ud-") && !name.Contains("-lora");
+        }
+
+        // Guard against double-scaling SkyCUA LoRA (alpha=128/r=64 already encoded as ratio 2.0).
+        internal static string CheckSkyCuaLoraScaleGuard(string adapterPathOrSpec)
+        {
+            if (string.IsNullOrWhiteSpace(adapterPathOrSpec)) return null;
+            LoraAdapterSpec spec;
+            try { spec = LoraAdapterSpec.Parse(adapterPathOrSpec); }
+            catch { return null; }
+            string name = Path.GetFileName(spec.Path).ToLowerInvariant();
+            float ratio = (float)SkyCuaLoraAlpha / SkyCuaLoraRank;
+            if (name.Contains("skycua") && spec.HasExplicitScale && Math.Abs(spec.Scale - ratio) < 1e-4f) {
+                return "Double-scale guard: '" + Path.GetFileName(spec.Path) +
+                    "' already encodes alpha=128/r=64 (ratio 2.0); refusing explicit :2.0 scale to avoid double-scaling (use :1.0 or omit scale).";
+            }
+            return null;
         }
 
         internal static Catalog[] Flagships => Choices.Where(c => c.IsFlagship).ToArray();

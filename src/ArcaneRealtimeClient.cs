@@ -697,6 +697,8 @@ namespace ArcaneDesktop
                 };
                 if (normPolicy != null) {
                     lock (stateLock) {
+                        if (!string.IsNullOrEmpty(eventId))
+                            pendingSessionUpdates.Remove(eventId);
                         // Accept server-normalized policies (e.g. requested "adaptive_overview" -> reported "adaptive").
                         ActiveVideoPolicy = normPolicy;
                         IsVideoPolicyConfirmed = true;
@@ -786,8 +788,12 @@ namespace ArcaneDesktop
                 lock (stateLock) {
                     if (!string.IsNullOrEmpty(eventId) && pendingCancelEvents.Remove(eventId)) {
                         // Cancel error (e.g. response_cancel_not_active) must never clear a replacement active turn.
-                    } else if (!string.IsNullOrEmpty(eventId) && pendingSessionUpdates.Remove(eventId)) {
-                        // Rejected session.update preserves prior confirmed ActiveVideoPolicy.
+                    } else if (!string.IsNullOrEmpty(eventId) && pendingSessionUpdates.TryGetValue(eventId, out var failedUpdate)) {
+                        pendingSessionUpdates.Remove(eventId);
+                        // Rejected session.update reverts RequestedVideoPolicy (when still latest)
+                        // and preserves prior confirmed ActiveVideoPolicy.
+                        if (sessionUpdateSeq == failedUpdate.Item2)
+                            RequestedVideoPolicy = failedUpdate.Item1;
                     } else if (!string.IsNullOrEmpty(eventId) && pendingCreateEvents.TryGetValue(eventId, out var failedCreate)) {
                         pendingCreateEvents.Remove(eventId);
                         failedCreate.Done = true;

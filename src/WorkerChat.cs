@@ -223,7 +223,7 @@ namespace ArcaneDesktop
             chat.Open=()=>{
                 if (closed) return;
                 ui.Show("Live chat",page,back,header);
-                ui.PageLeaving=()=>{ session?.Cancel(); audio?.Cancel(); Quiet(); };
+                ui.PageLeaving=()=>{ CloseCheckInForContext(chat); session?.Cancel(); audio?.Cancel(); Quiet(); };
                 ui.OnAway=()=>{
                     if (session!=null) StopAll();
                     else { audio?.Cancel(); Quiet(); }

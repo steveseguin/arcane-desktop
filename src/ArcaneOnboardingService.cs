@@ -2282,10 +2282,16 @@ namespace ArcaneDesktop
         internal static string CheckLoraDoubleApplyGuard(string primaryModelPath, IEnumerable<string> effectiveLoras)
         {
             if (effectiveLoras == null || !effectiveLoras.Any()) return null;
-            if (!Catalog.IsPreMergedSkyCuaModel(primaryModelPath)) return null;
-            return "Double-apply guard: pre-merged SkyCUA model '" +
-                Path.GetFileName(primaryModelPath) +
-                "' already contains LoRA weights; refusing to pass --lora again.";
+            if (Catalog.IsPreMergedSkyCuaModel(primaryModelPath)) {
+                return "Double-apply guard: pre-merged SkyCUA model '" +
+                    Path.GetFileName(primaryModelPath) +
+                    "' already contains LoRA weights; refusing to pass --lora again.";
+            }
+            foreach (string lora in effectiveLoras) {
+                string scaleErr = Catalog.CheckSkyCuaLoraScaleGuard(lora);
+                if (scaleErr != null) return scaleErr;
+            }
+            return null;
         }
 
         internal static string ResolveMiniCpmTalkerPath(IEnumerable<string> ttsPaths)
