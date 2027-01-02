@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace ArcaneDesktop
@@ -49,6 +51,32 @@ namespace ArcaneDesktop
         internal const string EnginePathLegacy = "B70_ENGINE_PATH";
 
         internal const string InkSnapMaxMb = "INK_SNAP_MAX_MB";
+
+        // U9 env_registry.json additions (Phase 1-2 dual-compat).
+        internal const string QuietDeprecationsCanonical = "ARCANE_QUIET_DEPRECATIONS";
+        internal const string ProfCanonical = "ARCANE_PROF";
+        internal const string ProfLegacy = "B70_PROF";
+        internal const string InkWideKvQ4Canonical = "ARCANE_INK_WIDE_KV_Q4";
+        internal const string InkWideKvQ4Legacy = "B70_INK_WIDE_KV_Q4";
+        internal const string TpP2pHcFusedCanonical = "ARCANE_TP_P2P_HC_FUSED";
+        internal const string TpP2pHcFusedLegacy = "B70_TP_P2P_HC_FUSED";
+        internal const string Df2AttnFastCanonical = "ARCANE_DF2_ATTN_FAST";
+        internal const string Df2AttnFastLegacy = "B70_DF2_ATTN_FAST";
+        internal const string Dsv41EpFusedHcCombineCanonical = "ARCANE_DSV41_EP_FUSED_HC_COMBINE";
+        internal const string Dsv41EpFusedHcCombineLegacy = "B70_DSV41_EP_FUSED_HC_COMBINE";
+        internal const string Dsv41Ep6ParallelDispatchCanonical = "ARCANE_DSV41_EP6_PARALLEL_DISPATCH";
+        internal const string Dsv41Ep6ParallelDispatchLegacy = "B70_DSV41_EP6_PARALLEL_DISPATCH";
+        internal const string OfflineCanonical = "ARCANE_OFFLINE";
+        internal const string OfflineLegacy = "B70_OFFLINE";
+        internal const string LogLevelCanonical = "ARCANE_LOG_LEVEL";
+
+        static readonly HashSet<string> JsonFalseValues = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "0", "false", "no", "off"
+        };
+
+        static readonly object WarnLock = new object();
+        static readonly HashSet<string> WarnedLegacyEnv = new HashSet<string>(StringComparer.Ordinal);
+        static readonly HashSet<string> WarnedLegacyCli = new HashSet<string>(StringComparer.Ordinal);
 
         static readonly Regex ValidEnvNameRegex = new Regex(
             @"^[A-Za-z_][A-Za-z0-9_]*$",
@@ -101,11 +129,168 @@ namespace ArcaneDesktop
         static string NormalizeValue(string value, bool raw) =>
             raw ? value : value.Trim();
 
+        internal static bool IsJsonArgTruthy(string[] argv)
+        {
+            if (argv == null) return false;
+            for (int i = 0; i < argv.Length; i++) {
+                string arg = argv[i];
+                if (arg == null) continue;
+                if (string.Equals(arg, "--", StringComparison.Ordinal)) break;
+                if (string.Equals(arg, "--json", StringComparison.Ordinal)) return true;
+                if (arg.StartsWith("--json=", StringComparison.Ordinal)) {
+                    string raw = arg.Substring("--json=".Length).Trim();
+                    if (raw.Length > 0 && !JsonFalseValues.Contains(raw))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        internal static bool IsDeprecationQuiet(
+            bool quiet = false,
+            string[] argv = null,
+            Func<string, string> getter = null)
+        {
+            if (quiet) return true;
+            Func<string, string> read = getter ?? Environment.GetEnvironmentVariable;
+            if (string.Equals(read(QuietDeprecationsCanonical), "1", StringComparison.Ordinal))
+                return true;
+            return IsJsonArgTruthy(argv);
+        }
+
+        static string SanitizeAscii(string message)
+        {
+            if (message == null) return "";
+            var sb = new StringBuilder(message.Length);
+            for (int i = 0; i < message.Length; i++) {
+                char c = message[i];
+                sb.Append(c <= 0x7F ? c : '?');
+            }
+            return sb.ToString();
+        }
+
+        static void SafeWriteStderrLine(TextWriter stderrWriter, string message)
+        {
+            TextWriter target = stderrWriter ?? Console.Error;
+            string safeMessage = message ?? "";
+            var sw = target as StreamWriter;
+            if (sw != null && sw.Encoding != null) {
+                try {
+                    sw.Encoding.GetByteCount(safeMessage);
+                } catch (EncoderFallbackException) {
+                    safeMessage = SanitizeAscii(safeMessage);
+                }
+            } else if (target.Encoding != null) {
+                try {
+                    target.Encoding.GetByteCount(safeMessage);
+                } catch (EncoderFallbackException) {
+                    safeMessage = SanitizeAscii(safeMessage);
+                }
+            }
+            try {
+                target.WriteLine(safeMessage);
+            } catch (Exception ex) when (ex is IOException || ex is EncoderFallbackException) {
+                try {
+                    target.WriteLine(SanitizeAscii(safeMessage));
+                } catch (Exception) {
+                    // Best-effort stderr notice must never crash callers on closed/broken pipes.
+                }
+            }
+        }
+
+        internal static bool TryEmitLegacyDeprecationNotice(
+            string legacyName,
+            string canonicalName,
+            bool quiet = false,
+            string[] argv = null,
+            Func<string, string> getter = null,
+            TextWriter stderrWriter = null)
+        {
+            if (string.IsNullOrEmpty(legacyName) || string.IsNullOrEmpty(canonicalName))
+                return false;
+            if (IsDeprecationQuiet(quiet, argv, getter))
+                return false;
+            lock (WarnLock) {
+                if (WarnedLegacyEnv.Contains(legacyName))
+                    return false;
+                WarnedLegacyEnv.Add(legacyName);
+                SafeWriteStderrLine(
+                    stderrWriter,
+                    "[DEPRECATED] " + legacyName + " is deprecated; use " + canonicalName + " instead.");
+                return true;
+            }
+        }
+
+        internal static bool WarnLegacyCliInvocation(
+            string legacyName = "b70",
+            string canonicalName = "arcane",
+            string sunset = "v2.14",
+            bool quiet = false,
+            string[] argv = null,
+            Func<string, string> getter = null,
+            TextWriter stderrWriter = null)
+        {
+            if (IsDeprecationQuiet(quiet, argv, getter))
+                return false;
+            lock (WarnLock) {
+                if (WarnedLegacyCli.Contains(legacyName))
+                    return false;
+                WarnedLegacyCli.Add(legacyName);
+                SafeWriteStderrLine(
+                    stderrWriter,
+                    "[DEPRECATED] '" + legacyName + "' is now '" + canonicalName +
+                    "'; '" + legacyName + "' will remain supported through " + sunset + ".");
+                return true;
+            }
+        }
+
+        internal static void ResetDeprecationWarnings()
+        {
+            lock (WarnLock) {
+                WarnedLegacyEnv.Clear();
+                WarnedLegacyCli.Clear();
+            }
+        }
+
+        internal static EnvironmentLookupResult LookupStrictSuffix(
+            string bareSuffix,
+            string defaultValue = null,
+            bool quiet = false,
+            string[] argv = null,
+            Func<string, string> getter = null,
+            TextWriter stderrWriter = null)
+        {
+            if (string.IsNullOrEmpty(bareSuffix))
+                throw new ArgumentException("Environment variable suffix must be a non-empty string.", nameof(bareSuffix));
+            if (bareSuffix.StartsWith(ArcanePrefix, StringComparison.Ordinal) ||
+                bareSuffix.StartsWith(LegacyB70Prefix, StringComparison.Ordinal)) {
+                throw new ArgumentException(
+                    "Pass bare suffix without '" + ArcanePrefix + "' or '" + LegacyB70Prefix +
+                    "' prefix, got '" + bareSuffix + "'.",
+                    nameof(bareSuffix));
+            }
+            // raw=true preserves POSIX/dictionary empty-string precedence ("" beats B70_*).
+            // Note: Win32 SetEnvironmentVariable(k, "") deletes the variable from the process block.
+            return Lookup(
+                bareSuffix,
+                defaultValue,
+                raw: true,
+                getter: getter,
+                quiet: quiet,
+                argv: argv,
+                stderrWriter: stderrWriter,
+                emitNotice: true);
+        }
+
         internal static EnvironmentLookupResult Lookup(
             string name,
             string defaultValue = null,
             bool raw = false,
-            Func<string, string> getter = null)
+            Func<string, string> getter = null,
+            bool quiet = false,
+            string[] argv = null,
+            TextWriter stderrWriter = null,
+            bool emitNotice = false)
         {
             NormalizePair(name, out string canonical, out string legacy);
             Func<string, string> read = getter ?? Environment.GetEnvironmentVariable;
@@ -135,6 +320,8 @@ namespace ArcaneDesktop
             }
 
             if (hasLegacy) {
+                if (emitNotice)
+                    TryEmitLegacyDeprecationNotice(legacy, canonical, quiet, argv, read, stderrWriter);
                 return new EnvironmentLookupResult {
                     CanonicalName = canonical,
                     LegacyName = legacy,

@@ -282,6 +282,19 @@ namespace ArcaneDesktop
             ArcaneEnvironmentCompat.EnginePathCanonical
         };
 
+        internal static readonly string[] AllRegistryEnvKeys = {
+            ArcaneEnvironmentCompat.ProfCanonical,
+            ArcaneEnvironmentCompat.HostCacheMbCanonical,
+            ArcaneEnvironmentCompat.InkWideKvQ4Canonical,
+            ArcaneEnvironmentCompat.TpP2pHcFusedCanonical,
+            ArcaneEnvironmentCompat.Df2AttnFastCanonical,
+            ArcaneEnvironmentCompat.Dsv41EpFusedHcCombineCanonical,
+            ArcaneEnvironmentCompat.Dsv41Ep6ParallelDispatchCanonical,
+            ArcaneEnvironmentCompat.OfflineCanonical,
+            ArcaneEnvironmentCompat.LogLevelCanonical,
+            ArcaneEnvironmentCompat.QuietDeprecationsCanonical
+        };
+
         static readonly ArcanePathKind[] AllPathKinds = {
             ArcanePathKind.Home,
             ArcanePathKind.Cache,
@@ -314,6 +327,8 @@ namespace ArcaneDesktop
         readonly U8UsageTelemetryTracker usageTracker;
         readonly K3WddmBatchAndCacheOracleService wddmOracle;
         readonly M1WatchlistCatalogOracleService watchlistOracle;
+        readonly H7TwoLaneP2pService h7P2pService;
+        readonly U9ArcaneEnvRenameService u9EnvRenameService;
         readonly U6PauseWhenBusyGovernor pauseGovernor = new U6PauseWhenBusyGovernor();
         readonly M11Registry m11Registry = M11AudioOmniCompatService.BuildDefaultRegistry();
         readonly bool ownsPeerListService;
@@ -340,6 +355,8 @@ namespace ArcaneDesktop
         internal U8UsageTelemetryTracker UsageTracker => usageTracker;
         internal K3WddmBatchAndCacheOracleService WddmOracle => wddmOracle;
         internal M1WatchlistCatalogOracleService WatchlistOracle => watchlistOracle;
+        internal H7TwoLaneP2pService H7P2pService => h7P2pService;
+        internal U9ArcaneEnvRenameService U9EnvRenameService => u9EnvRenameService;
 
         internal WorkbenchPreflightSnapshot LastPreflight
         {
@@ -370,7 +387,9 @@ namespace ArcaneDesktop
             H6ParallaxStickyRouterService stickyRouter = null,
             U8UsageTelemetryTracker usageTracker = null,
             K3WddmBatchAndCacheOracleService wddmOracle = null,
-            M1WatchlistCatalogOracleService watchlistOracle = null)
+            M1WatchlistCatalogOracleService watchlistOracle = null,
+            H7TwoLaneP2pService h7P2pService = null,
+            U9ArcaneEnvRenameService u9EnvRenameService = null)
         {
             if (string.IsNullOrWhiteSpace(workspaceRoot))
                 throw new ArgumentException("workspaceRoot must not be empty.", nameof(workspaceRoot));
@@ -417,6 +436,8 @@ namespace ArcaneDesktop
             this.usageTracker = usageTracker ?? new U8UsageTelemetryTracker();
             this.wddmOracle = wddmOracle ?? new K3WddmBatchAndCacheOracleService();
             this.watchlistOracle = watchlistOracle ?? new M1WatchlistCatalogOracleService();
+            this.h7P2pService = h7P2pService ?? new H7TwoLaneP2pService();
+            this.u9EnvRenameService = u9EnvRenameService ?? new U9ArcaneEnvRenameService();
             this.turnCoordinator = turnCoordinator ?? new WorkbenchAgentTurnCoordinator(this);
         }
 
@@ -439,7 +460,9 @@ namespace ArcaneDesktop
             H6ParallaxStickyRouterService stickyRouter = null,
             U8UsageTelemetryTracker usageTracker = null,
             K3WddmBatchAndCacheOracleService wddmOracle = null,
-            M1WatchlistCatalogOracleService watchlistOracle = null)
+            M1WatchlistCatalogOracleService watchlistOracle = null,
+            H7TwoLaneP2pService h7P2pService = null,
+            U9ArcaneEnvRenameService u9EnvRenameService = null)
         {
             var fitSvc = new FitCheckerService(fitHandler);
             var doctorSvc = new DoctorProbeService();
@@ -482,7 +505,9 @@ namespace ArcaneDesktop
                 stickyRouter: stickyRouter,
                 usageTracker: usageTracker,
                 wddmOracle: wddmOracle,
-                watchlistOracle: watchlistOracle);
+                watchlistOracle: watchlistOracle,
+                h7P2pService: h7P2pService,
+                u9EnvRenameService: u9EnvRenameService);
         }
 
         internal static string RedactSafe(string text)
@@ -2404,6 +2429,109 @@ namespace ArcaneDesktop
         {
             ThrowIfDisposed();
             return SeamTensorBridgeOracleService.CheckUe8m0SplitScale(e8m0, biasFold);
+        }
+
+        // =====================================================================
+        // Wave W12: H7 v1.1 Two-Lane P2P Wire Protocol & LAN PP Planner +
+        //           U9 Canonical ARCANE_* Env Registry, Warn-Once & Linter
+        // =====================================================================
+
+        internal H7BinFrame ValidateH7Frame(byte[] raw, uint? expectedSeq = null, bool requireCrc = true)
+        {
+            ThrowIfDisposed();
+            return H7TwoLaneP2pService.DecodeBinFrame(raw, expectedSeq, H7Constants.ArcaneBinSctpSafeFloor, requireCrc);
+        }
+
+        internal H7DropRebuildReport RunH7DropRebuildCheck(
+            H7TransientDropSession session,
+            Action closeOldLanes,
+            Action openFreshTwoLanes,
+            Func<double> clockMs = null)
+        {
+            ThrowIfDisposed();
+            if (session == null) throw new ArgumentNullException(nameof(session));
+            return session.OnTransientDropAndRebuild(closeOldLanes, openFreshTwoLanes, clockMs);
+        }
+
+        internal H7PeerCapability ValidateH7Capability(
+            string json,
+            string localIceType = null,
+            double? localSrttMs = null,
+            long rxMs = 0)
+        {
+            ThrowIfDisposed();
+            return h7P2pService.ValidatePeerCapability(json, localIceType, localSrttMs, rxMs);
+        }
+
+        internal H7DataChannelSpec[] ValidateH7ChannelLayout(IList<H7DataChannelSpec> channels)
+        {
+            ThrowIfDisposed();
+            return h7P2pService.CheckChannelLayout(channels);
+        }
+
+        internal H7PpPlan PlanH7LanPipeline(
+            IList<H7PpPeer> peers,
+            H7ModelPpProfile model,
+            double alpha = 0.0,
+            bool useMeasuredSpeed = true)
+        {
+            ThrowIfDisposed();
+            return h7P2pService.PlanPipeline(peers, model, alpha, useMeasuredSpeed);
+        }
+
+        internal H7PeerCapability SelectH7Peer(
+            IList<H7PeerCapability> peers,
+            H7InferenceRequest req,
+            long nowMs,
+            ISet<string> excludePeerIds = null,
+            string prevStickyPeer = null)
+        {
+            ThrowIfDisposed();
+            return h7P2pService.ChoosePeer(peers, req, nowMs, excludePeerIds, prevStickyPeer);
+        }
+
+        internal EnvironmentLookupResult LookupStrictArcaneEnv(
+            string bareSuffix,
+            string defaultValue = null,
+            bool quiet = false,
+            string[] argv = null,
+            Func<string, string> getter = null,
+            TextWriter stderrWriter = null)
+        {
+            ThrowIfDisposed();
+            return ArcaneEnvironmentCompat.LookupStrictSuffix(bareSuffix, defaultValue, quiet, argv, getter, stderrWriter);
+        }
+
+        internal U9EnvResolveResult ResolveU9Env(
+            string suffix,
+            Func<string, string> envProvider = null,
+            string fallback = null,
+            bool quiet = false,
+            IList<string> argv = null,
+            TextWriter warnStream = null)
+        {
+            ThrowIfDisposed();
+            return u9EnvRenameService.Resolve(suffix, envProvider, fallback, quiet, argv, warnStream);
+        }
+
+        internal U9LintFinding[] AuditU9EnvText(
+            string language,
+            string text,
+            string filePath = "<memory>",
+            U9EnvRegistry registry = null)
+        {
+            ThrowIfDisposed();
+            return U9ArcaneEnvRenameService.AuditText(language, text, filePath, registry ?? u9EnvRenameService.Registry);
+        }
+
+        internal U9AuditReport AuditU9EnvDirectory(
+            string rootDir,
+            U9EnvRegistry registry = null,
+            IList<string> excludeGlobs = null,
+            bool includeFrozen = false)
+        {
+            ThrowIfDisposed();
+            return u9EnvRenameService.AuditDirectory(rootDir, registry ?? u9EnvRenameService.Registry, excludeGlobs, includeFrozen);
         }
 
         void ThrowIfDisposed()
