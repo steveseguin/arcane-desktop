@@ -45,7 +45,8 @@ namespace ArcaneDesktop
                 throw new ArgumentException("Use an MCP URL or an executable and arguments. Extra settings aren't supported.");
             if (Json.Str(spec,"url") is string url) { profile.Url=Endpoint(url); return profile; }
             var program=Json.Str(spec,"command");
-            if (program==null || !Regex.IsMatch(program,@"^[A-Za-z]:[\\/]") ||
+            if (program==null || program.Any(char.IsControl) || program.IndexOf(':',2)>=0 ||
+                !Regex.IsMatch(program,@"^[A-Za-z]:[\\/]") ||
                 !program.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) || !File.Exists(program))
                 throw new ArgumentException("Choose a trusted, installed .exe using its full local path.");
             profile.Program=Path.GetFullPath(program);
@@ -76,6 +77,7 @@ namespace ArcaneDesktop
         Process child;
         string session;
         int sequence;
+        bool disposed;
         internal readonly Dictionary<string,object> Tools=new Dictionary<string,object>();
 
         internal AppConnection(AppProfile profile,HttpMessageHandler handler=null)
@@ -100,8 +102,10 @@ namespace ArcaneDesktop
 
         internal async Task Discover(CancellationToken token)
         {
+            if (disposed) throw new ObjectDisposedException(nameof(AppConnection));
             token.ThrowIfCancellationRequested();
             if (http==null) {
+                if (child!=null) throw new InvalidOperationException("Already connected.");
                 var start=new ProcessStartInfo {
                     FileName=profile.Program, Arguments=string.Join(" ",profile.Arguments.Select(Quote)),
                     WorkingDirectory=Path.GetDirectoryName(profile.Program),UseShellExecute=false,CreateNoWindow=true,
@@ -111,6 +115,7 @@ namespace ArcaneDesktop
                 if (profile.Control!=null) start.EnvironmentVariables["SSAPP_CONTROL_URL"]=profile.Control;
                 PlainInput();
                 child=Process.Start(start);
+                if (child==null) throw new IOException("Could not start this app.");
                 child.BeginErrorReadLine();
             }
             var result=await Send("initialize",new {protocolVersion=Version,capabilities=new {},
@@ -123,7 +128,7 @@ namespace ArcaneDesktop
                 var list=await Send("tools/list",cursor==null ? (object)new {} : new {cursor},token);
                 foreach (var tool in Json.Get(list,"tools") as object[] ?? Array.Empty<object>()) {
                     var name=Json.Str(tool,"name");
-                    if (name!=null && Regex.IsMatch(name,@"^[\w.-]{1,128}$") && Tools.Count<512)
+                    if (name!=null && Regex.IsMatch(name,@"^[\w.-]{1,128}$") && Tools.Count<512 && !Tools.ContainsKey(name))
                         Tools.Add(name,tool);
                 }
                 cursor=Json.Str(list,"nextCursor");
@@ -220,8 +225,12 @@ namespace ArcaneDesktop
                     using (var response=await http.SendAsync(message,HttpCompletionOption.ResponseHeadersRead,stop))
                     using (stop.Register(response.Dispose)) {
                         response.EnsureSuccessStatusCode();
-                        if (method=="initialize" && response.Headers.TryGetValues("Mcp-Session-Id",out var values))
-                            session=values.Single();
+                        if (method=="initialize" && response.Headers.TryGetValues("Mcp-Session-Id",out var values)) {
+                            var list=values.Take(2).ToList();
+                            if (list.Count!=1 || !ValidSessionId(list[0]))
+                                throw new IOException("Invalid MCP session header.");
+                            session=list[0];
+                        }
                         if (notify) return null;
                         var type=response.Content.Headers.ContentType?.MediaType;
                         if (type!="application/json" && type!="text/event-stream")
@@ -233,6 +242,16 @@ namespace ArcaneDesktop
             }
         }
 
+        static bool ValidSessionId(string value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length>256) return false;
+            for (int i=0;i<value.Length;i++) {
+                char c=value[i];
+                if (c<0x21 || c>0x7E) return false;
+            }
+            return true;
+        }
+
         static async Task<object> Receive(TextReader reader,string type,int id,CancellationToken stop)
         {
             var buffer=new char[4096];
@@ -241,7 +260,15 @@ namespace ArcaneDesktop
             int total=0;
             while (true) {
                 stop.ThrowIfCancellationRequested();
-                int count=await reader.ReadAsync(buffer,0,buffer.Length);
+                int count;
+                try { count=await reader.ReadAsync(buffer,0,buffer.Length); }
+                catch (ObjectDisposedException) when (stop.IsCancellationRequested) {
+                    stop.ThrowIfCancellationRequested();
+                    throw;
+                } catch (IOException) when (stop.IsCancellationRequested) {
+                    stop.ThrowIfCancellationRequested();
+                    throw;
+                }
                 if ((total+=count)>MaxChars) throw new IOException("App reply is too large.");
                 if (type=="application/json") {
                     if (count==0) return Result(data.ToString(),id) ?? throw new IOException("Unexpected app reply.");
@@ -297,11 +324,21 @@ namespace ArcaneDesktop
         void Kill() { try { if (child!=null && !child.HasExited) child.Kill(); } catch (InvalidOperationException) {} catch (System.ComponentModel.Win32Exception) {} }
         public void Dispose()
         {
+            if (disposed) return;
+            disposed=true;
             http?.Dispose();
-            if (child==null) return;
-            try { child.StandardInput.Close(); } catch (IOException) {}
-            Kill();
-            child.Dispose();
+            var proc=child;
+            child=null;
+            if (proc==null) return;
+            try { proc.StandardInput.Close(); }
+            catch (IOException) {}
+            catch (InvalidOperationException) {}
+            finally {
+                try { if (!proc.HasExited) proc.Kill(); }
+                catch (InvalidOperationException) {}
+                catch (System.ComponentModel.Win32Exception) {}
+                proc.Dispose();
+            }
         }
     }
 }

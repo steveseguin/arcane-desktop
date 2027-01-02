@@ -208,12 +208,33 @@ namespace ArcaneDesktop
             }
         }
 
+        static long SaturatingAdd(long a, long b)
+        {
+            if (a < 0) a = 0;
+            if (b < 0) b = 0;
+            return a > long.MaxValue - b ? long.MaxValue : a + b;
+        }
+
+        static bool HasSafeRelativePath(string rel)
+        {
+            if (string.IsNullOrWhiteSpace(rel) || Path.IsPathRooted(rel) ||
+                rel.IndexOf(':') >= 0 || rel.Any(char.IsControl))
+                return false;
+            string[] segs = rel.Split('/', '\\');
+            for (int i = 0; i < segs.Length; i++) {
+                string seg = segs[i];
+                if (seg == ".." || SwanSpeculativeToolGuard.IsWindowsReservedDeviceName(seg))
+                    return false;
+            }
+            return true;
+        }
+
         static string SafeArtifactDestPath(string targetRoot, CatalogArtifact artifact)
         {
             if (artifact == null || string.IsNullOrWhiteSpace(artifact.FileName))
                 throw new InvalidDataException("Artifact filename is missing.");
             string rel = artifact.RelativeLocalPath;
-            if (Path.IsPathRooted(rel) || rel.Contains(".."))
+            if (!HasSafeRelativePath(rel))
                 throw new InvalidDataException("Unsafe relative path in artifact metadata: " + rel);
             string fullRoot = Path.GetFullPath(targetRoot);
             string prefix = fullRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
@@ -228,16 +249,21 @@ namespace ArcaneDesktop
         {
             string primary = SafeArtifactDestPath(targetRoot, artifact);
             if (IsNonEmptyFile(primary)) return primary;
+            string fullRoot = Path.GetFullPath(targetRoot);
+            string prefix = fullRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
             // Also check flat targetRoot if artifact has a LocalSubdir (e.g., user placed files flat).
-            if (!string.IsNullOrEmpty(artifact.LocalSubdir)) {
-                string flat = Path.Combine(targetRoot, artifact.FileName);
-                if (IsNonEmptyFile(flat)) return flat;
+            if (!string.IsNullOrEmpty(artifact.LocalSubdir) && HasSafeRelativePath(artifact.FileName)) {
+                string flat = Path.GetFullPath(Path.Combine(fullRoot, artifact.FileName));
+                if (flat.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && IsNonEmptyFile(flat))
+                    return flat;
             }
             if (artifact.LocalAliases != null) {
                 foreach (string alias in artifact.LocalAliases) {
-                    if (string.IsNullOrWhiteSpace(alias) || alias.Contains("..") || Path.IsPathRooted(alias)) continue;
-                    string cand = Path.Combine(targetRoot, alias);
-                    if (IsNonEmptyFile(cand)) return cand;
+                    if (!HasSafeRelativePath(alias)) continue;
+                    string cand = Path.GetFullPath(Path.Combine(fullRoot, alias));
+                    if (cand.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && IsNonEmptyFile(cand))
+                        return cand;
                 }
             }
             return null;
@@ -385,11 +411,11 @@ namespace ArcaneDesktop
             bool disposeClient = opts.HttpHandler == null;
             var client = opts.HttpHandler != null
                 ? new HttpClient(opts.HttpHandler, disposeHandler: false)
-                : new HttpClient();
+                : new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }, disposeHandler: true);
 
             var downloaded = new List<ModelArtifactDownloadResult>();
             try {
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                 client.Timeout = TimeSpan.FromMinutes(60);
 
                 // 1. Resolve exact expected lengths (pinned metadata or bodyless HTTP HEAD),
@@ -468,18 +494,19 @@ namespace ArcaneDesktop
 
                 long remainingBytes = 0;
                 for (int idx = 0; idx < remainingPerArtifact.Length; idx++)
-                    remainingBytes += remainingPerArtifact[idx];
+                    remainingBytes = SaturatingAdd(remainingBytes, remainingPerArtifact[idx]);
 
+                long requiredWithMargin = SaturatingAdd(remainingBytes, margin);
                 result.EstimatedRemainingBytes = remainingBytes;
-                result.RequiredFreeBytesWithMargin = remainingBytes + margin;
+                result.RequiredFreeBytesWithMargin = requiredWithMargin;
 
                 long freeBytes = getFreeBytes();
-                if (freeBytes < remainingBytes + margin) {
+                if (freeBytes < requiredWithMargin) {
                     result.PreflightStatus = "insufficient_space";
                     result.Error = string.Format(
                         CultureInfo.InvariantCulture,
                         "Insufficient free disk space: need {0:0.00} GiB (including {1:0.00} GiB safety margin), only {2:0.00} GiB available.",
-                        (remainingBytes + margin) / (1024.0 * 1024.0 * 1024.0),
+                        requiredWithMargin / (1024.0 * 1024.0 * 1024.0),
                         margin / (1024.0 * 1024.0 * 1024.0),
                         freeBytes / (1024.0 * 1024.0 * 1024.0));
                     result.Readiness = InspectBundleReadiness(preset, result.TargetDirectory);
@@ -492,12 +519,13 @@ namespace ArcaneDesktop
                     cancellationToken.ThrowIfCancellationRequested();
                     long futureRemaining = 0;
                     for (int j = idx + 1; j < remainingPerArtifact.Length; j++)
-                        futureRemaining += remainingPerArtifact[j];
+                        futureRemaining = SaturatingAdd(futureRemaining, remainingPerArtifact[j]);
                     var art = selected[idx];
                     var artRes = await FetchSingleArtifactAsync(
                         client, art, result.TargetDirectory, opts.BaseOrigin,
                         resolvedSizes[idx], futureRemaining, margin, getFreeBytes,
                         bytes => Interlocked.Add(ref writtenSoFar, bytes),
+                        disposeClient,
                         cancellationToken).ConfigureAwait(false);
                     downloaded.Add(artRes);
                     progress?.Report((double)(idx + 1) / selected.Length);
@@ -538,6 +566,80 @@ namespace ArcaneDesktop
             internal string Reason;
         }
 
+        const int MaxRedirects = 10;
+
+        static bool IsSafeRedirectTarget(Uri initialUri, Uri targetUri, out string error)
+        {
+            error = null;
+            if (targetUri == null || !targetUri.IsAbsoluteUri) {
+                error = "Model server returned an invalid redirect target.";
+                return false;
+            }
+            if (string.Equals(targetUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                return true;
+            bool startedLoopbackHttp = initialUri != null &&
+                string.Equals(initialUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+                initialUri.IsLoopback;
+            if (startedLoopbackHttp &&
+                string.Equals(targetUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+                targetUri.IsLoopback) {
+                return true;
+            }
+            error = "Model server redirected to an insecure non-HTTPS URL.";
+            return false;
+        }
+
+        static async Task<HttpResponseMessage> SendWithSafeRedirectsAsync(
+            HttpClient client,
+            HttpMethod method,
+            Uri initialUri,
+            long rangeStart,
+            bool manualRedirects,
+            CancellationToken ct)
+        {
+            Uri currentUri = initialUri;
+            HttpMethod currentMethod = method;
+            for (int hop = 0; hop <= MaxRedirects; hop++) {
+                using (var req = new HttpRequestMessage(currentMethod, currentUri)) {
+                    if (currentMethod == HttpMethod.Get && rangeStart > 0)
+                        req.Headers.Range = new RangeHeaderValue(rangeStart, null);
+                    HttpResponseMessage resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                    int code = (int)resp.StatusCode;
+                    bool isRedirect = code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
+                    if (manualRedirects && isRedirect) {
+                        Uri location = resp.Headers.Location;
+                        if (location == null) {
+                            resp.Dispose();
+                            throw new IOException("Model server returned a redirect without a Location header.");
+                        }
+                        Uri nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+                        if (!IsSafeRedirectTarget(initialUri, nextUri, out string redirErr)) {
+                            resp.Dispose();
+                            throw new IOException(redirErr);
+                        }
+                        if (hop == MaxRedirects) {
+                            resp.Dispose();
+                            throw new IOException("Model server exceeded maximum redirect count.");
+                        }
+                        if (code == 303 && currentMethod != HttpMethod.Head)
+                            currentMethod = HttpMethod.Get;
+                        currentUri = nextUri;
+                        resp.Dispose();
+                        continue;
+                    }
+                    if (resp.RequestMessage != null && resp.RequestMessage.RequestUri != null) {
+                        var finalUri = resp.RequestMessage.RequestUri;
+                        if (!IsSafeRedirectTarget(initialUri, finalUri, out string finalErr)) {
+                            resp.Dispose();
+                            throw new IOException(finalErr);
+                        }
+                    }
+                    return resp;
+                }
+            }
+            throw new IOException("Model server exceeded maximum redirect count.");
+        }
+
         static async Task<SizeProbeResult> ProbeArtifactLengthAsync(
             HttpClient client,
             CatalogArtifact artifact,
@@ -549,15 +651,7 @@ namespace ArcaneDesktop
                 return new SizeProbeResult { Ok = false, Reason = urlErr };
 
             try {
-                using (var req = new HttpRequestMessage(HttpMethod.Head, requestUri))
-                using (var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false)) {
-                    if (resp.RequestMessage != null && resp.RequestMessage.RequestUri != null) {
-                        var finalUri = resp.RequestMessage.RequestUri;
-                        if (!string.Equals(finalUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
-                            !(string.Equals(finalUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && finalUri.IsLoopback)) {
-                            return new SizeProbeResult { Ok = false, Reason = "insecure redirect" };
-                        }
-                    }
+                using (var resp = await SendWithSafeRedirectsAsync(client, HttpMethod.Head, requestUri, 0, manualRedirects: true, ct).ConfigureAwait(false)) {
                     if (!resp.IsSuccessStatusCode)
                         return new SizeProbeResult { Ok = false, Reason = "HEAD HTTP " + (int)resp.StatusCode };
                     if (resp.Content != null && resp.Content.Headers.ContentLength.HasValue && resp.Content.Headers.ContentLength.Value > 0)
@@ -613,6 +707,7 @@ namespace ArcaneDesktop
             long marginBytes,
             Func<long> getFreeBytes,
             Action<long> onBytesWritten,
+            bool manualRedirects,
             CancellationToken ct)
         {
             string destPath = SafeArtifactDestPath(targetRoot, artifact);
@@ -674,20 +769,7 @@ namespace ArcaneDesktop
             if (!IsAllowedOrigin(url, out Uri requestUri, out string urlErr))
                 throw new InvalidOperationException(urlErr);
 
-            using (var req = new HttpRequestMessage(HttpMethod.Get, requestUri)) {
-                if (existingOffset > 0)
-                    req.Headers.Range = new RangeHeaderValue(existingOffset, null);
-
-                using (var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false)) {
-                    // Reject redirects to non-HTTPS non-loopback endpoints.
-                    if (resp.RequestMessage != null && resp.RequestMessage.RequestUri != null) {
-                        var finalUri = resp.RequestMessage.RequestUri;
-                        if (!string.Equals(finalUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
-                            !(string.Equals(finalUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && finalUri.IsLoopback)) {
-                            throw new IOException("Model server redirected to an insecure non-HTTPS URL.");
-                        }
-                    }
-
+            using (var resp = await SendWithSafeRedirectsAsync(client, HttpMethod.Get, requestUri, existingOffset, manualRedirects, ct).ConfigureAwait(false)) {
                     bool resumed = false;
                     long? expectedTotal = knownExpectedSize > 0 ? (long?)knownExpectedSize : null;
                     long priorPartOffset = existingOffset;
@@ -711,7 +793,7 @@ namespace ArcaneDesktop
                     long neededForThis = resumed
                         ? Math.Max(0L, expectedTotal.Value - existingOffset)
                         : expectedTotal.Value;
-                    long totalRequiredNow = neededForThis + Math.Max(0L, futureRemainingBytes) + Math.Max(0L, marginBytes);
+                    long totalRequiredNow = SaturatingAdd(SaturatingAdd(neededForThis, Math.Max(0L, futureRemainingBytes)), Math.Max(0L, marginBytes));
                     long curFree = getFreeBytes != null ? getFreeBytes() : long.MaxValue;
                     if (curFree < totalRequiredNow) {
                         string reason = (!resumed && priorPartOffset > 0 && !hadOversizedPart)
@@ -792,8 +874,25 @@ namespace ArcaneDesktop
                     }
 
                     ct.ThrowIfCancellationRequested();
-                    if (File.Exists(destPath))
-                        File.Delete(destPath);
+                    if (File.Exists(destPath)) {
+                        long concurrentLen = new FileInfo(destPath).Length;
+                        string concurrentSha = ComputeFileSha256(destPath);
+                        if (string.Equals(concurrentSha, requiredSha256, StringComparison.OrdinalIgnoreCase) &&
+                            concurrentLen == totalWritten) {
+                            TryDeleteFile(partPath);
+                            return new ModelArtifactDownloadResult {
+                                FileName = artifact.FileName,
+                                Role = artifact.Role,
+                                LocalPath = destPath,
+                                Bytes = concurrentLen,
+                                VerifiedSha256 = concurrentSha,
+                                VerificationSource = "existing_verified",
+                                SkippedExisting = true
+                            };
+                        }
+                        TryDeleteFile(partPath);
+                        throw new InvalidDataException(BuildExistingMismatchMessage(artifact, concurrentLen, concurrentSha, totalWritten));
+                    }
                     File.Move(partPath, destPath);
 
                     return new ModelArtifactDownloadResult {
@@ -806,7 +905,6 @@ namespace ArcaneDesktop
                         ResumedFromPart = resumed,
                         SkippedExisting = false
                     };
-                }
             }
         }
 
@@ -837,11 +935,20 @@ namespace ArcaneDesktop
                     return false;
                 }
                 if (rangeTotal.HasValue) {
+                    if (rangeTotal.Value <= 0 || rangeEnd >= rangeTotal.Value) {
+                        error = "Server returned an out-of-range Content-Range header.";
+                        return false;
+                    }
                     if (expectedTotal.HasValue && expectedTotal.Value != rangeTotal.Value) {
                         error = "Content-Range total " + rangeTotal.Value + " does not match expected size " + expectedTotal.Value + ".";
                         return false;
                     }
                     expectedTotal = rangeTotal.Value;
+                }
+                if (resp.Content != null && resp.Content.Headers.ContentLength.HasValue &&
+                    resp.Content.Headers.ContentLength.Value < 0) {
+                    error = "Server returned a negative Content-Length header.";
+                    return false;
                 }
                 resumed = true;
                 return true;
@@ -849,6 +956,10 @@ namespace ArcaneDesktop
             if (resp.StatusCode == HttpStatusCode.OK) {
                 if (resp.Content != null && resp.Content.Headers.ContentLength.HasValue) {
                     long cl = resp.Content.Headers.ContentLength.Value;
+                    if (cl <= 0) {
+                        error = "Content-Length " + cl + " must be positive.";
+                        return false;
+                    }
                     if (expectedTotal.HasValue && expectedTotal.Value != cl) {
                         error = "Content-Length " + cl + " does not match expected size " + expectedTotal.Value + ".";
                         return false;
@@ -865,6 +976,7 @@ namespace ArcaneDesktop
         {
             start = end = 0;
             total = null;
+            if (resp?.Content == null) return false;
             if (resp.Content.Headers.ContentRange != null &&
                 resp.Content.Headers.ContentRange.HasRange &&
                 string.Equals(resp.Content.Headers.ContentRange.Unit, "bytes", StringComparison.OrdinalIgnoreCase)) {
@@ -1329,11 +1441,11 @@ namespace ArcaneDesktop
             // Generic sibling companion discovery (for custom / non-catalog local model folders too).
             try {
                 var di = new DirectoryInfo(dir);
-                if (!di.Exists) return;
+                if (!di.Exists || (di.Attributes & FileAttributes.ReparsePoint) != 0) return;
 
                 if (string.IsNullOrEmpty(model.DrafterPath)) {
                     var draftGguf = di.EnumerateFiles("*.gguf")
-                        .FirstOrDefault(f => f.Length >= 24 && (
+                        .FirstOrDefault(f => (f.Attributes & FileAttributes.ReparsePoint) == 0 && f.Length >= 24 && (
                             f.Name.StartsWith("dflash", StringComparison.OrdinalIgnoreCase) ||
                             f.Name.StartsWith("dspark", StringComparison.OrdinalIgnoreCase) ||
                             f.Name.StartsWith("mtp-", StringComparison.OrdinalIgnoreCase)));
@@ -1342,23 +1454,24 @@ namespace ArcaneDesktop
                     } else {
                         var dflashDir = di.EnumerateDirectories()
                             .FirstOrDefault(sub =>
+                                (sub.Attributes & FileAttributes.ReparsePoint) == 0 &&
                                 (sub.Name.IndexOf("dblaze", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                  sub.Name.IndexOf("dflash", StringComparison.OrdinalIgnoreCase) >= 0) &&
-                                File.Exists(Path.Combine(sub.FullName, "config.json")) &&
-                                File.Exists(Path.Combine(sub.FullName, "model.safetensors")));
+                                IsRegularNonReparseFile(Path.Combine(sub.FullName, "config.json")) &&
+                                IsRegularNonReparseFile(Path.Combine(sub.FullName, "model.safetensors")));
                         if (dflashDir != null) model.DrafterPath = dflashDir.FullName;
                     }
                 }
 
                 if (string.IsNullOrEmpty(model.VisionPath)) {
                     var mmproj = di.EnumerateFiles("mmproj*.gguf")
-                        .FirstOrDefault(f => f.Length >= 24);
+                        .FirstOrDefault(f => (f.Attributes & FileAttributes.ReparsePoint) == 0 && f.Length >= 24);
                     if (mmproj != null) model.VisionPath = mmproj.FullName;
                 }
 
                 if (model.LoraPaths == null || model.LoraPaths.Length == 0) {
                     var adapterGgufs = di.EnumerateFiles("*.gguf")
-                        .Where(f => f.Length >= 24 && (
+                        .Where(f => (f.Attributes & FileAttributes.ReparsePoint) == 0 && f.Length >= 24 && (
                             f.Name.IndexOf("-adapter-", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             f.Name.IndexOf("-lora-", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             f.Name.EndsWith("-lora.gguf", StringComparison.OrdinalIgnoreCase)))
@@ -1370,24 +1483,24 @@ namespace ArcaneDesktop
 
                 // Generic 4-tower omni subdir fallback (vision/, audio/, tts/, token2wav-gguf/).
                 if (string.IsNullOrEmpty(model.VisionPath)) {
-                    string vDir = Path.Combine(dir, "vision");
-                    if (Directory.Exists(vDir)) {
-                        var vf = new DirectoryInfo(vDir).EnumerateFiles("*.gguf").FirstOrDefault(f => f.Length >= 24);
+                    var vDi = new DirectoryInfo(Path.Combine(dir, "vision"));
+                    if (vDi.Exists && (vDi.Attributes & FileAttributes.ReparsePoint) == 0) {
+                        var vf = vDi.EnumerateFiles("*.gguf").FirstOrDefault(f => (f.Attributes & FileAttributes.ReparsePoint) == 0 && f.Length >= 24);
                         if (vf != null) model.VisionPath = vf.FullName;
                     }
                 }
                 if (string.IsNullOrEmpty(model.AudioPath)) {
-                    string aDir = Path.Combine(dir, "audio");
-                    if (Directory.Exists(aDir)) {
-                        var af = new DirectoryInfo(aDir).EnumerateFiles("*.gguf").FirstOrDefault(f => f.Length >= 24);
+                    var aDi = new DirectoryInfo(Path.Combine(dir, "audio"));
+                    if (aDi.Exists && (aDi.Attributes & FileAttributes.ReparsePoint) == 0) {
+                        var af = aDi.EnumerateFiles("*.gguf").FirstOrDefault(f => (f.Attributes & FileAttributes.ReparsePoint) == 0 && f.Length >= 24);
                         if (af != null) model.AudioPath = af.FullName;
                     }
                 }
                 if (model.TtsPaths.Length == 0) {
-                    string tDir = Path.Combine(dir, "tts");
-                    if (Directory.Exists(tDir)) {
-                        var tfs = new DirectoryInfo(tDir).EnumerateFiles("*.gguf")
-                            .Where(f => f.Length >= 24)
+                    var tDi = new DirectoryInfo(Path.Combine(dir, "tts"));
+                    if (tDi.Exists && (tDi.Attributes & FileAttributes.ReparsePoint) == 0) {
+                        var tfs = tDi.EnumerateFiles("*.gguf")
+                            .Where(f => (f.Attributes & FileAttributes.ReparsePoint) == 0 && f.Length >= 24)
                             .Select(f => f.FullName)
                             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
                             .ToArray();
@@ -1395,14 +1508,23 @@ namespace ArcaneDesktop
                     }
                 }
                 if (string.IsNullOrEmpty(model.Token2WavDirectory)) {
-                    string wDir = Path.Combine(dir, "token2wav-gguf");
-                    if (Directory.Exists(wDir) &&
-                        Token2WavRequiredFiles.All(req => File.Exists(Path.Combine(wDir, req)) && new FileInfo(Path.Combine(wDir, req)).Length >= 24)) {
-                        model.Token2WavDirectory = wDir;
+                    var wDi = new DirectoryInfo(Path.Combine(dir, "token2wav-gguf"));
+                    if (wDi.Exists && (wDi.Attributes & FileAttributes.ReparsePoint) == 0 &&
+                        Token2WavRequiredFiles.All(req => IsRegularNonReparseFile(Path.Combine(wDi.FullName, req), 24))) {
+                        model.Token2WavDirectory = wDi.FullName;
                     }
                 }
             } catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+        }
+
+        static bool IsRegularNonReparseFile(string path, long minBytes = 1)
+        {
+            try {
+                var fi = new FileInfo(path);
+                return fi.Exists && (fi.Attributes & FileAttributes.ReparsePoint) == 0 && fi.Length >= minBytes;
+            } catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
         }
     }
 }

@@ -261,7 +261,12 @@ namespace ArcaneDesktop
             Validate();
             if (string.IsNullOrWhiteSpace(serverAddress))
                 throw new ArgumentException("Server address is required.", nameof(serverAddress));
-            var baseUri = new Uri(serverAddress.Trim(), UriKind.Absolute);
+            if (serverAddress.Any(char.IsControl))
+                throw new ArgumentException("Server address must not contain control characters.", nameof(serverAddress));
+            string trimmed = serverAddress.Trim();
+            var baseUri = new Uri(trimmed, UriKind.Absolute);
+            if (!string.IsNullOrEmpty(baseUri.UserInfo))
+                throw new ArgumentException("Server address must not contain embedded credentials.", nameof(serverAddress));
             string wsScheme;
             if (baseUri.Scheme == "http" || baseUri.Scheme == "ws") wsScheme = "ws";
             else if (baseUri.Scheme == "https" || baseUri.Scheme == "wss") wsScheme = "wss";
@@ -366,6 +371,8 @@ namespace ArcaneDesktop
                 throw new ArgumentOutOfRangeException(nameof(width), "Frame dimensions must be positive.");
             if (rgbBytes == null)
                 throw new ArgumentNullException(nameof(rgbBytes));
+            if ((long)width > long.MaxValue / 3L / height)
+                throw new ArgumentOutOfRangeException(nameof(width), "Frame dimensions overflow payload length.");
             long expected = (long)width * height * 3;
             if (rgbBytes.LongLength != expected)
                 throw new ArgumentException("RGB24 payload length must equal width * height * 3.", nameof(rgbBytes));
@@ -468,6 +475,7 @@ namespace ArcaneDesktop
     {
         internal const string RecommendedEngineRelease = "arcane-v2.11-universal";
         internal const string V212EngineRelease = "arcane-v2.12-universal";
+        const long MaxManifestBytes = 4L * 1024L * 1024L;
 
         static readonly Regex VersionPattern = new Regex(
             @"(?:^|[^A-Za-z0-9])v?(\d+)\.(\d+)(?:\.(\d+))?(?=[^0-9]|$)",
@@ -495,6 +503,21 @@ namespace ArcaneDesktop
             error = null;
             if (string.IsNullOrWhiteSpace(manifestPath) || !File.Exists(manifestPath)) {
                 error = "Release manifest file not found.";
+                return false;
+            }
+            try {
+                FileAttributes mAttrs = File.GetAttributes(manifestPath);
+                if ((mAttrs & FileAttributes.ReparsePoint) != 0) {
+                    error = "Release manifest must not be a reparse point.";
+                    return false;
+                }
+                long mLen = new FileInfo(manifestPath).Length;
+                if (mLen <= 0 || mLen > MaxManifestBytes) {
+                    error = "Release manifest size is out of bounds.";
+                    return false;
+                }
+            } catch (Exception ex) {
+                error = "Cannot inspect release manifest: " + ex.Message;
                 return false;
             }
             object manifest;
@@ -609,11 +632,23 @@ namespace ArcaneDesktop
             foreach (var kv in binaries) {
                 string rel = Json.Str(kv.Value, "path");
                 string expected = Json.Str(kv.Value, "sha256");
-                if (string.IsNullOrWhiteSpace(rel) || Path.IsPathRooted(rel)) {
+                if (string.IsNullOrWhiteSpace(rel) || Path.IsPathRooted(rel) ||
+                    rel.IndexOf(':') >= 0 || rel.Any(char.IsControl)) {
                     error = "Invalid binary path in manifest for '" + kv.Key + "'.";
                     return false;
                 }
-                string candidate = Path.GetFullPath(Path.Combine(bundleRoot, rel.Replace('/', Path.DirectorySeparatorChar)));
+                string[] segs = rel.Split('/', '\\');
+                if (segs.Any(s => s == ".." || SwanSpeculativeToolGuard.IsWindowsReservedDeviceName(s))) {
+                    error = "Manifest binary path escapes bundle root: '" + rel + "'.";
+                    return false;
+                }
+                string candidate;
+                try {
+                    candidate = Path.GetFullPath(Path.Combine(bundleRoot, rel.Replace('/', Path.DirectorySeparatorChar)));
+                } catch (Exception) {
+                    error = "Invalid binary path in manifest for '" + kv.Key + "'.";
+                    return false;
+                }
                 if (!candidate.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase)) {
                     error = "Manifest binary path escapes bundle root: '" + rel + "'.";
                     return false;
@@ -622,14 +657,39 @@ namespace ArcaneDesktop
                     error = "Missing binary '" + rel + "' in release bundle.";
                     return false;
                 }
+                try {
+                    string check = candidate;
+                    string rootTrimmed = rootFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    while (!string.IsNullOrEmpty(check) &&
+                           !string.Equals(check.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), rootTrimmed, StringComparison.OrdinalIgnoreCase)) {
+                        if ((File.GetAttributes(check) & FileAttributes.ReparsePoint) != 0) {
+                            error = "Manifest binary path traverses a reparse point: '" + rel + "'.";
+                            return false;
+                        }
+                        string parent = Path.GetDirectoryName(check);
+                        if (string.IsNullOrEmpty(parent) || string.Equals(parent, check, StringComparison.OrdinalIgnoreCase)) break;
+                        check = parent;
+                    }
+                } catch (Exception ex) {
+                    error = "Cannot inspect binary '" + rel + "' in release bundle: " + ex.Message;
+                    return false;
+                }
                 if (string.IsNullOrWhiteSpace(expected) || expected.Length != 64) {
                     error = "Missing or invalid SHA-256 digest in manifest for '" + rel + "'.";
                     return false;
                 }
                 string actual;
-                using (var sha = SHA256.Create())
-                using (var stream = File.OpenRead(candidate)) {
-                    actual = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+                try {
+                    using (var sha = SHA256.Create())
+                    using (var stream = File.OpenRead(candidate)) {
+                        actual = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+                    }
+                } catch (IOException ex) {
+                    error = "Cannot read binary '" + rel + "' in release bundle: " + ex.Message;
+                    return false;
+                } catch (UnauthorizedAccessException ex) {
+                    error = "Access denied reading binary '" + rel + "' in release bundle: " + ex.Message;
+                    return false;
                 }
                 if (!string.Equals(actual, expected.Trim().ToLowerInvariant(), StringComparison.Ordinal)) {
                     error = "SHA-256 mismatch for '" + rel + "' (expected " + expected + ", got " + actual + ").";

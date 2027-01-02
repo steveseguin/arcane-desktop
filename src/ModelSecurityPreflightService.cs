@@ -737,10 +737,11 @@ namespace ArcaneDesktop
         internal static bool ContainsPathTraversal(string text)
         {
             if (string.IsNullOrEmpty(text)) return false;
-            if (text == ".." || text.StartsWith("../", StringComparison.Ordinal) || text.StartsWith("..\\", StringComparison.Ordinal))
-                return true;
-            return text.Contains("/../") || text.Contains("\\..\\") ||
-                   text.EndsWith("/..", StringComparison.Ordinal) || text.EndsWith("\\..", StringComparison.Ordinal);
+            string[] parts = text.Split('/', '\\');
+            for (int i = 0; i < parts.Length; i++) {
+                if (parts[i] == "..") return true;
+            }
+            return false;
         }
 
         internal static bool IsUnsafeRelativePath(string text)
@@ -748,7 +749,13 @@ namespace ArcaneDesktop
             if (string.IsNullOrWhiteSpace(text)) return true;
             if (text.IndexOf('\0') >= 0 || DangerousCtrlRegex.IsMatch(text)) return true;
             if (text.Any(c => BidiErrorChars.Contains(c))) return true;
+            if (text.IndexOf(':') >= 0) return true;
             if (ContainsPathTraversal(text)) return true;
+            string[] parts = text.Split('/', '\\');
+            for (int i = 0; i < parts.Length; i++) {
+                if (SwanSpeculativeToolGuard.IsWindowsReservedDeviceName(parts[i]))
+                    return true;
+            }
             return text.StartsWith("/", StringComparison.Ordinal) ||
                    text.StartsWith("\\", StringComparison.Ordinal) ||
                    WindowsAbsRegex.IsMatch(text) ||
@@ -947,9 +954,52 @@ namespace ArcaneDesktop
                             });
                             continue;
                         }
+                        try {
+                            string cur = combined;
+                            string baseTrim = fullBase.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
+                            bool hasReparse = false;
+                            while (!string.IsNullOrEmpty(cur) &&
+                                   !string.Equals(cur.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar), baseTrim, StringComparison.OrdinalIgnoreCase)) {
+                                if ((File.GetAttributes(cur) & FileAttributes.ReparsePoint) != 0) {
+                                    hasReparse = true;
+                                    break;
+                                }
+                                string parent = System.IO.Path.GetDirectoryName(cur);
+                                if (string.IsNullOrEmpty(parent) || string.Equals(parent, cur, StringComparison.OrdinalIgnoreCase)) break;
+                                cur = parent;
+                            }
+                            if (hasReparse) {
+                                findings.Add(new SecurityFinding {
+                                    Severity = "ERROR",
+                                    Code = "PATH_TRAVERSAL",
+                                    Message = "Manifest file '" + relPath + "' traverses a reparse point."
+                                });
+                                continue;
+                            }
+                        } catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) {
+                            findings.Add(new SecurityFinding {
+                                Severity = "ERROR",
+                                Code = "MANIFEST_FILE_UNREADABLE",
+                                Message = "Cannot inspect manifest file '" + relPath + "': " + ex.Message
+                            });
+                            continue;
+                        }
                         object rawSize = Json.Get(fmap, "size_bytes") ?? Json.Get(fmap, "bytes");
                         if (rawSize != null) {
-                            long expectedSize = Convert.ToInt64(rawSize, CultureInfo.InvariantCulture);
+                            long expectedSize;
+                            bool validSize = false;
+                            if (rawSize is int si) { expectedSize = si; validSize = si >= 0; }
+                            else if (rawSize is long sl) { expectedSize = sl; validSize = sl >= 0; }
+                            else if (rawSize is string ss && long.TryParse(ss, NumberStyles.None, CultureInfo.InvariantCulture, out expectedSize)) { validSize = true; }
+                            else { expectedSize = -1; }
+                            if (!validSize) {
+                                findings.Add(new SecurityFinding {
+                                    Severity = "ERROR",
+                                    Code = "MANIFEST_FILE_SIZE_INVALID",
+                                    Message = "File '" + relPath + "' has invalid size_bytes value."
+                                });
+                                continue;
+                            }
                             long actualSize = new FileInfo(combined).Length;
                             if (actualSize != expectedSize) {
                                 findings.Add(new SecurityFinding {
@@ -960,7 +1010,17 @@ namespace ArcaneDesktop
                                 continue;
                             }
                         }
-                        string actualSha = WindowsEngineInstaller.ComputeFileSha256(combined);
+                        string actualSha;
+                        try {
+                            actualSha = WindowsEngineInstaller.ComputeFileSha256(combined);
+                        } catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) {
+                            findings.Add(new SecurityFinding {
+                                Severity = "ERROR",
+                                Code = "MANIFEST_FILE_UNREADABLE",
+                                Message = "Cannot read manifest file '" + relPath + "': " + ex.Message
+                            });
+                            continue;
+                        }
                         if (!string.Equals(actualSha, expectedSha, StringComparison.OrdinalIgnoreCase)) {
                             findings.Add(new SecurityFinding {
                                 Severity = "ERROR",
@@ -1247,7 +1307,8 @@ namespace ArcaneDesktop
                         break;
                     case 'U':
                         if (i + 10 <= n && int.TryParse(raw.Substring(i + 2, 8), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int cv)) {
-                            sb.Append(cv >= 0 && cv <= 0x10FFFF ? char.ConvertFromUtf32(cv) : "\uFFFD"); i += 10;
+                            bool validScalar = cv >= 0 && cv <= 0x10FFFF && !(cv >= 0xD800 && cv <= 0xDFFF);
+                            sb.Append(validScalar ? char.ConvertFromUtf32(cv) : "\uFFFD"); i += 10;
                         } else { sb.Append("\\U"); i += 2; }
                         break;
                     default:
@@ -1622,10 +1683,18 @@ namespace ArcaneDesktop
                 }
                 if (bo.Op == "-" && lv is long ll2 && rv is long rl2) return ll2 - rl2;
                 if (bo.Op == "*") {
-                    if (lv is string ls && rv is long rl && rl >= 0 && ls.Length * rl <= 4096)
-                        return string.Concat(Enumerable.Repeat(ls, (int)rl));
-                    if (rv is string rs && lv is long ll && ll >= 0 && rs.Length * ll <= 4096)
-                        return string.Concat(Enumerable.Repeat(rs, (int)ll));
+                    if (lv is string ls && rv is long rl && rl >= 0) {
+                        if (ls.Length == 0 || rl == 0) return "";
+                        if (rl <= 4096L / ls.Length)
+                            return string.Concat(Enumerable.Repeat(ls, (int)rl));
+                        return Undef;
+                    }
+                    if (rv is string rs && lv is long ll && ll >= 0) {
+                        if (rs.Length == 0 || ll == 0) return "";
+                        if (ll <= 4096L / rs.Length)
+                            return string.Concat(Enumerable.Repeat(rs, (int)ll));
+                        return Undef;
+                    }
                     if (lv is long l1 && rv is long l2) return l1 * l2;
                 }
                 return Undef;
@@ -1659,7 +1728,7 @@ namespace ArcaneDesktop
             }
             if (node is CallNode call && call.Func is NameNode cfn && cfn.Name == "chr" && call.Args.Count == 1) {
                 object cpObj = FoldConst(call.Args[0], env);
-                if (cpObj is long cp && cp >= 0 && cp <= 0x10FFFF)
+                if (cpObj is long cp && cp >= 0 && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF))
                     return char.ConvertFromUtf32((int)cp);
             }
             if (node is CallNode mcall && mcall.Func is AttrNode attr) {
@@ -1667,14 +1736,18 @@ namespace ArcaneDesktop
                 if (baseObj is string bs) {
                     if (attr.Attr == "join" && mcall.Args.Count == 1) {
                         object seq = FoldConst(mcall.Args[0], env);
-                        if (seq is object[] arr && arr.All(x => x is string))
-                            return string.Join(bs, arr.Cast<string>());
+                        if (seq is object[] arr && arr.All(x => x is string)) {
+                            string joined = string.Join(bs, arr.Cast<string>());
+                            return joined.Length <= 4096 ? (object)joined : Undef;
+                        }
                     }
                     if (attr.Attr == "replace" && mcall.Args.Count >= 2) {
                         object oldO = FoldConst(mcall.Args[0], env);
                         object newO = FoldConst(mcall.Args[1], env);
-                        if (oldO is string oldS && newO is string newS && oldS.Length > 0)
-                            return bs.Replace(oldS, newS);
+                        if (oldO is string oldS && newO is string newS && oldS.Length > 0) {
+                            string rep = bs.Replace(oldS, newS);
+                            return rep.Length <= 4096 ? (object)rep : Undef;
+                        }
                     }
                     if (attr.Attr == "lower" && mcall.Args.Count == 0) return bs.ToLowerInvariant();
                     if (attr.Attr == "upper" && mcall.Args.Count == 0) return bs.ToUpperInvariant();
@@ -1864,10 +1937,17 @@ namespace ArcaneDesktop
                                 long start = vals.Length == 1 ? 0 : (long)vals[0];
                                 long stop = vals.Length == 1 ? (long)vals[0] : (long)vals[1];
                                 long step = vals.Length >= 3 ? ((long)vals[2] == 0 ? 1 : (long)vals[2]) : 1;
-                                long span = 0;
-                                if (step > 0 && stop > start) span = (stop - start + step - 1) / step;
-                                else if (step < 0 && start > stop) span = (start - stop - step - 1) / (-step);
-                                if (span > lim.MaxRangeIters)
+                                ulong span = 0;
+                                if (step > 0 && stop > start) {
+                                    ulong dist = unchecked((ulong)stop - (ulong)start);
+                                    ulong ustep = (ulong)step;
+                                    span = dist / ustep + (dist % ustep != 0 ? 1UL : 0UL);
+                                } else if (step < 0 && start > stop) {
+                                    ulong dist = unchecked((ulong)start - (ulong)stop);
+                                    ulong ustep = unchecked(0UL - (ulong)step);
+                                    span = dist / ustep + (dist % ustep != 0 ? 1UL : 0UL);
+                                }
+                                if (span > (ulong)lim.MaxRangeIters)
                                     Add("ERROR", "JINJA_DOS_LOOP", "range() iteration bomb (" + span + " > " + lim.MaxRangeIters + ") in " + key);
                             }
                         } else if (cname == "eval" || cname == "exec" || cname == "compile" || cname == "open" || cname == "__import__") {

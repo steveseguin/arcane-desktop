@@ -23,10 +23,21 @@ namespace ArcaneDesktop
 
         byte[] Read()
         {
-            if (!File.Exists(path)) return null;
-            using (var stream = File.OpenRead(path)) {
-                if (stream.Length > MaxBytes + 4096) throw new InvalidDataException();
-                using (var reader = new BinaryReader(stream)) return reader.ReadBytes((int)stream.Length);
+            try {
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                    if (stream.Length > MaxBytes + 4096) throw new InvalidDataException();
+                    int expected = (int)stream.Length;
+                    byte[] buffer = new byte[expected];
+                    int offset = 0;
+                    while (offset < expected) {
+                        int n = stream.Read(buffer, offset, expected - offset);
+                        if (n <= 0) throw new InvalidDataException();
+                        offset += n;
+                    }
+                    return buffer;
+                }
+            } catch (FileNotFoundException) {
+                return null;
             }
         }
 
@@ -36,9 +47,10 @@ namespace ArcaneDesktop
             var bytes = Read();
             if (bytes == null) return result;
             var plain = ProtectedData.Unprotect(bytes, null, DataProtectionScope.CurrentUser);
+            if (plain.Length < 4 || plain.Length > MaxBytes) throw new InvalidDataException();
             using (var reader = new BinaryReader(new MemoryStream(plain))) {
                 int version = reader.ReadInt32();
-                if (version < 1 || version > 4 || plain.Length > MaxBytes) throw new InvalidDataException();
+                if (version < 1 || version > 4) throw new InvalidDataException();
                 int limit = version >= 3 ? MaxTurns : LegacyTurns;
                 while (reader.BaseStream.Position < plain.Length) {
                     int n = reader.ReadInt32();
@@ -127,25 +139,33 @@ namespace ArcaneDesktop
 
         internal void Save(IEnumerable<List<Turn>> chats)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string full = Path.GetFullPath(path);
+            Directory.CreateDirectory(Path.GetDirectoryName(full));
             // Serialize writers and reject a stale window after another window clears history.
-            using (new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose)) {
+            using (new FileStream(full + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose)) {
                 var current = Read();
                 if (Enabled ? current == null || !previous.SequenceEqual(current) : current != null)
                     throw new IOException("Saved chats changed in another window. Reopen Desktop.");
                 if (chats == null) {
-                    File.Delete(path);
+                    File.Delete(full);
                     previous = null;
                     return;
                 }
                 var bytes = Encode(chats);
-                string temp = path + "." + Guid.NewGuid() + ".tmp";
+                string temp = full + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 try {
-                    File.WriteAllBytes(temp, bytes);
-                    if (Enabled) File.Replace(temp, path, null);
-                    else File.Move(temp, path);
+                    using (var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
+                        fs.Write(bytes, 0, bytes.Length);
+                        fs.Flush(true);
+                    }
+                    if (Enabled) File.Replace(temp, full, null);
+                    else File.Move(temp, full);
                     previous = bytes;
-                } finally { File.Delete(temp); }
+                } finally {
+                    try { if (File.Exists(temp)) File.Delete(temp); }
+                    catch (IOException) {}
+                    catch (UnauthorizedAccessException) {}
+                }
             }
         }
     }

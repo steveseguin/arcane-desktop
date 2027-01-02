@@ -13,9 +13,36 @@ namespace ArcaneDesktop
 {
     internal static class PrivateFile
     {
+        const long MaxBytes=4*1024*1024;
+
+        static FileStream AcquireLock(string full)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(full));
+            string lockPath=full+".wlock";
+            for (int attempt=0;;attempt++) {
+                try {
+                    return new FileStream(lockPath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None,1,FileOptions.DeleteOnClose);
+                } catch (Exception ex) when (attempt<50 && (ex is IOException || ex is UnauthorizedAccessException)) {
+                    System.Threading.Thread.Sleep(5);
+                }
+            }
+        }
+
         internal static IDictionary<string,object> Read(string path)
         {
-            var bytes=ProtectedData.Unprotect(File.ReadAllBytes(path),null,DataProtectionScope.CurrentUser);
+            byte[] protectedBytes;
+            using (var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) {
+                if (stream.Length==0 || stream.Length>MaxBytes) throw new InvalidDataException();
+                int expected=(int)stream.Length;
+                protectedBytes=new byte[expected];
+                int offset=0;
+                while (offset<expected) {
+                    int n=stream.Read(protectedBytes,offset,expected-offset);
+                    if (n<=0) throw new InvalidDataException();
+                    offset+=n;
+                }
+            }
+            var bytes=ProtectedData.Unprotect(protectedBytes,null,DataProtectionScope.CurrentUser);
             return Json.Map(Json.Read(Encoding.UTF8.GetString(bytes)));
         }
 
@@ -23,24 +50,30 @@ namespace ArcaneDesktop
         {
             var data=Encoding.UTF8.GetBytes(Json.Write(value));
             var full=Path.GetFullPath(path);
-            Directory.CreateDirectory(Path.GetDirectoryName(full));
-            string lockPath=full+".wlock";
-            FileStream guard=null;
-            for (int attempt=0;;attempt++) {
-                try {
-                    guard=new FileStream(lockPath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None,1,FileOptions.DeleteOnClose);
-                    break;
-                } catch (Exception ex) when (attempt<50 && (ex is IOException || ex is UnauthorizedAccessException)) {
-                    System.Threading.Thread.Sleep(5);
-                }
-            }
-            using (guard) {
+            using (AcquireLock(full)) {
                 string temp=full+"."+Guid.NewGuid().ToString("N");
                 try {
-                    File.WriteAllBytes(temp,ProtectedData.Protect(data,null,DataProtectionScope.CurrentUser));
+                    byte[] protectedBytes=ProtectedData.Protect(data,null,DataProtectionScope.CurrentUser);
+                    using (var fs=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
+                        fs.Write(protectedBytes,0,protectedBytes.Length);
+                        fs.Flush(true);
+                    }
                     if (File.Exists(full)) File.Replace(temp,full,null);
                     else File.Move(temp,full);
-                } finally { File.Delete(temp); }
+                } finally {
+                    try { if (File.Exists(temp)) File.Delete(temp); }
+                    catch (IOException) {}
+                    catch (UnauthorizedAccessException) {}
+                }
+            }
+        }
+
+        internal static void Delete(string path)
+        {
+            var full=Path.GetFullPath(path);
+            if (!File.Exists(full)) return;
+            using (AcquireLock(full)) {
+                if (File.Exists(full)) File.Delete(full);
             }
         }
     }
@@ -66,7 +99,7 @@ namespace ArcaneDesktop
             } catch (Exception) {
                 notes.Clear();
                 memoryError=true;
-                Notice("Couldn’t read saved memory. Open Memory to reset it.");
+                Notice("Couldn\u2019t read saved memory. Open Memory to reset it.");
             }
         }
 
@@ -88,7 +121,7 @@ namespace ArcaneDesktop
             var updated=new Dictionary<string,string>(notes,StringComparer.OrdinalIgnoreCase);
             if (string.IsNullOrWhiteSpace(value)) updated.Remove(key);
             else updated[key]=value.Trim();
-            if (updated.Count==0) { if (File.Exists(MemoryPath)) File.Delete(MemoryPath); }
+            if (updated.Count==0) PrivateFile.Delete(MemoryPath);
             else PrivateFile.Write(MemoryPath,updated);
             notes.Clear();
             foreach (var pair in updated) notes.Add(pair.Key,pair.Value);
@@ -98,7 +131,7 @@ namespace ArcaneDesktop
 
         void MemoryLabel()
         {
-            Button("Memory").Content=notes.Count==0 ? "Memory" : "Memory · "+notes.Count;
+            Button("Memory").Content=notes.Count==0 ? "Memory" : "Memory \u00B7 "+notes.Count;
         }
 
         internal Generation ForPersonalChat(Generation input,bool interactive)
@@ -162,14 +195,14 @@ namespace ArcaneDesktop
         internal Window MemoryDialog(string initial=null,string intent=null,string proposal=null,Action accepted=null)
         {
             var dialog=AppDialog("Memory",out var panel);
-            AppHint(panel,intent=="forget" ? "Forget this project’s note? Your files and existing chats will stay as they are." :
+            AppHint(panel,intent=="forget" ? "Forget this project\u2019s note? Your files and existing chats will stay as they are." :
                 "Only notes you save here are remembered. They stay on this PC and help with local chats and voice. Answers may repeat them.");
             var current=ProjectKey();
             var keys=new List<string>{Everywhere};
             if (current!=null) keys.Add(current);
             keys.AddRange(notes.Keys.Except(keys,StringComparer.OrdinalIgnoreCase).OrderBy(s=>s));
             var scope=new ComboBox {Padding=new Thickness(6),ItemsSource=keys.Select(key=>key==Everywhere ?
-                "All local chats" : Path.GetFileName(key.Split('|')[0])+(key==current ? " · This project" : "")).ToArray()};
+                "All local chats" : Path.GetFileName(key.Split('|')[0])+(key==current ? " \u00B7 This project" : "")).ToArray()};
             AutomationProperties.SetName(scope,"Where this note applies");
             panel.Children.Add(scope);
             var hint=AppHint(panel,"");
@@ -199,11 +232,11 @@ namespace ArcaneDesktop
             scope.SelectionChanged+=(_,e)=>{
                 var key=keys[scope.SelectedIndex];
                 bool exists=notes.TryGetValue(key,out string note);
-                hint.Text=key==Everywhere ? "For example, “I prefer short answers and metric units.”" :
-                    "For example, “This game uses the arrow keys and has no timer.”";
+                hint.Text=key==Everywhere ? "For example, \u201CI prefer short answers and metric units.\u201D" :
+                    "For example, \u201CThis game uses the arrow keys and has no timer.\u201D";
                 original=note ?? "";
                 field.Text=original;
-                status.Text=memoryError ? "Saved memory can’t be read. Reset removes all notes." : field.Text.Length+" / "+NoteLength;
+                status.Text=memoryError ? "Saved memory can\u2019t be read. Reset removes all notes." : field.Text.Length+" / "+NoteLength;
                 field.IsEnabled=!memoryError;
                 forget.Visibility=intent!="show" && (exists || memoryError) ? Visibility.Visible : Visibility.Collapsed;
                 save.IsEnabled=false;

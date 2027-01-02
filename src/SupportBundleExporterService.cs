@@ -111,9 +111,13 @@ namespace ArcaneDesktop
             RegexOptions.CultureInvariant | RegexOptions.Compiled,
             RegexTimeout);
 
-        // Local user path scrubbing regexes.
+        // Local user path scrubbing regexes (including JSON-escaped double backslashes).
         static readonly Regex WinUserPathBackslashRegex = new Regex(
             @"(?i)([A-Za-z]:\\Users\\)([^\\/:*?""<>|\r\n]+)",
+            RegexOptions.CultureInvariant | RegexOptions.Compiled,
+            RegexTimeout);
+        static readonly Regex WinUserPathEscapedBackslashRegex = new Regex(
+            @"(?i)([A-Za-z]:\\\\Users\\\\)([^\\/:*?""<>|\r\n]+)",
             RegexOptions.CultureInvariant | RegexOptions.Compiled,
             RegexTimeout);
         static readonly Regex WinUserPathSlashRegex = new Regex(
@@ -121,7 +125,7 @@ namespace ArcaneDesktop
             RegexOptions.CultureInvariant | RegexOptions.Compiled,
             RegexTimeout);
         static readonly Regex UnixUserPathRegex = new Regex(
-            @"(?i)(/(?:home|Users)/)([^/\s\r\n""',;)]+)",
+            @"(?i)(/(?:home|Users)/)([^/\s\r\n""',;)\]}:`>]+)",
             RegexOptions.CultureInvariant | RegexOptions.Compiled,
             RegexTimeout);
 
@@ -187,7 +191,13 @@ namespace ArcaneDesktop
         {
             if (string.IsNullOrEmpty(text)) return text ?? "";
             int hits = 0;
-            string result = SafeReplaceEvaluator(WinUserPathBackslashRegex, text, m => {
+            string result = SafeReplaceEvaluator(WinUserPathEscapedBackslashRegex, text, m => {
+                string user = m.Groups[2].Value;
+                if (SafeSystemProfileNames.Contains(user)) return m.Value;
+                hits++;
+                return m.Groups[1].Value + "<USER>";
+            });
+            result = SafeReplaceEvaluator(WinUserPathBackslashRegex, result, m => {
                 string user = m.Groups[2].Value;
                 if (SafeSystemProfileNames.Contains(user)) return m.Value;
                 hits++;
@@ -837,6 +847,15 @@ namespace ArcaneDesktop
                 errorMessage = "Path traversal ('..') is forbidden for support bundle export.";
                 return false;
             }
+            string[] segs = rawPath.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < segs.Length; i++) {
+                if (i == 0 && segs[i].Length == 2 && segs[i][1] == ':') continue;
+                if (SwanSpeculativeToolGuard.IsWindowsReservedDeviceName(segs[i])) {
+                    errorCode = "blocked_reserved_device_name";
+                    errorMessage = "Directory path must not contain a Windows reserved device name.";
+                    return false;
+                }
+            }
             try {
                 string resolved = Path.GetFullPath(rawPath);
                 string root = Path.GetPathRoot(resolved);
@@ -981,9 +1000,10 @@ namespace ArcaneDesktop
                     FileAttributes existingAttrs = File.GetAttributes(destinationPath);
                     if ((existingAttrs & FileAttributes.ReparsePoint) != 0)
                         throw new IOException("Destination file is a reparse point.");
-                    File.Delete(destinationPath);
+                    File.Replace(tempPath, destinationPath, null);
+                } else {
+                    File.Move(tempPath, destinationPath);
                 }
-                File.Move(tempPath, destinationPath);
             } finally {
                 try {
                     if (File.Exists(tempPath)) File.Delete(tempPath);

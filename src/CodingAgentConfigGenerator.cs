@@ -36,11 +36,11 @@ namespace ArcaneDesktop
         internal const string LocalPlaceholderToken = "arcane-local";
 
         static readonly Regex SafeHostPattern = new Regex(
-            @"^[A-Za-z0-9.\-:]+$",
+            @"^[A-Za-z0-9.\-:]+\z",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         static readonly Regex SafeModelPattern = new Regex(
-            @"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$",
+            @"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}\z",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         internal static string NormalizeHost(string host)
@@ -48,6 +48,11 @@ namespace ArcaneDesktop
             string h = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host.Trim();
             if (h.IndexOf("://", StringComparison.Ordinal) >= 0 || h.IndexOf('/') >= 0 || !SafeHostPattern.IsMatch(h))
                 throw new ArgumentException("Host must be a plain hostname or IP literal without scheme or path.", nameof(host));
+            UriHostNameType kind = Uri.CheckHostName(h);
+            if (kind == UriHostNameType.Unknown ||
+                (h.IndexOf(':') >= 0 && kind != UriHostNameType.IPv6) ||
+                (kind == UriHostNameType.Dns && (h[0] == '-' || h[0] == '.' || h[h.Length - 1] == '-' || h[h.Length - 1] == '.')))
+                throw new ArgumentException("Host must be a valid hostname or IP literal without port, scheme, or path.", nameof(host));
             return h;
         }
 

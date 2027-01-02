@@ -52,30 +52,39 @@ namespace ArcaneDesktop
             internal bool Contains(int n) => n>=First && n<=Last;
         }
 
+        static readonly TimeSpan PatternTimeout=TimeSpan.FromMilliseconds(40);
+        static readonly Regex LineRefPattern=new Regex(@"(?i)\bline\s+([1-9][0-9]{0,5})\b",RegexOptions.CultureInvariant|RegexOptions.Compiled,PatternTimeout);
+        static readonly Regex ScriptOpenPattern=new Regex(@"(?i)^<script(?:\s+type=['""]?(?:module|text/javascript)['""]?)?\s*>$",RegexOptions.CultureInvariant|RegexOptions.Compiled,PatternTimeout);
+
         internal static Scope ScriptScope(string source,string request)
         {
-            var references=Regex.Matches(request,@"(?i)\bline\s+([1-9][0-9]{0,5})\b");
-            if (references.Count==0 || references.Count>16) return null;
-            var lines=Lines(source);
-            int start=0;
-            for (int i=0;i<lines.Length;i++) {
-                string line=lines[i].Trim();
-                if (Regex.IsMatch(line,@"(?i)^<script(?:\s+type=['""]?(?:module|text/javascript)['""]?)?\s*>$"))
-                    start=i+2;
-                else if (start>0 && line.Equals("</script>",StringComparison.OrdinalIgnoreCase)) {
-                    var block=new Scope(start,i);
-                    bool inside=true;
-                    foreach (Match match in references)
-                        if (!int.TryParse(match.Groups[1].Value,out int n) || !block.Contains(n)) inside=false;
-                    if (inside) return block;
-                    start=0;
+            if (source==null || request==null || source.Length>MaxPage || request.Length>MaxPage) return null;
+            MatchCollection references;
+            try {
+                references=LineRefPattern.Matches(request);
+                if (references.Count==0 || references.Count>16) return null;
+                var lines=Lines(source);
+                int start=0;
+                for (int i=0;i<lines.Length;i++) {
+                    string line=lines[i].Trim();
+                    if (ScriptOpenPattern.IsMatch(line))
+                        start=i+2;
+                    else if (start>0 && line.Equals("</script>",StringComparison.OrdinalIgnoreCase)) {
+                        var block=new Scope(start,i);
+                        bool inside=true;
+                        foreach (Match match in references)
+                            if (!int.TryParse(match.Groups[1].Value,out int n) || !block.Contains(n)) inside=false;
+                        if (inside) return block;
+                        start=0;
+                    }
                 }
-            }
+            } catch (RegexMatchTimeoutException) { return null; }
             return null;
         }
 
         internal static string Numbered(string source,Scope scope=null)
         {
+            if (source==null) return "";
             var lines=Lines(source);
             var text=new StringBuilder();
             for (int i=0;i<lines.Length;i++)
@@ -108,7 +117,7 @@ namespace ArcaneDesktop
 
         internal static string Apply(string source,string answer,out string error,Scope scope=null)
         {
-            error="The model didn’t return a usable list of line edits.";
+            error="The model didn\u2019t return a usable list of line edits.";
             if (source==null || source.Length>MaxPage || answer==null) return null;
             var edits=Read(answer);
             if (edits==null) return null;
@@ -133,7 +142,7 @@ namespace ArcaneDesktop
                 changes[i]=text;
             }
             if (changes.Count==0) {
-                error="The model didn’t change any lines.";
+                error="The model didn\u2019t change any lines.";
                 return null;
             }
             foreach (var pair in changes) {
@@ -192,6 +201,7 @@ namespace ArcaneDesktop
 
         internal static string Diff(string before,string after)
         {
+            if (before==null || after==null) return null;
             var original=Lines(before);
             var updated=Lines(after);
             if (original.Length!=updated.Length) return null;
@@ -199,7 +209,7 @@ namespace ArcaneDesktop
             for (int i=0;i<original.Length;i++) {
                 string a=Body(original[i]),b=Body(updated[i]);
                 if (a==b) continue;
-                text.Append("Line ").Append(i+1).AppendLine().Append("− ").AppendLine(a).Append("+ ").AppendLine(b);
+                text.Append("Line ").Append(i+1).AppendLine().Append("\u2212 ").AppendLine(a).Append("+ ").AppendLine(b);
             }
             return text.ToString().TrimEnd();
         }

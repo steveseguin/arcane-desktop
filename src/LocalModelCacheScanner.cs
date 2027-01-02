@@ -713,6 +713,8 @@ namespace ArcaneDesktop
             baseName = UnsafeFileNameRegex.Replace(baseName, "_").Trim(' ', '.');
             if (string.IsNullOrEmpty(baseName) || baseName == "." || baseName == "..")
                 baseName = fallback;
+            if (SwanSpeculativeToolGuard.IsWindowsReservedDeviceName(baseName))
+                baseName = "_" + baseName;
             if (baseName.Length > 160) {
                 int dot = baseName.LastIndexOf('.');
                 if (dot > 0 && baseName.Length - dot - 1 <= 12) {
@@ -817,28 +819,32 @@ namespace ArcaneDesktop
                     uint flags = BitConverter.ToUInt32(buffer, 16);
                     isRelative = (flags & SYMLINK_FLAG_RELATIVE) != 0;
                     int baseOff = 20 + subOffset;
-                    if (baseOff + subLength > bytesReturned) return false;
+                    if (baseOff + subLength > bytesReturned || (subLength & 1) != 0) return false;
                     substitute = Encoding.Unicode.GetString(buffer, baseOff, subLength);
                 } else if (tag == IO_REPARSE_TAG_MOUNT_POINT) {
                     int baseOff = 16 + subOffset;
-                    if (baseOff + subLength > bytesReturned) return false;
+                    if (baseOff + subLength > bytesReturned || (subLength & 1) != 0) return false;
                     substitute = Encoding.Unicode.GetString(buffer, baseOff, subLength);
                 } else {
                     return false;
                 }
 
-                if (string.IsNullOrEmpty(substitute)) return false;
-                if (isRelative) {
-                    string parent = Path.GetDirectoryName(Path.GetFullPath(linkPath));
-                    targetPath = Path.GetFullPath(Path.Combine(parent ?? ".", substitute));
-                } else {
-                    if (substitute.StartsWith(@"\??\UNC\", StringComparison.OrdinalIgnoreCase))
-                        targetPath = @"\\" + substitute.Substring(8);
-                    else if (substitute.StartsWith(@"\??\", StringComparison.Ordinal))
-                        targetPath = substitute.Substring(4);
-                    else
-                        targetPath = substitute;
-                    targetPath = Path.GetFullPath(targetPath);
+                if (string.IsNullOrEmpty(substitute) || substitute.IndexOf('\0') >= 0) return false;
+                try {
+                    if (isRelative) {
+                        string parent = Path.GetDirectoryName(Path.GetFullPath(linkPath));
+                        targetPath = Path.GetFullPath(Path.Combine(parent ?? ".", substitute));
+                    } else {
+                        if (substitute.StartsWith(@"\??\UNC\", StringComparison.OrdinalIgnoreCase))
+                            targetPath = @"\\" + substitute.Substring(8);
+                        else if (substitute.StartsWith(@"\??\", StringComparison.Ordinal))
+                            targetPath = substitute.Substring(4);
+                        else
+                            targetPath = substitute;
+                        targetPath = Path.GetFullPath(targetPath);
+                    }
+                } catch (Exception) {
+                    return false;
                 }
                 return true;
             }
@@ -1770,8 +1776,22 @@ namespace ArcaneDesktop
         {
             string scanBase = resolvedRoot;
             string nestedModels = Path.Combine(resolvedRoot, "models");
-            if (Directory.Exists(nestedModels) && !Directory.EnumerateFiles(resolvedRoot, "*.gguf").Any())
-                scanBase = nestedModels;
+            bool hasTopGguf = false;
+            try {
+                hasTopGguf = Directory.EnumerateFiles(resolvedRoot, "*.gguf").Any();
+            } catch (Exception ex) {
+                rejected.Add(new CacheScanRejection { Source = "lmstudio", Path = resolvedRoot, ReasonCode = "ROOT_UNREADABLE", Detail = "Cannot list LM Studio cache root: " + ex.Message });
+                return;
+            }
+            if (!hasTopGguf && (Directory.Exists(nestedModels) || IsReparsePoint(nestedModels, out _, out _))) {
+                try {
+                    string resolvedNested = ResolveWithinRoot(nestedModels, resolvedRoot);
+                    if (Directory.Exists(resolvedNested)) scanBase = resolvedNested;
+                } catch (ScanRejectException err) {
+                    rejected.Add(new CacheScanRejection { Source = "lmstudio", Path = nestedModels, ReasonCode = err.ReasonCode, Detail = err.Detail });
+                    return;
+                }
+            }
 
             var entries = EnumerateFilesSafe("lmstudio", scanBase, resolvedRoot, maxDepth, rejected);
             var byFolder = entries
@@ -1800,8 +1820,15 @@ namespace ArcaneDesktop
                 return;
             }
 
-            if (!topEntries.Any(p => Path.GetFileName(p).StartsWith("models--", StringComparison.Ordinal)) && Directory.Exists(nestedHub)) {
-                hubDir = nestedHub;
+            if (!topEntries.Any(p => Path.GetFileName(p).StartsWith("models--", StringComparison.Ordinal)) &&
+                (Directory.Exists(nestedHub) || IsReparsePoint(nestedHub, out _, out _))) {
+                try {
+                    hubDir = ResolveWithinRoot(nestedHub, resolvedRoot);
+                } catch (ScanRejectException err) {
+                    rejected.Add(new CacheScanRejection { Source = "huggingface", Path = nestedHub, ReasonCode = err.ReasonCode, Detail = err.Detail });
+                    return;
+                }
+                if (!Directory.Exists(hubDir)) return;
                 try {
                     topEntries = Directory.GetFileSystemEntries(hubDir)
                         .OrderBy(p => Path.GetFileName(p), StringComparer.Ordinal)
@@ -2052,6 +2079,11 @@ namespace ArcaneDesktop
                 var canonical = sorted[0];
                 string canonicalPhys = canonical.PhysicalKey ?? ("path:" + NormalizeComparePath(canonical.Primary.ResolvedPath));
                 var seenPhysInGroup = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { canonicalPhys };
+                var seenShardPhysInGroup = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (canonical.IsSplit) {
+                    foreach (var s in canonical.Shards)
+                        seenShardPhysInGroup.Add(!string.IsNullOrEmpty(s.FileIdKey) ? s.FileIdKey : ("path:" + NormalizeComparePath(s.ResolvedPath)));
+                }
                 long reclaimGroup = 0;
                 string gid = sorted.Count > 1 ? "dup-" + (groupCounter++).ToString(CultureInfo.InvariantCulture) : null;
 
@@ -2063,8 +2095,20 @@ namespace ArcaneDesktop
                     } else {
                         duplicateModelEntries++;
                         string phys = rec.PhysicalKey ?? ("path:" + NormalizeComparePath(rec.Primary.ResolvedPath));
-                        bool alreadyLinked = seenPhysInGroup.Contains(phys);
-                        long reclaimBytes = alreadyLinked ? 0L : rec.ModelSizeBytes;
+                        bool alreadyLinked;
+                        long reclaimBytes;
+                        if (rec.IsSplit) {
+                            reclaimBytes = 0L;
+                            foreach (var s in rec.Shards) {
+                                string sp = !string.IsNullOrEmpty(s.FileIdKey) ? s.FileIdKey : ("path:" + NormalizeComparePath(s.ResolvedPath));
+                                if (seenShardPhysInGroup.Add(sp))
+                                    reclaimBytes += s.SizeBytes;
+                            }
+                            alreadyLinked = reclaimBytes == 0L;
+                        } else {
+                            alreadyLinked = seenPhysInGroup.Contains(phys);
+                            reclaimBytes = alreadyLinked ? 0L : rec.ModelSizeBytes;
+                        }
                         seenPhysInGroup.Add(phys);
                         reclaimGroup += reclaimBytes;
                         modelMeta[rec.Id] = Tuple.Create(true, alreadyLinked, gid, canonical.Id, reclaimBytes);
@@ -2304,7 +2348,7 @@ namespace ArcaneDesktop
                     TotalReclaimableBytesIfLinked = totalReclaimableBytes,
                     TotalReclaimableGiBIfLinked = reclaimGiB,
                     TotalReclaimableGbIfLinked = reclaimGb,
-                    TotalBytesAfterLinking = totalUniquePhysicalBytes - totalReclaimableBytes
+                    TotalBytesAfterLinking = Math.Max(0L, totalUniquePhysicalBytes - totalReclaimableBytes)
                 },
                 TotalReclaimableGiBIfLinked = reclaimGiB,
                 TotalReclaimableGbIfLinked = reclaimGb,

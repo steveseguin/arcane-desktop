@@ -227,7 +227,30 @@ namespace ArcaneDesktop
             this.scanner = scanner ?? new LocalModelCacheScanner();
         }
 
-        static double BytesToGiB(long bytes) => Math.Round(bytes / BinaryGiB, 4);
+        static double BytesToGiB(long bytes) => Math.Round(Math.Max(0L, bytes) / BinaryGiB, 4);
+
+        static long SaturatingAdd(long a, long b)
+        {
+            if (a < 0) a = 0;
+            if (b < 0) b = 0;
+            return a > long.MaxValue - b ? long.MaxValue : a + b;
+        }
+
+        static string SafeRefFileName(string rawPath, string fallback)
+        {
+            string name = "";
+            if (!string.IsNullOrWhiteSpace(rawPath)) {
+                try { name = Path.GetFileName(rawPath.Trim()); }
+                catch (ArgumentException) { name = ""; }
+            }
+            if (string.IsNullOrWhiteSpace(name) || name == "." || name == ".." ||
+                name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Any(char.IsControl)) {
+                name = fallback;
+            }
+            if (SwanSpeculativeToolGuard.IsWindowsReservedDeviceName(name))
+                name = "_" + name;
+            return name;
+        }
 
         static string NormalizeSha256(string raw)
         {
@@ -266,10 +289,14 @@ namespace ArcaneDesktop
         {
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var list = new List<string>();
+            char[] invalid = Path.GetInvalidFileNameChars();
             foreach (string raw in rawNames) {
                 if (string.IsNullOrWhiteSpace(raw)) continue;
-                string cleaned = Path.GetFileName(raw.Trim().Replace('/', Path.DirectorySeparatorChar));
-                if (string.IsNullOrWhiteSpace(cleaned)) continue;
+                string cleaned;
+                try { cleaned = Path.GetFileName(raw.Trim().Replace('/', Path.DirectorySeparatorChar)); }
+                catch (ArgumentException) { continue; }
+                if (string.IsNullOrWhiteSpace(cleaned) || cleaned == "." || cleaned == ".." ||
+                    cleaned.IndexOfAny(invalid) >= 0 || cleaned.Any(char.IsControl)) continue;
                 if (seen.Add(cleaned))
                     list.Add(cleaned);
             }
@@ -733,9 +760,9 @@ namespace ArcaneDesktop
                     string uniqueMatchKey = match.MatchedSource + ":" + match.MatchedId + ":" + match.MatchedRole +
                         (isCompanionMatch ? ":" + (match.MatchedArtifactName ?? "") : "");
                     if (countedDownloadMatchKeys.Add(uniqueMatchKey))
-                        downloadSaved = rec.SizeBytes;
+                        downloadSaved = Math.Max(0L, rec.SizeBytes);
                 }
-                totalDownloadBytesSaved += downloadSaved;
+                totalDownloadBytesSaved = SaturatingAdd(totalDownloadBytesSaved, downloadSaved);
 
                 if (match.IsMatched || opts.IncludeUnmatchedModels) {
                     string reason = match.IsMatched
@@ -753,7 +780,7 @@ namespace ArcaneDesktop
                         Architecture = rec.Architecture,
                         SourcePath = reuse?.SourcePath ?? rec.ResolvedPath,
                         CanonicalPath = reuse?.CanonicalPath ?? rec.ResolvedPath,
-                        TargetRefPath = reuse?.RefPath ?? Path.Combine(refDir, Path.GetFileName(rec.EntryPath ?? (rec.Id + ".gguf"))),
+                        TargetRefPath = reuse?.RefPath ?? Path.Combine(refDir, SafeRefFileName(rec.EntryPath, SafeRefFileName(rec.Id, "model") + ".gguf")),
                         Action = "read_only_plan",
                         SuggestedLinkType = reuse?.SuggestedLinkType ?? (rec.AlreadyLinkedToCanonical ? "already_linked" : "symlink"),
                         SameFilesystem = reuse?.SameFilesystem,
@@ -797,19 +824,19 @@ namespace ArcaneDesktop
                         long compDownloadSaved = 0;
                         string cKey = cMatch.MatchedSource + ":" + cMatch.MatchedId + ":" + cMatch.MatchedRole + ":" + (cMatch.MatchedArtifactName ?? "");
                         if (countedDownloadMatchKeys.Add(cKey))
-                            compDownloadSaved = comp.SizeBytes;
-                        totalDownloadBytesSaved += compDownloadSaved;
+                            compDownloadSaved = Math.Max(0L, comp.SizeBytes);
+                        totalDownloadBytesSaved = SaturatingAdd(totalDownloadBytesSaved, compDownloadSaved);
 
                         items.Add(new ZeroDupImportPlanItem {
                             CacheModelId = rec.Id + ":companion:" + comp.Role,
-                            DisplayName = Path.GetFileName(comp.EntryPath ?? comp.ResolvedPath ?? comp.Role),
+                            DisplayName = SafeRefFileName(comp.EntryPath ?? comp.ResolvedPath, comp.Role),
                             Role = comp.Role,
                             CacheSource = comp.Source,
                             SourceRef = comp.SourceRef,
                             Architecture = comp.Architecture,
                             SourcePath = cPlan?.SourcePath ?? comp.ResolvedPath,
                             CanonicalPath = cPlan?.CanonicalPath ?? comp.ResolvedPath,
-                            TargetRefPath = cPlan?.RefPath ?? Path.Combine(refDir, Path.GetFileName(comp.EntryPath ?? (comp.Role + ".gguf"))),
+                            TargetRefPath = cPlan?.RefPath ?? Path.Combine(refDir, SafeRefFileName(comp.EntryPath, SafeRefFileName(comp.Role, "companion") + ".gguf")),
                             Action = "read_only_plan",
                             SuggestedLinkType = cPlan?.SuggestedLinkType ?? (comp.AlreadyLinkedToCanonical ? "already_linked" : "symlink"),
                             SameFilesystem = cPlan?.SameFilesystem,
@@ -852,19 +879,19 @@ namespace ArcaneDesktop
                     long compDownloadSaved = 0;
                     string cKey = cMatch.MatchedSource + ":" + cMatch.MatchedId + ":" + cMatch.MatchedRole + ":" + (cMatch.MatchedArtifactName ?? "");
                     if (countedDownloadMatchKeys.Add(cKey))
-                        compDownloadSaved = comp.SizeBytes;
-                    totalDownloadBytesSaved += compDownloadSaved;
+                        compDownloadSaved = Math.Max(0L, comp.SizeBytes);
+                    totalDownloadBytesSaved = SaturatingAdd(totalDownloadBytesSaved, compDownloadSaved);
 
                     items.Add(new ZeroDupImportPlanItem {
                         CacheModelId = "unattached-companion-" + (ui + 1).ToString(CultureInfo.InvariantCulture),
-                        DisplayName = Path.GetFileName(comp.EntryPath ?? comp.ResolvedPath ?? comp.Role),
+                        DisplayName = SafeRefFileName(comp.EntryPath ?? comp.ResolvedPath, comp.Role),
                         Role = comp.Role,
                         CacheSource = comp.Source,
                         SourceRef = comp.SourceRef,
                         Architecture = comp.Architecture,
                         SourcePath = comp.ResolvedPath,
                         CanonicalPath = comp.ResolvedPath,
-                        TargetRefPath = Path.Combine(refDir, Path.GetFileName(comp.EntryPath ?? (comp.Role + ".gguf"))),
+                        TargetRefPath = Path.Combine(refDir, SafeRefFileName(comp.EntryPath, SafeRefFileName(comp.Role, "companion") + ".gguf")),
                         Action = "read_only_plan",
                         SuggestedLinkType = comp.AlreadyLinkedToCanonical ? "already_linked" : "symlink",
                         AlreadyLinked = comp.AlreadyLinkedToCanonical,
@@ -887,8 +914,8 @@ namespace ArcaneDesktop
                 }
             }
 
-            long dupReclaimBytes = scanReport.Summary?.TotalReclaimableBytesIfLinked ?? 0L;
-            long combinedBytes = totalDownloadBytesSaved + dupReclaimBytes;
+            long dupReclaimBytes = Math.Max(0L, scanReport.Summary?.TotalReclaimableBytesIfLinked ?? 0L);
+            long combinedBytes = SaturatingAdd(totalDownloadBytesSaved, dupReclaimBytes);
             int uniqueMatchedEntries = countedDownloadMatchKeys.Count;
 
             return new ZeroDupImportPlan {

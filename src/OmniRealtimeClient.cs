@@ -48,7 +48,7 @@ namespace ArcaneDesktop
         readonly ClientWebSocket socket = new ClientWebSocket();
         readonly int maxTextBytes;
         readonly int maxBinaryBytes;
-        bool disposed;
+        int disposedFlag;
 
         internal ClientWebSocketRealtimeTransport(
             int maxTextBytes = OmniRealtimeClient.DefaultMaxTextMessageBytes,
@@ -61,15 +61,26 @@ namespace ArcaneDesktop
             socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
         }
 
-        public WebSocketState State => disposed ? WebSocketState.Closed : socket.State;
+        bool IsDisposed => Volatile.Read(ref disposedFlag) != 0;
+
+        public WebSocketState State
+        {
+            get {
+                if (IsDisposed) return WebSocketState.Closed;
+                try { return socket.State; }
+                catch (ObjectDisposedException) { return WebSocketState.Closed; }
+            }
+        }
 
         public async Task ConnectAsync(Uri uri, IDictionary<string, string> headers, CancellationToken cancellationToken)
         {
-            if (disposed) throw new ObjectDisposedException(nameof(ClientWebSocketRealtimeTransport));
+            if (IsDisposed) throw new ObjectDisposedException(nameof(ClientWebSocketRealtimeTransport));
             if (uri == null) throw new ArgumentNullException(nameof(uri));
             if (headers != null) {
                 foreach (var kv in headers) {
                     if (string.IsNullOrWhiteSpace(kv.Key) || kv.Value == null) continue;
+                    if (kv.Key.Any(char.IsControl) || kv.Value.Any(char.IsControl))
+                        throw new ArgumentException("WebSocket request headers must not contain control characters.", nameof(headers));
                     socket.Options.SetRequestHeader(kv.Key, kv.Value);
                 }
             }
@@ -82,7 +93,7 @@ namespace ArcaneDesktop
 
         public Task SendTextAsync(string payload, CancellationToken cancellationToken)
         {
-            if (disposed) throw new ObjectDisposedException(nameof(ClientWebSocketRealtimeTransport));
+            if (IsDisposed) throw new ObjectDisposedException(nameof(ClientWebSocketRealtimeTransport));
             if (payload == null) throw new ArgumentNullException(nameof(payload));
             byte[] bytes = Encoding.UTF8.GetBytes(payload);
             if (bytes.Length > maxTextBytes)
@@ -92,7 +103,7 @@ namespace ArcaneDesktop
 
         public async Task<RealtimeTransportFrame> ReceiveAsync(CancellationToken cancellationToken)
         {
-            if (disposed) throw new ObjectDisposedException(nameof(ClientWebSocketRealtimeTransport));
+            if (IsDisposed) throw new ObjectDisposedException(nameof(ClientWebSocketRealtimeTransport));
             var buffer = new byte[ReceiveChunkBytes];
             using (var ms = new MemoryStream()) {
                 WebSocketMessageType firstType = WebSocketMessageType.Text;
@@ -136,8 +147,11 @@ namespace ArcaneDesktop
 
         public Task CloseAsync(WebSocketCloseStatus closeStatus, string statusDescription, CancellationToken cancellationToken)
         {
-            if (disposed) return Task.CompletedTask;
-            if (socket.State != WebSocketState.Open && socket.State != WebSocketState.CloseReceived)
+            if (IsDisposed) return Task.CompletedTask;
+            WebSocketState st;
+            try { st = socket.State; }
+            catch (ObjectDisposedException) { return Task.CompletedTask; }
+            if (st != WebSocketState.Open && st != WebSocketState.CloseReceived)
                 return Task.CompletedTask;
             return socket.CloseAsync(closeStatus, statusDescription ?? "", cancellationToken);
         }
@@ -149,8 +163,7 @@ namespace ArcaneDesktop
 
         public void Dispose()
         {
-            if (disposed) return;
-            disposed = true;
+            if (Interlocked.Exchange(ref disposedFlag, 1) != 0) return;
             try { socket.Abort(); } catch { }
             try { socket.Dispose(); } catch { }
         }
@@ -831,6 +844,34 @@ namespace ArcaneDesktop
         internal const int DefaultMaxAudioChunkBytes = 16 * 1024 * 1024;
         const int MaxCancelledHistory = 128;
 
+        sealed class CtsLease
+        {
+            internal readonly CancellationTokenSource Source = new CancellationTokenSource();
+            int refs = 1;
+
+            internal bool TryRetain()
+            {
+                while (true) {
+                    int cur = Volatile.Read(ref refs);
+                    if (cur <= 0) return false;
+                    if (Interlocked.CompareExchange(ref refs, cur + 1, cur) == cur) return true;
+                }
+            }
+
+            internal void Cancel()
+            {
+                try { Source.Cancel(); }
+                catch (ObjectDisposedException) { }
+            }
+
+            internal void Release()
+            {
+                if (Interlocked.Decrement(ref refs) == 0) {
+                    try { Source.Dispose(); } catch { }
+                }
+            }
+        }
+
         readonly Func<IRealtimeTransport> transportFactory;
         readonly OmniRealtimeClientOptions options;
         readonly SemaphoreSlim sendLock = new SemaphoreSlim(1, 1);
@@ -840,8 +881,9 @@ namespace ArcaneDesktop
         readonly HashSet<string> cancelledResponseIds = new HashSet<string>(StringComparer.Ordinal);
         readonly Queue<string> cancelledResponseOrder = new Queue<string>();
 
+        int sendLockRefs = 1;
         IRealtimeTransport transport;
-        CancellationTokenSource lifetimeCts;
+        CtsLease lifetimeLease;
         Task receiveTask;
         IDictionary<string, string> connectHeaders;
         OmniSessionConfig lastSessionConfig;
@@ -993,31 +1035,46 @@ namespace ArcaneDesktop
 
             IRealtimeTransport t = transportFactory();
             if (t == null) throw new InvalidOperationException("Realtime transport factory returned null.");
-            var cts = new CancellationTokenSource();
+            CtsLease lease = null;
+            bool receiveLoopStarted = false;
 
             try {
-                using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, cts.Token)) {
+                lease = new CtsLease();
+                using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lease.Source.Token)) {
                     await t.ConnectAsync(uri, headers, linked.Token).ConfigureAwait(false);
                 }
 
                 lock (stateLock) {
                     if (disposed) {
                         t.Dispose();
-                        cts.Dispose();
+                        lease.Release();
+                        lease = null;
                         throw new ObjectDisposedException(nameof(OmniRealtimeClient));
                     }
                     if (transport != null) {
                         t.Dispose();
-                        cts.Dispose();
+                        lease.Release();
+                        lease = null;
                         throw new InvalidOperationException("OmniRealtimeClient is already connected.");
                     }
+                    if (!lease.TryRetain()) {
+                        t.Dispose();
+                        throw new InvalidOperationException("Failed to initialize realtime cancellation lease.");
+                    }
                     transport = t;
-                    lifetimeCts = cts;
+                    lifetimeLease = lease;
                     connectHeaders = headers;
                     ConnectedUri = uri;
                     lastSessionConfig = initialSession?.Clone();
                     clientClosing = false;
-                    receiveTask = Task.Run(() => ReceiveLoopAsync(t, cts.Token));
+                    receiveLoopStarted = true;
+                    try {
+                        receiveTask = Task.Run(() => ReceiveLoopAsync(t, lease));
+                    } catch {
+                        receiveLoopStarted = false;
+                        lease.Release();
+                        throw;
+                    }
                 }
 
                 if (initialSession != null) {
@@ -1025,15 +1082,22 @@ namespace ArcaneDesktop
                         .ConfigureAwait(false);
                 }
             } catch {
+                CtsLease toCancel = null;
                 lock (stateLock) {
                     if (ReferenceEquals(transport, t)) {
                         transport = null;
-                        lifetimeCts = null;
+                        toCancel = lifetimeLease;
+                        lifetimeLease = null;
                     }
                 }
-                try { cts.Cancel(); } catch { }
+                if (toCancel != null) {
+                    toCancel.Cancel();
+                    toCancel.Release();
+                } else if (lease != null && !receiveLoopStarted) {
+                    lease.Cancel();
+                    lease.Release();
+                }
                 try { t.Dispose(); } catch { }
-                try { cts.Dispose(); } catch { }
                 throw;
             }
         }
@@ -1094,12 +1158,29 @@ namespace ArcaneDesktop
                 ? "prompt_" + Guid.NewGuid().ToString("N").Substring(0, 16)
                 : responseOptions.PromptId.Trim();
             string payload = OmniRealtimeProtocol.SerializeResponseCreate(id, responseOptions);
+            string prevPrompt;
+            string prevResp;
+            bool prevSuppress;
             lock (stateLock) {
+                prevPrompt = ActivePromptId;
+                prevResp = ActiveResponseId;
+                prevSuppress = suppressUnscopedDeltas;
                 ActivePromptId = id;
                 ActiveResponseId = null;
                 suppressUnscopedDeltas = false;
             }
-            await SendJsonAsync(payload, cancellationToken).ConfigureAwait(false);
+            try {
+                await SendJsonAsync(payload, cancellationToken).ConfigureAwait(false);
+            } catch {
+                lock (stateLock) {
+                    if (string.Equals(ActivePromptId, id, StringComparison.Ordinal)) {
+                        ActivePromptId = prevPrompt;
+                        ActiveResponseId = prevResp;
+                        suppressUnscopedDeltas = prevSuppress;
+                    }
+                }
+                throw;
+            }
             return id;
         }
 
@@ -1129,35 +1210,59 @@ namespace ArcaneDesktop
         internal Task SendRawJsonAsync(string json, CancellationToken cancellationToken = default(CancellationToken)) =>
             SendJsonAsync(json, cancellationToken);
 
+        bool TryRetainSendLock()
+        {
+            while (true) {
+                int cur = Volatile.Read(ref sendLockRefs);
+                if (cur <= 0) return false;
+                if (Interlocked.CompareExchange(ref sendLockRefs, cur + 1, cur) == cur) return true;
+            }
+        }
+
+        void ReleaseSendLockRef()
+        {
+            if (Interlocked.Decrement(ref sendLockRefs) == 0) {
+                try { sendLock.Dispose(); } catch { }
+            }
+        }
+
         public async Task CloseAsync(CancellationToken cancellationToken = default(CancellationToken))
         {
             IRealtimeTransport t;
-            CancellationTokenSource cts;
+            CtsLease lease;
             Task loop;
             lock (stateLock) {
                 clientClosing = true;
                 t = transport;
-                cts = lifetimeCts;
+                lease = lifetimeLease;
                 loop = receiveTask;
             }
             if (t == null) return;
+            bool hasSendRef = false;
+            bool lockHeld = false;
             try {
                 if (t.State == WebSocketState.Open || t.State == WebSocketState.CloseReceived) {
-                    using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)) {
-                        timeout.CancelAfter(TimeSpan.FromSeconds(3));
-                        await sendLock.WaitAsync(timeout.Token).ConfigureAwait(false);
-                        try {
+                    hasSendRef = TryRetainSendLock();
+                    if (hasSendRef) {
+                        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)) {
+                            timeout.CancelAfter(TimeSpan.FromSeconds(3));
+                            await sendLock.WaitAsync(timeout.Token).ConfigureAwait(false);
+                            lockHeld = true;
                             if (t.State == WebSocketState.Open || t.State == WebSocketState.CloseReceived)
                                 await t.CloseAsync(WebSocketCloseStatus.NormalClosure, "client_close", timeout.Token).ConfigureAwait(false);
-                        } finally {
-                            sendLock.Release();
                         }
+                    } else {
+                        t.Abort();
                     }
                 }
             } catch {
                 t.Abort();
             } finally {
-                try { cts?.Cancel(); } catch { }
+                if (lockHeld) {
+                    try { sendLock.Release(); } catch (ObjectDisposedException) { }
+                }
+                if (hasSendRef) ReleaseSendLockRef();
+                lease?.Cancel();
                 if (loop != null) {
                     try { await Task.WhenAny(loop, Task.Delay(1500)).ConfigureAwait(false); } catch { }
                 }
@@ -1172,17 +1277,30 @@ namespace ArcaneDesktop
                 throw new InvalidDataException("Outbound realtime payload exceeded " + options.MaxTextMessageBytes + " byte limit.");
 
             IRealtimeTransport t;
-            CancellationTokenSource cts;
+            CtsLease lease = null;
+            bool hasSendRef = false;
             lock (stateLock) {
+                if (disposed) throw new ObjectDisposedException(nameof(OmniRealtimeClient));
                 t = transport;
-                cts = lifetimeCts;
+                if (t != null && lifetimeLease != null && lifetimeLease.TryRetain()) {
+                    lease = lifetimeLease;
+                    hasSendRef = TryRetainSendLock();
+                }
             }
-            if (t == null || cts == null || t.State != WebSocketState.Open)
+            if (t == null || lease == null || t.State != WebSocketState.Open) {
+                lease?.Release();
                 throw new InvalidOperationException("OmniRealtimeClient is not connected.");
+            }
+            if (!hasSendRef) {
+                lease.Release();
+                throw new ObjectDisposedException(nameof(OmniRealtimeClient));
+            }
 
-            using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, cts.Token)) {
-                await sendLock.WaitAsync(linked.Token).ConfigureAwait(false);
-                try {
+            bool lockHeld = false;
+            try {
+                using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lease.Source.Token)) {
+                    await sendLock.WaitAsync(linked.Token).ConfigureAwait(false);
+                    lockHeld = true;
                     ThrowIfDisposed();
                     lock (stateLock) {
                         t = transport;
@@ -1190,78 +1308,93 @@ namespace ArcaneDesktop
                     if (t == null || t.State != WebSocketState.Open)
                         throw new InvalidOperationException("OmniRealtimeClient closed before send.");
                     await t.SendTextAsync(json, linked.Token).ConfigureAwait(false);
-                } finally {
-                    sendLock.Release();
                 }
+            } finally {
+                if (lockHeld) {
+                    try { sendLock.Release(); } catch (ObjectDisposedException) { }
+                }
+                lease.Release();
+                ReleaseSendLockRef();
             }
         }
 
-        async Task ReceiveLoopAsync(IRealtimeTransport currentTransport, CancellationToken cancel)
+        async Task ReceiveLoopAsync(IRealtimeTransport currentTransport, CtsLease lease)
         {
+            CancellationToken cancel = lease.Source.Token;
             Exception terminalError = null;
             bool allowReconnect = options.AutoReconnect;
             IRealtimeTransport active = currentTransport;
 
-            while (!cancel.IsCancellationRequested) {
-                terminalError = null;
-                bool cleanClose = false;
-                try {
-                    while (!cancel.IsCancellationRequested && active.State == WebSocketState.Open) {
-                        RealtimeTransportFrame frame = await active.ReceiveAsync(cancel).ConfigureAwait(false);
-                        if (frame == null || frame.MessageType == WebSocketMessageType.Close) {
-                            cleanClose = true;
-                            break;
+            try {
+                while (!cancel.IsCancellationRequested) {
+                    terminalError = null;
+                    bool cleanClose = false;
+                    try {
+                        while (!cancel.IsCancellationRequested && active.State == WebSocketState.Open) {
+                            RealtimeTransportFrame frame = await active.ReceiveAsync(cancel).ConfigureAwait(false);
+                            if (frame == null || frame.MessageType == WebSocketMessageType.Close) {
+                                cleanClose = true;
+                                break;
+                            }
+                            if (frame.MessageType == WebSocketMessageType.Binary) {
+                                if (frame.Binary != null && frame.Binary.Length > options.MaxAudioChunkBytes)
+                                    throw new InvalidDataException("Inbound binary audio frame exceeded " + options.MaxAudioChunkBytes + " byte limit.");
+                                continue;
+                            }
+                            if (frame.MessageType == WebSocketMessageType.Text) {
+                                DispatchTextFrame(frame.Text);
+                            }
                         }
-                        if (frame.MessageType == WebSocketMessageType.Binary) {
-                            if (frame.Binary != null && frame.Binary.Length > options.MaxAudioChunkBytes)
-                                throw new InvalidDataException("Inbound binary audio frame exceeded " + options.MaxAudioChunkBytes + " byte limit.");
+                    } catch (OperationCanceledException) {
+                        break;
+                    } catch (ObjectDisposedException) {
+                        break;
+                    } catch (InvalidDataException ex) {
+                        terminalError = ex;
+                        allowReconnect = false;
+                        Interlocked.Increment(ref protocolErrorCount);
+                        SafeInvoke(() => ErrorReceived?.Invoke("frame_too_large", ex.Message));
+                    } catch (Exception ex) {
+                        terminalError = ex;
+                    }
+
+                    bool closing;
+                    lock (stateLock) {
+                        closing = clientClosing || disposed;
+                    }
+                    if (closing || cancel.IsCancellationRequested) break;
+                    if (cleanClose && !options.AutoReconnect) break;
+
+                    if (allowReconnect && options.AutoReconnect) {
+                        IRealtimeTransport reconnected = await TryReconnectAsync(active, terminalError, cancel).ConfigureAwait(false);
+                        if (reconnected != null) {
+                            active = reconnected;
                             continue;
                         }
-                        if (frame.MessageType == WebSocketMessageType.Text) {
-                            DispatchTextFrame(frame.Text);
-                        }
                     }
-                } catch (OperationCanceledException) {
                     break;
-                } catch (ObjectDisposedException) {
-                    break;
-                } catch (InvalidDataException ex) {
-                    terminalError = ex;
-                    allowReconnect = false;
-                    Interlocked.Increment(ref protocolErrorCount);
-                    SafeInvoke(() => ErrorReceived?.Invoke("frame_too_large", ex.Message));
-                } catch (Exception ex) {
-                    terminalError = ex;
                 }
 
-                bool closing;
-                lock (stateLock) {
-                    closing = clientClosing || disposed;
-                }
-                if (closing || cancel.IsCancellationRequested) break;
-                if (cleanClose && !options.AutoReconnect) break;
-
-                if (allowReconnect && options.AutoReconnect) {
-                    IRealtimeTransport reconnected = await TryReconnectAsync(active, terminalError, cancel).ConfigureAwait(false);
-                    if (reconnected != null) {
-                        active = reconnected;
-                        continue;
-                    }
-                }
-                break;
+                SafeInvoke(() => Disconnected?.Invoke(terminalError));
+            } finally {
+                lease.Release();
             }
-
-            SafeInvoke(() => Disconnected?.Invoke(terminalError));
         }
 
         async Task<IRealtimeTransport> TryReconnectAsync(IRealtimeTransport failedTransport, Exception cause, CancellationToken cancel)
         {
             var delayFn = options.ReconnectDelayAsync ?? ((d, ct) => Task.Delay(d, ct));
+            double initMs = options.ReconnectInitialDelay.TotalMilliseconds;
+            double maxMs = options.ReconnectMaxDelay.TotalMilliseconds;
             for (int attempt = 1; attempt <= options.MaxReconnectAttempts; attempt++) {
                 if (cancel.IsCancellationRequested) return null;
                 double multiplier = Math.Pow(options.ReconnectBackoffFactor, attempt - 1);
-                double rawMs = options.ReconnectInitialDelay.TotalMilliseconds * multiplier;
-                double clampedMs = Math.Min(options.ReconnectMaxDelay.TotalMilliseconds, rawMs);
+                double rawMs = initMs * multiplier;
+                double clampedMs;
+                if (double.IsNaN(rawMs) || double.IsInfinity(rawMs) || rawMs < 0.0)
+                    clampedMs = initMs == 0.0 ? 0.0 : maxMs;
+                else
+                    clampedMs = Math.Min(maxMs, rawMs);
                 TimeSpan delay = TimeSpan.FromMilliseconds(clampedMs);
 
                 SafeInvoke(() => Reconnecting?.Invoke(attempt, delay, cause));
@@ -1311,6 +1444,10 @@ namespace ArcaneDesktop
                     return null;
                 } catch (Exception ex) {
                     cause = ex;
+                    lock (stateLock) {
+                        if (ReferenceEquals(transport, next))
+                            transport = null;
+                    }
                     try { next?.Dispose(); } catch { }
                 }
             }
@@ -1452,21 +1589,21 @@ namespace ArcaneDesktop
         public void Dispose()
         {
             IRealtimeTransport t;
-            CancellationTokenSource cts;
+            CtsLease lease;
             lock (stateLock) {
                 if (disposed) return;
                 disposed = true;
                 clientClosing = true;
                 t = transport;
-                cts = lifetimeCts;
+                lease = lifetimeLease;
                 transport = null;
-                lifetimeCts = null;
+                lifetimeLease = null;
             }
-            try { cts?.Cancel(); } catch { }
+            lease?.Cancel();
             try { t?.Abort(); } catch { }
             try { t?.Dispose(); } catch { }
-            try { cts?.Dispose(); } catch { }
-            try { sendLock.Dispose(); } catch { }
+            lease?.Release();
+            ReleaseSendLockRef();
         }
     }
 }

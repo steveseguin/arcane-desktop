@@ -62,10 +62,21 @@ namespace ArcaneDesktop
 
         byte[] Read()
         {
-            if (!File.Exists(path)) return null;
-            using (var file=File.OpenRead(path)) {
-                if (file.Length==0 || file.Length>256*1024) throw new InvalidDataException();
-                using (var reader=new BinaryReader(file)) return reader.ReadBytes((int)file.Length);
+            try {
+                using (var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)) {
+                    if (file.Length==0 || file.Length>256*1024) throw new InvalidDataException();
+                    int expected=(int)file.Length;
+                    byte[] buffer=new byte[expected];
+                    int offset=0;
+                    while (offset<expected) {
+                        int n=file.Read(buffer,offset,expected-offset);
+                        if (n<=0) throw new InvalidDataException();
+                        offset+=n;
+                    }
+                    return buffer;
+                }
+            } catch (FileNotFoundException) {
+                return null;
             }
         }
 
@@ -92,13 +103,14 @@ namespace ArcaneDesktop
             var list=saved.Where(p=>!p.Same(profile)).ToList();
             if (!forget) list.Insert(0,profile);
             if (list.Count>Limit) throw new InvalidOperationException("Forget a saved connection to make room for another.");
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            using (new FileStream(path+".lock",FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None,1,FileOptions.DeleteOnClose)) {
+            string full=Path.GetFullPath(path);
+            Directory.CreateDirectory(Path.GetDirectoryName(full));
+            using (new FileStream(full+".lock",FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None,1,FileOptions.DeleteOnClose)) {
                 byte[] disk=Read();
                 if (previous==null ? disk!=null : disk==null || !disk.SequenceEqual(previous))
                     throw new InvalidOperationException("Saved connections changed. Reopen the connection panel.");
-                if (list.Count==0) File.Delete(path);
-                else PrivateFile.Write(path,new {
+                if (list.Count==0) File.Delete(full);
+                else PrivateFile.Write(full,new {
                     version=1,items=list.Select(p=>new {address=p.Address,model=p.Model,compatible=p.Compatible,images=p.Images,keeper=p.Keeper}).ToArray()
                 });
                 previous=Read();
@@ -196,7 +208,7 @@ namespace ArcaneDesktop
             rememberConnection.Content=(connectionChoice.SelectedItem as ComboBoxItem)?.Tag is ConnectionProfile ?
                 "Remember a different model as a new connection" : "Remember address, model and mode on this PC";
             AutomationProperties.SetName(rememberConnection,(string)rememberConnection.Content);
-            connectionNote.Text=connections==null ? "Couldn’t load saved connections. You can still connect manually." :
+            connectionNote.Text=connections==null ? "Couldn\u2019t load saved connections. You can still connect manually." :
                 openAI ? "Messages go to OpenAI and may incur charges. Enter your key each time." :
                 "API keys last only for this connection.";
         }
@@ -235,10 +247,10 @@ namespace ArcaneDesktop
                 }
                 Add("Saved connections and shortcuts",null);
                 if (connections!=null) foreach (var profile in connections.Saved)
-                    Add(profile.Address+" · "+profile.Model+" · "+profile.Mode,profile);
-                Add("OpenAI · api.openai.com",OpenAiAddress);
-                Add("llama.cpp · 127.0.0.1:11434","http://127.0.0.1:11434");
-                Add("Arcane · 127.0.0.1:8001","http://127.0.0.1:8001");
+                    Add(profile.Address+" \u00B7 "+profile.Model+" \u00B7 "+profile.Mode,profile);
+                Add("OpenAI \u00B7 api.openai.com",OpenAiAddress);
+                Add("llama.cpp \u00B7 127.0.0.1:11434","http://127.0.0.1:11434");
+                Add("Arcane \u00B7 127.0.0.1:8001","http://127.0.0.1:8001");
                 connectionChoice.SelectedIndex=0;
                 UpdateConnectionNote();
             } finally { settingConnection=false; }
@@ -253,7 +265,7 @@ namespace ArcaneDesktop
                 ShowProfiles();
                 connectionNote.Text="Forgot that connection on this PC.";
             } catch (Exception) {
-                Label("ConnectError").Text="Couldn’t forget this connection. Reopen the panel and try again.";
+                Label("ConnectError").Text="Couldn\u2019t forget this connection. Reopen the panel and try again.";
             }
         }
 
@@ -292,7 +304,7 @@ namespace ArcaneDesktop
                 // RestoreChat clears the previous banner while switching.
                 string detail=e is InvalidOperationException ? e.Message : "Check the address and model, then reopen the panel.";
                 Window.Dispatcher.InvokeAsync(()=>{
-                    if (!closing && server==next) Notice("Connected, but couldn’t remember the connection. "+detail);
+                    if (!closing && server==next) Notice("Connected, but couldn\u2019t remember the connection. "+detail);
                 });
             }
         }
