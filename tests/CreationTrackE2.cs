@@ -464,7 +464,7 @@ internal static partial class Smoke
             OpenClPalEntries = new[] { new DoctorOpenClPalEntry { Platform = "AMD Accelerated Parallel Processing", Vendor = "0x1002", DriverVersion = "3661.0 (PAL,LC)", Os = "windows", SubgroupSize = 32, ObservedSum = 136 } }
         };
         var badChecks = docSvc.EvaluateLocalChecks(badInputs).ToDictionary(c => c.Id, StringComparer.Ordinal);
-        Check(badChecks.Count == 10 &&
+        Check(badChecks.Count == 11 &&
             badChecks["neo_runtime_version"].Status == "fail" &&
             badChecks["win11_b70_driver"].Status == "fail" &&
             badChecks["ze_loader_conflict"].Status == "fail" &&
@@ -476,7 +476,8 @@ internal static partial class Smoke
             badChecks["win11_wddm_commit_budget"].Status == "fail" &&
             badChecks["amd_opencl_pal_subgroup_canary"].Status == "warn" &&
             badChecks["amd_opencl_pal_subgroup_canary"].Summary.Contains("136") &&
-            badChecks["amd_opencl_pal_subgroup_canary"].Summary.Contains("528"),
+            badChecks["amd_opencl_pal_subgroup_canary"].Summary.Contains("528") &&
+            badChecks["b65_super_disambiguation"].Status == "pass",
             "E2 DoctorProbe: flags NEO < 26.44, stale driver, ze_loader shadow, L0_V2, #138123, WHEA-17, ASPM 0x2, NEO_CACHE_DIR, WDDM commit, and OpenCL 136/528 canary");
 
         var goodInputs = new DoctorProbeInputs {
@@ -501,7 +502,7 @@ internal static partial class Smoke
         };
         var goodChecks = docSvc.EvaluateLocalChecks(goodInputs);
         Check(goodChecks.All(c => c.Status == "pass"),
-            "E2 DoctorProbe: all 10 checks pass with allowlisted 9261 driver, NEO >= 26.44, ze_loader v1.2.3, L0_V2=0, isolated #138123, ASPM 0x0, and canary 528");
+            "E2 DoctorProbe: all 11 checks pass with allowlisted 9261 driver, NEO >= 26.44, ze_loader v1.2.3, L0_V2=0, isolated #138123, ASPM 0x0, canary 528, and b65_super_disambiguation");
 
         bool driver8629Ok = docSvc.EvaluateLocalChecks(new DoctorProbeInputs {
             IsWindows = true, HasDriverProbe = true,
@@ -538,7 +539,7 @@ internal static partial class Smoke
         var mockDocSvc = new DoctorProbeService((exe, args, timeout, ct) => Task.FromResult(new DoctorProcessResult { ExitCode = 0, StdOut = docJsonV2 }));
         var parsedDoc = await mockDocSvc.RunDoctorProbeAsync("b70");
         var docSummary = parsedDoc.ClassifyKeyFindings();
-        Check(parsedDoc.SchemaVersion == 2 && docSummary.PassCount == 10 && !docSummary.HasFailures && !docSummary.HasWarnings,
+        Check(parsedDoc.SchemaVersion == 2 && docSummary.PassCount == 11 && !docSummary.HasFailures && !docSummary.HasWarnings,
             "E2 DoctorProbe: RunDoctorProbeAsync parses b70 doctor --json v2 via injected runner");
 
         bool rejectedV1 = false;

@@ -36,6 +36,7 @@ namespace ArcaneDesktop
         internal double? CommitLimitMb { get; set; }
         internal double? CommitAvailMb { get; set; }
         internal double? PhysTotalMb { get; set; }
+        internal bool? PagefileSystemManaged { get; set; }
     }
 
     internal sealed class FitAdvisory
@@ -57,6 +58,7 @@ namespace ArcaneDesktop
         internal int RequiredCommitMb { get; set; }
         internal int? CommitLimitMb { get; set; }
         internal int? CommitAvailMb { get; set; }
+        internal bool? PagefileSystemManaged { get; set; }
         internal string Formula { get; set; } = FitCheckerService.DellT2CommitFormula;
         internal int Slots { get; set; } = 1;
         internal int Ctx { get; set; } = 4096;
@@ -114,12 +116,14 @@ namespace ArcaneDesktop
         readonly HttpClient httpClient;
         readonly bool ownsClient;
         readonly TimeSpan requestTimeout;
+        readonly Func<bool?> pagefileSystemManagedProbe;
 
-        internal FitCheckerService(HttpMessageHandler handler = null, TimeSpan? timeout = null)
+        internal FitCheckerService(HttpMessageHandler handler = null, TimeSpan? timeout = null, Func<bool?> pagefileSystemManagedProbe = null)
         {
             requestTimeout = timeout.HasValue && timeout.Value > TimeSpan.Zero
                 ? timeout.Value
                 : TimeSpan.FromSeconds(5);
+            this.pagefileSystemManagedProbe = pagefileSystemManagedProbe;
             ownsClient = handler == null;
             httpClient = new HttpClient(handler ?? new HttpClientHandler {
                 AllowAutoRedirect = false,
@@ -242,16 +246,64 @@ namespace ArcaneDesktop
             return 1.0;
         }
 
-        internal static string BuildPagefileRemediation(int requiredCommitMb, int? physTotalMb, int deficitMb)
+        internal static bool? ParsePagingFilesSystemManaged(IEnumerable<string> entries)
+        {
+            if (entries == null) return null;
+            bool sawNonEmpty = false;
+            foreach (string raw in entries) {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                sawNonEmpty = true;
+                string entry = raw.Trim();
+                if (entry.StartsWith("?:", StringComparison.OrdinalIgnoreCase))
+                    return true;
+                string[] parts = entry.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 3 &&
+                    string.Equals(parts[parts.Length - 2], "0", StringComparison.Ordinal) &&
+                    string.Equals(parts[parts.Length - 1], "0", StringComparison.Ordinal)) {
+                    return true;
+                }
+            }
+            return sawNonEmpty ? false : false;
+        }
+
+        internal static bool? ReadWindowsPagefileSystemManaged()
+        {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+                return null;
+            try {
+                using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                    @"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management", writable: false)) {
+                    if (key == null) return null;
+                    object raw = key.GetValue("PagingFiles");
+                    if (raw == null) return null;
+                    var multi = raw as string[];
+                    if (multi != null) return ParsePagingFilesSystemManaged(multi);
+                    var single = raw as string;
+                    if (single != null) return ParsePagingFilesSystemManaged(new[] { single });
+                    return null;
+                }
+            } catch {
+                return null;
+            }
+        }
+
+        internal static string BuildPagefileRemediation(int requiredCommitMb, int? physTotalMb, int deficitMb) =>
+            BuildPagefileRemediation(requiredCommitMb, physTotalMb, deficitMb, null);
+
+        internal static string BuildPagefileRemediation(int requiredCommitMb, int? physTotalMb, int deficitMb, bool? systemManaged)
         {
             int minPfMb = physTotalMb.HasValue
                 ? Math.Max(deficitMb + 4096, Math.Max(0, requiredCommitMb - physTotalMb.Value) + 4096)
                 : deficitMb + 4096;
             int minPfGiB = (int)Math.Ceiling(minPfMb / 1024.0);
-            return "Increase the Windows NVMe pagefile in System Properties -> Advanced -> Performance -> Virtual Memory to at least " +
-                   minPfMb.ToString(CultureInfo.InvariantCulture) + " MiB (~" +
-                   minPfGiB.ToString(CultureInfo.InvariantCulture) + " GiB initial/max) so OS commit limit >= " +
-                   requiredCommitMb.ToString(CultureInfo.InvariantCulture) + " MiB.";
+            string msg = "Increase the Windows NVMe pagefile in System Properties -> Advanced -> Performance -> Virtual Memory to at least " +
+                         minPfMb.ToString(CultureInfo.InvariantCulture) + " MiB (~" +
+                         minPfGiB.ToString(CultureInfo.InvariantCulture) + " GiB initial/max) so OS commit limit >= " +
+                         requiredCommitMb.ToString(CultureInfo.InvariantCulture) + " MiB.";
+            if (systemManaged == true) {
+                msg += " (Windows system-managed pagefile will typically auto-grow on demand up to available disk / OS cap.)";
+            }
+            return msg;
         }
 
         static double EstimateKvCacheMb(int slots, int ctx, string kvNorm)
@@ -272,7 +324,8 @@ namespace ArcaneDesktop
             int? commitLimitMb,
             int? commitAvailMb,
             int? physTotalMb,
-            List<FitAdvisory> advisories)
+            List<FitAdvisory> advisories,
+            bool? pagefileSystemManaged = null)
         {
             string arch = ResolveModelArch(modelStr);
             bool q8Kv = string.Equals(kvNorm, "q8_0", StringComparison.OrdinalIgnoreCase) ||
@@ -337,14 +390,26 @@ namespace ArcaneDesktop
 
             if (commitLimitMb.HasValue && requiredCommitMb > commitLimitMb.Value) {
                 int deficit = requiredCommitMb - commitLimitMb.Value;
-                advisories.Add(new FitAdvisory {
-                    Severity = "critical",
-                    Code = "WDDM_COMMIT_EXCEEDS_LIMIT",
-                    Message = "Required OS commit " + requiredCommitMb.ToString(CultureInfo.InvariantCulture) +
-                              " MiB exceeds commit limit " + commitLimitMb.Value.ToString(CultureInfo.InvariantCulture) +
-                              " MiB by " + deficit.ToString(CultureInfo.InvariantCulture) + " MiB.",
-                    Remediation = BuildPagefileRemediation(requiredCommitMb, physTotalMb, deficit)
-                });
+                if (pagefileSystemManaged == true) {
+                    advisories.Add(new FitAdvisory {
+                        Severity = "warn",
+                        Code = "WDDM_COMMIT_PAGEFILE_AUTOGROW",
+                        Message = "Required OS commit " + requiredCommitMb.ToString(CultureInfo.InvariantCulture) +
+                                  " MiB exceeds current commit limit " + commitLimitMb.Value.ToString(CultureInfo.InvariantCulture) +
+                                  " MiB by " + deficit.ToString(CultureInfo.InvariantCulture) +
+                                  " MiB; Windows system-managed pagefile can auto-grow to cover it if free system-drive space is available.",
+                        Remediation = BuildPagefileRemediation(requiredCommitMb, physTotalMb, deficit, systemManaged: true)
+                    });
+                } else {
+                    advisories.Add(new FitAdvisory {
+                        Severity = "critical",
+                        Code = "WDDM_COMMIT_EXCEEDS_LIMIT",
+                        Message = "Required OS commit " + requiredCommitMb.ToString(CultureInfo.InvariantCulture) +
+                                  " MiB exceeds commit limit " + commitLimitMb.Value.ToString(CultureInfo.InvariantCulture) +
+                                  " MiB by " + deficit.ToString(CultureInfo.InvariantCulture) + " MiB.",
+                        Remediation = BuildPagefileRemediation(requiredCommitMb, physTotalMb, deficit, systemManaged: pagefileSystemManaged)
+                    });
+                }
             } else if (commitAvailMb.HasValue && requiredCommitMb > commitAvailMb.Value) {
                 int deficit = requiredCommitMb - commitAvailMb.Value;
                 advisories.Add(new FitAdvisory {
@@ -353,7 +418,7 @@ namespace ArcaneDesktop
                     Message = "Required OS commit " + requiredCommitMb.ToString(CultureInfo.InvariantCulture) +
                               " MiB exceeds currently available commit " + commitAvailMb.Value.ToString(CultureInfo.InvariantCulture) +
                               " MiB by " + deficit.ToString(CultureInfo.InvariantCulture) + " MiB.",
-                    Remediation = BuildPagefileRemediation(requiredCommitMb, physTotalMb, deficit) + " Or close memory-heavy apps before loading."
+                    Remediation = BuildPagefileRemediation(requiredCommitMb, physTotalMb, deficit, systemManaged: pagefileSystemManaged) + " Or close memory-heavy apps before loading."
                 });
             } else if (commitAvailMb.HasValue && commitAvailMb.Value > 0 && requiredCommitMb > (int)(commitAvailMb.Value * 0.85)) {
                 advisories.Add(new FitAdvisory {
@@ -427,6 +492,17 @@ namespace ArcaneDesktop
                 physTotalMb = (int)Math.Round(commitOverride.TotalPhysicalGiB * 1024.0);
             }
 
+            bool hasExplicitCommitInput = request.CommitLimitMb.HasValue || (commitOverride != null && commitOverride.Measured);
+            bool? pagefileSystemManaged;
+            if (request.PagefileSystemManaged.HasValue)
+                pagefileSystemManaged = request.PagefileSystemManaged.Value;
+            else if (pagefileSystemManagedProbe != null)
+                pagefileSystemManaged = pagefileSystemManagedProbe();
+            else if (hasExplicitCommitInput)
+                pagefileSystemManaged = null;
+            else
+                pagefileSystemManaged = ReadWindowsPagefileSystemManaged();
+
             // R8C-2 calibration: pass GPU-resident VRAM (post host-mapped PLE separation) so Win11 WDDM commit
             // tracks Dell T2's live Agent-Venus-35BA3B measurement (~23.50 GiB VRAM, ~26.3 GiB commit delta
             // vs 32.77 GiB file size with 9.3 GiB host-mapped PLE).
@@ -446,7 +522,7 @@ namespace ArcaneDesktop
             AppendSharedAdvisories(
                 modelStr, kvNorm, modeNorm, request.Slots, request.Ctx,
                 gpuVramMb, reqVramMb, requiredCommitMb,
-                commitLimitMb, commitAvailMb, physTotalMb, advisories);
+                commitLimitMb, commitAvailMb, physTotalMb, advisories, pagefileSystemManaged);
 
             string fit = "ok";
             foreach (var adv in advisories) {
@@ -456,7 +532,12 @@ namespace ArcaneDesktop
                     remediation.Add(adv.Remediation);
                 if (adv.Code == "VRAM_NO_FIT" || adv.Code == "WDDM_COMMIT_EXCEEDS_LIMIT")
                     fit = "no_fit";
-                else if (fit == "ok" && (adv.Code == "VRAM_TIGHT_HEADROOM" || adv.Code == "VRAM_UNVERIFIED" || adv.Code == "WDDM_COMMIT_EXCEEDS_AVAIL" || adv.Code == "WDDM_COMMIT_HEADROOM_TIGHT"))
+                else if (fit == "ok" && (
+                    adv.Code == "VRAM_TIGHT_HEADROOM" ||
+                    adv.Code == "VRAM_UNVERIFIED" ||
+                    adv.Code == "WDDM_COMMIT_PAGEFILE_AUTOGROW" ||
+                    adv.Code == "WDDM_COMMIT_EXCEEDS_AVAIL" ||
+                    adv.Code == "WDDM_COMMIT_HEADROOM_TIGHT"))
                     fit = "warn";
             }
 
@@ -470,6 +551,7 @@ namespace ArcaneDesktop
                 RequiredCommitMb = requiredCommitMb,
                 CommitLimitMb = commitLimitMb,
                 CommitAvailMb = commitAvailMb,
+                PagefileSystemManaged = pagefileSystemManaged,
                 Formula = DellT2CommitFormula,
                 Slots = request.Slots,
                 Ctx = request.Ctx,
@@ -601,6 +683,15 @@ namespace ArcaneDesktop
                 throw new InvalidDataException("/v1/fit has invalid host_mapped_ple_mb.");
             if (!hostPleMib.HasValue && request?.HostMappedPleMiB.HasValue == true)
                 hostPleMib = request.HostMappedPleMiB.Value;
+            bool? pagefileSystemManaged = null;
+            object rawPf = Json.Get(root, "pagefile_system_managed");
+            if (rawPf != null) {
+                if (rawPf is bool b) pagefileSystemManaged = b;
+                else throw new InvalidDataException("/v1/fit has invalid pagefile_system_managed (expected boolean or null).");
+            } else if (request?.PagefileSystemManaged.HasValue == true) {
+                pagefileSystemManaged = request.PagefileSystemManaged.Value;
+            }
+
             string formula = Json.Str(root, "formula") ?? DellT2CommitFormula;
             string[] warnings = ReadStringArray(root, "warnings");
             string[] remediation = ReadStringArray(root, "remediation");
@@ -612,7 +703,7 @@ namespace ArcaneDesktop
             AppendSharedAdvisories(
                 model, kv, mode, effSlots, effCtx,
                 gpuVramMb.Value, reqVramMb.Value, reqCommitMb.Value,
-                commitLimitMb, commitAvailMb, physTotalMb, advisories);
+                commitLimitMb, commitAvailMb, physTotalMb, advisories, pagefileSystemManaged);
 
             return new FitCheckResult {
                 Object = objType,
@@ -624,6 +715,7 @@ namespace ArcaneDesktop
                 RequiredCommitMb = reqCommitMb.Value,
                 CommitLimitMb = commitLimitMb,
                 CommitAvailMb = commitAvailMb,
+                PagefileSystemManaged = pagefileSystemManaged,
                 Formula = formula,
                 Slots = effSlots,
                 Ctx = effCtx,

@@ -42,6 +42,11 @@ namespace ArcaneDesktop
         internal string Chip { get; set; } = "";
         internal bool SharedMemory { get; set; }
         internal bool Busy { get; set; }
+        internal int? XeCoreCount { get; set; }
+        internal string SubsystemId { get; set; }
+        internal int? MaxBoostMhz { get; set; }
+        internal int? PowerLimitDefaultW { get; set; }
+        internal int? SustainedClockMhz { get; set; }
     }
 
     internal sealed class DoctorDllInfo
@@ -76,6 +81,36 @@ namespace ArcaneDesktop
         internal double? ExpectedSum { get; set; }
     }
 
+    internal sealed class BattlemageSkuIdentity
+    {
+        internal string SkuKey { get; set; } = "unknown";
+        internal string Name { get; set; } = "Unknown GPU";
+        internal string VendorId { get; set; }
+        internal string DeviceId { get; set; }
+        internal string SubsystemId { get; set; }
+        internal int? XeCoreCount { get; set; }
+        internal bool PciIdVerified { get; set; }
+        internal string[] DisambiguatedBy { get; set; } = Array.Empty<string>();
+        internal string EstimateSource { get; set; } = "heuristic"; // "measured" | "heuristic"
+        internal string[] FindingCodes { get; set; } = Array.Empty<string>();
+
+        internal Dictionary<string, object> ToDetailsDictionary()
+        {
+            return new Dictionary<string, object>(StringComparer.Ordinal) {
+                ["sku_key"] = SkuKey,
+                ["name"] = Name,
+                ["vendor_id"] = VendorId,
+                ["device_id"] = DeviceId,
+                ["subsystem_id"] = SubsystemId,
+                ["xe_core_count"] = XeCoreCount,
+                ["pci_id_verified"] = PciIdVerified,
+                ["disambiguated_by"] = DisambiguatedBy ?? Array.Empty<string>(),
+                ["estimate_source"] = EstimateSource,
+                ["finding_codes"] = FindingCodes ?? Array.Empty<string>()
+            };
+        }
+    }
+
     internal sealed class DoctorProbeInputs
     {
         internal IDictionary<string, string> Environ { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -88,6 +123,7 @@ namespace ArcaneDesktop
         internal bool HasZeLoaderProbe { get; set; }
         internal DoctorDllInfo ZeLoaderSystem32 { get; set; }
         internal DoctorDllInfo ZeLoaderBundled { get; set; }
+        internal string[] OpenVinoZeLoaderPaths { get; set; }
         internal DoctorGpuSummary[] Gpus { get; set; } = Array.Empty<DoctorGpuSummary>();
         internal bool HasWheaProbe { get; set; }
         internal bool WheaSkipped { get; set; }
@@ -129,6 +165,7 @@ namespace ArcaneDesktop
         internal DoctorCheckV2 NeoCacheDir { get; set; }
         internal DoctorCheckV2 Win11WddmCommitBudget { get; set; }
         internal DoctorCheckV2 AmdOpenClPalSubgroupCanary { get; set; }
+        internal DoctorCheckV2 B65SuperDisambiguation { get; set; }
 
         internal int PassCount { get; set; }
         internal int WarnCount { get; set; }
@@ -178,6 +215,7 @@ namespace ArcaneDesktop
                 NeoCacheDir = GetCheck("neo_cache_dir"),
                 Win11WddmCommitBudget = GetCheck("win11_wddm_commit_budget"),
                 AmdOpenClPalSubgroupCanary = GetCheck("amd_opencl_pal_subgroup_canary"),
+                B65SuperDisambiguation = GetCheck("b65_super_disambiguation"),
                 PassCount = checks.Count(c => string.Equals(c.Status, "pass", StringComparison.OrdinalIgnoreCase)),
                 WarnCount = checks.Count(c => string.Equals(c.Status, "warn", StringComparison.OrdinalIgnoreCase)),
                 FailCount = checks.Count(c => string.Equals(c.Status, "fail", StringComparison.OrdinalIgnoreCase)),
@@ -215,6 +253,17 @@ namespace ArcaneDesktop
         };
         internal static readonly int[] Win11B70MinDriverTuple = { 32, 0, 101, 8629 };
         internal static readonly int[] Win11ZeLoaderExpectedMin = { 1, 2, 3 };
+        internal static readonly int[] ZeLoaderStaleMaxMajorMinor = { 1, 32 };
+        internal static readonly int[] ZeLoaderRecommendedMajorMinor = { 1, 37 }; // #481 Timing Checker & #544 DllMain fix
+        internal static readonly HashSet<string> B65SuperCandidateDeviceIds =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "0xe222", "0xe220", "0xe221" };
+        internal const int B65SuperMinBoostMhz = 2650;
+        internal const int B65SuperMinPowerLimitW = 230;
+        internal const int B65SuperRackPowerWarnW = 250;
+        internal const int B65SuperThrottleWarnMhz = 2450;
+        // Intentionally empty until verified retail AIB subsystem dumps land.
+        internal static readonly HashSet<string> B65SuperKnownSsids =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         internal static readonly string[] RequiredL0Exports = {
             "zeInit",
             "zeDriverGet",
@@ -259,6 +308,18 @@ namespace ArcaneDesktop
 
         static readonly HashSet<string> TruthyEnvValues =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "1", "true", "yes", "on" };
+
+        static readonly Regex Hex16Regex = new Regex(
+            @"^[0-9a-f]{1,4}$",
+            RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        static readonly HashSet<string> B65SuperWarnCodes = new HashSet<string>(StringComparer.Ordinal) {
+            "UNKNOWN_G31_SKU",
+            "XE_CORE_COUNT_UNAVAILABLE",
+            "UNKNOWN_G31_CANDIDATE_ID",
+            "B65_SUPER_TBP_THERMAL_CHECK",
+            "B65_SUPER_CLOCK_THROTTLE"
+        };
 
         readonly Func<string, string, TimeSpan, CancellationToken, Task<DoctorProcessResult>> processRunner;
 
@@ -448,7 +509,12 @@ namespace ArcaneDesktop
                         XeArch = Json.Str(gm, "xe_arch") ?? "",
                         Chip = Json.Str(gm, "chip") ?? "",
                         SharedMemory = Equals(Json.Get(gm, "shared_memory"), true),
-                        Busy = Equals(Json.Get(gm, "busy"), true)
+                        Busy = Equals(Json.Get(gm, "busy"), true),
+                        XeCoreCount = ReadNullableInt(gm, "xe_core_count") ?? ReadNullableInt(gm, "xe_cores"),
+                        SubsystemId = Json.Str(gm, "subsystem_id"),
+                        MaxBoostMhz = ReadNullableInt(gm, "max_boost_mhz"),
+                        PowerLimitDefaultW = ReadNullableInt(gm, "power_limit_default_w"),
+                        SustainedClockMhz = ReadNullableInt(gm, "sustained_clock_mhz")
                     });
                 }
             }
@@ -488,6 +554,14 @@ namespace ArcaneDesktop
             if (v is int i) return i;
             if (v is long l && l >= int.MinValue && l <= int.MaxValue) return (int)l;
             return fallback;
+        }
+
+        static int? ReadNullableInt(object obj, string key)
+        {
+            object v = Json.Get(obj, key);
+            if (v is int i) return i;
+            if (v is long l && l >= int.MinValue && l <= int.MaxValue) return (int)l;
+            return null;
         }
 
         static double ReadDoubleOrDefault(object obj, string key, double fallback)
@@ -544,14 +618,15 @@ namespace ArcaneDesktop
             return new[] {
                 CheckNeoRuntime(inputs, win),
                 CheckWin11B70Driver(inputs, win),
-                CheckZeLoaderConflict(inputs, win),
+                CheckZeLoaderConflict(inputs, env, win),
                 CheckL0V2Env(env, win),
                 CheckIssue138123(inputs, env, win),
                 CheckWhea17(inputs, win),
                 CheckWin11PcieAspmAc(inputs, win),
                 CheckNeoCacheDir(inputs, env),
                 CheckWin11WddmCommitBudget(inputs, win),
-                CheckOpenClPalCanary(inputs, win)
+                CheckOpenClPalCanary(inputs, win),
+                CheckB65SuperDisambiguation(inputs)
             };
         }
 
@@ -651,24 +726,375 @@ namespace ArcaneDesktop
             return RequiredL0Exports.Where(req => !set.Contains(req)).ToArray();
         }
 
-        static DoctorCheckV2 CheckZeLoaderConflict(DoctorProbeInputs inputs, bool isWindows)
+        static string NormalizePciHex16(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            string cleaned = raw.Trim().ToLowerInvariant();
+            if (cleaned.StartsWith("0x", StringComparison.Ordinal))
+                cleaned = cleaned.Substring(2);
+            if (cleaned.Length == 0 || !Hex16Regex.IsMatch(cleaned))
+                return null;
+            int val = int.Parse(cleaned, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            return "0x" + val.ToString("x4", CultureInfo.InvariantCulture);
+        }
+
+        static string NormalizeSsid(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            string[] parts = raw.Trim().ToLowerInvariant().Replace('-', ':').Split(':');
+            if (parts.Length != 2) return null;
+            string sv = NormalizePciHex16(parts[0]);
+            string sd = NormalizePciHex16(parts[1]);
+            if (sv == null || sd == null) return null;
+            return sv.Substring(2) + ":" + sd.Substring(2);
+        }
+
+        // Disambiguate Intel Arc Pro B65 vs B65 Super without matching colliding IDs alone.
+        // Mirrors b70-optimization-lab/cli/b70_cli/doctor.py:identify_battlemage_sku.
+        internal static BattlemageSkuIdentity IdentifyBattlemageSku(
+            string vendorId,
+            string deviceId,
+            int? xeCoreCount = null,
+            string subsystemId = null,
+            int? maxBoostMhz = null,
+            int? powerLimitDefaultW = null,
+            int? sustainedClockMhz = null,
+            int cardCount = 1,
+            IEnumerable<string> knownB65SuperSsids = null)
+        {
+            string normV = NormalizePciHex16(vendorId);
+            string normD = NormalizePciHex16(deviceId);
+            string normSsid = NormalizeSsid(subsystemId);
+            var codes = new List<string>();
+            if (!string.Equals(normV, "0x8086", StringComparison.Ordinal) || normD == null) {
+                return new BattlemageSkuIdentity {
+                    SkuKey = "unknown",
+                    Name = "Unknown GPU",
+                    VendorId = normV,
+                    DeviceId = normD,
+                    SubsystemId = normSsid,
+                    PciIdVerified = false,
+                    EstimateSource = "heuristic",
+                    FindingCodes = new[] { "UNKNOWN_VENDOR_OR_DEVICE" }
+                };
+            }
+
+            if (normD == "0xe223" || normD == "0xe211" || normD == "0xe212" || normD == "0xe20b" || normD == "0xe20c") {
+                string skuKey, name, src;
+                int expXe;
+                switch (normD) {
+                    case "0xe223": skuKey = "bmg_g31_b70"; name = "Intel Arc Pro B70"; expXe = 32; src = "measured"; break;
+                    case "0xe211": skuKey = "bmg_g21_b60"; name = "Intel Arc Pro B60"; expXe = 20; src = "heuristic"; break;
+                    case "0xe212": skuKey = "bmg_g21_b50"; name = "Intel Arc Pro B50"; expXe = 16; src = "heuristic"; break;
+                    case "0xe20b": skuKey = "bmg_g21_b580"; name = "Intel Arc B580"; expXe = 20; src = "heuristic"; break;
+                    default: skuKey = "bmg_g21_b570"; name = "Intel Arc B570"; expXe = 18; src = "heuristic"; break;
+                }
+                if (xeCoreCount.HasValue && xeCoreCount.Value != expXe)
+                    codes.Add("XE_CORE_COUNT_MISMATCH");
+                if (src == "heuristic")
+                    codes.Add("SKU_NO_SILICON_RECEIPT");
+                return new BattlemageSkuIdentity {
+                    SkuKey = skuKey,
+                    Name = name,
+                    VendorId = normV,
+                    DeviceId = normD,
+                    SubsystemId = normSsid,
+                    XeCoreCount = xeCoreCount ?? expXe,
+                    PciIdVerified = true,
+                    DisambiguatedBy = new[] { "device_id:" + normD },
+                    EstimateSource = src,
+                    FindingCodes = codes.ToArray()
+                };
+            }
+
+            if (B65SuperCandidateDeviceIds.Contains(normD)) {
+                HashSet<string> allowlist;
+                if (knownB65SuperSsids == null) {
+                    allowlist = B65SuperKnownSsids;
+                } else {
+                    allowlist = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (string raw in knownB65SuperSsids) {
+                        string ns = NormalizeSsid(raw);
+                        if (ns != null) allowlist.Add(ns);
+                    }
+                }
+
+                if (xeCoreCount.HasValue && xeCoreCount.Value != 20) {
+                    return new BattlemageSkuIdentity {
+                        SkuKey = "unknown_g31",
+                        Name = "Unknown Intel BMG-G31 (" + normD + ", " + xeCoreCount.Value.ToString(CultureInfo.InvariantCulture) + " Xe)",
+                        VendorId = normV,
+                        DeviceId = normD,
+                        SubsystemId = normSsid,
+                        XeCoreCount = xeCoreCount.Value,
+                        PciIdVerified = false,
+                        EstimateSource = "heuristic",
+                        FindingCodes = new[] { "UNKNOWN_G31_SKU" }
+                    };
+                }
+                if (!xeCoreCount.HasValue) {
+                    return new BattlemageSkuIdentity {
+                        SkuKey = "bmg_g31_b65_unverified",
+                        Name = "Intel Arc Pro B65 (unverified bin)",
+                        VendorId = normV,
+                        DeviceId = normD,
+                        SubsystemId = normSsid,
+                        XeCoreCount = null,
+                        PciIdVerified = false,
+                        EstimateSource = "heuristic",
+                        FindingCodes = new[] { "XE_CORE_COUNT_UNAVAILABLE" }
+                    };
+                }
+
+                var signals = new List<string>();
+                bool ssidMatch = normSsid != null && allowlist.Contains(normSsid);
+                if (ssidMatch) signals.Add("subsystem_id_allowlist");
+                if (maxBoostMhz.HasValue && maxBoostMhz.Value >= B65SuperMinBoostMhz)
+                    signals.Add("max_boost_mhz>=" + B65SuperMinBoostMhz.ToString(CultureInfo.InvariantCulture));
+                if (powerLimitDefaultW.HasValue && powerLimitDefaultW.Value >= B65SuperMinPowerLimitW)
+                    signals.Add("power_limit_default_w>=" + B65SuperMinPowerLimitW.ToString(CultureInfo.InvariantCulture));
+
+                if (signals.Count > 0) {
+                    codes.Add("B65_SUPER_PCI_ID_UNVERIFIED");
+                    if (!ssidMatch) codes.Add("SKU_DISAMBIGUATED_BY_POWER_CLOCK");
+                    if (normD == "0xe220" || normD == "0xe221") codes.Add("B65_SUPER_CANDIDATE_G31_ID");
+                    if (cardCount >= 2 && powerLimitDefaultW.HasValue && powerLimitDefaultW.Value >= B65SuperRackPowerWarnW)
+                        codes.Add("B65_SUPER_TBP_THERMAL_CHECK");
+                    if (sustainedClockMhz.HasValue && sustainedClockMhz.Value < B65SuperThrottleWarnMhz)
+                        codes.Add("B65_SUPER_CLOCK_THROTTLE");
+                    codes.Add("SKU_NO_SILICON_RECEIPT");
+                    return new BattlemageSkuIdentity {
+                        SkuKey = "bmg_g31_b65_super",
+                        Name = "Intel Arc Pro B65 Super",
+                        VendorId = normV,
+                        DeviceId = normD,
+                        SubsystemId = normSsid,
+                        XeCoreCount = 20,
+                        PciIdVerified = false,
+                        DisambiguatedBy = signals.ToArray(),
+                        EstimateSource = "heuristic",
+                        FindingCodes = codes.ToArray()
+                    };
+                }
+
+                if (normD == "0xe222") {
+                    return new BattlemageSkuIdentity {
+                        SkuKey = "bmg_g31_b65",
+                        Name = "Intel Arc Pro B65",
+                        VendorId = normV,
+                        DeviceId = normD,
+                        SubsystemId = normSsid,
+                        XeCoreCount = 20,
+                        PciIdVerified = true,
+                        DisambiguatedBy = new[] { "device_id:0xe222" },
+                        EstimateSource = "heuristic",
+                        FindingCodes = new[] { "SKU_NO_SILICON_RECEIPT" }
+                    };
+                }
+
+                return new BattlemageSkuIdentity {
+                    SkuKey = "bmg_g31_b65_unverified",
+                    Name = "Intel Arc Pro B65 (unverified bin)",
+                    VendorId = normV,
+                    DeviceId = normD,
+                    SubsystemId = normSsid,
+                    XeCoreCount = 20,
+                    PciIdVerified = false,
+                    EstimateSource = "heuristic",
+                    FindingCodes = new[] { "UNKNOWN_G31_CANDIDATE_ID", "SKU_NO_SILICON_RECEIPT" }
+                };
+            }
+
+            return new BattlemageSkuIdentity {
+                SkuKey = "unknown_intel",
+                Name = "Unknown Intel GPU (" + normD + ")",
+                VendorId = normV,
+                DeviceId = normD,
+                SubsystemId = normSsid,
+                XeCoreCount = xeCoreCount,
+                PciIdVerified = false,
+                EstimateSource = "heuristic",
+                FindingCodes = new[] { "UNKNOWN_INTEL_DEVICE_ID" }
+            };
+        }
+
+        static bool IsOpenVinoPath(string pathStr)
+        {
+            return !string.IsNullOrEmpty(pathStr) &&
+                   pathStr.IndexOf("openvino", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        // Read-only scan of PATH (Windows) or LD_LIBRARY_PATH (POSIX) for OpenVINO-bundled Level Zero loaders (#194267).
+        internal static string[] DiscoverOpenVinoZeLoaders(IDictionary<string, string> env, bool isWindows)
+        {
+            if (env == null) return Array.Empty<string>();
+            string rawVar = GetEnv(env, isWindows ? "PATH" : "LD_LIBRARY_PATH");
+            if (string.IsNullOrWhiteSpace(rawVar)) return Array.Empty<string>();
+            char sep = isWindows ? ';' : ':';
+            var hits = new List<string>();
+            var seen = new HashSet<string>(isWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            foreach (string entry in rawVar.Split(sep)) {
+                string cleaned = entry.Trim().Trim('"');
+                if (cleaned.Length == 0 || !IsOpenVinoPath(cleaned)) continue;
+                try {
+                    if (!Directory.Exists(cleaned)) continue;
+                    if (isWindows) {
+                        string cand = Path.Combine(cleaned, "ze_loader.dll");
+                        if (File.Exists(cand) && seen.Add(cand))
+                            hits.Add(cand);
+                    } else {
+                        foreach (string p in Directory.GetFiles(cleaned).OrderBy(x => x, StringComparer.Ordinal)) {
+                            string name = Path.GetFileName(p);
+                            if ((name == "libze_loader.so" || name.StartsWith("libze_loader.so.", StringComparison.Ordinal)) && seen.Add(p))
+                                hits.Add(p);
+                        }
+                    }
+                } catch {
+                    // Best-effort read-only PATH probe; ignore inaccessible entries.
+                }
+            }
+            return hits.ToArray();
+        }
+
+        static DoctorCheckV2 CheckB65SuperDisambiguation(DoctorProbeInputs inputs)
+        {
+            var gpus = inputs.Gpus ?? Array.Empty<DoctorGpuSummary>();
+            var candidates = new List<Tuple<DoctorGpuSummary, string>>();
+            int b70Count = 0;
+            foreach (var g in gpus) {
+                if (g == null) continue;
+                string vendor = NormalizePciHex16(g.Vendor);
+                string device = NormalizePciHex16(g.Device);
+                if (g.IsB70 || (vendor == "0x8086" && device == "0xe223"))
+                    b70Count++;
+                if (vendor == "0x8086" && device != null && B65SuperCandidateDeviceIds.Contains(device))
+                    candidates.Add(Tuple.Create(g, device));
+            }
+            if (candidates.Count == 0) {
+                return MakeCheck("b65_super_disambiguation", "pass",
+                    "No colliding 0xE220/0xE221/0xE222 GPU detected (B65 Super PCI ID remains unverified).", "",
+                    new Dictionary<string, object>(StringComparer.Ordinal) {
+                        ["colliding_candidates"] = 0,
+                        ["b70_count"] = b70Count,
+                        ["b65_super_unverified"] = true
+                    });
+            }
+
+            var results = new List<BattlemageSkuIdentity>(candidates.Count);
+            bool hasWarn = false;
+            foreach (var pair in candidates) {
+                var g = pair.Item1;
+                var ident = IdentifyBattlemageSku(
+                    "0x8086",
+                    pair.Item2,
+                    xeCoreCount: g.XeCoreCount,
+                    subsystemId: g.SubsystemId,
+                    maxBoostMhz: g.MaxBoostMhz,
+                    powerLimitDefaultW: g.PowerLimitDefaultW,
+                    sustainedClockMhz: g.SustainedClockMhz,
+                    cardCount: candidates.Count);
+                results.Add(ident);
+                if (ident.FindingCodes != null && ident.FindingCodes.Any(code => B65SuperWarnCodes.Contains(code)))
+                    hasWarn = true;
+            }
+            string names = string.Join(", ", results.Select(r => r.Name + " (" + r.DeviceId + ")"));
+            return MakeCheck("b65_super_disambiguation",
+                hasWarn ? "warn" : "pass",
+                "Disambiguated " + results.Count.ToString(CultureInfo.InvariantCulture) + " colliding BMG-G31 candidate(s): " + names + ".",
+                hasWarn ? "Confirm exact retail PCI/subsystem ID and xe_core_count via lspci -d 8086: -nnvv / xpu-smi." : "",
+                new Dictionary<string, object>(StringComparer.Ordinal) {
+                    ["colliding_candidates"] = results.Count,
+                    ["b70_count"] = b70Count,
+                    ["b65_super_unverified"] = true,
+                    ["candidates"] = results.Select(r => r.ToDetailsDictionary()).ToArray()
+                });
+        }
+
+        static string[] CollectOpenVinoZeLoaderPaths(DoctorProbeInputs inputs, IDictionary<string, string> env, bool isWindows)
+        {
+            var merged = new List<string>();
+            var seen = new HashSet<string>(isWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            if (inputs.OpenVinoZeLoaderPaths != null) {
+                foreach (string raw in inputs.OpenVinoZeLoaderPaths) {
+                    if (string.IsNullOrWhiteSpace(raw)) continue;
+                    string s = raw.Trim();
+                    if (seen.Add(s)) merged.Add(s);
+                }
+            }
+            foreach (string hit in DiscoverOpenVinoZeLoaders(env, isWindows)) {
+                if (seen.Add(hit)) merged.Add(hit);
+            }
+            return merged.ToArray();
+        }
+
+        static DoctorCheckV2 CheckZeLoaderConflict(DoctorProbeInputs inputs, IDictionary<string, string> env, bool isWindows)
         {
             string minStr = string.Join(".", Win11ZeLoaderExpectedMin);
+            string tracingRaw = GetEnv(env, "ZE_ENABLE_TRACING_LAYER");
+            bool tracingEnabled = !string.IsNullOrWhiteSpace(tracingRaw) && TruthyEnvValues.Contains(tracingRaw.Trim());
+            string[] openVinoPaths = CollectOpenVinoZeLoaderPaths(inputs, env, isWindows);
+
             if (!isWindows && !inputs.HasZeLoaderProbe) {
+                if (openVinoPaths.Length > 0) {
+                    return MakeCheck("ze_loader_conflict",
+                        tracingEnabled ? "fail" : "warn",
+                        "OpenVINO 2026.5 Level Zero loader collision detected (" + string.Join(", ", openVinoPaths) + "; bug #194267 with ze_tracing_layer).",
+                        "Remove OpenVINO's libze_loader.so from LD_LIBRARY_PATH and pin Intel's bundled loader (>= 1.37.0).",
+                        new Dictionary<string, object>(StringComparer.Ordinal) {
+                            ["expected_system32_min"] = minStr,
+                            ["openvino_conflict_194267"] = true,
+                            ["tracing_layer_enabled"] = tracingEnabled,
+                            ["openvino_paths"] = openVinoPaths
+                        });
+                }
                 return MakeCheck("ze_loader_conflict", "skip",
                     "Win11 ze_loader.dll shadowing check skipped on non-Windows OS.", "",
-                    new Dictionary<string, object> { ["expected_system32_min"] = minStr });
+                    new Dictionary<string, object>(StringComparer.Ordinal) {
+                        ["expected_system32_min"] = minStr,
+                        ["openvino_conflict_194267"] = false,
+                        ["stale_lte_1_32"] = false,
+                        ["below_recommended_1_37_0"] = false
+                    });
             }
+
             var sys = inputs.ZeLoaderSystem32;
             var bundled = inputs.ZeLoaderBundled;
-            var details = new Dictionary<string, object> {
+            var activeEntry = bundled ?? sys;
+            int[] activeTup = activeEntry != null ? ParseVersionTuple(activeEntry.Version) : null;
+            bool staleLte132 = activeTup != null && activeTup.Length >= 2 && CompareVersionPrefix(activeTup, ZeLoaderStaleMaxMajorMinor, 2) <= 0;
+            bool belowRec137 = activeTup != null && activeTup.Length >= 2 && CompareVersionPrefix(activeTup, ZeLoaderRecommendedMajorMinor, 2) < 0;
+            bool activeIsOpenVino = activeEntry != null && IsOpenVinoPath(activeEntry.Path);
+            bool openVinoConflict = openVinoPaths.Length > 0 || activeIsOpenVino;
+
+            var details = new Dictionary<string, object>(StringComparer.Ordinal) {
                 ["expected_system32_min"] = minStr,
-                ["required_exports"] = RequiredL0Exports
+                ["required_exports"] = RequiredL0Exports,
+                ["openvino_conflict_194267"] = openVinoConflict,
+                ["tracing_layer_enabled"] = tracingEnabled,
+                ["stale_lte_1_32"] = staleLte132,
+                ["below_recommended_1_37_0"] = belowRec137
             };
+            if (openVinoPaths.Length > 0)
+                details["openvino_paths"] = openVinoPaths;
+
             if (sys == null && bundled == null) {
+                if (openVinoConflict) {
+                    return MakeCheck("ze_loader_conflict", "fail",
+                        "Only OpenVINO-bundled ze_loader found (" + string.Join(", ", openVinoPaths) + "); #194267 crash risk with ze_tracing_layer.",
+                        "Isolate OpenVINO's ze_loader from PATH/LD_LIBRARY_PATH and install Intel's loader (>= 1.37.0).",
+                        details);
+                }
                 return MakeCheck("ze_loader_conflict", "warn",
                     "No ze_loader.dll found in System32 or engine bundle.",
                     "Install the Intel Arc Pro Windows driver package providing System32\\ze_loader.dll (>= v1.2.3).",
+                    details);
+            }
+
+            if (openVinoConflict && (activeIsOpenVino || tracingEnabled)) {
+                string ovDesc = openVinoPaths.Length > 0 ? string.Join(", ", openVinoPaths) : activeEntry.Path;
+                return MakeCheck("ze_loader_conflict", "fail",
+                    "OpenVINO 2026.5 Level Zero loader collision (" + ovDesc + "); #194267 crash with ze_tracing_layer.",
+                    "Remove OpenVINO's bundled ze_loader from PATH/LD_LIBRARY_PATH and pin Intel's loader (>= 1.37.0).",
                     details);
             }
 
@@ -702,6 +1128,12 @@ namespace ArcaneDesktop
                         "Prefer System32\\ze_loader.dll (v1.2.3+) or align the bundled loader version to prevent ABI shadowing.",
                         details);
                 }
+                if (openVinoConflict) {
+                    return MakeCheck("ze_loader_conflict", "warn",
+                        "OpenVINO Level Zero loader present alongside bundled loader (" + string.Join(", ", openVinoPaths) + "; bug #194267).",
+                        "Remove OpenVINO's bundled ze_loader from PATH/LD_LIBRARY_PATH to prevent #194267 tracing collisions.",
+                        details);
+                }
                 return MakeCheck("ze_loader_conflict", "pass",
                     "Bundled ze_loader.dll (" + (bundled.Version ?? "verified") + ") matches System32 with required L0 exports.", "", details);
             }
@@ -717,6 +1149,12 @@ namespace ArcaneDesktop
                 return MakeCheck("ze_loader_conflict", "fail",
                     "System32\\ze_loader.dll (" + sys.Version + ") is older than expected v" + minStr + ".",
                     "Update the Intel Arc Pro Windows driver to obtain ze_loader.dll >= v1.2.3.",
+                    details);
+            }
+            if (openVinoConflict) {
+                return MakeCheck("ze_loader_conflict", "warn",
+                    "OpenVINO Level Zero loader present alongside System32 (" + string.Join(", ", openVinoPaths) + "; bug #194267).",
+                    "Remove OpenVINO's bundled ze_loader from PATH/LD_LIBRARY_PATH to prevent #194267 tracing collisions.",
                     details);
             }
             return MakeCheck("ze_loader_conflict", "pass",
